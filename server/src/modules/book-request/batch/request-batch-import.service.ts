@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { UNSETTLED_BOOK_REQUEST_DOWNLOAD_STATUSES, WORKER_WRITABLE_BOOK_REQUEST_STATUSES } from '@bookorbit/types';
 import { mkdir, opendir, readdir, realpath, rmdir, stat, unlink } from 'fs/promises';
@@ -64,6 +64,8 @@ export class RequestBatchImportService implements RequestImportHook, OnApplicati
     containmentRoot: string,
   ): Promise<boolean> {
     if ((await this.batches.findKinds([request.id])).get(request.id) !== 'batch') return false;
+    if (download.source === 'upload')
+      throw new BadRequestException('A batch request cannot be completed by an upload. Send its release again instead.');
     await this.runBatchImportFromDisk(importer, download, request, root, plan, containmentRoot);
     return true;
   }

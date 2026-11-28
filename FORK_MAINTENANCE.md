@@ -228,6 +228,104 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
 
 ### Merge log
 
+- **2026-11-28, upstream v3.10.0 (`51a91d515`), 43 commits.** 34 conflicted files. Upstream added series
+  units (`series_unit`, `series_volume_index`, `seriesUnitClassFilter`, migrations 0166 and 0167, a comic
+  unit backfill at boot), per-medium download categories (`categoryForMedium`, `grabMedium`, 0163),
+  request uploads (`source 'upload'`, `isOwnedByBookOrbit`, 0168), a per-book advisory lock for reading
+  attempts (`bookTransaction`, `AttemptTransaction`), the library reading threshold for first reads, a
+  dock exit seam (`onOwnedFileExit`), the editorial grid-card hover (`BookCardHoverPanel`,
+  `useLongPress`, `BookCardLabel`), `progressPercentLabel`, permission labels through i18n keys,
+  `file_format_snapshot` (0164), a page annotation format (0165) and pnpm 12.23.0. Migration 0168 rebuilds
+  `book_request_downloads_source_chk`, which the fork extends with `shelfmark`: parking (see "Schema
+  decoupling") parked 7 rows on the live copy and the Shelfmark bootstrap restored all 7 at boot. 0165
+  and `upload_sessions_target_kind_chk` hold no fork value. The 59 verdict rows were checked twice (Opus,
+  then Fable); the owner took Fable's recommendation on all 11 owner decisions.
+  - **Replace.** The fork copy of `isContinuationVolume` in `request-import.service.ts` is gone for
+    upstream's `release-plan` one. The fork `isTouch` branch and `isPrimaryClickAvailable` in
+    `BookCoverCard.vue` went for upstream's click and touch handling. Watchlist cards
+    (`MonitoredWorkCard.vue`, `MonitoredReleaseRow.vue`) use upstream's `useLongPress` with
+    `consumeClick()` in place of vueuse `onLongPress` and a hand-made click-swallow window; a pointerdown
+    wrapper skips the timer when the item cannot be picked, and long press is now touch only, as
+    upstream's is. The pnpm pin row is gone: both Dockerfiles equal upstream at `pnpm@12.23.0`, and
+    `services/novel-sources/Dockerfile` installs the same pin instead of `corepack enable`. The fork
+    `novel_sources` CI job no longer passes the removed `pnpm-version` input.
+  - **Wrap.** Held batch units now hear the dock through upstream's `onOwnedFileExit`:
+    `batch-unit-filing.service.ts` `watchDockExits` reads the units waiting on those dock files
+    (`findUnitsAwaitingDockFiles`), marks a filed unit filed, and sets a discarded unit `failed` with
+    "Discarded in the Library Dock" and no dock file. The batch retry button and `BatchUnitList` moved out
+    of upstream's rewritten `RequestDetailPanel.vue` into the fork `BatchRequestSection.vue`, mounted with
+    one line after `RequestStatusCard`; the file's `-w` surface fell from 54/9 to 18/8.
+  - **Adopt the method.** The fork's shared `handOff` takes `mediaKind` and computes
+    `categoryForMedium(config, grabMedium(mediaKind, grab))`, so batch, Watchlist and web serial grabs file
+    under the per-medium category; the batch grab passes its media kind. Deluge keeps `selectFiles` and
+    then applies `release.category ?? config.category`. `download-removal.service.ts` `sharedLeft` returns
+    early on `isOwnedByBookOrbit`. Torznab keeps the fork caps cache and adds upstream's MAM VIP flag.
+    `recordActivity` and `importUnlinkedRead` run inside `bookTransaction`. The ABS pull applies the
+    library reading threshold before it opens a first read (see the ABS overlay). `findOwnedVolumes`
+    filters with `seriesUnitClassFilter(..., 'volume')`, so the Watchlist no longer counts a chapter as
+    an owned print volume. Web serial chapter imports are filed as chapters (see the Web Serials overlay).
+    The story guide tab uses `progressPercentLabel`, so 99.6% no longer reads 100%. The Watchlist work
+    title uses `BookCardLabel`. The three fork permissions have i18n labels
+    (`adminFeature.userForm.permissionLabels`), without which the user form showed raw keys.
+  - **Keep.** `BookCoverCard.vue` keeps the fork's lazy overlay mount (`overlayReady`, revealed on
+    `pointerenter` and `focusin`, and by `revealTouchOverlay` on long press), click-outside only while
+    open, the root tab stop and no `will-change`; upstream's four hover classes use
+    `group-focus-visible/card` and `group-has-focus-visible/card` instead of `group-focus-within`, so a
+    mouse click does not leave the panel open. ABS `ingestSessions` keeps linking at insert (upstream's
+    `linkDatedStats` only links unlinked rows on a unique date). A batch whose release mixes comics with
+    other units is filed under the default category even when only comics are picked. `normalizeIsbn`
+    is unchanged.
+  - **Review fixes (Fable ruled, Codex fixed, a second Opus pass found nothing).** The ABS status
+    watermark advances while a first read is held, so a held book leaves the 30 s hot tier after one run.
+    The gate covers `want_to_read` as well as `unread`, which is upstream's "no active and no completed
+    read". `durationMs` on `[web_serials.mark_chapter] [fail]` and `[book_request.batch_dock_exit] [end]`.
+    `request-batch-import.service.ts` refuses an upload attempt on a batch request (row 14 below). Dead
+    `changeListeners` scaffolding removed from `RequestDetailPanel.batch.spec.ts`. The root
+    `typecheck:client:fork` script (see the conflict surface).
+  - **Row 14: uploads on a batch request.** Upstream's upload routes accept a batch request; the fork UI
+    hides the upload because `canGrab` excludes batches, and only the request's fulfiller can call the
+    route. The batch import now throws `BadRequestException` for an attempt with `source 'upload'`;
+    upstream's `failImport` marks the attempt and request failed and its `discardFailed` deletes the
+    staged upload. The batch cannot then be retried, because retry reads the latest attempt and that is
+    the upload. Refusing at upload start needs one line in each of two upstream controllers and stays an
+    owner decision.
+  - **Recorded, not fixed.** The ABS gate reads the raw library reading threshold, not upstream's clamp
+    to the finish threshold; it differs only for a library whose reading threshold is above its finish
+    threshold. A dock discard while a unit is still `placing` counts as placed (narrow). A unit discarded
+    in the dock is `failed`, and "Retry import" places it again. KOReader page stats can open a reread the
+    day after an ABS finish on the same record; that is upstream behaviour for every reader. Authz e2e:
+    45 of 46 pass; the fork-permission allow-path case (30 vs 33 permissions) was already red before this
+    merge, and 18 fork routes were added to `uncovered-routes.json`.
+  - **Merge hazards fixed.** Crowdin re-added fork-removed `readAloudSync` keys to de, es, ru, uk (fork
+    side taken) and pl (pruned to the keys in en.json). The shelfmark adapter fixture gained
+    `audiobookCategory` and `comicCategory: null`; seven fork `recordActivity` test calls gained
+    `readingThreshold: 5`.
+  - **Absorb impact (fix in the absorb repo).** Codex reviewed Absorb `7ea2a27e` against this merge: 5
+    breaks, 27 behaviour changes. The phone theme PUT drops `glowTexture`; series sort, previews and gaps
+    ignore units and runs (`seriesVolumeIndex`, volume counts that exclude chapters); duration edits on a
+    session whose file was deleted (`bookFileId` now null). The fifth, the 0168 rollout blocker on
+    Shelfmark rows, is answered by parking, verified live.
+  - **Tests and live run.** verify:fast green with the fork script; server 28,266 passed (1,488 files),
+    client 12,739, read-aloud worker and novel-sources 103; architecture allowlist and library-scope
+    guards pass. Live on a copy of the dev DB with outbound integrations off: 0163 to 0168 applied
+    (ledger 171, no fork hashes), Shelfmark rows restored and the CHECK holding `upload` plus `shelfmark`,
+    every fork bootstrap ran, and `findFirstReadGatesForBooks` (3,000 books, 6 ms),
+    `findUnitsAwaitingDockFiles`, `findChapterUnitBackfillBookIds` and `findOwnedVolumes` ran against
+    Postgres. 213 parameter-free GET routes: 179 OK; the rest were missing query parameters, OPDS Basic
+    auth, upstream's `@RequireAppAttest()` routes and "run a cover sweep first". A Watchlist request
+    (26) was closed by an upload: held for review by verification, filed from the dock, request
+    `available`, attempt `imported`, with no download client involved (row 59). The live copy's 15 web
+    serial chapters are CBZ in a library without path rules, so neither backfill touches them; they read
+    as volumes, as before the merge.
+  - **Follow-ups (each its own change).** Move the ABS read import into a fork service on upstream's
+    `KoreaderReadingAttemptService` pattern; move fork admin routes into a fork admin controller and
+    re-run the authz e2e; move fork-only cases out of `request-fulfillment.service.test.ts`; fork authz
+    probe rows for the three fork permissions and a fork-owned gap baseline file; a state for discarded
+    batch units that `resetUnitsForRetry` skips; `markChapter` inside a transaction; the Torznab category
+    cache and fork-only `indexer.ts` types into fork files; shrink the `MetadataService` series wrappers;
+    find why the client typecheck peak grew; optional done flag for the chapter backfill; centre the
+    narration start pill and dock inside the reader's new content wrapper (row 41); re-measure
+    `BookCoverCard` scroll cost against upstream's overlay before deciding on the lazy mount.
 - **2026-11-24, upstream `6905a755e`, 43 commits.** 23 conflicted files. Upstream groups linked books as
   editions of one work (`book_links`, edition strip and table, "Formats" card heading, per-work counts
   through `workKeySql`, an "Other editions" duplicate scan, migration 0162 with `edition_name` and
@@ -826,6 +924,31 @@ book-move and scanner paths the slot and flag cascade together.
 
 ## Current conflict surface (semantic, `-w`)
 
+### Upstream v3.10.0 merge hooks
+
+Measured with `git diff -w --numstat upstream/main` on 2026-11-28 (before is the same file against the
+previous merge base `6905a755e`). Fork-owned files are left out.
+
+| Upstream file                                                                | Before |  After | Hook                                                                                              |
+| ---------------------------------------------------------------------------- | -----: | -----: | ------------------------------------------------------------------------------------------------- |
+| `client/src/features/book-requests/components/RequestDetailPanel.vue`        |   54/9 |   18/8 | One `BatchRequestSection` mount; the retry block and `BatchUnitList` live in the fork component   |
+| `client/src/features/book/components/BookCoverCard.vue`                      |  24/11 |  29/14 | Lazy overlay mount, click-outside while open, root tab stop, focus-visible hover classes          |
+| `client/src/features/settings/DownloadClientsPanel.vue`                      |    9/5 |   10/6 | `!isShelfmark` on upstream's new audiobook and comic category fields                              |
+| `server/src/modules/book-request/fulfillment/request-fulfillment.service.ts` | 394/48 | 398/48 | `handOff` takes `mediaKind` and returns the per-medium category                                   |
+| `server/src/modules/book-request/fulfillment/download-removal.service.ts`    |   83/8 |   84/9 | `sharedLeft` returns early on `isOwnedByBookOrbit`                                                |
+| `server/src/modules/book-request/fulfillment/request-import.service.ts`      |  42/12 |  42/12 | Unchanged size; the fork `isContinuationVolume` copy was replaced by upstream's in the same lines |
+| `server/src/modules/series/series.repository.ts`                             |   23/0 |   24/0 | `seriesUnitClassFilter` in the fork `findOwnedVolumes`                                            |
+| `server/src/modules/user-book-status/reading-attempt.service.ts`             |  154/6 |  160/6 | `bookTransaction` in `importUnlinkedRead`; `recordActivity` takes upstream's threshold gate       |
+| `server/src/modules/user-book-status/reading-attempt.repository.ts`          |   65/2 |   64/1 | Upstream's `AttemptTransaction` type lines verbatim                                               |
+| `package.json` (root)                                                        |   11/5 |   12/5 | `typecheck:client:fork`                                                                           |
+
+**`typecheck:client:fork`.** Upstream's client `type-check` caps vue-tsc at 6144 MB, and with this merge
+the fork's client build peaks at about 6.7 GB, so `verify:fast` and the pre-push hook ran out of memory
+(`NODE_OPTIONS` cannot lift a command-line flag). The root script runs the same two steps with 8192 MB,
+and the root `typecheck` and `typecheck:full` lines, already fork-modified for `typecheck:novel-sources`,
+call it instead of `typecheck:client`. `client/package.json` stays byte-identical to upstream. Delete the
+script once upstream raises its cap to 8192 or more, or the client peak falls back under 6144 MB.
+
 ### Book Knowledge as the story guide
 
 Measured with `git diff -w --numstat upstream/main` on 2026-11-26 (36 added, 3 removed, 26 of the added in one test).
@@ -1034,6 +1157,16 @@ stays deleted instead of resurrecting on the next sync. The schema-bootstrap ove
 `audiobookshelf-schema.ts` runs an idempotent `UPDATE` on every boot to clear any legacy stamps left
 by the old behaviour.
 
+**First reads respect the library reading threshold (since the v3.10.0 merge).** Upstream's
+`recordActivity` opens no attempt below the threshold when the book has no active and no completed read.
+The ABS pull mirrors it before `importUnlinkedRead`: for an unfinished listen on an `unread` or
+`want_to_read` book with no completed read (`findFirstReadGatesForBooks`, one chunked query per run), it
+applies the position but opens no attempt and changes no status until the progress reaches the threshold.
+The status watermark still advances, so a held book is not re-processed every hot-tier tick; a later
+listen moves `mp.lastUpdate` and makes it due again. A lowered library threshold therefore applies from
+the next listen or a forced sync. The raw `reading_threshold` is used, not upstream's clamp to the finish
+threshold.
+
 **`audiobook_progress` is shared with upstream's web player (since v2.10.0).** The row carries
 `revision` (optimistic concurrency: the player sends `baseRevision` and reloads on 409),
 `captured_at`, `operation_id` and `manifest_revision`. Both fork writers honour it: ABS
@@ -1134,7 +1267,6 @@ SQL, and read or written only through the module-local `pgTable` in
 | `book/audiobook-ebook-progress-sync.service.ts`         | `resolveAudioBookPosition` + the `AudioPlayOrderService` injection, feeds the ABS push; `itemDurations` gives a track-boundary clip of unknown length the rest of its section's declared length         | ~30 lines; since 2026-11-19 the guard is `clockItems`, an adapter over upstream's `locateItemByNarratedSeconds` and timeline helpers; drop it once upstream stops treating an unknown-length clip as open-ended |
 | client `ReadingLogLedger.vue` / `ReadingLogTab.vue`     | one `audiobookshelf` pill token (ABS); `useBookProgressRefresh` (6 lines)                                                                                                                               | trivial                                                                                                                                                                                                         |
 | `Dockerfile`                                            | `whisper-builder` stage compiles whisper.cpp `v1.9.1` (CPU-only, static) -> `whisper-cli`; runtime adds `libstdc++`/`libgomp`                                                                           | isolated stage + one COPY                                                                                                                                                                                       |
-| `Dockerfile` + `workers/read-aloud/Dockerfile`          | `npm install -g pnpm@11.28.9` to match `packageManager`; upstream's `11.22.0` tries to switch itself and fails the arm64 build on the unlocked `@pnpm/exe.linux-arm64`                                  | 1 line each; take upstream's pin once it matches `packageManager`                                                                                                                                               |
 
 **Runtime deps (feature is OFF by default):** `whisper-cli` (bundled) + `ffmpeg` (already present) +
 a GGML model, downloaded automatically on first build into `<APP_DATA_PATH>/models` (`WhisperModelService`;
@@ -1276,6 +1408,16 @@ enum members (see the conflict table).
 - **Scoped move-to-top.** `moveJobToTop` reorders globally for superusers and `ManageAppSettings`
   holders and only among the owner's own queued jobs otherwise. The job response carries
   `canMoveToTop` from the same scope, so the client never offers a move that would change nothing.
+- **Chapter units (since the v3.10.0 merge).** `WebSerialsSeriesUnitService.markChapter` runs after a
+  chapter-packaged import and re-sends every membership of the book through `replaceForBook` with
+  `unit: 'chapter'` on the matching series, so upstream's series page, gaps and Up Next keep chapters
+  apart from volumes. It never throws (a missing unit only reads as a volume) and is not transactional.
+  A boot backfill marks the primary membership of already-filed chapter books whose content is all EPUB
+  and whose primary unit is null, in keyset batches of 200. It runs its candidate query on every boot
+  (no done flag), bumps `books.updated_at` once per marked book (one Kobo resend), marks a re-homed
+  primary series too, and sets again a unit cleared by hand. CBZ chapters are left to upstream, whose
+  path rules rewrite the unit on every scan in a library with regex rules; in a library without them a
+  CBZ chapter keeps a null unit and reads as a volume.
 
 **Plugin removal:** unregister `WebSerialsModule` in `app.module.ts`; its tables stay in place, unused.
 

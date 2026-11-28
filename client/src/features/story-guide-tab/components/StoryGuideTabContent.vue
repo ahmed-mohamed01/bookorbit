@@ -27,7 +27,7 @@ import {
 } from '@/features/story-guide/lib/story-guide-confirmation'
 import { storyGuideBuiltText } from '@/features/story-guide/lib/story-guide-copy'
 import type { StoryGuideAction } from '@/features/story-guide/lib/story-guide-presentation'
-import { formatPercent } from '@/i18n/formatters'
+import { progressPercentLabel } from '@/features/book/lib/progress-percent'
 import { useStoryGuideTab, type GuideSection } from '../composables/useStoryGuideTab'
 import { useStoryGuideTabStatus } from '../composables/useStoryGuideTabStatus'
 import { storyGuideMenuActions } from '../lib/story-guide-tab-state'
@@ -69,7 +69,7 @@ const position = computed(() => recap.value?.position)
 const current = computed(() => view.value?.currentChapter)
 const placed = computed(() => !!recap.value?.cut)
 const percentage = computed(() => position.value?.percentage ?? 0)
-const percent = computed(() => formatPercent(percentage.value / 100))
+const percent = computed(() => progressPercentLabel(percentage.value, t))
 const openingTitle = computed(() => t('book.detail.storyGuideTab.opening'))
 const chapterLabel = computed(() => current.value?.title ?? position.value?.chapterTitle ?? openingTitle.value)
 const positionLabel = computed(() =>
@@ -130,7 +130,7 @@ const pager = computed(() => {
 })
 const expandedPrevious = ref(new Set<number>())
 const stopLabel = computed(() => stopAt.value?.chapterTitle ?? chapterLabel.value)
-const stopPercent = computed(() => (stopAt.value ? formatPercent(stopAt.value.percentage / 100) : percent.value))
+const stopPercent = computed(() => (stopAt.value ? progressPercentLabel(stopAt.value.percentage, t) : percent.value))
 const stopBehind = computed(() => !!stopAt.value && stopAt.value.percentage !== position.value?.percentage)
 const lastTwo = computed(() => recap.value?.previously.slice(-2) ?? [])
 const stop = computed(() => recap.value?.stop)

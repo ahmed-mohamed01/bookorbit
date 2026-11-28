@@ -6,12 +6,13 @@ import { pipeline } from 'stream/promises';
 import { BadGatewayException, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import type { BookDockMetadata, WebSerialKind } from '@bookorbit/types';
+import type { BookDockMetadata, WebSerialKind, WebSerialPackaging } from '@bookorbit/types';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { BookDockFinalizeService } from '../book-dock/book-dock-finalize.service';
 import { BookDockRepository } from '../book-dock/book-dock.repository';
 import type { EngineDownload } from './engines/web-serial-engine';
 import { DuplicateBookError, ImportStageError } from './web-serials-import.errors';
+import { WebSerialsSeriesUnitService } from './web-serials-series-unit.service';
 import { describeError } from './web-serials-log.utils';
 
 const IMPORT_EVENT = 'web_serials.import';
@@ -28,6 +29,7 @@ export interface WebSerialUnitImport {
   itemId: number;
   userId: number;
   kind: WebSerialKind;
+  packaging?: WebSerialPackaging;
   download: EngineDownload;
   metadata: BookDockMetadata;
   targetLibraryId: number;
@@ -64,6 +66,7 @@ export class WebSerialsImportService implements OnApplicationBootstrap {
     config: ConfigService,
     private readonly dockRepo: BookDockRepository,
     private readonly dockFinalize: BookDockFinalizeService,
+    private readonly seriesUnits: WebSerialsSeriesUnitService,
   ) {
     this.bookDockPath = config.getOrThrow<string>('storage.bookDockPath');
     this.workRoot = join(config.getOrThrow<string>('storage.appDataPath'), 'tmp', 'web-serials');
@@ -136,6 +139,7 @@ export class WebSerialsImportService implements OnApplicationBootstrap {
       await pipeline(toNodeStream(download.stream), sizeCap(cap), createWriteStream(partialPath, { flags: 'wx' }));
       const fileSize = (await stat(partialPath)).size;
       const bookId = await this.fileInDock(request, fileName, dockPath, partialPath, fileSize);
+      if (request.packaging === 'chapter' && request.metadata.seriesName) await this.seriesUnits.markChapter(bookId, request.metadata.seriesName);
       this.logger.log(
         `[${IMPORT_EVENT}] [end] jobId=${request.jobId} itemId=${request.itemId} durationMs=${Date.now() - startedAt} bookId=${bookId} sizeBytes=${fileSize} - unit import completed`,
       );

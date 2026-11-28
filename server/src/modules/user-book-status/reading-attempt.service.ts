@@ -9,7 +9,7 @@ import type {
   UserBookStatus,
 } from '@bookorbit/types';
 
-import { ReadingAttemptRepository, type AttemptProjection, type Tx } from './reading-attempt.repository';
+import { ReadingAttemptRepository, type AttemptProjection, type AttemptTransaction } from './reading-attempt.repository';
 import { ReadingAttemptEventsService } from './reading-attempt-events.service';
 import { READING_DATE_ERROR_CODES } from './user-book-status.constants';
 import { toDateKeyInTimeZone } from '../../common/utils/timezone.utils';
@@ -74,7 +74,7 @@ export class ReadingAttemptService {
     options: ManualStatusOptions = {},
   ): Promise<UserBookStatus> {
     let changed = false;
-    const result = await this.repo.transaction<UserBookStatus>(async (tx) => {
+    const result = await this.repo.bookTransaction<UserBookStatus>(userId, bookId, async (tx) => {
       let active: Awaited<ReturnType<ReadingAttemptRepository['findActive']>> | null = await this.repo.findActive(tx, userId, bookId);
       let latest = active ?? (await this.repo.findLatest(tx, userId, bookId));
       const hasStartedOn = startedOn !== undefined;
@@ -276,7 +276,13 @@ export class ReadingAttemptService {
    * (its owner asleep, or the headset away) keeps pushing the same finish, and a position that bounces
    * off the end looks like a reread; each used to open, then close, another empty read of the book.
    */
-  private async repeatsLatestFinish(tx: Tx, userId: number, bookId: number, occurredOn: string, sameDayOnly = false): Promise<boolean> {
+  private async repeatsLatestFinish(
+    tx: AttemptTransaction,
+    userId: number,
+    bookId: number,
+    occurredOn: string,
+    sameDayOnly = false,
+  ): Promise<boolean> {
     const finished = await this.repo.findLatestCompleted(tx, userId, bookId);
     if (!finished?.endedOn || (sameDayOnly ? finished.endedOn !== occurredOn : finished.endedOn < occurredOn)) return false;
     return !(await this.repo.hasSessionsSince(tx, userId, bookId, finished.updatedAt));
@@ -306,6 +312,7 @@ export class ReadingAttemptService {
     activityStartedAt?: Date;
     origin: Exclude<ReadingAttemptOrigin, 'manual' | 'hardcover' | 'migration'>;
     progress: number;
+    readingThreshold: number;
     finishThreshold: number;
     strongRereadEvidence: boolean;
     meaningfulActivity: boolean;
@@ -320,7 +327,7 @@ export class ReadingAttemptService {
     const activityStartedAt = known(input.activityStartedAt);
     const startedAt = activityStartedAt ?? occurredAt;
     let changed = false;
-    const result = await this.repo.transaction<UserBookStatus | null>(async (tx) => {
+    const result = await this.repo.bookTransaction<UserBookStatus | null>(input.userId, input.bookId, async (tx) => {
       let active: Awaited<ReturnType<ReadingAttemptRepository['findActive']>> | null = await this.repo.findActive(tx, input.userId, input.bookId);
       let latest = active ?? (await this.repo.findLatest(tx, input.userId, input.bookId));
       let hasCompleted = await this.repo.hasCompleted(tx, input.userId, input.bookId);
@@ -396,7 +403,8 @@ export class ReadingAttemptService {
             });
         changed = true;
       }
-      if (!active && !isFinished && (input.progress > 0 || input.strongRereadEvidence || input.meaningfulActivity)) {
+      if (!active && !isFinished) {
+        if (!hasCompleted && !hasReachedProgressThreshold(input.progress, input.readingThreshold)) return null;
         active =
           hasCompleted && this.isRecentFinish(latest, now, input.timeZone)
             ? await this.repo.update(tx, input.userId, input.bookId, latest.id, { endedOn: null, outcome: null })
@@ -535,7 +543,7 @@ export class ReadingAttemptService {
     input: { origin: 'audiobookshelf'; startedOn: string | null; endedOn: string | null; occurredOn?: string; timeZone?: string },
   ): Promise<'imported' | 'repeat' | 'reopened'> {
     this.validateDates(input.startedOn, input.endedOn);
-    const result = await this.repo.transaction(async (tx): Promise<'imported' | 'repeat' | 'reopened'> => {
+    const result = await this.repo.bookTransaction(userId, bookId, async (tx): Promise<'imported' | 'repeat' | 'reopened'> => {
       if (input.endedOn === null) {
         const active = await this.repo.findActive(tx, userId, bookId);
         if (active) return 'imported';

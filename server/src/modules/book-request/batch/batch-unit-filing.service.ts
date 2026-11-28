@@ -2,7 +2,7 @@ import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { basename } from 'path';
 import { parseReleaseVolumes, type BookDockMetadata, type BatchUnitView } from '@bookorbit/types';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
-import { BookDockEventsService, BOOK_DOCK_FILE_INGESTED } from '../../book-dock/book-dock-events.service';
+import { BookDockEventsService, BOOK_DOCK_FILE_INGESTED, type BookDockOwnedFileExitReport } from '../../book-dock/book-dock-events.service';
 import { BookDockFinalizeService } from '../../book-dock/book-dock-finalize.service';
 import { BookDockRepository } from '../../book-dock/book-dock.repository';
 import { BookDockService } from '../../book-dock/book-dock.service';
@@ -39,6 +39,24 @@ export class BatchUnitFilingService implements OnModuleInit {
       const started = Date.now();
       void this.fileUnit(fileId).catch((error: unknown) => this.logFailure(fileId, started, error));
     });
+    this.events.onOwnedFileExit((fileIds) => this.watchDockExits(fileIds));
+  }
+
+  /** A held unit a person then files or discards in the Library Dock settles with it, rather than keeping the hold. */
+  private async watchDockExits(fileIds: number[]): Promise<BookDockOwnedFileExitReport> {
+    const units = new Map((await this.batches.findUnitsAwaitingDockFiles(fileIds)).map((unit) => [unit.bookDockFileId, unit]));
+    return async (fileId, exit) => {
+      const started = Date.now();
+      const unit = units.get(fileId);
+      if (!unit) return;
+      units.delete(fileId);
+      if (exit.kind === 'filed') await this.batches.markFiled(unit.id, exit.bookId);
+      else await this.batches.updateUnit(unit.id, { status: 'failed', errorMessage: 'Discarded in the Library Dock', bookDockFileId: null });
+      this.logger.log(
+        `[book_request.batch_dock_exit] [end] requestId=${unit.requestId} unitId=${unit.id} dockFileId=${fileId} durationMs=${Date.now() - started} exit=${exit.kind} - batch unit settled by a Library Dock action`,
+      );
+      this.gateway.emitChanged();
+    };
   }
 
   registerMetadataResolver(fn: MetadataResolver): void {

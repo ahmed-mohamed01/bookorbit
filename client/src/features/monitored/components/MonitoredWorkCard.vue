@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { onLongPress } from '@vueuse/core'
+import { computed } from 'vue'
 import { BookOpen, Check, Download, EyeOff, Headphones, MoreVertical, Zap } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { MONITORED_FORMATS, type MonitorMode, type MonitoredFormat, type MonitoredSeriesMembership, type MonitoredWork } from '@bookorbit/types'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
+import BookCardLabel from '@/features/book/components/BookCardLabel.vue'
 import BookCoverArtwork from '@/features/book/components/BookCoverArtwork.vue'
+import { useLongPress } from '@/features/book/composables/useLongPress'
 import { toMonitoredCoverUrl } from '@/features/monitored/lib/cover-url'
 import { willAutoDownload, effectiveFormatMode } from '../lib/auto-download'
 import { cardBadgeKind, cardBadgeTone, type CardBadgeKind } from '../lib/card-badge'
@@ -159,30 +160,22 @@ function handlePreview() {
   emit('preview', props.work)
 }
 
-const coverButton = ref<HTMLButtonElement | null>(null)
-// The release of a long press usually lands on the cover as a click, which must not also open the
-// preview or toggle the freshly selected card. Touch browsers often send no click at all, so the
-// swallow is tied to the release itself and only holds briefly, never eating a later genuine tap.
-const LONG_PRESS_SWALLOW_WINDOW_MS = 300
-let longPressPendingRelease = false
-let longPressReleasedAt: number | null = null
-
 function handleLongPress() {
-  if (!props.longPressSelect || inSelectMode.value) return
-  longPressPendingRelease = true
   emit('longPress', props.work)
 }
 
-function handleLongPressRelease(duration: number, distance: number, isLongPress: boolean) {
-  const fromLongPress = isLongPress && longPressPendingRelease
-  longPressPendingRelease = false
-  if (fromLongPress) longPressReleasedAt = Date.now()
+const longPress = useLongPress(handleLongPress)
+const { onPointerMove: handleCoverPointerMove, onPointerUp: handleCoverPointerUp, onPointerCancel: handleCoverPointerCancel } = longPress
+
+// The press always starts, so a click left over from an earlier hold is cleared; a card that cannot
+// be picked drops the timer at once, so a slow tap on it still opens the preview.
+function handleCoverPointerDown(event: PointerEvent) {
+  longPress.onPointerDown(event)
+  if (!props.longPressSelect || inSelectMode.value) longPress.onPointerCancel()
 }
 
 function handleCoverClick(event: MouseEvent) {
-  const swallowReleaseClick = longPressReleasedAt !== null && Date.now() - longPressReleasedAt <= LONG_PRESS_SWALLOW_WINDOW_MS
-  longPressReleasedAt = null
-  if (swallowReleaseClick) return
+  if (longPress.consumeClick()) return
   if (inSelectMode.value) {
     if (isSelectable.value) emit('select', props.work, event)
     return
@@ -195,8 +188,6 @@ function handleCoverClick(event: MouseEvent) {
 function handleCoverContextmenu(event: MouseEvent) {
   if (props.longPressSelect) event.preventDefault()
 }
-
-onLongPress(coverButton, handleLongPress, { delay: 500, onMouseUp: handleLongPressRelease })
 
 function handleQuickView() {
   emit('quickView', props.work)
@@ -242,7 +233,6 @@ function handleStop() {
       />
 
       <button
-        ref="coverButton"
         type="button"
         :aria-label="coverLabel"
         :aria-pressed="inSelectMode ? Boolean(selected) : undefined"
@@ -253,6 +243,10 @@ function handleStop() {
           longPressSelect ? '[-webkit-touch-callout:none] select-none' : '',
         ]"
         data-testid="cover-button"
+        @pointerdown="handleCoverPointerDown"
+        @pointermove="handleCoverPointerMove"
+        @pointerup="handleCoverPointerUp"
+        @pointercancel="handleCoverPointerCancel"
         @click="handleCoverClick"
         @contextmenu="handleCoverContextmenu"
       />
@@ -381,7 +375,7 @@ function handleStop() {
 
     <div v-if="showBelowCoverLabel" class="pt-1" data-testid="below-cover-label">
       <div class="flex min-w-0 items-center gap-0.5">
-        <p class="min-w-0 flex-1 truncate text-xs font-medium leading-5 text-foreground">{{ work.title }}</p>
+        <BookCardLabel as="p" :text="work.title" class="min-w-0 flex-1 text-xs font-medium leading-5 text-foreground" />
         <MonitoredCardMenu
           v-if="!inSelectMode"
           :can-manage="canManage"

@@ -325,6 +325,17 @@ describe('MonitoredWorkCard card info mode', () => {
     wrapper.unmount()
   })
 
+  it('makes the below-cover title a focusable label that can reveal clipped text', () => {
+    stubPointer(false)
+    cardInfoMode.value = 'below-cover'
+    const wrapper = mountInfo()
+
+    const title = wrapper.get('[data-testid="below-cover-label"] p[tabindex="0"]')
+    expect(title.text()).toBe('A Book')
+    expect(title.get('span').classes()).toContain('truncate')
+    wrapper.unmount()
+  })
+
   it('opens the panel straight from the cover with a mouse', async () => {
     stubPointer(false)
     const wrapper = mountInfo()
@@ -476,20 +487,18 @@ describe('MonitoredWorkCard long press select', () => {
     })
   }
 
-  async function pressAndRelease(wrapper: ReturnType<typeof mountLongPress>, holdMs: number) {
-    // onLongPress attaches its pointer listeners in a post-flush watcher, so the mount must flush first.
-    await wrapper.vm.$nextTick()
+  async function pressAndRelease(wrapper: ReturnType<typeof mountLongPress>, holdMs: number, pointerType = 'touch') {
     const cover = wrapper.get('[data-testid="cover-button"]')
-    await cover.trigger('pointerdown')
+    await cover.trigger('pointerdown', { pointerType, clientX: 10, clientY: 10 })
     vi.advanceTimersByTime(holdMs)
-    await cover.trigger('pointerup')
+    await cover.trigger('pointerup', { pointerType })
     await cover.trigger('click')
   }
 
-  it('emits longPress on a 500ms press and swallows the click the release produces', async () => {
+  it('emits longPress on a held touch and swallows the click the release produces', async () => {
     const wrapper = mountLongPress()
 
-    await pressAndRelease(wrapper, 500)
+    await pressAndRelease(wrapper, 450)
 
     expect(wrapper.emitted('longPress')).toHaveLength(1)
     expect(wrapper.emitted('preview')).toBeUndefined()
@@ -498,21 +507,17 @@ describe('MonitoredWorkCard long press select', () => {
 
   it('keeps working in select mode when a touch long press ends without a click', async () => {
     const wrapper = mountLongPress()
-    await wrapper.vm.$nextTick()
     const cover = wrapper.get('[data-testid="cover-button"]')
 
-    await cover.trigger('pointerdown')
-    vi.advanceTimersByTime(500)
-    await cover.trigger('pointerup')
+    await cover.trigger('pointerdown', { pointerType: 'touch', clientX: 10, clientY: 10 })
+    vi.advanceTimersByTime(450)
+    await cover.trigger('pointerup', { pointerType: 'touch' })
     expect(wrapper.emitted('longPress')).toHaveLength(1)
 
-    // The long press entered select mode with this card picked; a click straight after the release
-    // is still the same gesture and must not toggle the card back off.
+    // No click followed the hold, so the next tap is a fresh gesture and must toggle the card.
     await wrapper.setProps({ selectionMode: true, selected: true })
-    await cover.trigger('click')
-    expect(wrapper.emitted('select')).toBeUndefined()
-
-    vi.advanceTimersByTime(301)
+    await cover.trigger('pointerdown', { pointerType: 'touch', clientX: 10, clientY: 10 })
+    await cover.trigger('pointerup', { pointerType: 'touch' })
     await cover.trigger('click')
 
     expect(wrapper.emitted('select')).toHaveLength(1)
@@ -532,7 +537,17 @@ describe('MonitoredWorkCard long press select', () => {
   it('stays inert on a long press when the prop is off, and the release still opens the preview', async () => {
     const wrapper = mountLongPress({ longPressSelect: false })
 
-    await pressAndRelease(wrapper, 500)
+    await pressAndRelease(wrapper, 450)
+
+    expect(wrapper.emitted('longPress')).toBeUndefined()
+    expect(wrapper.emitted('preview')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('leaves a press held with a mouse to open the preview', async () => {
+    const wrapper = mountLongPress()
+
+    await pressAndRelease(wrapper, 450, 'mouse')
 
     expect(wrapper.emitted('longPress')).toBeUndefined()
     expect(wrapper.emitted('preview')).toHaveLength(1)
@@ -542,7 +557,7 @@ describe('MonitoredWorkCard long press select', () => {
   it('does not emit longPress in select mode', async () => {
     const wrapper = mountLongPress({ selectionMode: true })
 
-    await pressAndRelease(wrapper, 500)
+    await pressAndRelease(wrapper, 450)
 
     expect(wrapper.emitted('longPress')).toBeUndefined()
     expect(wrapper.emitted('select')).toHaveLength(1)

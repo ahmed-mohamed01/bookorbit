@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onLongPress } from '@vueuse/core'
 import { Check, Download } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import type { MonitoredFormat, MonitoredReleaseItem, TableDensity } from '@bookorbit/types'
 import { Button } from '@/components/ui/button'
 import BookCoverPlaceholder from '@/features/book/components/BookCoverPlaceholder.vue'
+import { useLongPress } from '@/features/book/composables/useLongPress'
 import { toMonitoredCoverUrl } from '@/features/monitored/lib/cover-url'
 import { parseMonitoredDate } from '../lib/release-date'
 import { daysUntil, workFormatStatus } from '../lib/format-status'
@@ -77,30 +77,22 @@ function handleRequest() {
   emit('request', props.item)
 }
 
-const openButton = ref<HTMLButtonElement | null>(null)
-// The release of a long press lands on the row as a click, which must not also toggle the row it just
-// picked. Touch browsers often send no click at all, so the swallow only holds briefly.
-const LONG_PRESS_SWALLOW_WINDOW_MS = 300
-let longPressPendingRelease = false
-let longPressReleasedAt: number | null = null
-
 function handleLongPress() {
-  if (!props.longPressSelect || props.selectionMode || !props.selectable) return
-  longPressPendingRelease = true
   emit('longPress', props.item)
 }
 
-function handleLongPressRelease(_duration: number, _distance: number, isLongPress: boolean) {
-  if (isLongPress && longPressPendingRelease) longPressReleasedAt = Date.now()
-  longPressPendingRelease = false
+const longPress = useLongPress(handleLongPress)
+const { onPointerMove: handleOpenPointerMove, onPointerUp: handleOpenPointerUp, onPointerCancel: handleOpenPointerCancel } = longPress
+
+// The press always starts, so a click left over from an earlier hold is cleared; a row that cannot
+// be picked drops the timer at once, so a slow tap on it still opens the preview.
+function handleOpenPointerDown(event: PointerEvent) {
+  longPress.onPointerDown(event)
+  if (!props.longPressSelect || props.selectionMode || !props.selectable) longPress.onPointerCancel()
 }
 
-onLongPress(openButton, handleLongPress, { delay: 500, onMouseUp: handleLongPressRelease })
-
 function handlePreview(event: MouseEvent) {
-  const swallowReleaseClick = longPressReleasedAt !== null && Date.now() - longPressReleasedAt <= LONG_PRESS_SWALLOW_WINDOW_MS
-  longPressReleasedAt = null
-  if (swallowReleaseClick) return
+  if (longPress.consumeClick()) return
   if (!props.selectionMode) emit('preview', props.item)
   else if (props.selectable) emit('select', props.item, event)
 }
@@ -167,9 +159,12 @@ function handleImageError() {
           :disabled="selectionMode && !selectable"
           :aria-pressed="selectionMode ? Boolean(selected) : undefined"
           :aria-label="openLabel"
-          ref="openButton"
           data-testid="release-row-open"
           :class="longPressSelect ? '[-webkit-touch-callout:none] select-none' : undefined"
+          @pointerdown="handleOpenPointerDown"
+          @pointermove="handleOpenPointerMove"
+          @pointerup="handleOpenPointerUp"
+          @pointercancel="handleOpenPointerCancel"
           @click="handlePreview"
           @contextmenu="handleContextmenu"
         >

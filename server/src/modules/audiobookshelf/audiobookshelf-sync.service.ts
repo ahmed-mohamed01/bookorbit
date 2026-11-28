@@ -3,6 +3,7 @@ import { isAudioFormat, type AudiobookshelfSyncResult, type ReadStatus } from '@
 
 import type { RequestUser } from '../../common/types/request-user';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
+import { hasReachedProgressThreshold } from '../../common/utils/progress-threshold.utils';
 import { toDateKeyInTimeZone } from '../../common/utils/timezone.utils';
 import { ACHIEVEMENT_EVENT_BOOK_PROGRESS_CHANGED, AchievementEventsService } from '../achievement/achievement-events.service';
 import { BookService } from '../book/book.service';
@@ -12,7 +13,7 @@ import { ReadingAttemptService } from '../user-book-status/reading-attempt.servi
 import { UserBookStatusService } from '../user-book-status/user-book-status.service';
 import { AudiobookshelfApiError, AudiobookshelfClientService, type AbsMediaProgress } from './audiobookshelf-client.service';
 import { AudiobookshelfMatchService } from './audiobookshelf-match.service';
-import { AudiobookshelfRepository } from './audiobookshelf.repository';
+import { AudiobookshelfRepository, type AbsFirstReadGate } from './audiobookshelf.repository';
 import { AudiobookshelfProgressPushService, isWithinAbsDurationTolerance } from './audiobookshelf-progress-push.service';
 import { AudiobookshelfSessionsService } from './audiobookshelf-sessions.service';
 import { AudiobookshelfSyncCoordinatorService } from './audiobookshelf-sync-coordinator.service';
@@ -120,6 +121,7 @@ interface AbsDueBook {
 interface AbsSyncPreload {
   audioFilesByBookId: Map<number, { id: number; format: string | null; durationSeconds: number | null }[]>;
   audioProgressByBookId: Awaited<ReturnType<AudiobookshelfRepository['findAudioProgressForBooks']>>;
+  firstReadGateByBookId: Map<number, AbsFirstReadGate>;
 }
 
 type PositionApplyReason = 'applied' | 'no_audio_files' | 'invalid_duration' | 'duration_mismatch' | 'local_newer' | 'no_position' | 'write_race';
@@ -377,10 +379,15 @@ export class AudiobookshelfSyncService {
    * the write itself is guarded (CAS on revision) against concurrent local writes.
    */
   private async preloadForDueBooks(userId: number, dueBooks: AbsDueBook[]): Promise<AbsSyncPreload> {
-    return this.preloadPositions(
-      userId,
-      dueBooks.filter((book) => book.positionDue).map((book) => book.bookId),
-    );
+    const firstReadBookIds = dueBooks.filter((book) => book.statusDue && !book.mp.isFinished).map((book) => book.bookId);
+    const [positions, firstReadGateByBookId] = await Promise.all([
+      this.preloadPositions(
+        userId,
+        dueBooks.filter((book) => book.positionDue).map((book) => book.bookId),
+      ),
+      this.repo.findFirstReadGatesForBooks(userId, firstReadBookIds),
+    ]);
+    return { ...positions, firstReadGateByBookId };
   }
 
   private async preloadPositions(userId: number, positionBookIds: number[]): Promise<AbsSyncPreload> {
@@ -388,7 +395,7 @@ export class AudiobookshelfSyncService {
       this.repo.findAudioFilesInPlayOrderForBooks(positionBookIds),
       this.repo.findAudioProgressForBooks(userId, positionBookIds),
     ]);
-    return { audioFilesByBookId, audioProgressByBookId };
+    return { audioFilesByBookId, audioProgressByBookId, firstReadGateByBookId: new Map() };
   }
 
   private async applyProgressToBook(
@@ -409,6 +416,7 @@ export class AudiobookshelfSyncService {
     positionProgressAt: Date | null;
   }> {
     let statusApplied = false;
+    let statusDeferred = false;
     let positionApplied = false;
     let positionWatermarkAdvanced = false;
     let positionPushPending = false;
@@ -416,8 +424,21 @@ export class AudiobookshelfSyncService {
     let positionProgressAt: Date | null = null;
     const userId = user.id;
 
-    if (due.status) {
-      const current = (await this.statusService.findOne(userId, bookId))?.status ?? 'unread';
+    const current = due.status ? ((await this.statusService.findOne(userId, bookId))?.status ?? 'unread') : null;
+    if (current) {
+      // Below the library reading threshold a first listen opens no read, but the status watermark advances.
+      // A later listen moves mp.lastUpdate and makes the book due again. A lowered threshold takes
+      // effect on the next listen or a forced sync.
+      const gate = preload.firstReadGateByBookId.get(bookId);
+      statusDeferred =
+        !mp.isFinished &&
+        (current === 'unread' || current === 'want_to_read') &&
+        gate != null &&
+        !gate.hasCompleted &&
+        !hasReachedProgressThreshold(mp.progress * 100, gate.readingThreshold);
+    }
+
+    if (current && !statusDeferred) {
       const startedOn = msToDateKey(mp.startedAt, timeZone);
       const endedOn = mp.isFinished ? (msToDateKey(mp.finishedAt, timeZone) ?? msToDateKey(mp.lastUpdate, timeZone)) : null;
 

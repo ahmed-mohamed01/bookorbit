@@ -323,6 +323,15 @@ describe('StoryGuideTab', () => {
     expect(vi.mocked(fetchStoryRecap).mock.calls.map(([id, stop]) => [id, stop])).toEqual([[41, false]])
   })
 
+  it('never rounds a live reading position up to 100%', async () => {
+    const tab = await openTab()
+    vi.mocked(fetchStoryRecap).mockResolvedValue({ ...recap, position: { ...position, percentage: 99.6 }, stop: { state: 'skipped' } })
+    await progress.refresh?.()
+    await flushPromises()
+    expect(tab.text()).toContain('Up to >99%, At the gate')
+    expect(tab.text()).not.toContain('100%')
+  })
+
   it('keeps the stop text and buys no recap when progress moves forward', async () => {
     const tab = await openTab()
     vi.mocked(fetchStoryRecap).mockClear()

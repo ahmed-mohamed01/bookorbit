@@ -223,6 +223,7 @@ describe('WebSerialsJobRunnerService.runJob', () => {
         jobId: 1,
         userId: 7,
         kind: 'manga',
+        packaging: 'chapter',
         targetLibraryId: 2,
         targetFolderId: 4,
         metadata: expect.objectContaining({ title: 'Saga Ch. 1', seriesName: 'Saga', seriesIndex: '1' }),

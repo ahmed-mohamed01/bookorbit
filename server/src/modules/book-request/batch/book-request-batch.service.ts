@@ -210,6 +210,7 @@ export class BookRequestBatchService {
           releaseGuid: dto.releaseGuid,
           downloadClientId: dto.downloadClientId,
           wantedPaths,
+          mediaKind,
         },
         user,
       );

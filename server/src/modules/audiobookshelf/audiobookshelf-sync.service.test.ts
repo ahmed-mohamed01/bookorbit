@@ -20,6 +20,7 @@ const mockRepo = {
   findAudioFilesInPlayOrderForBooks: vi.fn(),
   findAudioProgressForBooks: vi.fn(),
   upsertAudioProgressGuarded: vi.fn(),
+  findFirstReadGatesForBooks: vi.fn(),
 };
 
 const mockClient = {
@@ -210,6 +211,7 @@ describe('AudiobookshelfSyncService.sync', () => {
     mockStatusService.findOne.mockResolvedValue(null);
     mockRepo.findAudioFilesInPlayOrderForBooks.mockResolvedValue(new Map());
     mockRepo.findAudioProgressForBooks.mockResolvedValue(new Map());
+    mockRepo.findFirstReadGatesForBooks.mockResolvedValue(new Map());
     mockRepo.upsertAudioProgressGuarded.mockResolvedValue({ updatedAt: new Date('2026-07-20T00:00:00Z'), revision: 2 });
     mockClient.getMe.mockResolvedValue({ mediaProgress: [] });
     mockMatchService.matchLibrary.mockResolvedValue({ autoLinked: 0 });
@@ -462,6 +464,101 @@ describe('AudiobookshelfSyncService.sync', () => {
       await vi.waitFor(() => expect(service.activeRun(user.id)).toMatchObject({ kind: 'reconcile' }));
       gated.resolve({ autoLinked: 0 });
       await reconcile;
+    });
+  });
+
+  describe('first read below the library reading threshold', () => {
+    function wire(progress: number, gate: { readingThreshold: number; hasCompleted: boolean }, status: string | null = null, lastUpdate = 5000) {
+      const mp = makeMp({ progress, currentTime: progress * 1000, duration: 1000, lastUpdate });
+      mockClient.getMe.mockResolvedValue({ mediaProgress: [mp] });
+      mockRepo.findSyncableBookStatesByAbsItemIds.mockResolvedValue([makeState({ bookId: 10 })]);
+      mockRepo.findAudioFilesInPlayOrderForBooks.mockResolvedValue(new Map([[10, [{ id: 501, format: 'm4b', durationSeconds: 1000 }]]]));
+      mockRepo.findFirstReadGatesForBooks.mockResolvedValue(new Map([[10, gate]]));
+      mockStatusService.findOne.mockResolvedValue(status ? { status } : null);
+      return mp;
+    }
+
+    function bookStatePatch(): Record<string, unknown> {
+      return mockRepo.updateBookState.mock.calls.at(-1)![2];
+    }
+
+    it('opens no read, advances the status watermark, still applies the position', async () => {
+      wire(0.03, { readingThreshold: 5, hasCompleted: false });
+
+      const result = await makeService().sync(user);
+
+      expect(mockRepo.findFirstReadGatesForBooks).toHaveBeenCalledWith(user.id, [10]);
+      expect(mockAttempts.importUnlinkedRead).not.toHaveBeenCalled();
+      expect(mockStatusService.updateManual).not.toHaveBeenCalled();
+      expect(mockRepo.upsertAudioProgressGuarded).toHaveBeenCalledTimes(1);
+      expect(result.positionApplied).toBe(1);
+      expect(bookStatePatch()).toHaveProperty('lastSyncedAbsUpdate', 5000);
+      expect(bookStatePatch()).toHaveProperty('lastSyncedPositionAbsUpdate', 5000);
+    });
+
+    it('opens the read once a later run crosses the threshold', async () => {
+      wire(0.03, { readingThreshold: 5, hasCompleted: false });
+      const service = makeService();
+      await service.sync(user);
+
+      wire(0.06, { readingThreshold: 5, hasCompleted: false }, null, 6000);
+      mockRepo.findSyncableBookStatesByAbsItemIds.mockResolvedValue([
+        makeState({ bookId: 10, lastSyncedAbsUpdate: 5000, lastSyncedPositionAbsUpdate: 5000 }),
+      ]);
+      await service.sync(user);
+
+      expect(mockAttempts.importUnlinkedRead).toHaveBeenCalledTimes(1);
+      expect(mockStatusService.updateManual).toHaveBeenCalledWith(user.id, 10, { status: 'reading' });
+      expect(bookStatePatch()).toHaveProperty('lastSyncedAbsUpdate', 6000);
+    });
+
+    it('does not re-evaluate a held book while Audiobookshelf has not moved', async () => {
+      wire(0.03, { readingThreshold: 5, hasCompleted: false });
+      const service = makeService();
+      await service.sync(user);
+
+      const { lastUpdate } = wire(0.03, { readingThreshold: 1, hasCompleted: false });
+      mockRepo.findSyncableBookStatesByAbsItemIds.mockResolvedValue([
+        makeState({ bookId: 10, lastSyncedAbsUpdate: lastUpdate, lastSyncedPositionAbsUpdate: lastUpdate }),
+      ]);
+      mockStatusService.findOne.mockClear();
+      mockRepo.updateBookState.mockClear();
+      await service.sync(user);
+
+      expect(mockAttempts.importUnlinkedRead).not.toHaveBeenCalled();
+      expect(mockStatusService.findOne).not.toHaveBeenCalled();
+      expect(mockRepo.updateBookState).not.toHaveBeenCalled();
+    });
+
+    it('does not gate a book that already has a completed read', async () => {
+      wire(0.01, { readingThreshold: 5, hasCompleted: true });
+      await makeService().sync(user);
+      expect(mockAttempts.importUnlinkedRead).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not gate a book already marked as reading', async () => {
+      wire(0.01, { readingThreshold: 5, hasCompleted: false }, 'reading');
+      await makeService().sync(user);
+      expect(mockAttempts.importUnlinkedRead).toHaveBeenCalledTimes(1);
+    });
+
+    it('gates a want-to-read book below the threshold', async () => {
+      wire(0.01, { readingThreshold: 5, hasCompleted: false }, 'want_to_read');
+      await makeService().sync(user);
+      expect(mockAttempts.importUnlinkedRead).not.toHaveBeenCalled();
+      expect(mockStatusService.updateManual).not.toHaveBeenCalled();
+    });
+
+    it('never gates a finish and does not load gates for finished items', async () => {
+      const finished = makeMp({ isFinished: true, progress: 1, currentTime: 1000, duration: 1000, finishedAt: 1_700_000_000_000 });
+      mockClient.getMe.mockResolvedValue({ mediaProgress: [finished] });
+      mockRepo.findSyncableBookStatesByAbsItemIds.mockResolvedValue([makeState({ bookId: 10 })]);
+
+      await makeService().sync(user);
+
+      expect(mockRepo.findFirstReadGatesForBooks).toHaveBeenCalledWith(user.id, []);
+      expect(mockAttempts.importUnlinkedRead).toHaveBeenCalledTimes(1);
+      expect(mockStatusService.updateManual).toHaveBeenCalledWith(user.id, 10, { status: 'read' });
     });
   });
 

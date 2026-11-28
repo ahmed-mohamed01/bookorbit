@@ -9,6 +9,7 @@ import { DownloadClientConfigService } from './download-clients/download-client-
 import { RequestFulfillmentService } from './fulfillment/request-fulfillment.service';
 import { RequestImportService } from './fulfillment/request-import.service';
 import { RequestSeedService } from './fulfillment/request-seed.service';
+import { RequestUploadService } from './fulfillment/request-upload.service';
 import { RequestVerificationService } from './fulfillment/request-verification.service';
 
 const result = { releases: [], indexers: [], cached: false } as unknown as ReleaseSearchResult;
@@ -36,6 +37,7 @@ describe('BookRequestAdminController release stream', () => {
           RequestImportService,
           RequestSeedService,
           RequestVerificationService,
+          RequestUploadService,
         ].map((provide) => ({
           provide,
           useValue: {},

@@ -73,6 +73,7 @@ async function makeHarness(options: { useHardlinks?: boolean; stagesLocally?: bo
   const removal = {
     cleanupStagedDirectDownload: vi.fn().mockResolvedValue(undefined),
     cleanupStagedClientDownload: vi.fn().mockResolvedValue(undefined),
+    cleanupStagedUpload: vi.fn().mockResolvedValue(undefined),
     removeCompletedDownload: vi.fn().mockResolvedValue(undefined),
   };
   // The real containment check over a stubbed mapping, so these tests exercise the boundary the
@@ -125,6 +126,7 @@ async function makeHarness(options: { useHardlinks?: boolean; stagesLocally?: bo
 
   return {
     service,
+    importHook,
     dockRepo,
     downloads,
     requests,
@@ -220,6 +222,28 @@ describe('RequestBatchImportService through RequestImportService.importDownload'
       for (const name of files) await makeFile(folder, name);
       return { harness, folder };
     }
+
+    it('rejects an upload before loading batch units or cleaning up a staged direct download', async () => {
+      const { harness, folder } = await batchHarness([], []);
+      const attempt = download(folder, { source: 'upload', downloadClientId: null });
+      const plan = { units: [], ignored: [], containers: [], truncated: false };
+
+      await expect(harness.importHook.importBatch(harness.service, attempt, request(), folder, plan, folder)).rejects.toThrow(
+        'A batch request cannot be completed by an upload. Send its release again instead.',
+      );
+
+      expect(harness.batches.findUnits).not.toHaveBeenCalled();
+      expect(harness.removal.cleanupStagedDirectDownload).not.toHaveBeenCalled();
+    });
+
+    it('returns false for an upload on a single request', async () => {
+      const harness = await makeHarness();
+      const folder = harness.downloadsPath;
+      const attempt = download(folder, { source: 'upload', downloadClientId: null });
+      const plan = { units: [], ignored: [], containers: [], truncated: false };
+
+      await expect(harness.importHook.importBatch(harness.service, attempt, request(), folder, plan, folder)).resolves.toBe(false);
+    });
 
     it('places every ticked unit into the Library Dock and marks the batch available', async () => {
       const { harness, folder } = await batchHarness(

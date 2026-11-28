@@ -15,7 +15,12 @@ import { BookDockFinalizeService } from '../../book-dock/book-dock-finalize.serv
 describe('BatchUnitFilingService', () => {
   async function setup() {
     const unit = { id: 3, requestId: 2, title: 'Mort', primaryPath: 'Mort.epub', status: 'in_dock', bookDockFileId: 1 };
-    const batches = { findUnitByDockFileId: vi.fn().mockResolvedValue(unit), markFiled: vi.fn(), updateUnit: vi.fn() };
+    const batches = {
+      findUnitByDockFileId: vi.fn().mockResolvedValue(unit),
+      findUnitsAwaitingDockFiles: vi.fn().mockResolvedValue([unit]),
+      markFiled: vi.fn(),
+      updateUnit: vi.fn(),
+    };
     const requests = {
       findById: vi.fn().mockResolvedValue({ request: { id: 2, title: 'Pack', authors: [], targetLibraryId: 4, targetFolderId: null } }),
       findFirstFolderId: vi.fn().mockResolvedValue(5),
@@ -70,6 +75,40 @@ describe('BatchUnitFilingService', () => {
     });
     h.events.emit(BOOK_DOCK_FILE_INGESTED, 1);
     await vi.waitFor(() => expect(h.batches.markFiled).toHaveBeenCalledWith(3, 8));
+  });
+  it('marks a held unit filed when a person files it in the Library Dock', async () => {
+    const h = await setup();
+    const report = await h.events.beforeOwnedFilesExit([{ id: 1, autoFinalizeSuppressed: true }]);
+    expect(h.batches.findUnitsAwaitingDockFiles).toHaveBeenCalledWith([1]);
+
+    using log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    await report(1, { kind: 'filed', bookId: 9 });
+
+    expect(h.batches.markFiled).toHaveBeenCalledWith(3, 9);
+    expect(h.gateway.emitChanged).toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(
+      expect.stringMatching(/^\[book_request\.batch_dock_exit\] \[end\] requestId=2 unitId=3 dockFileId=1 durationMs=\d+ exit=filed /),
+    );
+  });
+  it('fails a held unit when a person discards it in the Library Dock', async () => {
+    const h = await setup();
+    const report = await h.events.beforeOwnedFilesExit([{ id: 1, autoFinalizeSuppressed: true }]);
+
+    await report(1, { kind: 'discarded' });
+
+    expect(h.batches.updateUnit).toHaveBeenCalledWith(3, { status: 'failed', errorMessage: 'Discarded in the Library Dock', bookDockFileId: null });
+    expect(h.batches.markFiled).not.toHaveBeenCalled();
+    expect(h.gateway.emitChanged).toHaveBeenCalled();
+  });
+  it('leaves dock exits of files no batch unit waits on alone', async () => {
+    const h = await setup();
+    h.batches.findUnitsAwaitingDockFiles.mockResolvedValueOnce([]);
+    const report = await h.events.beforeOwnedFilesExit([{ id: 1, autoFinalizeSuppressed: true }]);
+
+    await report(1, { kind: 'filed', bookId: 9 });
+
+    expect(h.batches.markFiled).not.toHaveBeenCalled();
+    expect(h.gateway.emitChanged).not.toHaveBeenCalled();
   });
   it('skips a unit linked to a different dock file', async () => {
     const h = await setup();

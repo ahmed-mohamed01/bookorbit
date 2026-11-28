@@ -146,6 +146,11 @@ export interface AbsEnabledUser {
   userId: number;
 }
 
+export interface AbsFirstReadGate {
+  readingThreshold: number;
+  hasCompleted: boolean;
+}
+
 export interface AbsAudioProgressSnapshot {
   currentFileId: number;
   positionSeconds: number;
@@ -1152,6 +1157,31 @@ export class AudiobookshelfRepository {
         list.push({ id: row.id, format: row.format, durationSeconds: row.durationSeconds });
         byBook.set(row.bookId, list);
       }
+    }
+    return byBook;
+  }
+
+  /** Per book: the library reading threshold and whether the user has a completed read, for the first-read gate. */
+  async findFirstReadGatesForBooks(userId: number, bookIds: number[]): Promise<Map<number, AbsFirstReadGate>> {
+    const byBook = new Map<number, AbsFirstReadGate>();
+    if (bookIds.length === 0) return byBook;
+    for (const group of chunk([...new Set(bookIds)], BOOK_ID_LOOKUP_CHUNK)) {
+      const rows = await this.db
+        .select({
+          bookId: schema.books.id,
+          readingThreshold: schema.libraries.readingThreshold,
+          hasCompleted: sql<boolean>`exists (
+            select 1 from ${schema.readingAttempts}
+            where ${schema.readingAttempts}."user_id" = ${userId}
+              and ${schema.readingAttempts}."book_id" = ${schema.books}."id"
+              and ${schema.readingAttempts}."outcome" = 'completed'
+              and ${schema.readingAttempts}."deleted_at" is null
+          )`,
+        })
+        .from(schema.books)
+        .innerJoin(schema.libraries, eq(schema.libraries.id, schema.books.libraryId))
+        .where(inArray(schema.books.id, group));
+      for (const row of rows) byBook.set(row.bookId, { readingThreshold: row.readingThreshold, hasCompleted: row.hasCompleted === true });
     }
     return byBook;
   }

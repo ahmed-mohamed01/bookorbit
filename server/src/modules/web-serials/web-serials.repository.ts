@@ -6,7 +6,7 @@ import {
   type QueueDropOutcome,
   type QueueDirection,
 } from '../../common/utils/fork-queue-reorder.utils';
-import { and, asc, count, desc, eq, getTableColumns, gt, inArray, isNotNull, like, lt, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, like, lt, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { alias } from 'drizzle-orm/pg-core';
 
@@ -36,7 +36,7 @@ import { DB } from '../../db';
 import * as schema from '../../db/schema';
 import type { EngineUnitSpec } from './engines/web-serial-engine';
 import { volumeKeyBase } from './web-serials-metadata.utils';
-import { bookMetadata, books, comicMetadata, libraries, libraryFolders, users } from '../../db/schema';
+import { bookFiles, bookMetadata, books, bookSeriesMemberships, comicMetadata, libraries, libraryFolders, users } from '../../db/schema';
 import {
   webSerialImports,
   webSerialNovelPrefs,
@@ -302,6 +302,32 @@ export class WebSerialsRepository {
       .orderBy(asc(webSerialImports.bookId), desc(webSerialImports.id))
       .limit(limit);
     return rows.map((row) => ({ bookId: row.bookId!, matchKey: row.matchKey!, kind: row.kind, hasPencillers: row.hasPencillers }));
+  }
+
+  /** The next chapter-packaged books after `afterBookId` whose files are all EPUB and whose primary series has no unit. */
+  async findChapterUnitBackfillBookIds(afterBookId: number, limit: number): Promise<number[]> {
+    const rows = await this.db
+      .selectDistinct({ bookId: webSerialImports.bookId })
+      .from(webSerialImports)
+      .innerJoin(
+        bookSeriesMemberships,
+        and(
+          eq(bookSeriesMemberships.bookId, webSerialImports.bookId),
+          eq(bookSeriesMemberships.displayOrder, 0),
+          isNull(bookSeriesMemberships.seriesUnit),
+        ),
+      )
+      .where(
+        and(
+          eq(webSerialImports.packaging, 'chapter'),
+          gt(webSerialImports.bookId, afterBookId),
+          sql`exists (select 1 from ${bookFiles} where ${bookFiles}."book_id" = ${webSerialImports}."book_id" and ${bookFiles}."role" = 'content' and lower(${bookFiles}."format") = 'epub')`,
+          sql`not exists (select 1 from ${bookFiles} where ${bookFiles}."book_id" = ${webSerialImports}."book_id" and ${bookFiles}."role" = 'content' and lower(coalesce(${bookFiles}."format", '')) <> 'epub')`,
+        ),
+      )
+      .orderBy(asc(webSerialImports.bookId))
+      .limit(limit);
+    return rows.map((row) => row.bookId!);
   }
 
   async bookHasPencillers(bookId: number): Promise<boolean> {

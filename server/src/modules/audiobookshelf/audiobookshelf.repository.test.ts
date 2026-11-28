@@ -800,6 +800,35 @@ describe('AudiobookshelfRepository', () => {
     });
   });
 
+  describe('findFirstReadGatesForBooks', () => {
+    it('short-circuits for an empty book list', async () => {
+      const db = { select: vi.fn() };
+      const repo = new AudiobookshelfRepository(db as never);
+
+      await expect(repo.findFirstReadGatesForBooks(7, [])).resolves.toEqual(new Map());
+      expect(db.select).not.toHaveBeenCalled();
+    });
+
+    it('keys the library reading threshold and completed-read flag by bookId', async () => {
+      const chain = makeChain([
+        { bookId: 10, readingThreshold: 5, hasCompleted: false },
+        { bookId: 11, readingThreshold: 0.25, hasCompleted: true },
+      ]);
+      const db = { select: vi.fn(() => chain) };
+      const repo = new AudiobookshelfRepository(db as never);
+
+      await expect(repo.findFirstReadGatesForBooks(7, [10, 11, 10])).resolves.toEqual(
+        new Map([
+          [10, { readingThreshold: 5, hasCompleted: false }],
+          [11, { readingThreshold: 0.25, hasCompleted: true }],
+        ]),
+      );
+      expect(db.select).toHaveBeenCalledTimes(1);
+      expect(someCall(inArray, (c, v) => c === schema.books.id && Array.isArray(v) && v.length === 2)).toBe(true);
+      expect(chain.innerJoin).toHaveBeenCalledWith(schema.libraries, expect.anything());
+    });
+  });
+
   describe('upsertAudioProgressGuarded', () => {
     it('inserts with conflict-yield and the ABS capturedAt when there is no snapshot row', async () => {
       const capturedAt = new Date('2026-07-20T09:00:00Z');

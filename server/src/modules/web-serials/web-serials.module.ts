@@ -29,6 +29,7 @@ import { WebSerialsExtensionsService } from './web-serials-extensions.service';
 import { WebSerialsCleanupService } from './web-serials-cleanup.service';
 import { WebSerialJobMoveService } from './web-serials-job-move.service';
 import { WebSerialsIllustratorBackfillService } from './web-serials-illustrator-backfill.service';
+import { WebSerialsSeriesUnitService } from './web-serials-series-unit.service';
 import { WebSerialsImportService } from './web-serials-import.service';
 import { WebSerialsJobRunnerService } from './web-serials-job-runner.service';
 import { WebSerialJobsService } from './web-serials-jobs.service';
@@ -99,6 +100,7 @@ import { WebSerialsRepository } from './web-serials.repository';
     WebSerialsJobSource,
     WebSerialJobMoveService,
     WebSerialsIllustratorBackfillService,
+    WebSerialsSeriesUnitService,
   ],
 })
 export class WebSerialsModule {}

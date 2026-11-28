@@ -78,6 +78,15 @@ export class BookRequestBatchRepository {
     return row;
   }
 
+  /** Units still waiting on their Library Dock entry, for hearing when a person files or discards one there. */
+  async findUnitsAwaitingDockFiles(fileIds: number[]): Promise<BatchUnitRow[]> {
+    if (fileIds.length === 0) return [];
+    return this.db
+      .select()
+      .from(bookRequestBatchUnits)
+      .where(and(inArray(bookRequestBatchUnits.bookDockFileId, fileIds), inArray(bookRequestBatchUnits.status, ['placing', 'in_dock'])));
+  }
+
   async markFiled(id: number, bookId: number | null): Promise<void> {
     await this.updateUnit(id, { status: 'filed', bookId, errorMessage: null });
   }

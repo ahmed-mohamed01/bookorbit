@@ -10,6 +10,7 @@ import { WEB_SERIAL_CHAPTER_SIZE_CAP, WebSerialsImportService, type WebSerialUni
 
 vi.mock('../book-dock/book-dock-finalize.service', () => ({ BookDockFinalizeService: class {} }));
 vi.mock('../book-dock/book-dock.repository', () => ({ BookDockRepository: class {} }));
+vi.mock('./web-serials-series-unit.service', () => ({ WebSerialsSeriesUnitService: class {} }));
 
 let dir: string;
 
@@ -25,9 +26,10 @@ async function setup(finalize: Record<string, unknown> = { success: true, bookId
   const dockRepo = { create: vi.fn().mockResolvedValue({ id: 5 }), deleteByAbsolutePath: vi.fn().mockResolvedValue(undefined) };
   const dockFinalize = { finalizeManagedFile: vi.fn().mockResolvedValue(finalize) };
   const config = { getOrThrow: vi.fn().mockReturnValue(dir) };
-  const service = new WebSerialsImportService(config as never, dockRepo as never, dockFinalize as never);
+  const seriesUnits = { markChapter: vi.fn().mockResolvedValue(true) };
+  const service = new WebSerialsImportService(config as never, dockRepo as never, dockFinalize as never, seriesUnits as never);
   await service.onApplicationBootstrap();
-  return { service, dockRepo, dockFinalize };
+  return { service, dockRepo, dockFinalize, seriesUnits };
 }
 
 function request(overrides: Partial<WebSerialUnitImport> = {}, body: string | Buffer = 'cbz-bytes'): WebSerialUnitImport {
@@ -58,6 +60,23 @@ describe('WebSerialsImportService', () => {
 
     await service.cleanupUnitWorkDir(3, 8);
     expect(existsSync(workDir)).toBe(false);
+  });
+
+  it('files a chapter import as a chapter of its series once the dock has filed it', async () => {
+    const { service, seriesUnits } = await setup();
+
+    await expect(service.importUnit(request({ packaging: 'chapter', metadata: { title: 'Saga Ch. 1', seriesName: 'Saga' } }))).resolves.toBe(99);
+
+    expect(seriesUnits.markChapter).toHaveBeenCalledWith(99, 'Saga');
+  });
+
+  it('leaves volume imports and series-less chapters unclassified', async () => {
+    const { service, seriesUnits } = await setup();
+
+    await service.importUnit(request({ packaging: 'volume', metadata: { title: 'Saga, Volume 1', seriesName: 'Saga' } }));
+    await service.importUnit(request({ packaging: 'chapter', metadata: { title: 'Saga Ch. 1' } }));
+
+    expect(seriesUnits.markChapter).not.toHaveBeenCalled();
   });
 
   it('files the download through the dock and returns the book id', async () => {

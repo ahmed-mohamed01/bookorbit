@@ -96,8 +96,30 @@ describe('SeriesRepository', () => {
 
     it('returns items with authors and coverBookIds when rows found', async () => {
       const seriesRows = [
-        { id: 10, name: 'Dune', bookCount: 6, readCount: 3, readingCount: 1, expectedBookCount: 6, lastAddedAt: '2024-01-01' },
-        { id: 11, name: 'Foundation', bookCount: 7, readCount: 0, readingCount: 0, expectedBookCount: null, lastAddedAt: '2023-06-15' },
+        {
+          id: 10,
+          name: 'Dune',
+          bookCount: 6,
+          readCount: 3,
+          readingCount: 1,
+          chapterCount: 2,
+          issueCount: 0,
+          chapterReadCount: 1,
+          expectedBookCount: 6,
+          lastAddedAt: '2024-01-01',
+        },
+        {
+          id: 11,
+          name: 'Foundation',
+          bookCount: 7,
+          readCount: 0,
+          readingCount: 0,
+          chapterCount: 0,
+          issueCount: 0,
+          chapterReadCount: 0,
+          expectedBookCount: null,
+          lastAddedAt: '2023-06-15',
+        },
       ];
       const { select } = makeFindPageDb([{ ...NO_FACETS, all: 2 }], seriesRows);
       db.select = select;
@@ -127,6 +149,9 @@ describe('SeriesRepository', () => {
         workCount: 5,
         readCount: 3,
         readingCount: 1,
+        chapterCount: 2,
+        issueCount: 0,
+        chapterReadCount: 1,
         expectedBookCount: 6,
         authors: ['Frank Herbert'],
         coverBookIds: [100, 101],
@@ -142,6 +167,9 @@ describe('SeriesRepository', () => {
         workCount: 7,
         readCount: 0,
         readingCount: 0,
+        chapterCount: 0,
+        issueCount: 0,
+        chapterReadCount: 0,
         expectedBookCount: null,
         authors: ['Isaac Asimov'],
         coverBookIds: [200],
@@ -367,6 +395,13 @@ describe('SeriesRepository', () => {
       expect(query.sql).toContain('BETWEEN 1 AND');
       expect(query.params).toContain(3);
       expect(chain.groupBy).toHaveBeenCalled();
+    });
+
+    it('counts only volume-class memberships, so a chapter never reads as an owned volume', async () => {
+      const chain = setup();
+      await repo.findOwnedVolumes({ names: ['dune'], maxVolume: 3, libraryIds: [1] });
+      const query = new PgDialect().sqlToQuery((chain.where as ReturnType<typeof vi.fn>).mock.calls[0][0]);
+      expect(query.sql).toContain(`(CASE WHEN "book_series_memberships"."series_unit" IN ('chapter', 'issue') THEN 1 ELSE 0 END) = 0`);
     });
 
     it('returns empty for no names without querying', async () => {

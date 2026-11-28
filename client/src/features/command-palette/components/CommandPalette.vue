@@ -23,6 +23,7 @@ import { useCommandPaletteResults, type PaletteItem, type PaletteTab } from '../
 import { highlightSegments } from '../lib/highlight'
 import { usePaletteRowActions } from '../composables/usePaletteRowActions'
 import PaletteCover from './PaletteCover.vue'
+import { seriesNameWithPosition } from '@/features/series/lib/series-unit-label'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -197,7 +198,9 @@ function bookSubtitle(item: PaletteItem) {
 
 function seriesLabel(item: PaletteItem) {
   if (item.kind !== 'book' || !item.book.seriesName) return ''
-  return item.book.seriesIndex ? `${item.book.seriesName} #${item.book.seriesIndex}` : item.book.seriesName
+  return item.book.seriesIndex
+    ? seriesNameWithPosition(t, item.book.seriesName, item.book.seriesIndex, item.book.seriesUnit, item.book.seriesVolumeIndex)
+    : item.book.seriesName
 }
 
 /** A result that stands for several editions says so; its format chips show only the edition it opens. */

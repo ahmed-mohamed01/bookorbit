@@ -152,20 +152,18 @@ describe('MonitoredReleaseRow long press select', () => {
     vi.useRealTimers()
   })
 
-  async function pressAndRelease(wrapper: ReturnType<typeof mount>, holdMs: number) {
-    // onLongPress attaches its pointer listeners in a post-flush watcher, so the mount must flush first.
-    await wrapper.vm.$nextTick()
+  async function pressAndRelease(wrapper: ReturnType<typeof mount>, holdMs: number, pointerType = 'touch') {
     const open = wrapper.get('[data-testid="release-row-open"]')
-    await open.trigger('pointerdown')
+    await open.trigger('pointerdown', { pointerType, clientX: 10, clientY: 10 })
     vi.advanceTimersByTime(holdMs)
-    await open.trigger('pointerup')
+    await open.trigger('pointerup', { pointerType })
     await open.trigger('click')
   }
 
-  it('starts select mode on a 500ms press and swallows the click the release produces', async () => {
+  it('starts select mode on a held touch and swallows the click the release produces', async () => {
     const wrapper = mount(MonitoredReleaseRow, { props: { item: item(), canManage: true, longPressSelect: true } })
 
-    await pressAndRelease(wrapper, 500)
+    await pressAndRelease(wrapper, 450)
 
     expect(wrapper.emitted('longPress')).toHaveLength(1)
     expect(wrapper.emitted('preview')).toBeUndefined()
@@ -175,9 +173,19 @@ describe('MonitoredReleaseRow long press select', () => {
   it('ignores a long press on a row that cannot be picked', async () => {
     const wrapper = mount(MonitoredReleaseRow, { props: { item: item(), canManage: true, longPressSelect: true, selectable: false } })
 
-    await pressAndRelease(wrapper, 500)
+    await pressAndRelease(wrapper, 450)
 
     expect(wrapper.emitted('longPress')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('leaves a press held with a mouse to open the preview', async () => {
+    const wrapper = mount(MonitoredReleaseRow, { props: { item: item(), canManage: true, longPressSelect: true } })
+
+    await pressAndRelease(wrapper, 450, 'mouse')
+
+    expect(wrapper.emitted('longPress')).toBeUndefined()
+    expect(wrapper.emitted('preview')).toHaveLength(1)
     wrapper.unmount()
   })
 

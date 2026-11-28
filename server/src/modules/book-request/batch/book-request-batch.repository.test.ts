@@ -77,3 +77,21 @@ describe('BookRequestBatchRepository.updateUnit', () => {
     expect(placement.params.slice(-3)).toEqual([3, 'waiting', 'placing']);
   });
 });
+
+describe('BookRequestBatchRepository.findUnitsAwaitingDockFiles', () => {
+  it('reads only units still placing or in the dock, in one query', async () => {
+    const { db, queries } = createCapturingDb();
+
+    await new BookRequestBatchRepository(db as never).findUnitsAwaitingDockFiles([5, 6]);
+
+    expect(queries).toHaveLength(1);
+    expect(queries[0].params).toEqual(expect.arrayContaining([5, 6, 'placing', 'in_dock']));
+  });
+
+  it('asks nothing for no files', async () => {
+    const { db, queries } = createCapturingDb();
+
+    await expect(new BookRequestBatchRepository(db as never).findUnitsAwaitingDockFiles([])).resolves.toEqual([]);
+    expect(queries).toHaveLength(0);
+  });
+});

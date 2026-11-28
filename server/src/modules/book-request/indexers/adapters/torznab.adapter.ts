@@ -95,7 +95,7 @@ export class TorznabAdapter implements IndexerAdapter {
     if (categories.length > 0) params.set('cat', categories.join(','));
 
     const [xml, names] = await Promise.all([this.callXml(config, params, signal), this.categoryNames(config)]);
-    return parseItems(xml, config.id, names);
+    return parseItems(xml, config.id, names, config.managerImplementation === 'MyAnonamouse');
   }
 
   private categoryNames(config: ResolvedIndexerConfig): Promise<Map<string, string>> {
@@ -324,7 +324,7 @@ function languageFromCategoryNames(names: readonly string[]): string | undefined
   return names.some((name) => /english[- ]translated/i.test(name)) && !names.some((name) => /non[- ]english/i.test(name)) ? 'en' : undefined;
 }
 
-function parseItems(xml: string, indexerId: number, categoryNames: Map<string, string>): ReleaseCandidate[] {
+function parseItems(xml: string, indexerId: number, categoryNames: Map<string, string>, isProwlarrMam: boolean): ReleaseCandidate[] {
   const parsed = parser.parse(xml) as { rss?: { channel?: { item?: TorznabItem | TorznabItem[] } } };
   // Bounded before the loop, so an item count nobody asked for costs one slice rather than a pass.
   const items = toArray(parsed.rss?.channel?.item).slice(0, MAX_FEED_ITEMS);
@@ -383,6 +383,8 @@ function parseItems(xml: string, indexerId: number, categoryNames: Map<string, s
       ...(language ? { language } : {}),
       // Torznab reports freeleech as a downloadvolumefactor of 0: the release costs no download.
       freeleech: toNumber(attrs.get('downloadvolumefactor')) === 0,
+      // Prowlarr appends the MAM VIP flag to the title because its feed has no dedicated field.
+      ...(isProwlarrMam && title.endsWith(' [VIP]') ? { vipOnly: true } : {}),
       ...(publishedAt ? { publishedAt } : {}),
       ...(fileCount !== null ? { fileCount } : {}),
       ...(seedRatioGoal !== undefined ? { seedRatioGoal } : {}),

@@ -981,6 +981,26 @@ describe('WebSerialsRepository findImportedMatchKeys', () => {
   });
 });
 
+describe('WebSerialsRepository findChapterUnitBackfillBookIds', () => {
+  it('pages chapter imports after the cursor whose files are all EPUB and whose primary series has no unit', async () => {
+    const db = mockDb({ selectDistinct: [[{ bookId: 4 }, { bookId: 9 }]] });
+
+    await expect(new WebSerialsRepository(db as never).findChapterUnitBackfillBookIds(3, 200)).resolves.toEqual([4, 9]);
+
+    const builder = builderAt(db.selectDistinct);
+    const where = whereSql(builder);
+    expect(where.sql).toContain('"packaging" =');
+    expect(where.sql).toContain('"book_id" >');
+    expect(where.sql).toContain(`lower("book_files"."format") = 'epub'`);
+    expect(where.sql).toContain(`not exists (select 1 from "book_files" where "book_files"."book_id" = "web_serial_imports"."book_id"`);
+    expect(where.params).toEqual(expect.arrayContaining(['chapter', 3]));
+    const join = render(builder.innerJoin!.mock.calls[0]![1]);
+    expect(join.sql).toContain('"display_order" =');
+    expect(join.sql).toContain('"series_unit" is null');
+    expect(builder.limit).toHaveBeenCalledWith(200);
+  });
+});
+
 describe('WebSerialsRepository novel ownership across engines', () => {
   const volumes = [
     { key: 'volume-1', sequence: '1', packaging: 'volume' as const },

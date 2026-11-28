@@ -112,16 +112,20 @@ describe('BookRequestBatchService.create', () => {
         batchRequestId: 21,
         sourceRequestId: 7,
         wantedPaths: ['b1/book.epub', 'b1/cover.jpg', 'b2/book.epub', 'b2/cover.jpg', 'b3/book.epub', 'b3/cover.jpg'],
+        mediaKind: 'ebook',
       }),
       expect.anything(),
     );
   });
 
   it('uses audiobook only when every ticked unit is an audiobook', async () => {
-    const { service, requests } = makeService({ inspection: inspection({ selection: selection(['audiobook', 'audiobook', 'audiobook', 'ebook']) }) });
+    const { service, requests, fulfillment } = makeService({
+      inspection: inspection({ selection: selection(['audiobook', 'audiobook', 'audiobook', 'ebook']) }),
+    });
 
     await service.create(user(), { ...DTO, unitIndexes: [0, 1, 2] });
     expect(requests.create).toHaveBeenCalledWith(expect.objectContaining({ mediaKind: 'audiobook' }));
+    expect(fulfillment.grabSelection).toHaveBeenCalledWith(expect.objectContaining({ mediaKind: 'audiobook' }), expect.anything());
   });
 
   it('refuses a single-unit release', async () => {

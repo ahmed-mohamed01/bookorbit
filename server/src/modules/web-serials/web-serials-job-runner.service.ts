@@ -533,6 +533,7 @@ export class WebSerialsJobRunnerService implements OnModuleDestroy {
       itemId: item.id,
       userId: job.userId,
       kind: job.kind,
+      packaging: ref.unit.packaging,
       download,
       metadata: buildDockMetadata(
         series,
