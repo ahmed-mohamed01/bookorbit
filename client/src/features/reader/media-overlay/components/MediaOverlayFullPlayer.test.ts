@@ -5,6 +5,7 @@ import type { TocItem } from '@/features/reader/epub/composables/useToc'
 import MediaOverlayFullPlayer from './MediaOverlayFullPlayer.vue'
 import { useMediaOverlay } from '../composables/useMediaOverlay'
 import { registerNarrationChapters } from '../composables/useNarrationChapters'
+import { registerNarrationReaderLayer } from '../composables/useNarrationReaderLayer'
 import { useNarrationSleep } from '../composables/useNarrationSleep'
 
 const push = vi.fn<(to: unknown) => Promise<void>>().mockResolvedValue(undefined)
@@ -127,6 +128,22 @@ describe('MediaOverlayFullPlayer', () => {
 
   afterEach(() => {
     unregister()
+  })
+
+  it('uses the reader layer position while the layer is registered', async () => {
+    const wrapper = mount(MediaOverlayFullPlayer)
+    expect(wrapper.classes()).toContain('fixed')
+
+    const unregisterLayer = registerNarrationReaderLayer(document.createElement('div'))
+    try {
+      await wrapper.vm.$nextTick()
+      expect(wrapper.classes()).toContain('absolute')
+      expect(wrapper.classes()).toContain('left-1/2')
+    } finally {
+      unregisterLayer()
+    }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.classes()).toContain('fixed')
   })
 
   it('plays the picked chapter, including the one already playing', async () => {

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ref } from 'vue'
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import MediaOverlayDock from './MediaOverlayDock.vue'
+import MediaOverlayStartButton from './MediaOverlayStartButton.vue'
 import { useMediaOverlay } from '../composables/useMediaOverlay'
 import { useNarrationDockLayout } from '../composables/useNarrationDockLayout'
 import { useTtsMiniPlayerUi } from '@/features/tts/composables/useTtsMiniPlayerUi'
@@ -41,6 +42,7 @@ function mountDock() {
     attachTo: document.body,
     global: {
       stubs: {
+        transition: false,
         MediaOverlayFullPlayer: {
           emits: ['minimise'],
           template: '<div data-test="full-player"><button data-test="inside" /><button data-narration-minimise @click="$emit(\'minimise\')" /></div>',
@@ -78,6 +80,46 @@ describe('MediaOverlayDock', () => {
     await wrapper.vm.$nextTick()
     return wrapper
   }
+
+  it('moves the same pill into the reader layer and back when the reader unmounts', async () => {
+    const wrapper = await startNarration()
+    const pill = wrapper.get('[data-dock="pill"]').element
+    const originalParent = pill.parentElement
+    const readerUi = useTtsMiniPlayerUi()
+    readerUi.setReaderOpen(true)
+    useMediaOverlay().isBackground.value = true
+    const readerLayer = mount(MediaOverlayStartButton, { attachTo: document.body, props: { visible: false } })
+    await wrapper.vm.$nextTick()
+
+    expect(pill.parentElement).toBe(readerLayer.element)
+    expect(pill.classList).toContain('absolute')
+    expect(pill.classList).toContain('left-1/2')
+
+    await new DOMWrapper(pill).get('[data-test="background-now-playing"]').trigger('click')
+    expect(readerLayer.element.querySelector('[data-dock="full"]')).toBeTruthy()
+    await new DOMWrapper(readerLayer.element).get('[data-narration-minimise]').trigger('click')
+    const restoredPill = readerLayer.get('[data-dock="pill"]').element
+
+    readerLayer.unmount()
+    readerUi.setReaderOpen(false)
+    readerUi.setReaderFooterVisible(false)
+    await wrapper.vm.$nextTick()
+
+    expect(restoredPill.parentElement).toBe(originalParent)
+    expect(restoredPill.classList).toContain('fixed')
+    expect(restoredPill.classList).toContain('bottom-6')
+  })
+
+  it('keeps the background dock fixed in place while an obsolete reader layer is still registered', async () => {
+    const readerLayer = mount(MediaOverlayStartButton, { attachTo: document.body, props: { visible: false } })
+    useMediaOverlay().isBackground.value = true
+    const wrapper = await startNarration()
+    const dock = wrapper.get('[data-dock="pill"]')
+
+    expect(dock.classes()).toContain('fixed')
+    expect(readerLayer.element.contains(dock.element)).toBe(false)
+    expect(dock.element.parentElement).not.toBe(document.body)
+  })
 
   it('shows a spinner on the play button while audio is loading', async () => {
     const wrapper = await startNarration()
@@ -319,7 +361,7 @@ describe('MediaOverlayDock', () => {
 
       await wrapper.find('[data-test="collapse-to-mini"]').trigger('click')
       expect(wrapper.find('[data-dock="pill"]').exists()).toBe(false)
-      expect(wrapper.find('[data-dock="mini"]').exists()).toBe(true)
+      expect(wrapper.get('[data-dock="mini"]').classes()).toContain('fixed')
       expect(localStorage.getItem('bookorbit.narration.miniCollapsed')).toBe('1')
 
       await wrapper.find('[data-test="mini-toggle"]').trigger('click')

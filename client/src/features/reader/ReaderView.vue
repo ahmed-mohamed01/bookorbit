@@ -1962,9 +1962,8 @@ onUnmounted(() => {
         @nextSection="navigateNextSection"
         @seek="navigateToFraction"
       />
+      <MediaOverlayStartButton :visible="showNarrationStart" :via-index="narrationViaIndex" @start="handleStartMediaOverlay" />
     </div>
-
-    <MediaOverlayStartButton :visible="showNarrationStart" :via-index="narrationViaIndex" @start="handleStartMediaOverlay" />
 
     <ReaderSidebar
       v-if="showSidebar"

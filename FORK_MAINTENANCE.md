@@ -317,15 +317,16 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
     `available`, attempt `imported`, with no download client involved (row 59). The live copy's 15 web
     serial chapters are CBZ in a library without path rules, so neither backfill touches them; they read
     as volumes, as before the merge.
-  - **Follow-ups (each its own change).** Move the ABS read import into a fork service on upstream's
-    `KoreaderReadingAttemptService` pattern; move fork admin routes into a fork admin controller and
-    re-run the authz e2e; move fork-only cases out of `request-fulfillment.service.test.ts`; fork authz
-    probe rows for the three fork permissions and a fork-owned gap baseline file; a state for discarded
-    batch units that `resetUnitsForRetry` skips; `markChapter` inside a transaction; the Torznab category
-    cache and fork-only `indexer.ts` types into fork files; shrink the `MetadataService` series wrappers;
-    find why the client typecheck peak grew; optional done flag for the chapter backfill; centre the
-    narration start pill and dock inside the reader's new content wrapper (row 41); re-measure
-    `BookCoverCard` scroll cost against upstream's overlay before deciding on the lazy mount.
+  - **Follow-ups (each its own change).** Move fork admin routes into a fork admin controller and
+    re-run the authz e2e (done, see "Fork admin controller and authorization matrix split"); fork authz
+    probe rows for the three fork permissions and a fork-owned gap baseline file (both done, same
+    section); find why the client typecheck peak grew; re-measure `BookCoverCard` scroll cost against
+    upstream's overlay before deciding on the lazy mount.
+  - **Follow-ups landed.** ABS read import extraction, conflict-surface reductions, batch discard
+    handling, transactional chapter marking with a backfill flag, and narration controls centred
+    within the reader content wrapper.
+  - **Finding 1 dismissed.** Legacy dock discards stored as `failed` cannot exist because the
+    2026-11-28 merge was never deployed and the dev database holds none.
 - **2026-11-24, upstream `6905a755e`, 43 commits.** 23 conflicted files. Upstream groups linked books as
   editions of one work (`book_links`, edition strip and table, "Formats" card heading, per-work counts
   through `workKeySql`, an "Other editions" duplicate scan, migration 0162 with `edition_name` and
@@ -927,11 +928,13 @@ book-move and scanner paths the slot and flag cascade together.
 ### Upstream v3.10.0 merge hooks
 
 Measured with `git diff -w --numstat upstream/main` on 2026-11-28 (before is the same file against the
-previous merge base `6905a755e`). Fork-owned files are left out.
+previous merge base `6905a755e`). The `ReaderView.vue` row compares the v3.10.0 merge tree with the
+follow-ups against the same upstream baseline. Fork-owned files are left out.
 
 | Upstream file                                                                | Before |  After | Hook                                                                                              |
 | ---------------------------------------------------------------------------- | -----: | -----: | ------------------------------------------------------------------------------------------------- |
 | `client/src/features/book-requests/components/RequestDetailPanel.vue`        |   54/9 |   18/8 | One `BatchRequestSection` mount; the retry block and `BatchUnitList` live in the fork component   |
+| `client/src/features/reader/ReaderView.vue`                                   | 344/46 | 343/46 | Mounts the narration start button and dock target inside the reader content wrapper |
 | `client/src/features/book/components/BookCoverCard.vue`                      |  24/11 |  29/14 | Lazy overlay mount, click-outside while open, root tab stop, focus-visible hover classes          |
 | `client/src/features/settings/DownloadClientsPanel.vue`                      |    9/5 |   10/6 | `!isShelfmark` on upstream's new audiobook and comic category fields                              |
 | `server/src/modules/book-request/fulfillment/request-fulfillment.service.ts` | 394/48 | 398/48 | `handOff` takes `mediaKind` and returns the per-medium category                                   |
@@ -1649,6 +1652,10 @@ watchers. Since the 2026-10-13 background-playback work the fork does edit that 
 playlist timeline, a resume snapshot, background playback: 435 semantic lines on 2026-10-30), so it is
 now this overlay's largest upstream hunk and the first file to check on an upstream narration change. Upstream's `MediaOverlayMiniPlayer.vue` is left in place,
 unused, so upstream changes to it merge cleanly.
+
+Since the v3.10.0 follow-ups, the start button and in-reader dock sit inside upstream's reader
+content wrapper with `absolute` positioning. The start button registers the dock target, and
+`MediaOverlayDock` teleports into it, so the controls centre on the text with a pinned sidebar.
 
 **Owned (fork-only) code - never conflicts:** everything under
 `client/src/features/reader/media-overlay/` that upstream does not ship:

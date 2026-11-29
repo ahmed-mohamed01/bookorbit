@@ -8,6 +8,7 @@ import { useNarrationDockPosition } from '../composables/useNarrationDockPositio
 import { useNarrationDockLayout } from '../composables/useNarrationDockLayout'
 import { useNarrationDockClearance } from '../composables/useNarrationDockClearance'
 import { useNarrationOutsideReader } from '../composables/useNarrationOutsideReader'
+import { useNarrationReaderLayer } from '../composables/useNarrationReaderLayer'
 import { useTtsMiniPlayerUi } from '@/features/tts/composables/useTtsMiniPlayerUi'
 import CoverFill from '@/features/book/components/CoverFill.vue'
 import MediaOverlayDetachedChips from './MediaOverlayDetachedChips.vue'
@@ -29,6 +30,7 @@ const openButton = ref<HTMLButtonElement | null>(null)
 
 const positionClass = useNarrationDockPosition()
 const isOutsideReader = useNarrationOutsideReader()
+const readerLayer = useNarrationReaderLayer()
 const {
   side,
   canDrag,
@@ -142,8 +144,7 @@ const PILL_SCALE = '0.25 0.15'
 const PLAYER_SCALE = '2.5 2'
 const EASING = 'cubic-bezier(0.2, 0.8, 0.2, 1)'
 
-// The full player renders its own fixed element inside the wrapper; transforming the wrapper
-// would make it the containing block for that element, so the animation targets the child.
+// Transforming the full player's wrapper would change its containing block.
 function animationTarget(el: Element): HTMLElement | null {
   const target = (el as HTMLElement).dataset.dock === 'full' ? el.firstElementChild : el
   if (!(target instanceof HTMLElement) || typeof target.animate !== 'function') return null
@@ -186,121 +187,123 @@ function handleLeave(el: Element, done: () => void) {
 </script>
 
 <template>
-  <Transition :css="false" @enter="handleEnter" @leave="handleLeave">
-    <div v-if="surface === 'full'" key="full" ref="expandedRoot" data-dock="full">
-      <MediaOverlayFullPlayer @minimise="minimise" />
-    </div>
-    <div
-      v-else-if="surface === 'pill'"
-      key="pill"
-      data-dock="pill"
-      class="fixed z-50 flex flex-col items-center gap-1.5 transition-[bottom] duration-300"
-      :class="[anchorClass, positionClass]"
-      :style="dragStyle"
-    >
-      <div class="flex items-center gap-2">
-        <MediaOverlayDetachedChips side="back" />
-        <div
-          class="flex items-center gap-1 rounded-full border p-1.5 shadow-2xl"
-          :class="[
-            isOutsideReader ? 'border-primary/50 bg-popover/95 ring-4 ring-primary/15 backdrop-blur-md' : 'border-border bg-card',
-            frameCursorClass,
-          ]"
-          @pointerdown="handlePointerDown"
-          @click.capture="handleClickCapture"
-        >
-          <button
-            v-if="isBackground"
-            ref="openButton"
-            type="button"
-            data-test="background-now-playing"
-            class="flex min-w-0 items-center gap-2.5 rounded-full py-0.5 pr-2 pl-0.5 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
-            :aria-label="t('reader.narration.openControls')"
-            @click="expand"
-          >
-            <span class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted">
-              <CoverFill v-if="currentBook?.coverUrl" :src="currentBook.coverUrl" />
-              <Headphones v-else class="h-4 w-4 text-muted-foreground" />
-            </span>
-            <span class="flex min-w-0 max-w-[min(14rem,calc(100vw-10rem))] flex-col leading-tight">
-              <span class="truncate text-sm font-semibold text-foreground">{{ currentBook?.title ?? t('reader.narration.fallbackTitle') }}</span>
-              <span v-if="currentBook?.author" class="truncate text-xs text-muted-foreground">{{ currentBook.author }}</span>
-            </span>
-            <AudioLines class="h-4 w-4 shrink-0 text-primary" :class="{ 'animate-pulse': isPlaying }" />
-          </button>
-          <button
-            type="button"
-            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
-            :aria-label="toggleLabel"
-            :title="toggleLabel"
-            @click="toggle"
-          >
-            <LoaderCircle v-if="isWaitingForAudio" class="h-4 w-4 animate-spin" />
-            <Pause v-else-if="isPlaying" class="h-4 w-4" />
-            <Play v-else class="h-4 w-4" />
-          </button>
-          <button
-            v-if="!isBackground"
-            ref="openButton"
-            type="button"
-            class="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
-            :aria-label="t('reader.narration.openControls')"
-            @click="expand"
-          >
-            <AudioLines class="h-4 w-4" :class="{ 'animate-pulse': isPlaying }" />
-          </button>
-          <button
-            v-if="canMinimise"
-            type="button"
-            data-test="collapse-to-mini"
-            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
-            :aria-label="t('reader.narration.collapseToMini')"
-            :title="t('reader.narration.collapseToMini')"
-            @click="handleCollapseToMini"
-          >
-            <ChevronDown class="h-4 w-4" />
-          </button>
-        </div>
-        <MediaOverlayDetachedChips side="from-here" />
+  <Teleport :to="readerLayer ?? 'body'" :disabled="!readerLayer">
+    <Transition :css="false" @enter="handleEnter" @leave="handleLeave">
+      <div v-if="surface === 'full'" key="full" ref="expandedRoot" data-dock="full">
+        <MediaOverlayFullPlayer @minimise="minimise" />
       </div>
       <div
-        v-if="error"
-        role="alert"
-        class="max-w-[min(320px,calc(100vw-16px))] truncate rounded-full border border-destructive/40 bg-card px-3 py-1 text-xs font-medium text-destructive shadow-lg"
+        v-else-if="surface === 'pill'"
+        key="pill"
+        data-dock="pill"
+        class="z-50 flex flex-col items-center gap-1.5 transition-[bottom] duration-300"
+        :class="[readerLayer ? 'absolute' : 'fixed', anchorClass, positionClass]"
+        :style="dragStyle"
       >
-        {{ error }}
+        <div class="flex items-center gap-2">
+          <MediaOverlayDetachedChips side="back" />
+          <div
+            class="flex items-center gap-1 rounded-full border p-1.5 shadow-2xl"
+            :class="[
+              isOutsideReader ? 'border-primary/50 bg-popover/95 ring-4 ring-primary/15 backdrop-blur-md' : 'border-border bg-card',
+              frameCursorClass,
+            ]"
+            @pointerdown="handlePointerDown"
+            @click.capture="handleClickCapture"
+          >
+            <button
+              v-if="isBackground"
+              ref="openButton"
+              type="button"
+              data-test="background-now-playing"
+              class="flex min-w-0 items-center gap-2.5 rounded-full py-0.5 pr-2 pl-0.5 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
+              :aria-label="t('reader.narration.openControls')"
+              @click="expand"
+            >
+              <span class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted">
+                <CoverFill v-if="currentBook?.coverUrl" :src="currentBook.coverUrl" />
+                <Headphones v-else class="h-4 w-4 text-muted-foreground" />
+              </span>
+              <span class="flex min-w-0 max-w-[min(14rem,calc(100vw-10rem))] flex-col leading-tight">
+                <span class="truncate text-sm font-semibold text-foreground">{{ currentBook?.title ?? t('reader.narration.fallbackTitle') }}</span>
+                <span v-if="currentBook?.author" class="truncate text-xs text-muted-foreground">{{ currentBook.author }}</span>
+              </span>
+              <AudioLines class="h-4 w-4 shrink-0 text-primary" :class="{ 'animate-pulse': isPlaying }" />
+            </button>
+            <button
+              type="button"
+              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
+              :aria-label="toggleLabel"
+              :title="toggleLabel"
+              @click="toggle"
+            >
+              <LoaderCircle v-if="isWaitingForAudio" class="h-4 w-4 animate-spin" />
+              <Pause v-else-if="isPlaying" class="h-4 w-4" />
+              <Play v-else class="h-4 w-4" />
+            </button>
+            <button
+              v-if="!isBackground"
+              ref="openButton"
+              type="button"
+              class="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
+              :aria-label="t('reader.narration.openControls')"
+              @click="expand"
+            >
+              <AudioLines class="h-4 w-4" :class="{ 'animate-pulse': isPlaying }" />
+            </button>
+            <button
+              v-if="canMinimise"
+              type="button"
+              data-test="collapse-to-mini"
+              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
+              :aria-label="t('reader.narration.collapseToMini')"
+              :title="t('reader.narration.collapseToMini')"
+              @click="handleCollapseToMini"
+            >
+              <ChevronDown class="h-4 w-4" />
+            </button>
+          </div>
+          <MediaOverlayDetachedChips side="from-here" />
+        </div>
+        <div
+          v-if="error"
+          role="alert"
+          class="max-w-[min(320px,calc(100vw-16px))] truncate rounded-full border border-destructive/40 bg-card px-3 py-1 text-xs font-medium text-destructive shadow-lg"
+        >
+          {{ error }}
+        </div>
       </div>
-    </div>
-    <div
-      v-else-if="surface === 'mini'"
-      key="mini"
-      data-dock="mini"
-      class="fixed z-50 right-4 transition-[bottom] duration-300"
-      :class="positionClass"
-    >
-      <button
-        type="button"
-        data-test="mini-expand"
-        class="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full bg-muted shadow-2xl ring-2 ring-primary focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/55"
-        :aria-label="t('reader.narration.expandFromMini')"
-        :title="t('reader.narration.expandFromMini')"
-        @click="handleExpandFromMini"
+      <div
+        v-else-if="surface === 'mini'"
+        key="mini"
+        data-dock="mini"
+        class="fixed z-50 right-4 transition-[bottom] duration-300"
+        :class="positionClass"
       >
-        <CoverFill v-if="currentBook?.coverUrl" :src="currentBook.coverUrl" />
-        <Headphones v-else class="h-5 w-5 text-muted-foreground" />
-      </button>
-      <button
-        type="button"
-        data-test="mini-toggle"
-        class="absolute -right-1.5 -bottom-1.5 flex h-7 w-7 items-center justify-center rounded-full border-2 border-background bg-primary text-primary-foreground shadow-lg hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
-        :aria-label="toggleLabel"
-        :title="toggleLabel"
-        @click="toggle"
-      >
-        <LoaderCircle v-if="isWaitingForAudio" class="h-3.5 w-3.5 animate-spin" />
-        <Pause v-else-if="isPlaying" class="h-3.5 w-3.5" />
-        <Play v-else class="h-3.5 w-3.5" />
-      </button>
-    </div>
-  </Transition>
+        <button
+          type="button"
+          data-test="mini-expand"
+          class="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full bg-muted shadow-2xl ring-2 ring-primary focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/55"
+          :aria-label="t('reader.narration.expandFromMini')"
+          :title="t('reader.narration.expandFromMini')"
+          @click="handleExpandFromMini"
+        >
+          <CoverFill v-if="currentBook?.coverUrl" :src="currentBook.coverUrl" />
+          <Headphones v-else class="h-5 w-5 text-muted-foreground" />
+        </button>
+        <button
+          type="button"
+          data-test="mini-toggle"
+          class="absolute -right-1.5 -bottom-1.5 flex h-7 w-7 items-center justify-center rounded-full border-2 border-background bg-primary text-primary-foreground shadow-lg hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
+          :aria-label="toggleLabel"
+          :title="toggleLabel"
+          @click="toggle"
+        >
+          <LoaderCircle v-if="isWaitingForAudio" class="h-3.5 w-3.5 animate-spin" />
+          <Pause v-else-if="isPlaying" class="h-3.5 w-3.5" />
+          <Play v-else class="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </Transition>
+  </Teleport>
 </template>

@@ -36,6 +36,7 @@ import { useMediaOverlay } from '../composables/useMediaOverlay'
 import { useNarrationChapters } from '../composables/useNarrationChapters'
 import { useNarrationDockPosition } from '../composables/useNarrationDockPosition'
 import { useNarrationDockLayout } from '../composables/useNarrationDockLayout'
+import { useNarrationReaderLayer } from '../composables/useNarrationReaderLayer'
 import { useNarrationSleep } from '../composables/useNarrationSleep'
 import { narrationTraceText } from '../lib/narration-trace'
 import MediaOverlayDetachedChips from './MediaOverlayDetachedChips.vue'
@@ -69,6 +70,7 @@ const { mode: sleepMode, badge: sleepBadge, isActive: isSleepActive, options: sl
 
 const positionClass = useNarrationDockPosition()
 const { anchorClass } = useNarrationDockLayout()
+const readerLayer = useNarrationReaderLayer()
 
 const speedLabel = computed(() => t('reader.narration.speedValue', { speed: rate.value }))
 const toggleLabel = computed(() => {
@@ -145,7 +147,10 @@ function handleSleepSelect(value: unknown) {
 </script>
 
 <template>
-  <div class="fixed z-50 w-[min(380px,calc(100vw-16px))] transition-[bottom] duration-300" :class="[anchorClass, positionClass]">
+  <div
+    class="z-50 w-[min(380px,calc(100vw-16px))] transition-[bottom] duration-300"
+    :class="[readerLayer ? 'absolute' : 'fixed', anchorClass, positionClass]"
+  >
     <div v-if="isDetached" class="mb-2 flex justify-center gap-2">
       <MediaOverlayDetachedChips side="back" />
       <MediaOverlayDetachedChips side="from-here" />
