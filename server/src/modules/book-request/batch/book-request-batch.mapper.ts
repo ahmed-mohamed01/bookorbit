@@ -9,7 +9,7 @@ export function toUnitView(row: BatchUnitRow): BatchUnitView {
     primaryPath: row.primaryPath,
     mediaKind: row.mediaKind as ReleaseUnitMediaKind,
     sizeBytes: row.sizeBytes,
-    status: row.status as BatchUnitView['status'],
+    status: row.status,
     bookDockFileId: row.bookDockFileId,
     errorMessage: row.errorMessage,
   };

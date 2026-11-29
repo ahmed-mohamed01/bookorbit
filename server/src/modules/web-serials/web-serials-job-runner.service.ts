@@ -15,7 +15,7 @@ import { GroupedMangaFetcher } from './web-serials-grouped-manga.fetcher';
 import { isGroupedMangaUnit, memberSequence, memberUnitKey, parseGroupedChapters, seriesRangeNumber } from './web-serials-grouped-chapters.utils';
 import { failureReasonOf, WebSerialItemRetryPolicy } from './web-serials-item-retry-policy';
 import { describeError } from './web-serials-log.utils';
-import { buildDockMetadata, growingVolumeRange, volumeKeyBase } from './web-serials-metadata.utils';
+import { buildDockMetadata, growingVolumeRange, resolveWebSerialSeriesName, volumeKeyBase } from './web-serials-metadata.utils';
 import {
   ERROR_MAX_LENGTH,
   importingUnit,
@@ -30,6 +30,7 @@ import {
   unitNoun,
 } from './web-serials-runner.shared';
 import { WebSerialsSchemaBootstrapService } from './web-serials-schema-bootstrap.service';
+import { WebSerialsSeriesUnitService } from './web-serials-series-unit.service';
 import { selectUnits } from './web-serials-selection.utils';
 import { WebSerialsSettingsService } from './web-serials-settings.service';
 import { fixApostropheCase } from './web-serials-title.utils';
@@ -75,6 +76,7 @@ export class WebSerialsJobRunnerService implements OnModuleDestroy {
     private readonly engines: WebSerialsEngineRegistry,
     private readonly importer: WebSerialsImportService,
     private readonly notifications: NotificationService,
+    private readonly seriesUnits: WebSerialsSeriesUnitService,
     @Optional() private readonly jobChanges?: JobChangesService,
   ) {
     const ops: RunnerOps = {
@@ -378,7 +380,8 @@ export class WebSerialsJobRunnerService implements OnModuleDestroy {
   /** The Library Dock already holds this unit's book (an overlapping job, or a restart after filing): count it as owned. */
   private async skipDuplicate(context: JobContext, item: WebSerialJobItemRow, bookId: number, startedAt: number): Promise<void> {
     const { job } = context;
-    if (await this.isShorterCopy(job, item, bookId)) {
+    const ledgerKeys = await this.repo.findLedgerKeysForBook(job.userId, job.seriesKey, bookId);
+    if (this.isShorterCopy(job, item, ledgerKeys)) {
       return await this.retries.handleFailure(
         context,
         item,
@@ -387,6 +390,11 @@ export class WebSerialsJobRunnerService implements OnModuleDestroy {
         ),
         startedAt,
       );
+    }
+    const seriesName = resolveWebSerialSeriesName(context.series, job.metadata);
+    if (job.packaging === 'chapter' && seriesName) {
+      const itemKeys = new Set(buildImportRows(job, item, bookId).map((row) => row.unitKey));
+      if (ledgerKeys.every((key) => itemKeys.has(key))) await this.seriesUnits.markChapter(bookId, seriesName, { onlyIfUnitUnset: true });
     }
     this.logger.warn(
       `[${ITEM_EVENT}] [end] jobId=${job.id} itemId=${item.id} unitKey="${sanitizeLogValue(item.unitKey)}" bookId=${bookId} durationMs=${Date.now() - startedAt} outcome=skipped - unit was already in the library`,
@@ -401,11 +409,10 @@ export class WebSerialsJobRunnerService implements OnModuleDestroy {
    * A grown volume carries its range in its title, but a file naming pattern without the title files it where the shorter
    * copy already is. The ledger then must not claim the grown range for the shorter book.
    */
-  private async isShorterCopy(job: WebSerialJobRow, item: WebSerialJobItemRow, bookId: number): Promise<boolean> {
+  private isShorterCopy(job: WebSerialJobRow, item: WebSerialJobItemRow, ledgerKeys: string[]): boolean {
     const volume = volumeKeyBase(item.unitKey, job.seriesKey);
     if (volume === null) return false;
-    const keys = await this.repo.findLedgerKeysForBook(job.userId, job.seriesKey, bookId);
-    return keys.some((key) => key !== item.unitKey && volumeKeyBase(key, job.seriesKey) === volume);
+    return ledgerKeys.some((key) => key !== item.unitKey && volumeKeyBase(key, job.seriesKey) === volume);
   }
 
   /** The book is in the library, so the engine's copy is dead weight. A failure here is logged and never touches the item. */

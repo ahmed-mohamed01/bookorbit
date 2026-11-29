@@ -86,7 +86,8 @@ async function makeHarness(options: { useHardlinks?: boolean; stagesLocally?: bo
   const batches = {
     findKinds: vi.fn().mockResolvedValue(new Map([[7, 'single']])),
     findUnits: vi.fn().mockResolvedValue([]),
-    updateUnit: vi.fn().mockResolvedValue(undefined),
+    updateUnit: vi.fn().mockResolvedValue(true),
+    cancelIfAllDiscarded: vi.fn().mockResolvedValue(undefined),
   };
 
   const events = { emit: vi.fn() };
@@ -267,6 +268,15 @@ describe('RequestBatchImportService through RequestImportService.importDownload'
       expect(harness.fulfillment.holdForReview).not.toHaveBeenCalled();
     });
 
+    it('rechecks the discarded outcome after settling the import in case a dock discard raced it', async () => {
+      const { harness, folder } = await batchHarness([unitRow(0, { status: 'in_dock' })], ['Other.epub']);
+
+      await harness.service.importDownload(download(folder));
+
+      expect(harness.batches.cancelIfAllDiscarded).toHaveBeenCalledExactlyOnceWith(7);
+      expect(harness.batches.cancelIfAllDiscarded).toHaveBeenCalledAfter(harness.requests.updateIf);
+    });
+
     it('announces the claim, every placed unit and the settle, which the Jobs area hears as batch progress', async () => {
       const { harness, folder } = await batchHarness([unitRow(0), unitRow(1), unitRow(2)], ['Book 0.epub', 'Book 1.epub', 'Book 2.epub']);
 
@@ -292,6 +302,41 @@ describe('RequestBatchImportService through RequestImportService.importDownload'
       expect(harness.batches.updateUnit).not.toHaveBeenCalled();
       expect(harness.requests.updateIf).toHaveBeenCalledWith(7, ['importing'], { status: 'available' });
       expect(harness.downloads.updateIf).toHaveBeenCalledWith(11, ['completed'], { status: 'imported' });
+    });
+
+    it('keeps a rerun available when a unit was discarded and another was filed', async () => {
+      const { harness, folder } = await batchHarness(
+        [unitRow(0, { status: 'discarded', fileSizes: [100] }), unitRow(1, { status: 'filed' })],
+        ['Other.epub'],
+      );
+
+      await expect(harness.service.importDownload(download(folder))).resolves.toBe(true);
+
+      expect(harness.batches.updateUnit).not.toHaveBeenCalled();
+      expect(harness.requests.updateIf).toHaveBeenCalledWith(7, ['importing'], { status: 'available' });
+      expect(harness.downloads.updateIf).toHaveBeenCalledWith(11, ['completed'], { status: 'imported' });
+    });
+
+    it('cancels a rerun when every volume was discarded in the Library Dock', async () => {
+      const { harness, folder } = await batchHarness([unitRow(0, { status: 'discarded' }), unitRow(1, { status: 'discarded' })], ['Other.epub']);
+
+      await expect(harness.service.importDownload(download(folder))).resolves.toBe(true);
+
+      expect(harness.batches.updateUnit).not.toHaveBeenCalled();
+      expect(harness.requests.updateIf).toHaveBeenLastCalledWith(7, ['importing'], {
+        status: 'cancelled',
+        statusReason: 'Every volume was discarded in the Library Dock.',
+      });
+      expect(harness.downloads.updateIf).toHaveBeenCalledWith(11, ['completed'], { status: 'imported' });
+    });
+
+    it('keeps a rerun with discarded and failed units retryable when nothing was placed', async () => {
+      const { harness, folder } = await batchHarness([unitRow(0, { status: 'discarded' }), unitRow(1, { status: 'failed' })], ['Other.epub']);
+
+      await expect(harness.service.importDownload(download(folder))).resolves.toBe(true);
+
+      expect(harness.batches.updateUnit).not.toHaveBeenCalled();
+      expect(harness.requests.updateIf).toHaveBeenCalledWith(7, ['importing'], expect.objectContaining({ status: 'failed' }));
     });
 
     it('marks a unit failed when its file is missing and places the rest', async () => {
@@ -527,6 +572,22 @@ describe('RequestBatchImportService through RequestImportService.importDownload'
       expect(harness.dockRepo.deleteById).toHaveBeenCalledWith(90);
       expect(harness.dockRepo.createUnit).toHaveBeenCalledTimes(1);
       expect(harness.batches.updateUnit).toHaveBeenCalledWith(500, { status: 'in_dock', bookDockFileId: 100 });
+    });
+
+    it('counts a resumed unit discarded while it was claiming placement without reserving a new Dock row', async () => {
+      const { harness, folder } = await batchHarness([unitRow(0, { status: 'placing', bookDockFileId: 90 })], ['Book 0.epub']);
+      harness.dockRepo.findById.mockResolvedValue(null);
+      harness.batches.updateUnit.mockResolvedValueOnce(false);
+
+      await harness.service.importDownload(download(folder));
+
+      expect(harness.batches.updateUnit).toHaveBeenCalledExactlyOnceWith(500, { status: 'placing', errorMessage: null });
+      expect(harness.dockRepo.createUnit).not.toHaveBeenCalled();
+      expect(harness.dockIngest.ingestFromWatchedFolder).not.toHaveBeenCalled();
+      expect(harness.requests.updateIf).toHaveBeenCalledWith(7, ['importing'], {
+        status: 'cancelled',
+        statusReason: 'Every volume was discarded in the Library Dock.',
+      });
     });
 
     it('removes the files of a stale claim before placing the unit again', async () => {

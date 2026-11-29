@@ -20,6 +20,7 @@ describe('BatchUnitFilingService', () => {
       findUnitsAwaitingDockFiles: vi.fn().mockResolvedValue([unit]),
       markFiled: vi.fn(),
       updateUnit: vi.fn(),
+      discardUnitAndCancelIfAllDiscarded: vi.fn(),
     };
     const requests = {
       findById: vi.fn().mockResolvedValue({ request: { id: 2, title: 'Pack', authors: [], targetLibraryId: 4, targetFolderId: null } }),
@@ -90,13 +91,14 @@ describe('BatchUnitFilingService', () => {
       expect.stringMatching(/^\[book_request\.batch_dock_exit\] \[end\] requestId=2 unitId=3 dockFileId=1 durationMs=\d+ exit=filed /),
     );
   });
-  it('fails a held unit when a person discards it in the Library Dock', async () => {
+  it('marks a held unit discarded when a person discards it in the Library Dock', async () => {
     const h = await setup();
     const report = await h.events.beforeOwnedFilesExit([{ id: 1, autoFinalizeSuppressed: true }]);
 
     await report(1, { kind: 'discarded' });
 
-    expect(h.batches.updateUnit).toHaveBeenCalledWith(3, { status: 'failed', errorMessage: 'Discarded in the Library Dock', bookDockFileId: null });
+    expect(h.batches.discardUnitAndCancelIfAllDiscarded).toHaveBeenCalledExactlyOnceWith(3, 2);
+    expect(h.batches.updateUnit).not.toHaveBeenCalled();
     expect(h.batches.markFiled).not.toHaveBeenCalled();
     expect(h.gateway.emitChanged).toHaveBeenCalled();
   });

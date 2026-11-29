@@ -79,7 +79,7 @@ function batchRequest(): BookRequestItem {
     matchedBookId: null,
     bookDockFileId: null,
     kind: 'batch',
-    batch: { total: 2, filed: 0, inDock: 1, failed: 0 },
+    batch: { total: 2, filed: 0, inDock: 1, failed: 0, discarded: 0 },
     selfServe: false,
     fulfillerUserId: null,
     statusReason: null,
@@ -108,7 +108,7 @@ describe('RequestDetailPanel batch units', () => {
     [0, 'Batch · 0 books'],
     [null, 'Batch'],
   ])('labels an authorless batch with total %s', async (total, expected) => {
-    requestRef.value = { ...batchRequest(), batch: total === null ? null : { total: total as number, filed: 0, inDock: 0, failed: 0 } }
+    requestRef.value = { ...batchRequest(), batch: total === null ? null : { total: total as number, filed: 0, inDock: 0, failed: 0, discarded: 0 } }
     const wrapper = shallowMount(RequestDetailPanel)
     await flushPromises()
     expect(wrapper.text()).toContain(expected)

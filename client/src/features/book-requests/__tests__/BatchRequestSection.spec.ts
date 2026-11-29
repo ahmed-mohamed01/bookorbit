@@ -81,11 +81,12 @@ describe('BatchRequestSection', () => {
   })
 
   it('offers Retry import on a failed batch to someone who may fulfil it, with its helper text', async () => {
-    const wrapper = mountSection(batchRequest({ status: 'failed' }))
+    const wrapper = mountSection(batchRequest({ status: 'failed', batch: { total: 3, inDock: 0, filed: 0, failed: 1, discarded: 2 } }))
     await flushPromises()
 
     expect(findRetry(wrapper)).toBeDefined()
     expect(wrapper.text()).toContain('Imports the books again from the files already downloaded. Nothing downloads again.')
+    expect(wrapper.text()).toContain('Retry skips 2 discarded books.')
   })
 
   it.each([

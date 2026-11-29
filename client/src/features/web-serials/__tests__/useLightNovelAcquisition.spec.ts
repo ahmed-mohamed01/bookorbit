@@ -411,7 +411,7 @@ it('does not delete a draft while sending', async () => {
   resolve(printState)
   await sending
 })
-it.each(['held', 'filed', 'failed'] as const)('does not poll settled %s downloads', async (status) => {
+it.each(['held', 'filed', 'failed', 'discarded'] as const)('does not poll settled %s downloads', async (status) => {
   vi.mocked(endpoints.fetchPrintState).mockResolvedValue({
     ...printState,
     downloads: [{ key: 'held', title: 'Review', kind: 'single', volumes: [2], status, percent: null, error: 'Check match' }],

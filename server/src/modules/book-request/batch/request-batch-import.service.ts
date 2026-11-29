@@ -17,7 +17,7 @@ import { DownloadRemovalService } from '../fulfillment/download-removal.service'
 import { RequestFulfillmentService } from '../fulfillment/request-fulfillment.service';
 import { MAX_UNIQUE_SUFFIX_ATTEMPTS, RequestImportService, unreadableDownloadMessage } from '../fulfillment/request-import.service';
 import type { BatchUnitRow } from '../schema/book-request-batch.schema';
-import { BookRequestBatchRepository } from './book-request-batch.repository';
+import { ALL_BATCH_UNITS_DISCARDED, BookRequestBatchRepository } from './book-request-batch.repository';
 import type { BatchUnitPlacer, RequestImportHook } from './request-import-hook';
 
 /** How long a finished download may keep reporting chosen files that are not all there. */
@@ -106,8 +106,7 @@ export class RequestBatchImportService implements RequestImportHook, OnApplicati
   /**
    * Every ticked unit is placed on its own, so one missing or unplaceable file fails only its row.
    * The download's own book_dock_file_id stays null: verification follows that column, and a batch
-   * has no single dock row for it to follow. Rows already in the dock or failed are skipped, which
-   * makes a re-run after a crash place only what is left.
+   * has no single dock row for it to follow. Only waiting or placing units are processed on a rerun.
    */
   private async runBatchImportFromDisk(
     importer: BatchUnitPlacer,
@@ -120,13 +119,14 @@ export class RequestBatchImportService implements RequestImportHook, OnApplicati
     const started = Date.now();
     const rows = await this.batches.findUnits(request.id);
 
-    const unreadable = await batchSourceProblem(root, download.contentPath ?? root, plan);
+    const pending = rows.filter((row) => row.status === 'waiting' || row.status === 'placing');
+    const unreadable = pending.length > 0 ? await batchSourceProblem(root, download.contentPath ?? root, plan) : null;
     if (unreadable && unreadable.errorClass !== 'EmptyDownload') {
       await this.failUnreadableBatch(download, request, unreadable, started);
       return;
     }
 
-    const missing = await incompleteBatchFiles(root, rows);
+    const missing = await incompleteBatchFiles(root, pending);
     if (missing > 0) {
       await this.holdIncompleteBatch(download, request, missing, started);
       return;
@@ -152,11 +152,11 @@ export class RequestBatchImportService implements RequestImportHook, OnApplicati
 
     const diskUnits = new Map(plan.units.map((unit) => [unit.primaryPath, unit]));
     let placed = rows.filter((row) => row.status === 'in_dock' || row.status === 'filed').length;
-    let failed = 0;
+    let discarded = rows.filter((row) => row.status === 'discarded').length;
+    let failed = rows.filter((row) => row.status === 'failed').length;
 
     let settledMidImport = false;
-    for (const row of rows) {
-      if (row.status !== 'waiting' && row.status !== 'placing') continue;
+    for (const row of pending) {
       if ((await this.requests.findById(request.id))?.request.status !== 'importing') {
         settledMidImport = true;
         break;
@@ -171,7 +171,10 @@ export class RequestBatchImportService implements RequestImportHook, OnApplicati
           let dockFileId =
             row.status === 'placing' && row.bookDockFileId !== null ? await this.adoptPlacedUnit(request.id, row.bookDockFileId) : null;
           if (dockFileId === null) {
-            await this.batches.updateUnit(row.id, { status: 'placing', errorMessage: null });
+            if (!(await this.batches.updateUnit(row.id, { status: 'placing', errorMessage: null }))) {
+              discarded++;
+              continue;
+            }
             dockFileId = await this.placeBatchUnit(importer, download, request, root, unit, containmentRoot, row.id);
             if (dockFileId === null) {
               settledMidImport = true;
@@ -192,7 +195,7 @@ export class RequestBatchImportService implements RequestImportHook, OnApplicati
 
     if (settledMidImport) {
       this.logger.warn(
-        `[book_request.batch_import] [end] requestId=${request.id} downloadId=${download.id} placed=${placed} failed=${failed} durationMs=${Date.now() - started} - the request was settled mid-import, stopping`,
+        `[book_request.batch_import] [end] requestId=${request.id} downloadId=${download.id} placed=${placed} discarded=${discarded} failed=${failed} durationMs=${Date.now() - started} - the request was settled mid-import, stopping`,
       );
       return this.markDownloadRemoved(
         download.id,
@@ -202,17 +205,21 @@ export class RequestBatchImportService implements RequestImportHook, OnApplicati
 
     // The request first: a crash between the two leaves a completed download that the resume sweep
     // settles, where the other order would leave the request at 'importing' for good.
-    const finished = await this.requests.updateIf(
-      request.id,
-      ['importing'],
-      placed > 0 ? { status: 'available' } : { status: 'failed', statusReason: 'None of the ticked books could be placed in the Library Dock.' },
-    );
+    const outcome =
+      discarded > 0 && discarded === rows.length
+        ? ({ status: 'cancelled', statusReason: ALL_BATCH_UNITS_DISCARDED } as const)
+        : placed > 0
+          ? ({ status: 'available' } as const)
+          : ({ status: 'failed', statusReason: 'None of the ticked books could be placed in the Library Dock.' } as const);
+    const finished = await this.requests.updateIf(request.id, ['importing'], outcome);
     if (!finished) {
       return this.markDownloadRemoved(download.id, 'The request was settled before the batch import could finish');
     }
+    // A dock discard can land after the importer read the units and before it settled the request.
+    if (outcome.status === 'available' && !rows.some((row) => row.status === 'filed')) await this.batches.cancelIfAllDiscarded(request.id);
     await this.downloads.updateIf(download.id, ['completed'], { status: 'imported' });
     this.logger.log(
-      `[book_request.batch_import] [end] requestId=${request.id} downloadId=${download.id} placed=${placed} failed=${failed} durationMs=${Date.now() - started} - batch import finished`,
+      `[book_request.batch_import] [end] requestId=${request.id} downloadId=${download.id} placed=${placed} discarded=${discarded} failed=${failed} durationMs=${Date.now() - started} - batch import finished`,
     );
     this.gateway.emitChanged();
     await this.removal.cleanupStagedDirectDownload(download);
@@ -439,7 +446,7 @@ async function batchSourceProblem(root: string, clientPath: string, plan: Releas
 async function incompleteBatchFiles(root: string, rows: BatchUnitRow[]): Promise<number> {
   let incomplete = 0;
   for (const row of rows) {
-    if ((row.status !== 'waiting' && row.status !== 'placing') || !row.fileSizes || row.fileSizes.length !== row.filePaths.length) continue;
+    if (!row.fileSizes || row.fileSizes.length !== row.filePaths.length) continue;
     for (let index = 0; index < row.filePaths.length; index++) {
       const size = await stat(join(root, row.filePaths[index])).then(
         (info) => info.size,

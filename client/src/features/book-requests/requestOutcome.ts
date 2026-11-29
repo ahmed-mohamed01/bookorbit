@@ -34,6 +34,10 @@ export interface RequestOutcome {
   params?: Record<string, string>
 }
 
+export function isAllDiscardedBatch({ kind, batch }: Pick<BookRequestItem, 'kind' | 'batch'>): boolean {
+  return kind === 'batch' && !!batch && batch.total > 0 && batch.discarded === batch.total
+}
+
 function isTransferring(request: BookRequestItem, live: BookRequestProgressEvent | null | undefined): boolean {
   const status = currentRequestProgress(request, live)?.status ?? request.download?.status
   return status === 'queued' || status === 'downloading'
@@ -49,6 +53,7 @@ export function requestOutcome(
   live: BookRequestProgressEvent | null | undefined,
   formatTime: (iso: string) => string,
 ): RequestOutcome {
+  if (isAllDiscardedBatch(request)) return { kind: 'settled', key: 'allDiscarded' }
   if (isTransferring(request, live) && request.download) return { kind: 'progress', key: null }
   if (request.status === 'failed') return { kind: 'failure', key: null }
 
@@ -56,7 +61,7 @@ export function requestOutcome(
 
   switch (request.status) {
     case 'available':
-      if (request.kind === 'batch' && !(request.batch && request.batch.total > 0 && request.batch.filed === request.batch.total))
+      if (request.kind === 'batch' && (!request.batch || request.batch.inDock > request.batch.filed))
         return { kind: 'settled', key: 'inBookDock', params: { time: settled } }
       return request.targetLibraryName
         ? { kind: 'settled', key: 'filedIn', params: { library: request.targetLibraryName, time: settled } }

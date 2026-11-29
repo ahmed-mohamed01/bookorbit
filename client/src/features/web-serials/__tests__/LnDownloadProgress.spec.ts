@@ -64,6 +64,21 @@ it('lists failed and held volumes in the finished summary', () => {
   expect(wrapper.get('h3').text()).toBe('Finished: 2 volumes filed, 1 failed, 1 needs review')
 })
 
+it('counts discarded volumes separately in the finished summary and keeps their downloads visible', () => {
+  const wrapper = mount(Component, {
+    props: {
+      downloads: [
+        { key: 'a', title: 'Vol. 1-2', kind: 'batch', volumes: [1, 2], discardedVolumes: [2], status: 'filed', percent: 100, error: null },
+        { key: 'b', title: 'Vol. 3', kind: 'batch', volumes: [3], status: 'discarded', percent: null, error: null },
+      ],
+    },
+    global: { plugins: [i18n] },
+  })
+  expect(wrapper.get('h3').text()).toBe('Finished: 1 volume filed, 2 volumes discarded')
+  expect(wrapper.text()).toContain('Vol. 3')
+  expect(wrapper.text()).toContain('Discarded in Library Dock')
+})
+
 it('counts a settled row with no parsed volumes as one', () => {
   const wrapper = mount(Component, {
     props: { downloads: [{ key: 'pack', title: 'Pack', kind: 'batch', volumes: [], status: 'failed', percent: null, error: 'Tracker error' }] },

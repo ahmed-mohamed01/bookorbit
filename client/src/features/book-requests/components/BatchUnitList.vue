@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { Check, CircleDashed, Loader2, TriangleAlert } from '@lucide/vue'
+import { Check, CircleDashed, Loader2, Trash2, TriangleAlert } from '@lucide/vue'
 import type { BatchUnitStatus, BatchUnitView } from '@bookorbit/types'
 import { formatBytes } from '@/lib/formatting'
 
@@ -8,13 +8,14 @@ defineProps<{ units: BatchUnitView[] }>()
 
 const { t } = useI18n()
 
-const STATUS_ICONS = { waiting: CircleDashed, placing: Loader2, in_dock: Check, filed: Check, failed: TriangleAlert } as const
+const STATUS_ICONS = { waiting: CircleDashed, placing: Loader2, in_dock: Check, filed: Check, discarded: Trash2, failed: TriangleAlert } as const
 
 const STATUS_TONES: Record<BatchUnitStatus, string> = {
   waiting: 'text-muted-foreground',
   placing: 'text-info',
   in_dock: 'text-success',
   filed: 'text-success',
+  discarded: 'text-muted-foreground',
   failed: 'text-destructive',
 }
 
@@ -31,7 +32,10 @@ function unitLabel(unit: BatchUnitView): string {
         <div class="min-w-0">
           <p class="line-clamp-2 text-sm break-words text-foreground">{{ unitLabel(unit) }}</p>
           <p v-if="unit.sizeBytes !== null" class="text-xs text-muted-foreground tabular-nums">{{ formatBytes(unit.sizeBytes) }}</p>
-          <p v-if="unit.errorMessage" class="mt-0.5 line-clamp-2 text-xs break-words text-destructive">
+          <p v-if="unit.status === 'discarded'" class="mt-0.5 text-xs text-muted-foreground">
+            {{ t('bookRequests.batch.units.discardedHelp') }}
+          </p>
+          <p v-else-if="unit.errorMessage" class="mt-0.5 line-clamp-2 text-xs break-words text-destructive">
             {{ unit.errorMessage }}
           </p>
         </div>

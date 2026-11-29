@@ -300,11 +300,11 @@ export class WebSerialsPrintService implements OnModuleInit {
     const approver = user.isSuperuser || user.permissions?.includes(Permission.ManageBookRequests);
     const active =
       (await this.activeRequest(user, matchId)) ?? (approver ? (await this.repo.findSeriesRequests(user.id, 'novel', matchId))[0] : undefined);
-    const requested = new Set(
+    const requested = new Map(
       active
         ? (await this.repo.listVolumeRequests(user.id, 'novel', matchId))
             .filter((row) => row.bookRequestId === active.bookRequestId)
-            .map((row) => Number(row.volume))
+            .map((row) => [Number(row.volume), row.createdAt] as const)
         : [],
     );
     const role = user.isSuperuser || user.permissions?.includes(Permission.ManageBookRequests) ? 'approver' : 'requester';
@@ -325,6 +325,7 @@ export class WebSerialsPrintService implements OnModuleInit {
     };
     const failedErrors = new Map<number, string | null>();
     const covered = new Set<number>();
+    const discarded = new Set<number>();
     if (active) {
       const ids = (await this.repo.findBatchIds([active.id])).get(active.id) ?? [];
       for (let i = 0; i < ids.length; i += 50) {
@@ -332,36 +333,32 @@ export class WebSerialsPrintService implements OnModuleInit {
         const batches = await this.batches.findBatchUnits(chunk);
         const summaries = new Map((await this.visibleRequests(chunk, user)).map((request) => [request.id, request]));
         for (const [batchId, units] of batches) {
-          const volumes = [
-            ...new Set(units.flatMap((unit) => parseReleaseVolumes(unit.title ?? basename(unit.primaryPath), input.volumeCount) ?? [])),
-          ];
           const summary = summaries.get(batchId);
-          const held = units.find((u) => u.status === 'in_dock' && u.errorMessage);
-          const status =
-            units.every((u) => u.status === 'filed') && units.length
-              ? 'filed'
-              : ['grabbed', 'downloading'].includes(summary?.status ?? '')
-                ? 'downloading'
-                : held && units.every((u) => ['filed', 'failed'].includes(u.status) || (u.status === 'in_dock' && u.errorMessage))
-                  ? 'held'
-                  : units.some((u) => u.status === 'in_dock')
-                    ? 'filing'
-                    : units.some((u) => u.status === 'placing')
-                      ? 'downloading'
-                      : units.some((u) => u.status === 'failed')
-                        ? 'failed'
-                        : 'waiting';
-          state.downloads.push({
-            key: `batch:${batchId}`,
-            title: summaries.get(batchId)?.title ?? `Volumes ${compressVolumeRanges(volumes)}`,
-            kind: 'batch',
-            volumes,
-            status,
-            percent: summaries.get(batchId)?.download?.progressPercent ?? null,
-            error: held?.errorMessage ?? units.find((u) => u.status === 'failed')?.errorMessage ?? null,
-          });
+          const remaining = units.filter((unit) => unit.status !== 'discarded');
+          const held = remaining.find((unit) => unit.status === 'in_dock' && unit.errorMessage);
+          let status: WebSerialPrintState['downloads'][number]['status'] = 'waiting';
+          if (units.length && !remaining.length) status = 'discarded';
+          else if (remaining.length && remaining.every((unit) => unit.status === 'filed')) status = 'filed';
+          else if (['grabbed', 'downloading'].includes(summary?.status ?? '')) status = 'downloading';
+          else if (held && remaining.every((unit) => ['filed', 'failed'].includes(unit.status) || (unit.status === 'in_dock' && unit.errorMessage)))
+            status = 'held';
+          else if (remaining.some((unit) => unit.status === 'in_dock')) status = 'filing';
+          else if (remaining.some((unit) => unit.status === 'placing')) status = 'downloading';
+          else if (remaining.some((unit) => unit.status === 'failed')) status = 'failed';
+
+          const volumes = new Set<number>();
+          const discardedVolumes = new Set<number>();
+          const remainingVolumes = new Set<number>();
           for (const unit of units) {
             for (const volume of parseReleaseVolumes(unit.title ?? basename(unit.primaryPath), input.volumeCount) ?? []) {
+              volumes.add(volume);
+              if (unit.status === 'discarded') {
+                discardedVolumes.add(volume);
+                const requestedAt = requested.get(volume);
+                if (requestedAt && unit.updatedAt >= requestedAt) discarded.add(volume);
+                continue;
+              }
+              remainingVolumes.add(volume);
               const entry = state.volumes[volume - 1]!;
               if (unit.status === 'failed') failedErrors.set(volume, unit.errorMessage);
               else if (unit.status !== 'filed') {
@@ -371,6 +368,17 @@ export class WebSerialsPrintService implements OnModuleInit {
               }
             }
           }
+          const discardedOnly = [...discardedVolumes].filter((volume) => !remainingVolumes.has(volume));
+          state.downloads.push({
+            key: `batch:${batchId}`,
+            title: summary?.title ?? `Volumes ${compressVolumeRanges([...volumes])}`,
+            kind: 'batch',
+            volumes: [...volumes],
+            ...(status !== 'discarded' && discardedOnly.length ? { discardedVolumes: discardedOnly } : {}),
+            status,
+            percent: summary?.download?.progressPercent ?? null,
+            error: held?.errorMessage ?? remaining.find((unit) => unit.status === 'failed')?.errorMessage ?? null,
+          });
         }
       }
       const children = await this.repo.findVolumeChildren(active.id);
@@ -413,6 +421,10 @@ export class WebSerialsPrintService implements OnModuleInit {
         else if ((status === 'downloading' || status === 'waiting') && entry.state !== 'in_dock') entry.state = 'downloading';
         else if (status === 'failed') failedErrors.set(child.volume, request.statusReason);
         if (status !== 'failed' && status !== 'filed') covered.add(child.volume);
+      }
+      for (const volume of discarded) {
+        const entry = state.volumes[volume - 1]!;
+        if (!covered.has(volume) && entry.state === 'requested') entry.state = 'missing';
       }
       for (const [volume, error] of failedErrors)
         if (!covered.has(volume) && state.volumes[volume - 1]!.state !== 'owned') state.volumes[volume - 1]!.error = error;

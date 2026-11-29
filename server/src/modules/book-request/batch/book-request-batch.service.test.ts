@@ -349,7 +349,8 @@ describe('BookRequestBatchService.retry', () => {
   });
 
   it.each([
-    ['a request that is not failed', { status: 'available' }],
+    ['an available request', { status: 'available' }],
+    ['a cancelled batch', { status: 'cancelled' }],
     ['a single request', { kind: 'single' }],
     ['a batch with no download row', { download: null }],
     ['a download with no client key', { download: { clientKey: null } }],
@@ -479,8 +480,9 @@ describe('BookRequestBatchService system seams', () => {
     expect(gateway.emitChanged).toHaveBeenCalledOnce();
   });
 
-  it('findBatchUnits groups units by request id', async () => {
+  it('findBatchUnits groups units by request id and keeps discarded units for print tracking', async () => {
     const unit = {
+      updatedAt: new Date('2026-11-28T18:00:00Z'),
       unitIndex: 0,
       title: 'A',
       primaryPath: 'a.epub',
@@ -496,16 +498,19 @@ describe('BookRequestBatchService system seams', () => {
           { ...unit, id: 1, requestId: 10, filePaths: ['a.epub'] },
           { ...unit, id: 2, requestId: 12 },
           { ...unit, id: 3, requestId: 10, unitIndex: 1 },
+          { ...unit, id: 4, requestId: 10, unitIndex: 2, status: 'discarded' },
+          { ...unit, id: 5, requestId: 13, status: 'discarded' },
         ]),
       },
     });
-    await expect(service.findBatchUnits([10, 12])).resolves.toEqual(
+    await expect(service.findBatchUnits([10, 12, 13])).resolves.toEqual(
       new Map([
-        [10, [unit, { ...unit, unitIndex: 1 }]],
+        [10, [unit, { ...unit, unitIndex: 1 }, { ...unit, unitIndex: 2, status: 'discarded' }]],
         [12, [unit]],
+        [13, [{ ...unit, status: 'discarded' }]],
       ]),
     );
-    expect(batches.findUnitsForRequests).toHaveBeenCalledExactlyOnceWith([10, 12]);
+    expect(batches.findUnitsForRequests).toHaveBeenCalledExactlyOnceWith([10, 12, 13]);
   });
 
   it('findBatchUnits rejects more than 50 ids', async () => {

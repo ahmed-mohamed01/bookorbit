@@ -181,6 +181,7 @@ function setup(
     cleanupUnitWorkDir: vi.fn().mockResolvedValue(undefined),
     removeJobWorkDir: vi.fn().mockResolvedValue(undefined),
   };
+  const seriesUnits = { markChapter: vi.fn().mockResolvedValue(true) };
   const runner = new WebSerialsJobRunnerService(
     repo as never,
     { ready: Promise.resolve({ requeued: [] }) } as never,
@@ -188,13 +189,14 @@ function setup(
     engines as never,
     importer as never,
     notifications as never,
+    seriesUnits as never,
   );
   const clock = { offset: 0 };
   vi.spyOn(runner as unknown as { now: () => Date }, 'now').mockImplementation(() => new Date(Date.now() + clock.offset));
   vi.spyOn(runner as unknown as { sleep: (ms: number) => Promise<void> }, 'sleep').mockImplementation(async (ms) => {
     clock.offset += ms;
   });
-  return { runner, repo, client, importer, items, engines, settings, notifications };
+  return { runner, repo, client, importer, items, engines, settings, notifications, seriesUnits };
 }
 
 const finalTransition = (repo: ReturnType<typeof setup>['repo']) => repo.transitionJob.mock.calls.at(-1)!;
@@ -1821,6 +1823,49 @@ describe('WebSerialsJobRunnerService engine cleanup', () => {
     expect(client.discardUnit).toHaveBeenCalledWith(CONN, [{ unitKey: 'c1', remote: { chapterId: '1' } }]);
   });
 
+  it.each([{ ledgerKeys: [] }, { ledgerKeys: ['c1'] }])(
+    'classifies a chapter EPUB already filed by an interrupted run (%j)',
+    async ({ ledgerKeys }) => {
+      const { runner, client, importer, repo, seriesUnits, items } = setup();
+      repo.findLedgerKeysForBook.mockResolvedValue(ledgerKeys);
+      client.getSeries.mockResolvedValue({ ...series, kind: 'novel' } as EngineSeries);
+      client.download.mockResolvedValue({ stream: null, fileName: 'chapter.epub', format: 'epub', size: 1 });
+      importer.importUnit.mockRejectedValueOnce(new DuplicateBookError(77));
+      const match: NonNullable<WebSerialJobRow['metadata']['match']> = {
+        provider: 'mangabaka',
+        id: '42',
+        title: 'Matched Saga',
+        url: 'https://example.com/42',
+        year: null,
+        authors: [],
+        artists: [],
+        status: 'unknown',
+        genres: [],
+      };
+
+      await runner.runJob(job({ kind: 'novel', seriesKey: 'n:5', metadata: { match } }));
+
+      expect(items[0]).toMatchObject({ status: 'skipped', bookId: 77 });
+      expect(repo.findLedgerKeysForBook).toHaveBeenCalledExactlyOnceWith(7, 'n:5', 77);
+      expect(seriesUnits.markChapter).toHaveBeenCalledExactlyOnceWith(77, 'Matched Saga', { onlyIfUnitUnset: true });
+      expect(seriesUnits.markChapter).toHaveBeenCalledBefore(repo.recordImports);
+    },
+  );
+
+  it('preserves the classification of a path duplicate with an unrelated ledger key', async () => {
+    const { runner, client, importer, repo, seriesUnits, items } = setup();
+    client.getSeries.mockResolvedValue({ ...series, kind: 'novel' } as EngineSeries);
+    client.download.mockResolvedValue({ stream: null, fileName: 'chapter.epub', format: 'epub', size: 1 });
+    importer.importUnit.mockRejectedValueOnce(new DuplicateBookError(77));
+    repo.findLedgerKeysForBook.mockResolvedValue(['c1', 'volume-1:1-20']);
+
+    await runner.runJob(job({ kind: 'novel', seriesKey: 'n:5' }));
+
+    expect(items[0]).toMatchObject({ status: 'skipped', bookId: 77 });
+    expect(repo.findLedgerKeysForBook).toHaveBeenCalledExactlyOnceWith(7, 'n:5', 77);
+    expect(seriesUnits.markChapter).not.toHaveBeenCalled();
+  });
+
   it('keeps the engine copy of a failed unit so a retry can reuse it', async () => {
     const { runner, client, importer } = setup();
     importer.importUnit.mockRejectedValue(new Error('dock refused'));
@@ -2015,7 +2060,7 @@ describe('WebSerialsJobRunnerService LNReader volumes', () => {
 
     await runner.runJob(novelJob());
 
-    expect(repo.findLedgerKeysForBook).toHaveBeenCalledWith(7, 'nl:src:abc', 77);
+    expect(repo.findLedgerKeysForBook).toHaveBeenCalledExactlyOnceWith(7, 'nl:src:abc', 77);
     expect(items[0]).toMatchObject({ status: 'failed', error: expect.stringContaining('shorter copy of this volume') });
     expect(repo.recordImports).not.toHaveBeenCalled();
   });

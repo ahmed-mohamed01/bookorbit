@@ -390,6 +390,7 @@ const COLUMN_STATEMENTS = [
   `CREATE SEQUENCE IF NOT EXISTS web_serial_queue_front_seq AS bigint INCREMENT BY -1 START WITH -1;`,
   `ALTER TABLE "${SETTINGS}" ADD COLUMN IF NOT EXISTS "novel_index_daily_budget" integer DEFAULT 1500 NOT NULL;`,
   `ALTER TABLE "${SETTINGS}" ADD COLUMN IF NOT EXISTS "illustrator_backfill_done_at" timestamp with time zone;`,
+  `ALTER TABLE "${SETTINGS}" ADD COLUMN IF NOT EXISTS "chapter_unit_backfill_done_at" timestamptz;`,
   `ALTER TABLE "${NOVEL_INDEX}" ADD COLUMN IF NOT EXISTS "author" varchar(500);`,
   `ALTER TABLE "${NOVEL_INDEX_SOURCES}" ADD COLUMN IF NOT EXISTS "empty_page" integer;`,
   `ALTER TABLE "${NOVEL_INDEX_SOURCES}" ADD COLUMN IF NOT EXISTS "first_page_failures" integer DEFAULT 0 NOT NULL;`,

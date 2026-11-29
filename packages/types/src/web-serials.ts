@@ -919,7 +919,9 @@ export interface WebSerialPrintDownload {
   title: string;
   kind: "batch" | "single";
   volumes: number[];
-  status: "waiting" | "downloading" | "filing" | "filed" | "failed" | "held";
+  /** Volumes only represented by discarded units in a mixed batch. */
+  discardedVolumes?: number[];
+  status: "waiting" | "downloading" | "filing" | "filed" | "failed" | "held" | "discarded";
   percent: number | null;
   error: string | null;
 }

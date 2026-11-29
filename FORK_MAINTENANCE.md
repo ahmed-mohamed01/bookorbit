@@ -1006,6 +1006,16 @@ includes the follow-up fixes.
 | `server/src/modules/book-request/fulfillment/request-fulfillment.service.test.ts`    |       560/21 |       47/18 | Fork-only cases moved to `request-fulfillment-fork.service.test.ts`.                                           |
 | `server/src/modules/book-metadata-fetch/book-metadata-fetch-orchestrator.service.ts` |          5/0 |         8/0 | Reads with `seriesMemberships.findByBookId` and writes fetched series memberships through the metadata writer. |
 
+### Batch discard outcome
+
+Measured against the same merge tree and upstream baseline.
+
+| Upstream file                                            | Before (+/-) | After (+/-) | Remaining hook                                                                        |
+| -------------------------------------------------------- | -----------: | ----------: | ------------------------------------------------------------------------------------- |
+| `client/src/features/book-requests/requestOutcome.ts`    |          2/0 |         7/0 | Uses the batch summary for the all-discarded outcome and the count still in the Dock. |
+| `client/src/features/book-requests/requestStatusCard.ts` |          0/0 |         4/1 | Reuses the batch predicate and outcome copy for the detail card.                      |
+| `client/src/locales/en.json`                             |      2888/48 |     2895/49 | Adds labels and summaries for dock discards and print download history.               |
+
 ### Book Knowledge as the story guide
 
 Measured with `git diff -w --numstat upstream/main` on 2026-11-26 (36 added, 3 removed, 26 of the added in one test).
@@ -1473,18 +1483,32 @@ enum members (see the conflict table).
 - **Scoped move-to-top.** `moveJobToTop` reorders globally for superusers and `ManageAppSettings`
   holders and only among the owner's own queued jobs otherwise. The job response carries
   `canMoveToTop` from the same scope, so the client never offers a move that would change nothing.
-- **Chapter units (since the v3.10.0 merge).** `WebSerialsSeriesUnitService.markChapter` runs after a
-  chapter-packaged import and re-sends every membership of the book through `replaceForBook` with
-  `unit: 'chapter'` on the matching series, so upstream's series page, gaps and Up Next keep chapters
-  apart from volumes. It never throws (a missing unit only reads as a volume) and is not transactional.
-  A boot backfill marks the primary membership of already-filed chapter books whose content is all EPUB
-  and whose primary unit is null, in keyset batches of 200. It runs its candidate query on every boot
-  (no done flag), bumps `books.updated_at` once per marked book (one Kobo resend), marks a re-homed
-  primary series too, and sets again a unit cleared by hand. CBZ chapters are left to upstream, whose
-  path rules rewrite the unit on every scan in a library with regex rules; in a library without them a
-  CBZ chapter keeps a null unit and reads as a volume.
+- **Chapter units (since the v3.10.0 merge).** `WebSerialsSeriesUnitService.markChapter` runs after
+  chapter filing and when the job runner recovers a duplicate after filing. Duplicate recovery only
+  marks a null unit and skips the mark if the book has a ledger key outside the item being recovered.
+  The transaction locks `book_metadata` first, as upstream's scalar edit path does, then reads memberships
+  and calls `replaceForBook`. Upstream's series-only edit takes `book_series` first. Chapter marking retries
+  the whole transaction up to three attempts with a short backoff. It sets `unit: 'chapter'` on the
+  matching series so upstream's series page, gaps and Up Next keep chapters apart from volumes.
+  The boot backfill marks null primary units on already-filed EPUB chapters in keyset batches of 200.
+  Fork bootstrap SQL adds the done timestamp in `web_serial_settings`. Later boots skip the scan
+  after it completes. When chapter marking exhausts its retries, it clears the flag so the backfill
+  can run again. A failed clear is retried at the start of the next chapter mark in the running process.
+  Backfill writes bump `books.updated_at` once per marked book for Kobo. CBZ backfill and scan-time
+  classification stay with upstream's library path rules.
 
 **Plugin removal:** unregister `WebSerialsModule` in `app.module.ts`; its tables stay in place, unused.
+
+## Batch request overlay
+
+The fork-owned batch import and Library Dock filing code lives in
+`server/src/modules/book-request/batch/`. The batch bootstrap SQL in
+`book-request-batch-schema.ts` extends the unit status CHECK with `discarded`. A Dock discard is
+terminal for the unit and `resetUnitsForRetry` only resets failed units. A resumed import must claim
+the unit before reserving a new Dock destination. Dock discards are serialized per request and settle
+the unit and any all-discarded cancellation in the same transaction. The list and detail card show
+the same outcome. Print download history keeps discarded units in the original selection, and an
+unowned volume can be requested again once a discard leaves it without another active download.
 
 ## Story guide content route for Absorb
 
@@ -2338,6 +2362,8 @@ new version without the patch first, and update the Dockerfile check's path and 
 
 Each of these was analysed and deliberately left alone. Re-attempting them wastes time.
 
+- **Common chapter-mark lock order** - upstream's scalar and series-only edit paths take locks in
+  opposite orders. A common order would require editing upstream writers.
 - **`audio.extractor.ts`** - 188 raw but only **26 semantic**. Upstream already owns the
   ASIN / `audible_asin` / `librofm_isbn` extraction and all audiobook parsing. The sole
   fork change is removing upstream's `try/catch` so ffprobe failures propagate instead of

@@ -72,8 +72,28 @@ describe('requestOutcome', () => {
   })
 
   it('reports a fully filed batch in its library', () => {
-    const row = request({ status: 'available', kind: 'batch', targetLibraryName: 'Main', batch: { total: 2, inDock: 2, filed: 2, failed: 0 } })
+    const row = request({
+      status: 'available',
+      kind: 'batch',
+      targetLibraryName: 'Main',
+      batch: { total: 2, inDock: 2, filed: 2, failed: 0, discarded: 0 },
+    })
     expect(requestOutcome(row, null, formatTime)).toEqual({ kind: 'settled', key: 'filedIn', params: { library: 'Main', time: TIME } })
+  })
+
+  it('reports a batch with one filed and one discarded volume in its library', () => {
+    const row = request({
+      status: 'available',
+      kind: 'batch',
+      targetLibraryName: 'Main',
+      batch: { total: 2, inDock: 1, filed: 1, failed: 0, discarded: 1 },
+    })
+    expect(requestOutcome(row, null, formatTime)).toEqual({ kind: 'settled', key: 'filedIn', params: { library: 'Main', time: TIME } })
+  })
+
+  it.each(['available', 'cancelled'] as const)('reports an all-discarded batch with status %s', (status) => {
+    const row = request({ status, kind: 'batch', batch: { total: 2, inDock: 0, filed: 0, failed: 0, discarded: 2 } })
+    expect(requestOutcome(row, null, formatTime)).toEqual({ kind: 'settled', key: 'allDiscarded' })
   })
 
   it('keeps a failed batch a failure so the row shows its status reason', () => {

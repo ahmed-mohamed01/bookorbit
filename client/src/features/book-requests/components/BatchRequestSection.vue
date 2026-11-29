@@ -56,6 +56,9 @@ async function handleRetry() {
       {{ t('bookRequests.batch.retry.button') }}
     </Button>
     <p class="text-xs text-muted-foreground">{{ t('bookRequests.batch.retry.help') }}</p>
+    <p v-if="request.batch?.discarded" class="text-xs text-muted-foreground">
+      {{ t('bookRequests.batch.retry.discarded', { count: request.batch.discarded }) }}
+    </p>
   </div>
 
   <BatchUnitList v-if="units.length" :units="units" />

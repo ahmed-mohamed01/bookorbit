@@ -61,14 +61,15 @@ export class BookRequestBatchService {
     return true;
   }
 
-  async findBatchUnits(batchRequestIds: number[]): Promise<Map<number, BatchUnitView[]>> {
+  async findBatchUnits(batchRequestIds: number[]): Promise<Map<number, (BatchUnitView & { updatedAt: Date })[]>> {
     if (batchRequestIds.length > 50) throw new BadRequestException('At most 50 request ids are allowed');
-    const result = new Map<number, BatchUnitView[]>();
+    const result = new Map<number, (BatchUnitView & { updatedAt: Date })[]>();
     if (batchRequestIds.length === 0) return result;
     for (const row of await this.batches.findUnitsForRequests(batchRequestIds)) {
       const units = result.get(row.requestId);
-      if (units) units.push(toUnitView(row));
-      else result.set(row.requestId, [toUnitView(row)]);
+      const unit = { ...toUnitView(row), updatedAt: row.updatedAt };
+      if (units) units.push(unit);
+      else result.set(row.requestId, [unit]);
     }
     return result;
   }

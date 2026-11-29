@@ -150,6 +150,13 @@ describe('requestCardModel', () => {
     expect(card.sentence).toBe('bookRequests.outcome.filedIn {"library":"Fiction","time":"14 minutes ago"}')
   })
 
+  it.each(['available', 'cancelled'] as const)('shows an all-discarded batch with status %s as stopped', (status) => {
+    const card = model({
+      request: request({ status, kind: 'batch', batch: { total: 2, inDock: 0, filed: 0, failed: 0, discarded: 2 } }),
+    })
+    expect(card).toMatchObject({ tone: 'stopped', icon: 'stopped', headline: 'bookRequests.outcome.allDiscarded', sentence: null })
+  })
+
   describe('an upload', () => {
     const UPLOAD = {
       ...DOWNLOAD,

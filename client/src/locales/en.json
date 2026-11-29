@@ -11409,6 +11409,7 @@
       "retry": {
         "button": "Retry import",
         "help": "Imports the books again from the files already downloaded. Nothing downloads again.",
+        "discarded": "Retry skips {count, plural, one {# discarded book} other {# discarded books}}.",
         "failed": "Could not retry the import"
       },
       "noClient": "Picking books needs a client that can skip files: qBittorrent, Transmission or Deluge.",
@@ -11423,11 +11424,13 @@
       },
       "units": {
         "heading": "Books in this batch",
+        "discardedHelp": "Discarded in the Library Dock - retry skips it.",
         "status": {
           "waiting": "Waiting for download",
           "placing": "Placing",
           "in_dock": "In Library Dock",
           "filed": "In library",
+          "discarded": "Discarded",
           "failed": "Failed"
         }
       }
@@ -12245,6 +12248,7 @@
       "inBookDock": "In Library Dock {time}",
       "rejected": "Rejected {time}",
       "cancelled": "Cancelled {time}",
+      "allDiscarded": "All volumes discarded in Library Dock",
       "awaitingApproval": "Waiting for approval",
       "awaitingReview": "Waiting for a manual check",
       "failedUnknown": "Stopped without a reason from the indexer",
@@ -20433,6 +20437,7 @@
       "finished": "Finished: {summary}",
       "finishedCount": {
         "filed": "{count, plural, one {# volume filed} other {# volumes filed}}",
+        "discarded": "{count, plural, one {# volume discarded} other {# volumes discarded}}",
         "failed": "{count, plural, one {# failed} other {# failed}}",
         "held": "{count, plural, one {# needs review} other {# need review}}"
       },
@@ -20442,6 +20447,7 @@
         "filing": "Filing into library",
         "held": "Needs review in Library Dock",
         "filed": "Filed into library",
+        "discarded": "Discarded in Library Dock",
         "failed": "Download failed"
       },
       "requestTitle": "Ask for the volumes you are missing",

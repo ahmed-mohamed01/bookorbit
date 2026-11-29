@@ -78,7 +78,7 @@ describe('BatchDownloadJobDecorator through RequestDownloadJobSource', () => {
 
   it('shows the import phase as books placed in the Library Dock once the transfer is done', async () => {
     const { items, batches } = await listed({ 40: 'batch' }, [page({ status: 'completed', progressPercent: 100 })], {
-      40: { total: 12, inDock: 5, filed: 0, failed: 1 },
+      40: { total: 12, inDock: 5, filed: 0, failed: 1, discarded: 0 },
     });
     expect(items[0]!.item).toMatchObject({ kind: 'batch', status: 'running', phase: null, done: 5, total: 12, extra: { failed: 1 } });
     expect(items[0]!.key).toEqual({ prefix: [0, 0], suffix: [1], id: 11 });
@@ -87,7 +87,7 @@ describe('BatchDownloadJobDecorator through RequestDownloadJobSource', () => {
 
   it('counts failed units on a finished batch and keeps it completed', async () => {
     const { items } = await listed({ 40: 'batch' }, [page({ status: 'imported', importedAt: new Date('2026-11-15T12:00:00.000Z') })], {
-      40: { total: 12, inDock: 11, filed: 3, failed: 1 },
+      40: { total: 12, inDock: 11, filed: 3, failed: 1, discarded: 0 },
     });
     expect(items[0]!.item).toMatchObject({ kind: 'batch', status: 'completed', done: null, total: null, extra: { failed: 1 } });
   });
@@ -96,7 +96,7 @@ describe('BatchDownloadJobDecorator through RequestDownloadJobSource', () => {
     const { items, batches } = await listed(
       { 40: 'batch', 41: 'single', 42: 'batch' },
       [page(), page({ id: 12, requestId: 41, status: 'completed' }), page({ id: 13, requestId: 42, status: 'completed' })],
-      { 42: { total: 3, inDock: 0, filed: 0, failed: 0 } },
+      { 42: { total: 3, inDock: 0, filed: 0, failed: 0, discarded: 0 } },
     );
     expect(batches.findKinds).toHaveBeenCalledTimes(1);
     expect(batches.findKinds).toHaveBeenCalledWith([40, 41, 42]);

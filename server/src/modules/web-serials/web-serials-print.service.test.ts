@@ -15,6 +15,8 @@ import type { RequestUser } from '../../common/types/request-user';
 
 const user = { id: 7 } as RequestUser;
 const input = { title: 'Story', altTitles: ['Other'], authors: ['Author'], url: 'https://example.com/1', volumeCount: 4 };
+const requestedAt = new Date('2026-11-28T12:00:00Z');
+const discardedAt = new Date('2026-11-28T13:00:00Z');
 const row = { id: 1, userId: 7, kind: 'novel', matchId: '12', bookRequestId: 9, seriesKeys: ['story'] };
 async function setup() {
   const repo = {
@@ -26,7 +28,9 @@ async function setup() {
     findSeriesRequestByBatch: vi.fn().mockResolvedValue(row),
     insertVolumeChild: vi.fn(),
     findSeriesRequests: vi.fn().mockResolvedValue([row]),
-    listVolumeRequests: vi.fn().mockResolvedValue([1, 2, 3, 4].map((volume) => ({ volume: String(volume), bookRequestId: 9 }))),
+    listVolumeRequests: vi
+      .fn()
+      .mockResolvedValue([1, 2, 3, 4].map((volume) => ({ volume: String(volume), bookRequestId: 9, createdAt: requestedAt }))),
     findBatchIds: vi.fn().mockResolvedValue(new Map([[1, [10]]])),
     insertSeriesRequest: vi.fn().mockResolvedValue(row),
     upsertVolumeRequest: vi.fn(),
@@ -94,6 +98,43 @@ it('failed unit keeps the volume requested and carries its error', async () => {
   requests.findBatchUnits.mockResolvedValue(new Map([[10, [{ title: 'Story Vol 1', status: 'failed', errorMessage: 'Download failed' }]]]));
   expect((await service.getState(user, '12', input)).volumes[0]).toEqual({ volume: 1, state: 'requested', bookId: null, error: 'Download failed' });
 });
+it('keeps all-discarded batches in history and makes their volumes requestable again', async () => {
+  const { service, requests } = await setup();
+  requests.findBatchUnits.mockResolvedValue(new Map([[10, [{ title: 'Story Vol 1-2', status: 'discarded', updatedAt: discardedAt }]]]));
+
+  const state = await service.getState(user, '12', input);
+
+  expect(state.downloads).toEqual([expect.objectContaining({ key: 'batch:10', volumes: [1, 2], status: 'discarded' })]);
+  expect(state.volumes.map((volume) => volume.state)).toEqual(['missing', 'missing', 'requested', 'requested']);
+});
+
+it('keeps the full selection in mixed history and respects a newer request or replacement', async () => {
+  const { service, repo, requests } = await setup();
+  repo.listVolumeRequests.mockResolvedValue([
+    { volume: '1', bookRequestId: 9, createdAt: requestedAt },
+    { volume: '2', bookRequestId: 9, createdAt: new Date('2026-11-28T14:00:00Z') },
+    { volume: '3', bookRequestId: 9, createdAt: requestedAt },
+  ]);
+  repo.findBatchIds.mockResolvedValue(new Map([[1, [10, 11]]]));
+  requests.findBatchUnits.mockResolvedValue(
+    new Map([
+      [
+        10,
+        [
+          { title: 'Story Vol 1-3', status: 'discarded', updatedAt: discardedAt },
+          { title: 'Story Vol 4', status: 'filed' },
+        ],
+      ],
+      [11, [{ title: 'Story Vol 3', status: 'in_dock' }]],
+    ]),
+  );
+
+  const state = await service.getState(user, '12', input);
+
+  expect(state.downloads[0]).toMatchObject({ key: 'batch:10', volumes: [1, 2, 3, 4], discardedVolumes: [1, 2, 3], status: 'filed' });
+  expect(state.volumes.map((volume) => volume.state)).toEqual(['missing', 'requested', 'in_dock', 'missing']);
+});
+
 it('requestVolumes files one request with autoGrab false and the novel default library', async () => {
   const { service, repo, requests } = await setup();
   repo.findSeriesRequests.mockResolvedValue([]);

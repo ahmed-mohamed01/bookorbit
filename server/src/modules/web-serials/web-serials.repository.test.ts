@@ -2,6 +2,7 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 
+import { bookMetadata } from '../../db/schema';
 import { webSerialJobs } from './schema/web-serials.schema';
 import { webSerialMangaVolumeOwned, webSerialRangesCover } from '@bookorbit/types';
 import { WebSerialsRepository } from './web-serials.repository';
@@ -13,6 +14,7 @@ function queryBuilder<T>(result: T) {
   const builder: Record<string, ReturnType<typeof vi.fn>> & { then?: Promise<T>['then'] } = {};
   for (const method of [
     'from',
+    'for',
     'where',
     'orderBy',
     'limit',
@@ -104,6 +106,20 @@ describe('WebSerialsRepository relative queue order', () => {
   });
 });
 
+describe('WebSerialsRepository chapter lock', () => {
+  it('locks the metadata row inside the chapter transaction', async () => {
+    const db = mockDb();
+    const repo = new WebSerialsRepository(db as never);
+
+    await repo.transaction((tx) => repo.lockChapterMetadata(42, tx));
+
+    const lock = builderAt(db.select);
+    expect(lock.from).toHaveBeenCalledWith(bookMetadata);
+    expect(whereSql(lock)).toMatchObject({ sql: '"book_metadata"."book_id" = $1', params: [42] });
+    expect(lock.for).toHaveBeenCalledWith('no key update');
+  });
+});
+
 describe('WebSerialsRepository settings', () => {
   it('reads the singleton row', async () => {
     const row = { id: 1, mangaUrl: 'http://m' };
@@ -121,6 +137,31 @@ describe('WebSerialsRepository settings', () => {
     const builder = builderAt(db.insert);
     expect(builder.values).toHaveBeenCalledWith({ id: 1, maxConcurrentJobs: 3 });
     expect(builder.onConflictDoUpdate!.mock.calls[0]![0].set).toMatchObject({ maxConcurrentJobs: 3 });
+  });
+
+  it('reads an absent or cleared chapter backfill flag as incomplete', async () => {
+    const db = mockDb({ select: [[], [{ doneAt: null }], [{ doneAt: new Date() }]] });
+    const repo = new WebSerialsRepository(db as never);
+
+    await expect(repo.isChapterUnitBackfillDone()).resolves.toBe(false);
+    await expect(repo.isChapterUnitBackfillDone()).resolves.toBe(false);
+    await expect(repo.isChapterUnitBackfillDone()).resolves.toBe(true);
+    expect(whereSql(builderAt(db.select))).toMatchObject({ params: [1] });
+  });
+
+  it('upserts the chapter backfill timestamp and clears it on the singleton row', async () => {
+    const db = mockDb({ insert: [[{ id: 1 }]] });
+    const repo = new WebSerialsRepository(db as never);
+
+    await repo.markChapterUnitBackfillDone();
+    await repo.clearChapterUnitBackfillDone();
+
+    const insert = builderAt(db.insert);
+    expect(insert.values).toHaveBeenCalledWith({ id: 1, chapterUnitBackfillDoneAt: expect.any(Date) });
+    expect(insert.onConflictDoUpdate!.mock.calls[0]![0].set).toMatchObject({ chapterUnitBackfillDoneAt: expect.any(Date) });
+    const update = builderAt(db.update);
+    expect(update.set).toHaveBeenCalledWith({ chapterUnitBackfillDoneAt: null });
+    expect(whereSql(update)).toMatchObject({ params: [1] });
   });
 
   it('records a check only while the tested url is still the saved one', async () => {
@@ -943,7 +984,7 @@ describe('WebSerialsRepository volume requests', () => {
     expect(builder.values).toHaveBeenCalledWith({ userId: 7, kind: 'novel', matchId: '12', volume: '2', bookRequestId: 9 });
     const conflict = builder.onConflictDoUpdate!.mock.calls[0]![0];
     expect(conflict.target).toHaveLength(4);
-    expect(conflict.set).toEqual({ bookRequestId: 9 });
+    expect(conflict.set).toEqual({ bookRequestId: 9, createdAt: expect.any(Date) });
   });
 
   it('lists only the calling user rows for the series, bounded', async () => {

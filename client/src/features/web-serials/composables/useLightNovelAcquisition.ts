@@ -87,7 +87,7 @@ export function useLightNovelAcquisition(
   }
   function schedulePoll() {
     clearTimeout(timer)
-    if (!closed.value && downloads.value.some((download) => !['filed', 'failed', 'held'].includes(download.status))) {
+    if (!closed.value && downloads.value.some((download) => !['filed', 'failed', 'held', 'discarded'].includes(download.status))) {
       timer = setTimeout(() => {
         void refresh()
       }, 5000)

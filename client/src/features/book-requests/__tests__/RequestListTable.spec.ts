@@ -178,7 +178,7 @@ describe('RequestListTable pairs', () => {
 
 describe('RequestListTable batches', () => {
   it.each([
-    [{ kind: 'batch', authors: [], batch: { total: 1, filed: 0, inDock: 0, failed: 0 } }, 'Batch · 1 book'],
+    [{ kind: 'batch', authors: [], batch: { total: 1, filed: 0, inDock: 0, failed: 0, discarded: 0 } }, 'Batch · 1 book'],
     [{ kind: 'batch', authors: [], batch: null }, 'Batch'],
     [{ kind: 'batch', authors: ['Terry Pratchett'] }, 'Terry Pratchett'],
     [{ kind: 'single', authors: [] }, 'Author unknown'],
@@ -187,7 +187,9 @@ describe('RequestListTable batches', () => {
   })
 
   it('offers no release pick on an approved batch', () => {
-    const batch = render([request({ kind: 'batch', batch: { total: 3, filed: 0, inDock: 0, failed: 0 }, status: 'approved', matchedBookId: null })])
+    const batch = render([
+      request({ kind: 'batch', batch: { total: 3, filed: 0, inDock: 0, failed: 0, discarded: 0 }, status: 'approved', matchedBookId: null }),
+    ])
     const single = render([request({ status: 'approved', matchedBookId: null })])
 
     expect(batch.findAllComponents({ name: 'RequestNextStepButton' })).toHaveLength(0)
@@ -195,13 +197,13 @@ describe('RequestListTable batches', () => {
   })
 
   it('shows a batch row with its unit count', () => {
-    const wrapper = render([request({ kind: 'batch', batch: { total: 12, filed: 0, inDock: 0, failed: 0 }, status: 'downloading' })])
+    const wrapper = render([request({ kind: 'batch', batch: { total: 12, filed: 0, inDock: 0, failed: 0, discarded: 0 }, status: 'downloading' })])
 
     expect(wrapper.text()).toContain('Batch · 12 books')
   })
 
   it('shows how many units are in the dock while importing, with a bar', () => {
-    const wrapper = render([request({ kind: 'batch', batch: { total: 12, filed: 0, inDock: 5, failed: 0 }, status: 'importing' })])
+    const wrapper = render([request({ kind: 'batch', batch: { total: 12, filed: 0, inDock: 5, failed: 0, discarded: 0 }, status: 'importing' })])
 
     expect(wrapper.text()).toContain('5 of 12')
     expect(wrapper.text()).not.toContain('Batch · 12 books')
@@ -210,12 +212,12 @@ describe('RequestListTable batches', () => {
   })
 
   it('shows filed units in the library', () => {
-    const wrapper = render([request({ kind: 'batch', batch: { total: 12, filed: 3, inDock: 10, failed: 2 }, status: 'available' })])
+    const wrapper = render([request({ kind: 'batch', batch: { total: 12, filed: 3, inDock: 10, failed: 2, discarded: 0 }, status: 'available' })])
     expect(wrapper.text()).toContain('3 of 12 in library')
   })
 
   it('keeps the N of M count once the batch has finished', () => {
-    const wrapper = render([request({ kind: 'batch', batch: { total: 12, filed: 0, inDock: 10, failed: 2 }, status: 'available' })])
+    const wrapper = render([request({ kind: 'batch', batch: { total: 12, filed: 0, inDock: 10, failed: 2, discarded: 0 }, status: 'available' })])
 
     expect(wrapper.text()).toContain('10 of 12')
     expect(wrapper.text()).toContain('2 failed')
@@ -225,7 +227,7 @@ describe('RequestListTable batches', () => {
   it('batch rows use the live download progress like single requests', async () => {
     const item = request({
       kind: 'batch',
-      batch: { total: 3, filed: 0, inDock: 0, failed: 0 },
+      batch: { total: 3, filed: 0, inDock: 0, failed: 0, discarded: 0 },
       status: 'downloading',
       download: {
         id: 7,

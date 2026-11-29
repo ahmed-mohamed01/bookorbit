@@ -1,5 +1,5 @@
 import type { BookRequestHandbackCode, BookRequestItem, BookRequestProgressEvent, BookRequestReview } from '@bookorbit/types'
-import { requestFailureText } from './requestOutcome'
+import { isAllDiscardedBatch, requestFailureText } from './requestOutcome'
 import {
   currentRequestProgress,
   requestPipelineState,
@@ -157,6 +157,9 @@ export function requestCardModel(input: RequestCardInput): RequestCardModel {
   const status = requestPresentationStatus(request, live)
   const failure = requestFailureText(request, (key, named) => t(key, named))
   const base = { tone: state.tone, percent: null, score: null, path: null }
+  if (isAllDiscardedBatch(request)) {
+    return { ...base, tone: 'stopped', icon: 'stopped', headline: t('bookRequests.outcome.allDiscarded'), sentence: null }
+  }
 
   switch (status) {
     case 'pending':

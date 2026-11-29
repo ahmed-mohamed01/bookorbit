@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, inArray, ne, notExists, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { BatchSummary, BookRequestKind } from '@bookorbit/types';
 
@@ -10,8 +10,10 @@ import { bookDockFiles, bookRequestDownloads, bookRequests } from '../../../db/s
 import { bookRequestBatchUnits, bookRequestKind, type BatchUnitRow, type NewBatchUnitRow } from '../schema/book-request-batch.schema';
 
 type Db = NodePgDatabase<typeof schema>;
+type BatchWriter = Pick<Db, 'select' | 'update'>;
 
 const INSERT_CHUNK_SIZE = 500;
+export const ALL_BATCH_UNITS_DISCARDED = 'Every volume was discarded in the Library Dock.';
 
 @Injectable()
 export class BookRequestBatchRepository {
@@ -87,23 +89,49 @@ export class BookRequestBatchRepository {
       .where(and(inArray(bookRequestBatchUnits.bookDockFileId, fileIds), inArray(bookRequestBatchUnits.status, ['placing', 'in_dock'])));
   }
 
+  async discardUnitAndCancelIfAllDiscarded(id: number, requestId: number): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      // Serialize discards of different units so the last discard sees the others committed.
+      await tx.select({ id: bookRequests.id }).from(bookRequests).where(eq(bookRequests.id, requestId)).for('no key update');
+      await this.updateUnit(id, { status: 'discarded', errorMessage: null, bookDockFileId: null }, tx);
+      await this.cancelIfAllDiscarded(requestId, tx);
+    });
+  }
+
+  async cancelIfAllDiscarded(requestId: number, db: BatchWriter = this.db): Promise<void> {
+    const units = () => db.select({ id: bookRequestBatchUnits.id }).from(bookRequestBatchUnits);
+    const matching = eq(bookRequestBatchUnits.requestId, requestId);
+    await db
+      .update(bookRequests)
+      .set({ status: 'cancelled', statusReason: ALL_BATCH_UNITS_DISCARDED, failureCode: null, failureMeta: null })
+      .where(
+        and(
+          eq(bookRequests.id, requestId),
+          eq(bookRequests.status, 'available'),
+          exists(units().where(matching)),
+          notExists(units().where(and(matching, ne(bookRequestBatchUnits.status, 'discarded')))),
+        ),
+      );
+  }
+
   async markFiled(id: number, bookId: number | null): Promise<void> {
     await this.updateUnit(id, { status: 'filed', bookId, errorMessage: null });
   }
 
-  async updateUnit(id: number, data: Partial<NewBatchUnitRow>): Promise<void> {
-    await this.db
+  async updateUnit(id: number, data: Partial<NewBatchUnitRow>, db: BatchWriter = this.db): Promise<boolean> {
+    const status = bookRequestBatchUnits.status;
+    const eligible = data.status === 'in_dock' ? inArray(status, ['waiting', 'placing']) : ne(status, 'discarded');
+    const rows = await db
       .update(bookRequestBatchUnits)
       .set(data)
-      .where(
-        and(eq(bookRequestBatchUnits.id, id), data.status === 'in_dock' ? inArray(bookRequestBatchUnits.status, ['waiting', 'placing']) : undefined),
-      );
+      .where(and(eq(bookRequestBatchUnits.id, id), eligible))
+      .returning({ id: bookRequestBatchUnits.id });
+    return rows.length > 0;
   }
 
   /**
    * Gives failed units another go. A unit whose Library Dock row still exists goes to 'placing' with
    * its id kept, so the import's adoption logic decides rather than placing it a second time.
-   * 'placing', 'in_dock' and 'filed' units are left alone.
    */
   async resetUnitsForRetry(requestId: number): Promise<number> {
     const liveDockRow = sql`exists (select 1 from ${bookDockFiles} where ${bookDockFiles.id} = ${bookRequestBatchUnits.bookDockFileId})`;
@@ -147,10 +175,11 @@ export class BookRequestBatchRepository {
         inDock: sql<number>`(count(*) filter (where ${bookRequestBatchUnits.status} in ('in_dock', 'filed')))::int`,
         filed: sql<number>`(count(*) filter (where ${bookRequestBatchUnits.status} = 'filed'))::int`,
         failed: sql<number>`(count(*) filter (where ${bookRequestBatchUnits.status} = 'failed'))::int`,
+        discarded: sql<number>`(count(*) filter (where ${bookRequestBatchUnits.status} = 'discarded'))::int`,
       })
       .from(bookRequestBatchUnits)
       .where(inArray(bookRequestBatchUnits.requestId, unique))
       .groupBy(bookRequestBatchUnits.requestId);
-    return new Map(rows.map((row) => [row.requestId, { total: row.total, inDock: row.inDock, filed: row.filed, failed: row.failed }]));
+    return new Map(rows.map(({ requestId, ...summary }) => [requestId, summary]));
   }
 }

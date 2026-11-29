@@ -9,7 +9,7 @@ const USER = { id: 7 } as RequestUser;
 function setup() {
   const repo = {
     upsertVolumeRequest: vi.fn().mockResolvedValue(undefined),
-    listVolumeRequests: vi.fn().mockResolvedValue([{ volume: '2', bookRequestId: 9 }]),
+    listVolumeRequests: vi.fn().mockResolvedValue([{ volume: '2', bookRequestId: 9, createdAt: new Date() }]),
   };
   const bookRequests = { getOne: vi.fn().mockResolvedValue({ userId: USER.id }) };
   return { service: new WebSerialsPublishedRequestsService(repo as never, bookRequests as never), repo, bookRequests };

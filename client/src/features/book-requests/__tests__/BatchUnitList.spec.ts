@@ -44,4 +44,11 @@ describe('BatchUnitList', () => {
     expect(rows[3]!.text()).toContain('Disk full')
     expect(rows[0]!.text()).not.toContain('Disk full')
   })
+
+  it('labels a discarded unit and explains that retry skips it', () => {
+    const wrapper = mount(BatchUnitList, { props: { units: [unit({ status: 'discarded' })] } })
+
+    expect(wrapper.get('[data-status="discarded"]').text()).toBe('Discarded')
+    expect(wrapper.text()).toContain('Discarded in the Library Dock - retry skips it.')
+  })
 })

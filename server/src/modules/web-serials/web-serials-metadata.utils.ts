@@ -51,6 +51,10 @@ export function resolveWebSerialAuthors(series: EngineSeries, metadata: WebSeria
   return uniqueStrings(metadata.override?.authors ?? (matched.length > 0 ? matched : series.authors));
 }
 
+export function resolveWebSerialSeriesName(series: EngineSeries, metadata: WebSerialJobMetadataSnapshot): string {
+  return metadata.match?.title || series.title;
+}
+
 export function buildDockMetadata(
   series: EngineSeries,
   unit: UnitMetadataInput,
@@ -58,7 +62,7 @@ export function buildDockMetadata(
   metadata: WebSerialJobMetadataSnapshot = {},
 ): BookDockMetadata {
   const description = series.synopsis ? htmlToPlainText(series.synopsis, { preserveLineBreaks: true }) || null : null;
-  const seriesName = metadata.match?.title || series.title;
+  const seriesName = resolveWebSerialSeriesName(series, metadata);
   const artists = uniqueStrings(metadata.override?.artists ?? metadata.match?.artists ?? series.artists ?? []);
   const base: BookDockMetadata = {
     authors: resolveWebSerialAuthors(series, metadata),

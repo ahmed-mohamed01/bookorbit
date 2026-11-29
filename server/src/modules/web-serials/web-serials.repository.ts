@@ -59,6 +59,7 @@ import {
 } from './schema/web-serials.schema';
 
 type Db = NodePgDatabase<typeof schema>;
+export type WebSerialsTransaction = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /** What a job read carries of `engineState`: never the stored unit specs. Use `findJobUnits` for those. */
 export interface WebSerialJobEngineProjection {
@@ -219,6 +220,15 @@ export class WebSerialsRepository {
     return applySchemaStatements(this.db, statements);
   }
 
+  transaction<T>(fn: (tx: WebSerialsTransaction) => Promise<T>): Promise<T> {
+    return this.db.transaction(fn);
+  }
+
+  async lockChapterMetadata(bookId: number, tx: WebSerialsTransaction): Promise<void> {
+    // The metadata writer takes this lock before updating the books row.
+    await tx.select({ bookId: bookMetadata.bookId }).from(bookMetadata).where(eq(bookMetadata.bookId, bookId)).for('no key update');
+  }
+
   async getSettings(): Promise<WebSerialSettingsRow | undefined> {
     const [row] = await this.db.select().from(webSerialSettings).where(eq(webSerialSettings.id, 1)).limit(1);
     return row;
@@ -284,6 +294,23 @@ export class WebSerialsRepository {
 
   async markIllustratorBackfillDone(): Promise<void> {
     await this.upsertSettings({ illustratorBackfillDoneAt: new Date() });
+  }
+
+  async isChapterUnitBackfillDone(): Promise<boolean> {
+    const [row] = await this.db
+      .select({ doneAt: webSerialSettings.chapterUnitBackfillDoneAt })
+      .from(webSerialSettings)
+      .where(eq(webSerialSettings.id, 1))
+      .limit(1);
+    return row?.doneAt != null;
+  }
+
+  async markChapterUnitBackfillDone(): Promise<void> {
+    await this.upsertSettings({ chapterUnitBackfillDoneAt: new Date() });
+  }
+
+  async clearChapterUnitBackfillDone(): Promise<void> {
+    await this.db.update(webSerialSettings).set({ chapterUnitBackfillDoneAt: null }).where(eq(webSerialSettings.id, 1));
   }
 
   /** The next books after `afterBookId` that the ledger ties to a MangaBaka series, one row per book with its latest match. */
@@ -361,13 +388,17 @@ export class WebSerialsRepository {
       .values({ userId, kind, matchId, volume, bookRequestId })
       .onConflictDoUpdate({
         target: [webSerialVolumeRequests.userId, webSerialVolumeRequests.kind, webSerialVolumeRequests.matchId, webSerialVolumeRequests.volume],
-        set: { bookRequestId },
+        set: { bookRequestId, createdAt: new Date() },
       });
   }
 
-  async listVolumeRequests(userId: number, kind: WebSerialKind, matchId: string): Promise<WebSerialPublishedRequest[]> {
+  async listVolumeRequests(userId: number, kind: WebSerialKind, matchId: string): Promise<(WebSerialPublishedRequest & { createdAt: Date })[]> {
     return this.db
-      .select({ volume: webSerialVolumeRequests.volume, bookRequestId: webSerialVolumeRequests.bookRequestId })
+      .select({
+        volume: webSerialVolumeRequests.volume,
+        bookRequestId: webSerialVolumeRequests.bookRequestId,
+        createdAt: webSerialVolumeRequests.createdAt,
+      })
       .from(webSerialVolumeRequests)
       .where(and(eq(webSerialVolumeRequests.userId, userId), eq(webSerialVolumeRequests.kind, kind), eq(webSerialVolumeRequests.matchId, matchId)))
       .orderBy(asc(webSerialVolumeRequests.id))

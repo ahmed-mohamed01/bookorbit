@@ -51,7 +51,7 @@ export class BatchUnitFilingService implements OnModuleInit {
       if (!unit) return;
       units.delete(fileId);
       if (exit.kind === 'filed') await this.batches.markFiled(unit.id, exit.bookId);
-      else await this.batches.updateUnit(unit.id, { status: 'failed', errorMessage: 'Discarded in the Library Dock', bookDockFileId: null });
+      else await this.batches.discardUnitAndCancelIfAllDiscarded(unit.id, unit.requestId);
       this.logger.log(
         `[book_request.batch_dock_exit] [end] requestId=${unit.requestId} unitId=${unit.id} dockFileId=${fileId} durationMs=${Date.now() - started} exit=${exit.kind} - batch unit settled by a Library Dock action`,
       );

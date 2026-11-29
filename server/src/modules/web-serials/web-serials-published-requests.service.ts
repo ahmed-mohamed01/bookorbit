@@ -19,7 +19,7 @@ export class WebSerialsPublishedRequestsService {
     await this.repo.upsertVolumeRequest(user.id, input.kind, input.matchId, input.volume, input.bookRequestId);
   }
 
-  list(user: RequestUser, kind: WebSerialKind, matchId: string): Promise<WebSerialPublishedRequest[]> {
-    return this.repo.listVolumeRequests(user.id, kind, matchId);
+  async list(user: RequestUser, kind: WebSerialKind, matchId: string): Promise<WebSerialPublishedRequest[]> {
+    return (await this.repo.listVolumeRequests(user.id, kind, matchId)).map(({ volume, bookRequestId }) => ({ volume, bookRequestId }));
   }
 }
