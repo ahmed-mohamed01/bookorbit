@@ -25,6 +25,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; created: [item: MonitoredAuthorItem]; updated: [item: MonitoredAuthorItem] }>()
 const { t } = useI18n()
 const { libraries, loaded: librariesLoaded, error: librariesError, fetchLibraries, refreshLibraries } = useLibraries()
+const writableLibraries = computed(() => libraries.value.filter((library) => !library.readOnly))
 const { load: loadRequestDestinations, defaultFor } = useRequestDestinationDefault()
 const ebook = ref<FormatState>({ mode: 'notify', libraryId: null, folderId: null })
 const audiobook = ref<FormatState>({ mode: 'notify', libraryId: null, folderId: null })
@@ -105,11 +106,11 @@ function resetState() {
   }
   ebook.value = {
     mode: props.initialFormats.includes('ebook') ? 'notify' : 'off',
-    ...monitorDestinationDefault(libraries.value, defaultFor('ebook')),
+    ...monitorDestinationDefault(writableLibraries.value, defaultFor('ebook')),
   }
   audiobook.value = {
     mode: props.initialFormats.includes('audiobook') ? 'notify' : 'off',
-    ...monitorDestinationDefault(libraries.value, defaultFor('audiobook')),
+    ...monitorDestinationDefault(writableLibraries.value, defaultFor('audiobook')),
   }
   error.value = null
 }
@@ -278,7 +279,9 @@ async function handleSubmit() {
                   @change="handleEbookLibrary"
                 >
                   <option value="">{{ t('monitored.modal.noLibrary') }}</option>
-                  <option v-for="library in libraries" :key="library.id" :value="library.id">{{ library.name }}</option>
+                  <option v-for="library in libraries" :key="library.id" :value="library.id" :disabled="library.readOnly">
+                    {{ library.readOnly ? t('library.readOnly.option', { name: library.name }) : library.name }}
+                  </option>
                 </select>
               </label>
               <label class="space-y-1.5 text-xs font-medium text-foreground">
@@ -319,7 +322,9 @@ async function handleSubmit() {
                   @change="handleAudiobookLibrary"
                 >
                   <option value="">{{ t('monitored.modal.noLibrary') }}</option>
-                  <option v-for="library in libraries" :key="library.id" :value="library.id">{{ library.name }}</option>
+                  <option v-for="library in libraries" :key="library.id" :value="library.id" :disabled="library.readOnly">
+                    {{ library.readOnly ? t('library.readOnly.option', { name: library.name }) : library.name }}
+                  </option>
                 </select>
               </label>
               <label class="space-y-1.5 text-xs font-medium text-foreground">

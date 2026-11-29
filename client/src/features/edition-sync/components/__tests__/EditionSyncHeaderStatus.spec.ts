@@ -47,6 +47,29 @@ describe('EditionSyncHeaderStatus', () => {
     expect(mountStatus({ checked: false }).get('[data-testid="edition-sync-header-text"]').text()).toBe('Off')
   })
 
+  it('shows the read-only reason when there is no index', () => {
+    const wrapper = mountStatus({
+      book: { ...book(), libraryReadOnly: true },
+      state: editionSyncState({ status: 'none' }, { runActive: true, canRunNow: false }),
+    })
+    const text = wrapper.get('[data-testid="edition-sync-header-text"]')
+    expect(text.text()).toBe('Files in this library are read-only.')
+    expect(text.classes()).toContain('text-muted-foreground')
+  })
+
+  it('still shows Synced for a ready index in a read-only library', () => {
+    const wrapper = mountStatus({ book: { ...book(), libraryReadOnly: true } })
+    expect(wrapper.get('[data-testid="edition-sync-header-text"]').text()).toBe('Synced')
+  })
+
+  it('omits Starting soon for a queued index in a read-only library', () => {
+    const wrapper = mountStatus({
+      book: { ...book(), libraryReadOnly: true },
+      state: editionSyncState({ status: 'queued', queuePosition: 2 }, { pinned: true, canRunNow: false }),
+    })
+    expect(wrapper.get('[data-testid="edition-sync-header-text"]').text()).toBe('Queued #2')
+  })
+
   it('spins while indexing', () => {
     const wrapper = mountStatus({ state: editionSyncState({ status: 'running', stage: 'aligning', progress: 42 }) })
     expect(wrapper.find('svg.animate-spin').exists()).toBe(true)

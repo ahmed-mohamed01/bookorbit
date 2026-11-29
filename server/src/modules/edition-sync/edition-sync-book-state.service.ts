@@ -60,7 +60,7 @@ export class EditionSyncBookStateService {
     this.scheduler.changed();
     if (syncEnabled && settings.effectiveEnabled) {
       const [eligibility, row] = await Promise.all([this.repo.findEligibility(bookId), this.repo.findIndexRow(bookId)]);
-      if (eligibility?.eligible && (row === null || row.status === 'stale')) await this.pin(bookId, false);
+      if (eligibility?.eligible && !eligibility.readOnly && (row === null || row.status === 'stale')) await this.pin(bookId, false);
     }
     return this.buildState(user, bookId);
   }
@@ -171,7 +171,7 @@ export class EditionSyncBookStateService {
     if (row?.status === 'ready' && row.indexFileId === null && row.indexPath) row = await this.fillIndexFileId(row, row.indexPath);
 
     const decision = resolveEditionSyncDecision({ settings, eligible: eligibility.eligible, override });
-    const queueable = eligibility.eligible && wanted;
+    const queueable = eligibility.eligible && !eligibility.readOnly && wanted;
     const status = resolveEditionSyncIndexStatus({
       stored: row?.status ?? null,
       retryRequested: row?.retryRequested ?? false,
@@ -219,9 +219,9 @@ export class EditionSyncBookStateService {
       effectiveReason: decision.effectiveReason,
       wanted,
       index,
-      canRunNow: decision.syncEnabled && (status === 'queued' || status === 'stale'),
-      canRetry: decision.syncEnabled && eligibility.eligible && status === 'failed',
-      canReindex: decision.syncEnabled && eligibility.eligible && status === 'ready',
+      canRunNow: decision.syncEnabled && !eligibility.readOnly && (status === 'queued' || status === 'stale'),
+      canRetry: decision.syncEnabled && eligibility.eligible && !eligibility.readOnly && status === 'failed',
+      canReindex: decision.syncEnabled && eligibility.eligible && !eligibility.readOnly && status === 'ready',
     };
   }
 

@@ -48,6 +48,7 @@ const status = computed(() => {
     {
       kind: props.kind,
       checked: props.checked,
+      libraryReadOnly: props.book.libraryReadOnly ?? false,
       acting: props.acting,
       index: state
         ? {
@@ -59,7 +60,7 @@ const status = computed(() => {
             whisperFallback: state.index.whisperFallback,
             canRunNow: state.canRunNow,
             canRetry: state.canRetry,
-            startingSoon: state.pinned || state.runActive,
+            startingSoon: !props.book.libraryReadOnly && (state.pinned || state.runActive),
             when: nextRunText(state.index.nextRunAt),
           }
         : null,

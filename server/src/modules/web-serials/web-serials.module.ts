@@ -11,6 +11,7 @@ import { BookDockModule } from '../book-dock/book-dock.module';
 import { BookMetadataLockModule } from '../book-metadata-lock/book-metadata-lock.module';
 import { LibraryModule } from '../library/library.module';
 import { MetadataModule } from '../metadata/metadata.module';
+import { PathModule } from '../path/path.module';
 import { NotificationModule } from '../notification/notification.module';
 import { LncrawlClient } from './engines/lncrawl.client';
 import { NovelSourcesClient } from './engines/novel-sources.client';
@@ -62,6 +63,7 @@ import { WebSerialsRepository } from './web-serials.repository';
     BookDockModule,
     NotificationModule,
     MetadataModule,
+    PathModule,
     BookMetadataLockModule,
   ],
   controllers: [WebSerialsAdminController, WebSerialsController],

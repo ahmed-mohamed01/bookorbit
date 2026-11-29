@@ -91,24 +91,27 @@ export const WANTED_SQL = sql`EXISTS (
     AND (o.sync_override = 'included' OR (o.sync_override IS NULL AND w.book_sync_mode = 'all_eligible'))
 )`;
 
-const BOOK_PLACEMENT_SQL = sql`b.status = 'present'
+const BOOK_PRESENT_SQL = sql`b.status = 'present'
   AND l.organization_mode <> 'book_per_file'
   AND (jsonb_array_length(l.allowed_formats) = 0
     OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(l.allowed_formats) af WHERE lower(trim(af)) = 'epub'))`;
+
+const BOOK_PLACEMENT_SQL = sql`${BOOK_PRESENT_SQL} AND NOT l.read_only`;
 
 /**
  * One book record with a plain EPUB and an audiobook that upstream's read-aloud could process, and no
  * read-along EPUB edition yet. `b` is the book alias, `l` its library. Per-book form, for single
  * books and the small pinned set.
  */
-export const ELIGIBLE_SQL = sql`${BOOK_PLACEMENT_SQL}
-  AND EXISTS (SELECT 1 FROM book_files f WHERE f.book_id = b.id AND f.role = 'content' AND f.format = 'epub' AND NOT f.media_overlay_available)
+const ELIGIBLE_FILES_SQL = sql`EXISTS (SELECT 1 FROM book_files f WHERE f.book_id = b.id AND f.role = 'content' AND f.format = 'epub' AND NOT f.media_overlay_available)
   AND NOT EXISTS (SELECT 1 FROM book_files f WHERE f.book_id = b.id AND f.role = 'content' AND f.format = 'epub' AND f.media_overlay_available)
   AND EXISTS (SELECT 1 FROM book_files f WHERE f.book_id = b.id AND f.role = 'content' AND f.format IN (${AUDIO_FORMATS_SQL}))
   AND NOT EXISTS (
     SELECT 1 FROM book_files f WHERE f.book_id = b.id AND f.role = 'content' AND f.format IN (${AUDIO_FORMATS_SQL})
     OFFSET ${READ_ALOUD_MAX_AUDIO_FILES} LIMIT 1
   )`;
+
+export const ELIGIBLE_SQL = sql`${BOOK_PLACEMENT_SQL} AND ${ELIGIBLE_FILES_SQL}`;
 
 /**
  * Set form of the file half of ELIGIBLE_SQL for whole-queue queries: one grouped pass over content
@@ -455,12 +458,14 @@ export class EditionSyncRepository {
       bookId: number;
       libraryId: number;
       eligible: boolean;
+      readOnly: boolean;
       hasPlainEpub: boolean;
       hasAudio: boolean;
       hasReadAlong: boolean;
     }>(sql`
       SELECT b.id AS "bookId", b.library_id AS "libraryId",
-        (${ELIGIBLE_SQL}) AS "eligible",
+        (${BOOK_PRESENT_SQL} AND ${ELIGIBLE_FILES_SQL}) AS "eligible",
+        l.read_only AS "readOnly",
         EXISTS (SELECT 1 FROM book_files f WHERE f.book_id = b.id AND f.role = 'content' AND f.format = 'epub' AND NOT f.media_overlay_available) AS "hasPlainEpub",
         EXISTS (SELECT 1 FROM book_files f WHERE f.book_id = b.id AND f.role = 'content' AND f.format IN (${AUDIO_FORMATS_SQL})) AS "hasAudio",
         EXISTS (SELECT 1 FROM book_files f WHERE f.book_id = b.id AND f.role = 'content' AND f.format = 'epub' AND f.media_overlay_available) AS "hasReadAlong"
@@ -468,14 +473,13 @@ export class EditionSyncRepository {
       JOIN libraries l ON l.id = b.library_id
       WHERE b.id = ${bookId}
     `);
-    const row = rowsOf<{ bookId: number; libraryId: number; eligible: boolean; hasPlainEpub: boolean; hasAudio: boolean; hasReadAlong: boolean }>(
-      result,
-    )[0];
+    const row = result.rows[0];
     if (!row) return null;
     return {
       bookId: row.bookId,
       libraryId: row.libraryId,
       eligible: row.eligible,
+      readOnly: row.readOnly,
       hasReadAlong: row.hasReadAlong,
       hasAudio: row.hasAudio,
       editionCount: Number(row.hasPlainEpub) + Number(row.hasAudio) + Number(row.hasReadAlong),

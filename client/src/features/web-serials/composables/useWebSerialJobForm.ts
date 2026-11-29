@@ -94,6 +94,7 @@ export function useWebSerialJobForm(
   const rangeIncludesImportedGap = ref(false)
 
   const libraries = computed(() => allLibraries.value.filter((library) => canAddToLibrary(library) && acceptsKind(library, detail.value?.kind)))
+  const writableLibraries = computed(() => libraries.value.filter((library) => !library.readOnly))
   const folders = computed(() => libraries.value.find((library) => library.id === libraryId.value)?.folders ?? [])
   const units = computed(() => detail.value?.units ?? [])
   const sequences = computed(() => sortedSequences(units.value))
@@ -136,7 +137,13 @@ export function useWebSerialJobForm(
   const volumeSelectable = computed(() => !volumeLoading.value && !volumeUnavailable.value)
   const rangeComplete = computed(() => range.value.mode === 'range' && Boolean(range.value.fromSequence && range.value.toSequence))
   const nothingToDownload = computed(() => summary.value.books === 0 || summary.value.toDownload === 0)
-  const canSubmit = computed(() => detail.value !== null && libraryId.value !== null && !nothingToDownload.value && !submitting.value)
+  const canSubmit = computed(
+    () =>
+      detail.value !== null &&
+      writableLibraries.value.some((library) => library.id === libraryId.value) &&
+      !nothingToDownload.value &&
+      !submitting.value,
+  )
 
   // The server files into the admin's folder when the library is their default one, so the picker starts there too.
   function defaultFolderId(library: Library | undefined): number | null {
@@ -158,9 +165,9 @@ export function useWebSerialJobForm(
     const adminDefault = kind ? (capabilities.value?.[kind].defaultLibraryId ?? null) : null
     const remembered = readLastLibraryId(userId.value)
     const preferred =
-      libraries.value.find((library) => library.id === adminDefault) ??
-      libraries.value.find((library) => library.id === remembered) ??
-      libraries.value[0] ??
+      writableLibraries.value.find((library) => library.id === adminDefault) ??
+      writableLibraries.value.find((library) => library.id === remembered) ??
+      writableLibraries.value[0] ??
       null
     applyLibrary(preferred?.id ?? null)
   }
@@ -174,7 +181,7 @@ export function useWebSerialJobForm(
     awaitingRangeEnd.value = false
     rangeIncludesImportedGap.value = false
     error.value = null
-    const stillValid = libraries.value.some((library) => library.id === libraryId.value)
+    const stillValid = writableLibraries.value.some((library) => library.id === libraryId.value)
     if (!libraryChosen.value || !stillValid) pickDefaultLibrary()
     else if (!folderChosen.value) folderId.value = defaultFolderId(libraries.value.find((library) => library.id === libraryId.value))
   }

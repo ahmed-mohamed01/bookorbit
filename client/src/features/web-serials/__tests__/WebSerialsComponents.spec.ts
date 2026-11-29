@@ -23,7 +23,10 @@ vi.mock('vue-router', async (importOriginal) => ({
 }))
 vi.mock('@/features/library/composables/useLibraries', async () => {
   const { ref } = await import('vue')
-  const libraries = ref([{ id: 1, name: 'Novels', accessLevel: 'owner', folders: [{ id: 11, path: '/novels' }] }])
+  const libraries = ref([
+    { id: 2, name: 'Archive', accessLevel: 'owner', readOnly: true, folders: [] },
+    { id: 1, name: 'Novels', accessLevel: 'owner', folders: [{ id: 11, path: '/novels' }] },
+  ])
   return { useLibraries: () => ({ libraries, loaded: ref(true), fetchLibraries: vi.fn<() => Promise<void>>() }) }
 })
 
@@ -277,6 +280,17 @@ describe('WebSerialPreviewSheet', () => {
   function mountSheet(detail = novelDetail()) {
     return mount(WebSerialPreviewSheet, { props: { detail, open: true }, global: { stubs: sheetStubs } })
   }
+
+  it('labels a read-only destination and selects the first writable library', async () => {
+    const wrapper = mountSheet()
+    await flushPromises()
+
+    const picker = wrapper.get<HTMLSelectElement>('#web-serials-library')
+    const archive = picker.get<HTMLOptionElement>('option[value="2"]')
+    expect(archive.element.disabled).toBe(true)
+    expect(archive.text()).toBe('Archive (read-only)')
+    expect(picker.element.value).toBe('1')
+  })
 
   it('offers per-volume and whole-series packaging for a novel', () => {
     const wrapper = mountSheet()

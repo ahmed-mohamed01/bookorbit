@@ -16,7 +16,6 @@ const { t } = useI18n()
 const { libraries } = useLibraries()
 const { draft } = useWebSerialSettingsContext()
 
-
 function optionsFor(kind: WebSerialKind): Library[] {
   const accepted = libraries.value.filter((library) => libraryAcceptsKind(library, kind))
   const current = libraries.value.find((library) => library.id === draft[kind].targetLibraryId)
@@ -65,7 +64,9 @@ function handleMaxJobs(event: Event) {
             @change="handleLibrary(kind, $event)"
           >
             <option value="">{{ t('webSerials.settings.defaults.noLibrary') }}</option>
-            <option v-for="library in optionsFor(kind)" :key="library.id" :value="library.id">{{ library.name }}</option>
+            <option v-for="library in optionsFor(kind)" :key="library.id" :value="library.id" :disabled="library.readOnly">
+              {{ library.readOnly ? t('library.readOnly.option', { name: library.name }) : library.name }}
+            </option>
           </select>
           <select
             v-if="foldersFor(kind).length > 1"

@@ -72,6 +72,18 @@ describe('WebSerialJobsService createJob', () => {
     expect(client.getSeries).not.toHaveBeenCalled();
   });
 
+  it('rejects a read-only destination before catalog lookup or job creation', async () => {
+    const { service, catalog, repo, importer } = setup();
+    const loadSeries = vi.spyOn(catalog, 'loadSeries');
+    const error = new ForbiddenException('This library is read-only.');
+    importer.assertDestinationWritable.mockRejectedValue(error);
+
+    await expect(service.createJob(input, USER)).rejects.toBe(error);
+    expect(importer.assertDestinationWritable).toHaveBeenCalledWith(3);
+    expect(loadSeries).not.toHaveBeenCalled();
+    expect(repo.createJob).not.toHaveBeenCalled();
+  });
+
   it('rejects packaging that does not match the kind', async () => {
     const { service } = setup();
 

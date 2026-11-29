@@ -1,5 +1,5 @@
 import { createWriteStream } from 'fs';
-import { mkdir, readdir, realpath, rename, rm, stat } from 'fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from 'fs/promises';
 import { dirname, join } from 'path';
 import { Readable, Transform } from 'stream';
 import { pipeline } from 'stream/promises';
@@ -7,9 +7,12 @@ import { BadGatewayException, Injectable, Logger, type OnApplicationBootstrap } 
 import { ConfigService } from '@nestjs/config';
 
 import type { BookDockMetadata, WebSerialKind, WebSerialPackaging } from '@bookorbit/types';
+import { libraryFilePolicy } from '../../common/services/library-file-policy';
+import { moveFile } from '../../common/utils/file-move.utils';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { BookDockFinalizeService } from '../book-dock/book-dock-finalize.service';
 import { BookDockRepository } from '../book-dock/book-dock.repository';
+import { PathService } from '../path/path.service';
 import type { EngineDownload } from './engines/web-serial-engine';
 import { DuplicateBookError, ImportStageError } from './web-serials-import.errors';
 import { WebSerialsSeriesUnitService } from './web-serials-series-unit.service';
@@ -44,6 +47,12 @@ function toNodeStream(stream: EngineDownload['stream']): NodeJS.ReadableStream {
     : (stream as NodeJS.ReadableStream);
 }
 
+export function closeDownload(download: EngineDownload): void {
+  const stream = download.stream as { destroy?: () => void; cancel?: () => Promise<void> };
+  if (typeof stream.destroy === 'function') stream.destroy();
+  else void stream.cancel?.().catch(() => undefined);
+}
+
 function sizeCap(limit: number): Transform {
   let seen = 0;
   return new Transform({
@@ -67,6 +76,7 @@ export class WebSerialsImportService implements OnApplicationBootstrap {
     private readonly dockRepo: BookDockRepository,
     private readonly dockFinalize: BookDockFinalizeService,
     private readonly seriesUnits: WebSerialsSeriesUnitService,
+    private readonly paths: PathService,
   ) {
     this.bookDockPath = config.getOrThrow<string>('storage.bookDockPath');
     this.workRoot = join(config.getOrThrow<string>('storage.appDataPath'), 'tmp', 'web-serials');
@@ -120,6 +130,12 @@ export class WebSerialsImportService implements OnApplicationBootstrap {
     await rm(join(this.workRoot, `job-${jobId}`, `unit-${itemId}`), { recursive: true, force: true }).catch(() => undefined);
   }
 
+  async assertDestinationWritable(libraryId: number): Promise<void> {
+    const library = await this.dockRepo.findLibraryFormats(libraryId);
+    if (!library) throw new BadGatewayException('The target library is no longer available');
+    libraryFilePolicy.assertWritable(libraryId, library.readOnly);
+  }
+
   /** Returns the id of the book that was filed. Everything it wrote in the dock is removed again when it fails. */
   async importUnit(request: WebSerialUnitImport): Promise<number> {
     const startedAt = Date.now();
@@ -127,37 +143,48 @@ export class WebSerialsImportService implements OnApplicationBootstrap {
     const cap = request.maxBytes ?? WEB_SERIAL_SIZE_CAPS[request.kind];
     const fileName = `web-serial-${request.jobId}-${request.itemId}.${download.format}`;
     const dockPath = join(this.bookDockPath, fileName);
-    const partialPath = join(this.bookDockPath, `.${fileName}.part`);
+    let stagingDir: string | undefined;
+    let streaming = false;
     this.logger.log(`[${IMPORT_EVENT}] [start] jobId=${request.jobId} itemId=${request.itemId} format=${download.format} - unit import started`);
 
     try {
+      await this.assertDestinationWritable(request.targetLibraryId);
       if (download.size !== null && download.size > cap) {
         throw new BadGatewayException('The downloaded file is larger than the allowed size');
       }
-      await this.discardDockEntry(dockPath);
-      await rm(partialPath, { force: true });
-      await pipeline(toNodeStream(download.stream), sizeCap(cap), createWriteStream(partialPath, { flags: 'wx' }));
-      const fileSize = (await stat(partialPath)).size;
-      const bookId = await this.fileInDock(request, fileName, dockPath, partialPath, fileSize);
+      const workDir = await this.prepareUnitWorkDir(request.jobId, request.itemId);
+      stagingDir = await mkdtemp(join(workDir, 'import-'));
+      const stagedPath = join(stagingDir, fileName);
+      const stream = toNodeStream(download.stream);
+      streaming = true;
+      await pipeline(stream, sizeCap(cap), createWriteStream(stagedPath, { flags: 'wx' }));
+      const fileSize = (await stat(stagedPath)).size;
+      const bookId = await this.fileInDock(request, fileName, dockPath, stagedPath, fileSize);
       if (request.packaging === 'chapter' && request.metadata.seriesName) await this.seriesUnits.markChapter(bookId, request.metadata.seriesName);
       this.logger.log(
         `[${IMPORT_EVENT}] [end] jobId=${request.jobId} itemId=${request.itemId} durationMs=${Date.now() - startedAt} bookId=${bookId} sizeBytes=${fileSize} - unit import completed`,
       );
       return bookId;
     } catch (error) {
-      await this.discardDockEntry(dockPath);
-      await rm(partialPath, { force: true }).catch(() => undefined);
+      if (!streaming) closeDownload(download);
       const { errorClass, message } = describeError(error);
       const log = error instanceof DuplicateBookError ? this.logger.warn.bind(this.logger) : this.logger.error.bind(this.logger);
       log(
         `[${IMPORT_EVENT}] [fail] jobId=${request.jobId} itemId=${request.itemId} durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${sanitizeLogValue(message)}" - unit import failed`,
       );
       throw error;
+    } finally {
+      if (stagingDir) await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 
-  private async fileInDock(request: WebSerialUnitImport, fileName: string, dockPath: string, partialPath: string, fileSize: number): Promise<number> {
+  private async fileInDock(request: WebSerialUnitImport, fileName: string, dockPath: string, stagedPath: string, fileSize: number): Promise<number> {
+    const partialPath = join(this.bookDockPath, `.${fileName}.part`);
+    using _write = await this.paths.beginFileWrites([dockPath, partialPath]);
+    await this.discardDockEntry(dockPath);
     try {
+      await rm(partialPath, { force: true });
+      await moveFile(stagedPath, partialPath);
       const row = await this.dockRepo.create({
         fileName,
         absolutePath: dockPath,
@@ -179,6 +206,8 @@ export class WebSerialsImportService implements OnApplicationBootstrap {
       }
       throw new BadGatewayException(`The book could not be filed: ${result.message ?? 'the Library Dock could not file it'}`);
     } catch (error) {
+      await this.discardDockEntry(dockPath);
+      await rm(partialPath, { force: true }).catch(() => undefined);
       if (error instanceof DuplicateBookError) throw error;
       throw new ImportStageError(describeError(error).message, error);
     }

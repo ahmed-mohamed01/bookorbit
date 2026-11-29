@@ -578,6 +578,7 @@ export class ReadingAttemptService {
       externalProvider: string | null;
       externalId: string | null;
       rating?: number | null;
+      ratingExact?: number | null;
       totalSessions: number;
       totalSeconds: number;
       createdAt: Date;

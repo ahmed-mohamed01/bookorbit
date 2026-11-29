@@ -1,5 +1,6 @@
 import { isEligibleMonitoredUser } from './monitored-user.utils';
 import { randomUUID } from 'node:crypto';
+import { libraryFilePolicy } from '../../common/services/library-file-policy';
 
 import {
   BadRequestException,
@@ -938,6 +939,9 @@ export class MonitoredService {
       await this.healWorkAvailability([{ monitor: entry.monitor, works: [entry.work] }], user);
       requestId = await this.ensureWorkRequestId(user, entry, payload.format);
       const joined = await this.bookRequests.assertCanFulfil(requestId, user);
+      if (joined.request.targetLibraryId != null) {
+        libraryFilePolicy.assertWritable(joined.request.targetLibraryId, joined.targetLibraryReadOnly ?? false);
+      }
       warm = await this.warmPickedRelease(requestId, joined.request, entry, payload);
       const result = await this.fulfillment.grab(requestId, { indexerId: payload.indexerId, releaseGuid: payload.releaseGuid }, user);
       this.logger.log(

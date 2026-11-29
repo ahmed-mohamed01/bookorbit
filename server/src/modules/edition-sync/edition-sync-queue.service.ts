@@ -118,12 +118,23 @@ export class EditionSyncQueueService {
         for (const row of batch) {
           afterBookId = row.bookId;
           try {
-            if (!(await this.repo.deleteUnusedIndexRow(row.bookId, { status: row.status, indexPath: row.indexPath }))) {
-              this.logger.log(`[edition_sync.clear_unused] [end] bookId=${row.bookId} skipped=row_changed - timing data retained`);
+            const removeRow = async () => {
+              const removed = await this.repo.deleteUnusedIndexRow(row.bookId, { status: row.status, indexPath: row.indexPath });
+              if (removed) this.overlaySource.invalidateBook(row.bookId);
+              return removed;
+            };
+            const bytes = row.indexPath
+              ? await this.indexStore.removeIndexFile(row.bookId, row.indexPath, removeRow)
+              : (await removeRow())
+                ? 0
+                : null;
+            if (bytes === null) {
+              this.logger.log(
+                `[${event}] [end] bookId=${row.bookId} durationMs=${Date.now() - startedAt} skipped=row_changed - timing data retained`,
+              );
               continue;
             }
-            this.overlaySource.invalidateBook(row.bookId);
-            if (row.indexPath) freedBytes += await this.indexStore.removeIndexFile(row.bookId, row.indexPath);
+            freedBytes += bytes;
             deleted++;
           } catch (err) {
             failed++;

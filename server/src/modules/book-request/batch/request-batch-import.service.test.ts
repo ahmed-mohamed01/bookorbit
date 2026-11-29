@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { UNSETTLED_BOOK_REQUEST_DOWNLOAD_STATUSES } from '@bookorbit/types';
 import { chmod, mkdir, mkdtemp, readFile, realpath, stat, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
@@ -91,6 +92,7 @@ async function makeHarness(options: { useHardlinks?: boolean; stagesLocally?: bo
   };
 
   const events = { emit: vi.fn() };
+  const paths = { beginFileWrites: vi.fn().mockImplementation(() => Promise.resolve(new DisposableStack())) };
   const importHook = new RequestBatchImportService(
     { getOrThrow: () => bookDockPath } as never,
     downloads as never,
@@ -102,10 +104,12 @@ async function makeHarness(options: { useHardlinks?: boolean; stagesLocally?: bo
     removal as never,
     batches as never,
     events as never,
+    paths as never,
   );
   await importHook.onApplicationBootstrap();
 
   const service = new RequestImportService(
+    paths as never,
     { getOrThrow: (key: string) => (key === 'storage.appDataPath' ? appDataPath : bookDockPath) } as never,
     downloads as never,
     requests as never,
@@ -127,6 +131,7 @@ async function makeHarness(options: { useHardlinks?: boolean; stagesLocally?: bo
 
   return {
     service,
+    paths,
     importHook,
     dockRepo,
     downloads,
@@ -588,6 +593,19 @@ describe('RequestBatchImportService through RequestImportService.importDownload'
         status: 'cancelled',
         statusReason: 'Every volume was discarded in the Library Dock.',
       });
+    });
+
+    it('keeps stale files when the cleanup paths are protected', async () => {
+      const { harness, folder } = await batchHarness([unitRow(0, { status: 'placing', bookDockFileId: 90 })], ['Book 0.epub']);
+      const partial = await makeFile(harness.bookDockPath, 'request-7-Book 0.epub');
+      harness.dockRepo.findById.mockResolvedValue({ id: 90, absolutePath: partial, fileSize: 999, unitDirectory: null });
+      harness.paths.beginFileWrites.mockRejectedValueOnce(new ForbiddenException('This library is read-only.'));
+
+      await harness.service.importDownload(download(folder));
+
+      expect(harness.paths.beginFileWrites).toHaveBeenCalledWith([partial]);
+      expect((await stat(partial)).isFile()).toBe(true);
+      expect(harness.dockRepo.deleteById).not.toHaveBeenCalled();
     });
 
     it('removes the files of a stale claim before placing the unit again', async () => {

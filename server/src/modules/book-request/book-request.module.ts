@@ -1,3 +1,4 @@
+import { PathModule } from '../path/path.module';
 import { ReleaseInspectionFactsBootstrapService } from './release-inspection-facts-bootstrap.service';
 import { ReleaseInspectionFactsRepository } from './indexers/release-inspection-facts.repository';
 import { Module, forwardRef } from '@nestjs/common';
@@ -102,6 +103,7 @@ import { ShelfmarkSchemaBootstrapService } from './shelfmark/shelfmark-schema-bo
  */
 @Module({
   imports: [
+    PathModule,
     SetupOverviewModule,
     LibraryModule,
     AppSettingsModule,

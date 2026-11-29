@@ -175,6 +175,7 @@ function setup(
   };
   let nextBook = 500;
   const importer = {
+    assertDestinationWritable: vi.fn().mockResolvedValue(undefined),
     importUnit: vi.fn<(request: WebSerialUnitImport) => Promise<number>>(async () => nextBook++),
     prepareUnitWorkDir: vi.fn().mockResolvedValue(options.workDir ?? '/tmp/web-serial-work'),
     saveWorkDownload: vi.fn().mockResolvedValue(10),
@@ -208,6 +209,18 @@ afterEach(() => {
 });
 
 describe('WebSerialsJobRunnerService.runJob', () => {
+  it('checks destination writability before asking the engine to fetch a unit', async () => {
+    const { runner, client, importer } = setup();
+    importer.assertDestinationWritable.mockRejectedValue(new Error('This library is read-only.'));
+
+    await runner.runJob(job());
+
+    expect(importer.assertDestinationWritable).toHaveBeenCalledWith(2);
+    expect(client.startUnit).not.toHaveBeenCalled();
+    expect(client.download).not.toHaveBeenCalled();
+    expect(importer.importUnit).not.toHaveBeenCalled();
+  });
+
   it('expands the selection, downloads and imports every unit, then completes', async () => {
     const { runner, repo, client, importer, items } = setup();
 

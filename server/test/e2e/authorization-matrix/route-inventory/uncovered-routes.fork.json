@@ -6,6 +6,7 @@
   "DELETE /monitored/authors/:id",
   "DELETE /monitored/books/:id",
   "DELETE /reading-alignment/books/:bookId/build",
+  "DELETE /reading-history/:attemptId",
   "DELETE /web-serials/admin/manga-repos",
   "DELETE /web-serials/admin/novel-source-catalog/:id",
   "DELETE /web-serials/jobs/:id",

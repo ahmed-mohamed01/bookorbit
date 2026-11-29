@@ -8,6 +8,7 @@ import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import type { BookRequestDownloadRow, BookRequestRow } from '../../../db/schema';
 import { BookDockRepository } from '../../book-dock/book-dock.repository';
 import { BookDockIngestService } from '../../book-dock/book-dock-ingest.service';
+import { PathService } from '../../path/path.service';
 import type { ReleasePlan, ReleaseUnit } from '../../scanner/lib/release-plan';
 import { BOOK_REQUEST_DOWNLOAD_QUEUED, BookRequestEventsService } from '../book-request-events.service';
 import { BookRequestRepository } from '../book-request.repository';
@@ -45,6 +46,7 @@ export class RequestBatchImportService implements RequestImportHook, OnApplicati
     private readonly removal: DownloadRemovalService,
     private readonly batches: BookRequestBatchRepository,
     private readonly events: BookRequestEventsService,
+    private readonly paths: PathService,
   ) {
     this.bookDockPath = this.config.getOrThrow<string>('storage.bookDockPath');
   }
@@ -372,11 +374,10 @@ export class RequestBatchImportService implements RequestImportHook, OnApplicati
    * directories are removed with a plain rmdir so anything unexpected inside survives.
    */
   private async removeLeftovers(dockRow: { absolutePath: string; unitDirectory: string | null }, unitFilePaths: string[]): Promise<void> {
-    const files = !dockRow.unitDirectory ? [dockRow.absolutePath] : unitFilePaths;
-    for (const path of files) {
-      if (this.isInsideBookDock(path)) await unlink(path).catch(() => {});
-    }
+    const files = (dockRow.unitDirectory ? unitFilePaths : [dockRow.absolutePath]).filter((path) => this.isInsideBookDock(path));
     const directory = dockRow.unitDirectory;
+    using _write = await this.paths.beginFileWrites(directory && this.isInsideBookDock(directory) ? [...files, directory] : files);
+    for (const path of files) await unlink(path).catch(() => {});
     if (!directory || !this.isInsideBookDock(directory)) return;
     const nested = new Set<string>();
     for (const path of files) {

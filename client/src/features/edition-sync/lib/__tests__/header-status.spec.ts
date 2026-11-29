@@ -97,7 +97,7 @@ describe('indexStatus', () => {
 
 describe('read-along status', () => {
   function readAlongStatus(readAlong: ReadAlongStatusView, checked: boolean, translate: typeof t) {
-    return headerStatus({ kind: 'readAlong', checked, index: null, readAlong, acting: false }, translate)!
+    return headerStatus({ kind: 'readAlong', checked, libraryReadOnly: false, index: null, readAlong, acting: false }, translate)!
   }
 
   it('reads the mode and an enabled pair as plain text', () => {
@@ -138,7 +138,7 @@ describe('read-along status', () => {
 
 describe('headerStatus', () => {
   it('follows the toggle kind and the switch', () => {
-    const input = { checked: true, index: view(), readAlong: readAlong(), acting: false }
+    const input = { checked: true, libraryReadOnly: false, index: view(), readAlong: readAlong(), acting: false }
     expect(headerStatus({ ...input, kind: 'none' }, t)).toBeNull()
     expect(headerStatus({ ...input, kind: 'index', index: null }, t)).toBeNull()
     expect(headerStatus({ ...input, kind: 'index' }, t)?.text).toBe(`${H}synced`)

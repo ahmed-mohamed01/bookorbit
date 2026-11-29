@@ -54,6 +54,12 @@ describe('useAudioConvertVisible', () => {
     expect(useAudioConvertVisible(book(['mp3'])).visible.value).toBe(false)
   })
 
+  it('hides conversion on a read-only library', () => {
+    const { visible, offered } = useAudioConvertVisible({ ...book(['mp3']), libraryReadOnly: true })
+    expect(visible.value).toBe(false)
+    expect(offered.value).toBe(false)
+  })
+
   it('follows the book as its files change', () => {
     const current = ref(book(['mp3'], ['mp3']))
     const { offered } = useAudioConvertVisible(current)

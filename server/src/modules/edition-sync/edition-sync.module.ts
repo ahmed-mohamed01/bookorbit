@@ -9,6 +9,7 @@ import { BookModule } from '../book/book.module';
 import { JobsModule } from '../jobs/jobs.module';
 import { OVERLAY_SOURCE_RESOLVER } from '../book/overlay-source-provider';
 import { LibraryModule } from '../library/library.module';
+import { PathModule } from '../path/path.module';
 import { EPUB_DOM_SOURCE_RESOLVER } from '../position-converter/epub-dom-source-provider';
 import { READ_ALOUD_HOOKS } from '../read-aloud/read-aloud-hooks';
 import { ReadAloudModule } from '../read-aloud/read-aloud.module';
@@ -45,6 +46,7 @@ import { EditionSyncRepository } from './edition-sync.repository';
     CommonModule,
     JobsModule,
     LibraryModule,
+    PathModule,
     ReadAloudModule,
     ReadingAlignmentModule,
     ScannerModule,

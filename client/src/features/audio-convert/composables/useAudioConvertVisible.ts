@@ -14,7 +14,11 @@ export function useAudioConvertVisible(book: MaybeRefOrGetter<BookDetail>) {
 
   /** The Files tab button, which also explains why a book cannot convert. */
   const visible = computed(
-    () => canManage.value && enabled.value === true && toValue(book).files.some((file) => file.format !== null && isAudioFormat(file.format)),
+    () =>
+      canManage.value &&
+      enabled.value === true &&
+      !toValue(book).libraryReadOnly &&
+      toValue(book).files.some((file) => file.format !== null && isAudioFormat(file.format)),
   )
   /** The ⋮ menu entries, which only appear when there is something to convert. */
   const offered = computed(() => visible.value && !isAlreadyM4b(toValue(book).files))

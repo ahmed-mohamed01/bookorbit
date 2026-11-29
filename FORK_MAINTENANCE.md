@@ -228,6 +228,49 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
 
 ### Merge log
 
+- **2026-11-29, upstream `1b6847ee4`, 16 commits after v3.10.0.** Eight conflicts:
+  `CommandPalette.vue`, `useCommandPaletteResults.ts` and its spec, `LibraryRowActions.vue`,
+  `ai-client.service.ts`, `book-dock-finalize.service.ts`, `book-request.module.ts` and
+  `request-import.service.ts`. Migration 0169 adds `libraries.read_only` (default false).
+  Migration 0170 adds nullable `rating_exact` columns and new consistency CHECKs on
+  `reading_attempts` and `user_book_ratings`. Neither rebuilds a CHECK extended by fork
+  bootstrap SQL, so neither needs row parking. Both migrations came in unchanged.
+
+  | Commit      | Overlap                                                                 | Verdict              | Reason                                                                                                                                                                                                                                                                                                                   |
+  | ----------- | ----------------------------------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | `50e4ea3d0` | Sidebar and smart scopes                                                | Keep                 | Accept upstream's import dialog and sidebar event. Fork sidebar entries and readers still use their own routes and state.                                                                                                                                                                                                |
+  | `da0d73b2b` | Command palette                                                         | Wrap                 | Use upstream's permission-gated Dock search, pagination, rows and cancellation. Feed the library query to local and external providers, and put Dock row routing into the fork's shared location mapper.                                                                                                                 |
+  | `e944953b0` | Dock finalization, batch import, Web Serials and read-along publication | Wrap                 | Library placement uses guarded Dock finalization or `GeneratedBookFileService`. Batch reuses `placeUnit`, which copies from protected hardlink sources. Web Serials checks the library before the engine fetches and before consuming the stream. It stages in app data and leases Dock paths during filing and cleanup. |
+  | `e944953b0` | Watchlist picks and Convert to M4B                                      | Wrap                 | Watchlist checks the resolved destination before indexer work. Conversion guards input, output and recovery paths, excludes read-only books from conversion plans and bulk selection, and hides the book action.                                                                                                         |
+  | `e944953b0` | Edition sync                                                            | Wrap                 | Edition sync writes the timing index beside the source EPUB. Capture and deletion use upstream's path write lease, and scheduler eligibility excludes read-only libraries. Existing indexes and the Whisper fallback keep playing on read-only libraries.                                                                |
+  | `e944953b0` | Watchlist and Web Serials destination pickers                           | Adopt the method     | Apply the disabled option and translated read-only label from `RequestDestinationRow.vue`. The markup has no exported helper. The Web Serials preview chooses its default from writable destinations.                                                                                                                    |
+  | `e944953b0` | ABS sidecars, read-along drafts and library menu                        | Keep                 | ABS reads library sidecars and stores covers in app data. Read-along draft changes use app-data paths. The library row keeps metadata re-extraction and takes upstream's file-sync lockout.                                                                                                                              |
+  | `adb5f3302` | Audiobook chapter drafts                                                | Outside fork surface | Upstream chapter save conflict handling leaves the fork's chapter preparation and alignment contracts intact.                                                                                                                                                                                                            |
+  | `1b46a8a8e` | Password login and fork session authentication                          | Keep                 | Accept upstream's case-insensitive password lookup. The fork's parallel session validation checks a session ID and a user ID.                                                                                                                                                                                            |
+  | `dcb084d29` | Reading history and ABS sessions                                        | Keep                 | Upstream removes deleted-book history through its session-aware path. ABS still imports and links sessions during ingestion.                                                                                                                                                                                             |
+  | `986025314` | Dock sidecar preservation and M4B notification                          | Keep                 | Use upstream's sidecar collision handling and join bookkeeping. The fork's event announces newly filed audio books after successful placement.                                                                                                                                                                           |
+  | `245d5c7fc` | Scanner and ABS sidecars                                                | Keep                 | Upstream keeps same-stem sidecars with folder books. The ABS provider still understands folder-level `metadata.json` and cover files and applies its source precedence.                                                                                                                                                  |
+  | `03ab26860` | Smart-scope reading progress, ABS and alignment                         | Keep                 | Upstream queries stored playback for audio-only books. ABS populates that playback state, and mixed-format books still depend on the fork's position projection.                                                                                                                                                         |
+  | `17aba9e99` | KOReader authentication and fork progress hooks                         | Keep                 | Use upstream's header guard and throttling. The fork's KOReader changes handle reading activity after authentication.                                                                                                                                                                                                    |
+  | `b7bbbfd4d` | Shell and theme                                                         | Keep                 | Take upstream's glow anchor and card spill. The fork's shell differences are independent of the glow controls.                                                                                                                                                                                                           |
+  | `2596bebef` | Half-star ratings and Hardcover                                         | Outside fork surface | Hardcover sync is upstream's module; it keeps upstream's whole-star value.                                                                                                                                                                                                                                               |
+  | `8095c7db5` | Annotation export                                                       | Outside fork surface | Upstream adds author names to its export contract.                                                                                                                                                                                                                                                                       |
+  | `22d6ca8ac` | Mobile series filter                                                    | Outside fork surface | Upstream restores the mobile library filter independently of the fork's Watchlist and Web Serials series logic.                                                                                                                                                                                                          |
+  | `b77477751` | OpenCode and Book Knowledge AI connections                              | Wrap                 | Build requests using upstream's `run.target` to preserve provider and session headers across retries. Preserve per-request temperature for the fork.                                                                                                                                                                     |
+  | `1b6847ee4` | Translated catalogs                                                     | Keep                 | Auto-merge the four catalogs. Cross-check newly introduced translation keys against merged English.                                                                                                                                                                                                                      |
+
+  The palette component's test double now exposes Dock state. The permission catalog test
+  already counts through `grantingPermissions()`, and the Watchlist release fixture still
+  satisfies `ReleaseCandidateItem`. Both specs pass.
+  Upstream's `dcb084d29` adds `DELETE /reading-history/:attemptId` without an inventory row or an
+  `uncovered-routes.json` entry, so the route-coverage case fails on upstream too. The fork lists it in
+  `uncovered-routes.fork.json`; drop that row once upstream inventories the route.
+
+  - **Follow-ups.** List the parent directory in request import only when the download is a folder
+    (`root === localPath`). Treat only `ENOENT` as absent in index cleanup.
+  - **Edition sync header, adopt the method.** Use upstream's translated read-only reason when the
+    book has no timing index. The header suppresses the start announcement for read-only libraries.
+
 - **2026-11-28, upstream v3.10.0 (`51a91d515`), 43 commits.** 34 conflicted files. Upstream added series
   units (`series_unit`, `series_volume_index`, `seriesUnitClassFilter`, migrations 0166 and 0167, a comic
   unit backfill at boot), per-medium download categories (`categoryForMedium`, `grabMedium`, 0163),
@@ -925,6 +968,22 @@ book-move and scanner paths the slot and flag cascade together.
 
 ## Current conflict surface (semantic, `-w`)
 
+### 2026-11-29 upstream merge hooks
+
+Measured with `git diff -w --numstat upstream/main`. Before is HEAD against its merge base.
+The table includes unchanged conflict resolutions for reference.
+
+| Upstream file                                                                                | Before |  After | Hook                                                                                  |
+| -------------------------------------------------------------------------------------------- | -----: | -----: | ------------------------------------------------------------------------------------- |
+| `client/src/features/command-palette/components/CommandPalette.vue`                          | 265/57 | 264/52 | Fork rows and activation share upstream's Dock tabs and pagination.                   |
+| `client/src/features/command-palette/composables/useCommandPaletteResults.ts`                | 311/75 | 320/77 | Dock is a separate search mode using the same query box and location mapping.         |
+| `client/src/features/command-palette/composables/__tests__/useCommandPaletteResults.spec.ts` |  806/8 |  810/9 | Fork provider fixtures plus route and isolation assertions on the upstream Dock case. |
+| `client/src/features/settings/libraries/components/LibraryRowActions.vue`                    |    9/1 |    9/1 | Re-extract metadata action retained above upstream's restricted Sync Files action.    |
+| `server/src/modules/ai/ai-client.service.ts`                                                 |    1/0 |    1/0 | Per-request temperature on upstream's provider target.                                |
+| `server/src/modules/book-dock/book-dock-finalize.service.ts`                                 |    4/1 |    4/1 | Filed audio book event preserved after guarded placement.                             |
+| `server/src/modules/book-request/book-request.module.ts`                                     |   56/5 |   56/5 | The fork's batch and inspection providers coexist with upstream's PathModule import.  |
+| `server/src/modules/book-request/fulfillment/request-import.service.ts`                      |  42/12 |  42/11 | Batch hook and shared placement method remain available.                              |
+
 ### Upstream v3.10.0 merge hooks
 
 Measured with `git diff -w --numstat upstream/main` on 2026-11-28 (before is the same file against the
@@ -934,7 +993,7 @@ follow-ups against the same upstream baseline. Fork-owned files are left out.
 | Upstream file                                                                | Before |  After | Hook                                                                                              |
 | ---------------------------------------------------------------------------- | -----: | -----: | ------------------------------------------------------------------------------------------------- |
 | `client/src/features/book-requests/components/RequestDetailPanel.vue`        |   54/9 |   18/8 | One `BatchRequestSection` mount; the retry block and `BatchUnitList` live in the fork component   |
-| `client/src/features/reader/ReaderView.vue`                                   | 344/46 | 343/46 | Mounts the narration start button and dock target inside the reader content wrapper |
+| `client/src/features/reader/ReaderView.vue`                                  | 344/46 | 343/46 | Mounts the narration start button and dock target inside the reader content wrapper               |
 | `client/src/features/book/components/BookCoverCard.vue`                      |  24/11 |  29/14 | Lazy overlay mount, click-outside while open, root tab stop, focus-visible hover classes          |
 | `client/src/features/settings/DownloadClientsPanel.vue`                      |    9/5 |   10/6 | `!isShelfmark` on upstream's new audiobook and comic category fields                              |
 | `server/src/modules/book-request/fulfillment/request-fulfillment.service.ts` | 394/48 | 398/48 | `handOff` takes `mediaKind` and returns the per-medium category                                   |
@@ -1390,6 +1449,9 @@ emit in the ABS pull is ordered after upstream's `syncEbookProgressForAudiobookP
 
 ## Monitored overlay (third permanent feature)
 
+Picked Watchlist grabs check the joined request destination with upstream's library file policy before warming the release or starting a download.
+The author monitor's ebook and audiobook destination pickers disable read-only libraries and display upstream's translated label.
+
 The fork carries a **third** overlay: Sonarr-style monitoring of authors and individual books.
 Bibliographies are reconciled from Hardcover, Goodreads and Audible (Google Books corroborates),
 each work gets per-format (ebook / audio) release dates, a release watcher notifies the owner when
@@ -1472,6 +1534,10 @@ submitters are the controller routes, which carry `@RequirePermission(Permission
 
 ## Web Serials overlay
 
+Web Serials checks the target library before the engine fetch and again before streaming into app-data staging.
+It leases the Dock paths while moving, filing and discarding the staged file. Library placement uses the Dock finalizer and its destination guard.
+The preview and default destination pickers mark read-only libraries as disabled. The preview automatically selects only writable libraries.
+
 The fork carries a Web Serials overlay: manga and web-novel engines fetch serials chapter by chapter
 and import them as CBZ or EPUB volumes. **Owned (fork-only) code - never conflicts:**
 `server/src/modules/web-serials/` (engines, lookup, schema bootstrap in `web-serials-schema.ts`),
@@ -1503,6 +1569,8 @@ enum members (see the conflict table).
 **Plugin removal:** unregister `WebSerialsModule` in `app.module.ts`; its tables stay in place, unused.
 
 ## Batch request overlay
+
+Batch imports inherit the request importer's read-only destination check and placement leases. Interrupted-unit cleanup also leases its exact Dock paths before unlinking.
 
 The fork-owned batch import and Library Dock filing code lives in
 `server/src/modules/book-request/batch/`. The batch bootstrap SQL in
@@ -1691,6 +1759,11 @@ rebuild a full EPUB3 in seconds instead of re-analysing. Gated by the fork permi
 (user side) and `manage_app_settings` (schedule, run now, clear unused). Whisper (`reading-alignment`)
 stays only as the fallback for books whose worker run failed.
 
+Capture and deletion use upstream's path write lease for the timing index beside the EPUB.
+Clearing unused indexes takes the lease before it deletes the row and the index file. When it cannot confirm the file is this book's index, it deletes only the row and takes no lease.
+Queue eligibility excludes read-only libraries. The Editions header shows the read-only reason for
+an enabled book with no timing index.
+
 The optional rebuild protocol field `sourceEntries` lists `{ href, size, crc32, position }` for images
 and fonts omitted from the index when their source EPUB path, size and CRC32 match. `position` is the
 number of index entries (timing files excluded) that preceded the asset, so rebuild restores each one
@@ -1852,6 +1925,8 @@ request-level access.
 `client/src/router/fork-routes.ts`.
 
 ## Convert to M4B overlay (audio conversion)
+
+Conversion plans and library runs exclude read-only destinations. Conversion and interrupted recovery use upstream write leases for the paths they may modify. A refused recovery preserves its output and backup for manual recovery.
 
 Joins a book's audio files (usually MP3) into one M4B with exact seeking, embedded chapters, tags and
 cover, modelled on Audiobookshelf's "Encode M4B" (`AbMergeManager`): ffmpeg concat list with pinned

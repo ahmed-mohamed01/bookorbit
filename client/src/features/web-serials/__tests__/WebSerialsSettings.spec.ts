@@ -27,7 +27,7 @@ vi.mock('@/features/library/composables/useLibraries', () => {
         { id: 22, path: '/n2' },
       ],
     },
-    { id: 3, name: 'Everything', allowedFormats: [], folders: [{ id: 31, path: '/all' }] },
+    { id: 3, name: 'Everything', readOnly: true, allowedFormats: [], folders: [{ id: 31, path: '/all' }] },
   ])
   return { useLibraries: () => ({ libraries, fetchLibraries: vi.fn<() => Promise<void>>().mockResolvedValue(undefined) }) }
 })
@@ -182,8 +182,11 @@ describe('WebSerialsSettings', () => {
       .findAll('option')
       .map((option) => option.text())
 
-    expect(manga).toEqual(['No default', 'Comics', 'Everything'])
-    expect(novel).toEqual(['No default', 'Novels', 'Everything'])
+    expect(manga).toEqual(['No default', 'Comics', 'Everything (read-only)'])
+    expect(novel).toEqual(['No default', 'Novels', 'Everything (read-only)'])
+    for (const picker of ['manga', 'novel']) {
+      expect(wrapper.get<HTMLOptionElement>(`#web-serials-${picker}-library option[value="3"]`).element.disabled).toBe(true)
+    }
     expect(wrapper.findAll('select[aria-label="Folder"]')).toHaveLength(0)
   })
 

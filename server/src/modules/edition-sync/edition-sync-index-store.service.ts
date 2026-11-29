@@ -16,6 +16,7 @@ import * as unzipper from 'unzipper';
 import { audioToolsConfig } from '../../config/config';
 import { FileLockService, bookOperationLockKey } from '../../common/services/file-lock.service';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
+import { PathService } from '../path/path.service';
 import { parseAlignmentReport } from '../read-aloud/read-aloud-report';
 import { ScannerService } from '../scanner/scanner.service';
 import { EDITION_SYNC_INDEX_FORMAT, EDITION_SYNC_PROVENANCE_ENTRY, EDITION_SYNC_REPORT_ENTRY } from './edition-sync.constants';
@@ -107,6 +108,7 @@ export class EditionSyncIndexStoreService {
     private readonly repo: EditionSyncRepository,
     private readonly locks: FileLockService,
     private readonly scanner: ScannerService,
+    private readonly paths: PathService,
     @Inject(audioToolsConfig.KEY) private readonly config: ConfigType<typeof audioToolsConfig>,
   ) {}
 
@@ -295,6 +297,7 @@ export class EditionSyncIndexStoreService {
       return { indexPath: destination, indexBytes: (await stat(destination)).size, provenance: previous };
     }
     const partial = join(folder, `.bookorbit-timings-${input.bookId}.partial`);
+    using _write = await this.paths.beginFileWrites([destination, partial], [source.libraryId]);
     await rm(partial, { force: true });
     try {
       const output = new ZipArchive();
@@ -562,8 +565,9 @@ export class EditionSyncIndexStoreService {
         if (previousPath === currentPath) return;
         const info = await lstat(previousPath).catch(() => null);
         if (!info?.isFile() || (await this.readProvenance(previousPath))?.bookId !== bookId) return;
-        await rm(previousPath, { force: true });
         const source = await this.repo.findIndexSource(bookId);
+        using _write = await this.paths.beginFileWrites([previousPath], source ? [source.libraryId] : undefined);
+        await rm(previousPath, { force: true });
         if (source) this.scanner.scanBookFolderAsync(previousPath, source.libraryId);
         this.logger.log(
           `[edition_sync.delete_index] [end] bookId=${bookId} durationMs=${Date.now() - started} superseded=true freedBytes=${info.size} - superseded index removed`,
@@ -576,11 +580,11 @@ export class EditionSyncIndexStoreService {
     }
   }
 
-  async removeIndexFile(bookId: number, indexPath: string): Promise<number> {
+  async removeIndexFile(bookId: number, indexPath: string, removeRow?: () => Promise<boolean>): Promise<number | null> {
     const started = Date.now();
     this.logger.log(`[edition_sync.delete_index] [start] bookId=${bookId} - deleting timing index`);
     try {
-      const freedBytes = await this.locks.withLock(bookOperationLockKey(bookId), () => this.removeIndexFileLocked(bookId, indexPath));
+      const freedBytes = await this.locks.withLock(bookOperationLockKey(bookId), () => this.removeIndexFileLocked(bookId, indexPath, removeRow));
       this.logger.log(
         `[edition_sync.delete_index] [end] bookId=${bookId} durationMs=${Date.now() - started} freedBytes=${freedBytes} - timing index deletion completed`,
       );
@@ -593,10 +597,12 @@ export class EditionSyncIndexStoreService {
     }
   }
 
-  private async removeIndexFileLocked(bookId: number, indexPath: string): Promise<number> {
+  private async removeIndexFileLocked(bookId: number, indexPath: string, removeRow?: () => Promise<boolean>): Promise<number | null> {
     const info = await lstat(indexPath).catch(() => null);
-    if (!info?.isFile() || (await this.readProvenance(indexPath))?.bookId !== bookId) return 0;
+    if (!info?.isFile() || (await this.readProvenance(indexPath))?.bookId !== bookId) return !removeRow || (await removeRow()) ? 0 : null;
     const source = await this.repo.findIndexSource(bookId);
+    using _write = await this.paths.beginFileWrites([indexPath], source ? [source.libraryId] : undefined);
+    if (removeRow && !(await removeRow())) return null;
     await rm(indexPath, { force: true });
     if (source) this.scanner.scanBookFolderAsync(indexPath, source.libraryId);
     return info.size;

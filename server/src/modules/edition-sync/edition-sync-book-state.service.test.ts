@@ -15,14 +15,21 @@ function setup(
     mode?: 'all_eligible' | 'selected_only';
     row?: Record<string, unknown> | null;
     eligible?: boolean;
+    readOnly?: boolean;
     readyAlignment?: boolean;
     withoutAlignmentStatus?: boolean;
   } = {},
 ) {
   const repo = {
-    findEligibility: vi
-      .fn()
-      .mockResolvedValue({ bookId: 10, eligible: options.eligible ?? true, editionCount: 2, hasReadAlong: false, hasAudio: true, libraryId: 1 }),
+    findEligibility: vi.fn().mockResolvedValue({
+      bookId: 10,
+      eligible: options.eligible ?? true,
+      readOnly: options.readOnly ?? false,
+      editionCount: 2,
+      hasReadAlong: false,
+      hasAudio: true,
+      libraryId: 1,
+    }),
     findActiveRun: vi.fn().mockResolvedValue(null),
     findReadAloudMode: vi.fn().mockResolvedValue('auto'),
     findOverride: vi.fn().mockResolvedValue(null),
@@ -118,6 +125,20 @@ describe('EditionSyncBookStateService.getState', () => {
     expect(state.index).toMatchObject({ status: 'queued', queuePosition: 142, nextRunAt: '2026-11-02T02:00:00.000Z' });
   });
 
+  it.each([
+    [null, 'none'],
+    [{ status: 'stale', indexedAt: new Date() }, 'stale'],
+    [{ status: 'failed', retryRequested: true }, 'failed'],
+    [{ status: 'ready', indexFileId: 55 }, 'ready'],
+  ] as const)('keeps a read-only book eligible with index row %j and status %s', async (row, status) => {
+    const { service, repo } = setup({ row, readOnly: true, readyAlignment: true });
+    const state = await service.getState(user, 10);
+    expect(state).toMatchObject({ eligible: true, syncEnabled: true, wanted: true, canRunNow: false, canRetry: false, canReindex: false });
+    expect(state.index).toMatchObject({ status, queuePosition: null, nextRunAt: null });
+    expect(state.index.whisperFallback).toBe(status === 'failed');
+    expect(repo.findQueuePosition).not.toHaveBeenCalled();
+  });
+
   it('verifies a ready index and links the scanned file on first read', async () => {
     const row = {
       bookId: 10,
@@ -208,6 +229,13 @@ describe('EditionSyncBookStateService.setSyncEnabled', () => {
     expect(repo.pinBook).toHaveBeenCalledWith(10, expect.any(Date), false);
     expect(scheduler.poke).toHaveBeenCalled();
     expect(scheduler.changed).toHaveBeenCalled();
+  });
+
+  it('enables sync for a read-only book without pinning it', async () => {
+    const { service, repo } = setup({ mode: 'selected_only', readOnly: true });
+    await service.setSyncEnabled(user, 10, true);
+    expect(repo.setOverride).toHaveBeenCalledWith(7, 10, 'included');
+    expect(repo.pinBook).not.toHaveBeenCalled();
   });
 
   it('does not pin a book that already has an index or failed', async () => {

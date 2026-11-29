@@ -239,11 +239,23 @@ describe('ready writes', () => {
     expect(chain.onConflictDoUpdate.mock.calls[0][0].set).not.toHaveProperty('onFilesChanged');
   });
 });
-describe('pinned quiet period', () => {
-  it.each([true, false])('applies the quiet period to pinned claims in either queue path: %s', async (pinnedOnly) => {
+it('reports playback eligibility separately from library read-only status', async () => {
+  const execute = vi.fn().mockResolvedValue({
+    rows: [{ bookId: 10, libraryId: 3, eligible: true, readOnly: true, hasPlainEpub: true, hasAudio: true, hasReadAlong: false }],
+  });
+  const repo = new EditionSyncRepository({ execute } as never);
+  await expect(repo.findEligibility(10)).resolves.toMatchObject({ eligible: true, readOnly: true, editionCount: 2 });
+  const query = sqlText(execute.mock.calls[0][0]);
+  expect(query).toContain('l.read_only AS "readOnly"');
+  expect(query).not.toContain('NOT l.read_only');
+});
+
+describe('queue claim filters', () => {
+  it.each([true, false])('excludes read-only libraries and applies the pinned quiet period (pinnedOnly=%s)', async (pinnedOnly) => {
     const execute = vi.fn().mockResolvedValue({ rows: [] });
     await new EditionSyncRepository({ execute } as never).findNextQueuedBook({ pinnedOnly });
     const query = new PgDialect().sqlToQuery(execute.mock.calls[0][0]);
+    expect(query.sql).toContain('AND NOT l.read_only');
     expect(query.sql).toContain('i.pinned_at IS NULL OR i.retry_requested');
     expect(query.sql).toContain('i.invalidated_reason NOT IN');
     expect(query.sql).toContain('i.files_changed_at IS NULL OR i.files_changed_at <= now() -');

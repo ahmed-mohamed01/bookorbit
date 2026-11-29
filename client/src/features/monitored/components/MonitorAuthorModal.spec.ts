@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import type { MonitoredAuthorItem } from '@bookorbit/types'
+import type { useRequestDestinationDefault } from '@/features/book-requests/composables/useRequestDestinationDefault'
 import en from '@/locales/en.json'
 import { compileIcuCatalog } from '@/i18n/icu'
 import MonitorAuthorModal from './MonitorAuthorModal.vue'
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   updateMonitoredAuthor: vi.fn<typeof MonitoredApi.updateMonitoredAuthor>(),
   refreshMonitoredAuthor: vi.fn<typeof MonitoredApi.refreshMonitoredAuthor>(),
   loadRequestDestinations: vi.fn<() => Promise<boolean>>(),
+  defaultFor: vi.fn<ReturnType<typeof useRequestDestinationDefault>['defaultFor']>(),
   libraryState: {
     libraries: [] as unknown[],
     loaded: true,
@@ -35,7 +37,7 @@ vi.mock('@/features/library/composables/useLibraries', () => ({
   }),
 }))
 vi.mock('@/features/book-requests/composables/useRequestDestinationDefault', () => ({
-  useRequestDestinationDefault: () => ({ load: mocks.loadRequestDestinations, defaultFor: () => null }),
+  useRequestDestinationDefault: () => ({ load: mocks.loadRequestDestinations, defaultFor: mocks.defaultFor }),
 }))
 
 const author = {
@@ -68,6 +70,26 @@ function saveButton(): HTMLButtonElement {
   return [...document.body.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Save changes'))!
 }
 
+it('preselects a writable library when the configured default is read-only', async () => {
+  mocks.libraryState.libraries = [
+    { id: 4, name: 'Archive', readOnly: true, folders: [{ id: 40 }] },
+    { id: 3, name: 'Main', readOnly: false, folders: [] },
+  ]
+  mocks.defaultFor.mockReturnValue({ libraryId: 4, libraryName: 'Archive', folderId: 40 })
+  mocks.loadRequestDestinations.mockResolvedValue(true)
+  const wrapper = mount(MonitorAuthorModal, {
+    props: { open: false, result: null, initialFormats: ['ebook', 'audiobook'] },
+    attachTo: document.body,
+    global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: compileIcuCatalog(en, 'en') } })] },
+  })
+  await wrapper.setProps({ open: true })
+  await flushPromises()
+
+  const destinations = [...document.body.querySelectorAll<HTMLSelectElement>('select')].filter((select) => select.querySelector('option[value="4"]'))
+  expect(destinations.map((select) => select.value)).toEqual(['3', '3'])
+  wrapper.unmount()
+})
+
 describe('MonitorAuthorModal edit mode', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -85,6 +107,19 @@ describe('MonitorAuthorModal edit mode', () => {
     expect(ebook!.value).toBe('notify')
     expect(audiobook!.value).toBe('off')
     expect(mocks.loadRequestDestinations).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('labels and disables read-only libraries in both format pickers', async () => {
+    mocks.libraryState.libraries.push({ id: 4, name: 'Archive', readOnly: true, folders: [] })
+    const wrapper = await mountEdit()
+
+    const options = [...document.body.querySelectorAll<HTMLOptionElement>('option[value="4"]')]
+    expect(options).toHaveLength(2)
+    for (const option of options) {
+      expect(option.disabled).toBe(true)
+      expect(option.textContent).toBe('Archive (read-only)')
+    }
     wrapper.unmount()
   })
 

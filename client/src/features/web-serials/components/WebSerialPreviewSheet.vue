@@ -580,7 +580,9 @@ async function handleGet() {
                   <label for="web-serials-library" class="settings-label">{{ t('webSerials.preview.library') }}</label>
                   <select id="web-serials-library" class="select-field w-full" :value="libraryId ?? ''" @change="handleLibrary">
                     <option value="" disabled>{{ t('webSerials.preview.libraryPlaceholder') }}</option>
-                    <option v-for="library in libraries" :key="library.id" :value="library.id">{{ library.name }}</option>
+                    <option v-for="library in libraries" :key="library.id" :value="library.id" :disabled="library.readOnly">
+                      {{ library.readOnly ? t('library.readOnly.option', { name: library.name }) : library.name }}
+                    </option>
                   </select>
                 </div>
                 <div v-if="folders.length > 1" class="flex min-w-0 flex-col gap-1.5">

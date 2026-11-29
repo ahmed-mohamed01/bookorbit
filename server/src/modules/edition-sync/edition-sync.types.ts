@@ -39,6 +39,7 @@ export interface EditionSyncIndexSource {
 export interface EditionSyncEligibility {
   bookId: number;
   eligible: boolean;
+  readOnly: boolean;
   /** Content editions: plain EPUB + audiobook = 2, plus a read-aloud EPUB = 3. */
   editionCount: number;
   hasReadAlong: boolean;

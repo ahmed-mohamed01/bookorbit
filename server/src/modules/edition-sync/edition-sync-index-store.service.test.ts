@@ -15,6 +15,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { FileLockService } from '../../common/services/file-lock.service';
+import { readOnlyLibraryError } from '../../common/services/library-file-policy';
+import { PathService } from '../path/path.service';
 import { ScannerService } from '../scanner/scanner.service';
 import { EditionSyncRepository } from './edition-sync.repository';
 import { EditionSyncIndexStoreService } from './edition-sync-index-store.service';
@@ -57,8 +59,10 @@ describe('EditionSyncIndexStoreService', () => {
     flagRecheck: vi.fn(),
   };
   const scanner = { scanBookFolderAsync: vi.fn() };
+  const paths = { beginFileWrites: vi.fn() };
   beforeEach(async () => {
     vi.resetAllMocks();
+    paths.beginFileWrites.mockImplementation(() => Promise.resolve(new DisposableStack()));
     vi.mocked(audioFingerprint).mockResolvedValue('a'.repeat(32));
     vi.mocked(chapterFingerprint).mockResolvedValue('b'.repeat(64));
     repo.refreshProvenance.mockResolvedValue(true);
@@ -122,6 +126,7 @@ describe('EditionSyncIndexStoreService', () => {
         FileLockService,
         { provide: EditionSyncRepository, useValue: repo },
         { provide: ScannerService, useValue: scanner },
+        { provide: PathService, useValue: paths },
       ],
     }).compile();
     service = module.get(EditionSyncIndexStoreService);
@@ -404,6 +409,39 @@ describe('EditionSyncIndexStoreService', () => {
     expect(await service.readProvenance(captured.indexPath)).not.toBeNull();
     await service.removeSupersededIndex(7, captured.indexPath, '/new');
     expect(await service.readProvenance(captured.indexPath)).toBeNull();
+  });
+  it('leaves the timing index and partial untouched if capture cannot acquire its write lease', async () => {
+    const destination = join(root, 'book.bookorbit-timings');
+    const partial = join(root, '.bookorbit-timings-7.partial');
+    await writeFile(partial, 'keep');
+    const error = readOnlyLibraryError();
+    paths.beginFileWrites.mockRejectedValueOnce(error);
+
+    await expect(service.capture(input)).rejects.toBe(error);
+    expect(paths.beginFileWrites).toHaveBeenCalledWith([destination, partial], [3]);
+    await expect(stat(destination)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(partial, 'utf8')).resolves.toBe('keep');
+    expect(scanner.scanBookFolderAsync).not.toHaveBeenCalled();
+  });
+  it('preserves an existing index when either deletion cannot acquire its write lease', async () => {
+    const captured = await service.capture(input);
+    scanner.scanBookFolderAsync.mockClear();
+    const error = readOnlyLibraryError();
+    paths.beginFileWrites.mockRejectedValueOnce(error).mockRejectedValueOnce(error);
+    const removeRow = vi.fn().mockResolvedValue(true);
+
+    await service.removeSupersededIndex(7, captured.indexPath, '/new');
+    await expect(service.removeIndexFile(7, captured.indexPath, removeRow)).rejects.toBe(error);
+    expect(removeRow).not.toHaveBeenCalled();
+    expect(paths.beginFileWrites).toHaveBeenNthCalledWith(2, [captured.indexPath], [3]);
+    expect(paths.beginFileWrites).toHaveBeenNthCalledWith(3, [captured.indexPath], [3]);
+    await expect(service.readProvenance(captured.indexPath)).resolves.toEqual(captured.provenance);
+    expect(scanner.scanBookFolderAsync).not.toHaveBeenCalled();
+  });
+  it('keeps the index file when the unused row changed before deletion', async () => {
+    const captured = await service.capture(input);
+    await expect(service.removeIndexFile(7, captured.indexPath, () => Promise.resolve(false))).resolves.toBeNull();
+    await expect(service.readProvenance(captured.indexPath)).resolves.toEqual(captured.provenance);
   });
   it.skipIf(process.getuid?.() === 0)(
     'fails instead of hanging when the index folder is not writable',

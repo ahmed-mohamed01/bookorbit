@@ -9,6 +9,7 @@ import { BookModule } from '../book/book.module';
 import { ChapterEditorModule } from '../chapter-editor/chapter-editor.module';
 import { FileWriteModule } from '../file-write/file-write.module';
 import { JobsModule } from '../jobs/jobs.module';
+import { PathModule } from '../path/path.module';
 import { MetadataModule } from '../metadata/metadata.module';
 import { AudioConvertBookConsolidationParticipant } from './audio-convert-book-consolidation.participant';
 import { AudioConvertConverterService } from './audio-convert-converter.service';
@@ -34,6 +35,7 @@ import { AudioConvertService } from './audio-convert.service';
     FileWriteModule,
     JobsModule,
     MetadataModule,
+    PathModule,
     SelfWriteRegistryModule,
   ],
   controllers: [AudioConvertController],

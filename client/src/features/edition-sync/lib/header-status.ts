@@ -42,6 +42,7 @@ export interface ReadAlongStatusView {
 export interface HeaderStatusInput {
   kind: EditionSyncToggleKind
   checked: boolean
+  libraryReadOnly: boolean
   index: IndexStatusView | null
   readAlong: ReadAlongStatusView
   /** A run-now or retry request is in flight. */
@@ -195,5 +196,6 @@ function readAlongStatus(view: ReadAlongStatusView, checked: boolean, t: Transla
 export function headerStatus(input: HeaderStatusInput, t: Translate): HeaderStatus | null {
   if (input.kind === 'readAlong') return readAlongStatus(input.readAlong, input.checked, t)
   if (input.kind !== 'index' || !input.index) return null
+  if (input.libraryReadOnly && input.checked && input.index.status === 'none') return syncStatus(t('library.readOnly.reason'), 'muted')
   return indexStatus(input.checked ? input.index : { ...input.index, status: 'off' }, input.acting, t)
 }

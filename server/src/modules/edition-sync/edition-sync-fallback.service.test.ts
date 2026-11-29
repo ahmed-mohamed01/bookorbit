@@ -74,6 +74,12 @@ describe('EditionSyncFallbackService.allowsWhisperFallback', () => {
     expect(repo.findResolverInputs).toHaveBeenCalledWith(7, 10);
     expect(repo.findEligibility).toHaveBeenCalledWith(10);
   });
+
+  it('allows Whisper fallback for an eligible failed book in a read-only library', async () => {
+    const { service, repo } = setup();
+    repo.findEligibility.mockResolvedValue({ bookId: 10, eligible: true, readOnly: true });
+    await expect(service.allowsWhisperFallback(7, 10)).resolves.toBe(true);
+  });
 });
 
 it('allows an eligible failed book for a user with no settings row', async () => {

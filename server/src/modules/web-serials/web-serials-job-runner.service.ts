@@ -9,7 +9,7 @@ import { UnitDownloadStopped, type EngineDownload, type EngineSeries, type Engin
 import { buildWebSerialOutcomeNotification, type WebSerialOutcome } from './web-serials-notification.utils';
 import { isNovelSourceAllowed, isSeriesSourceAllowed, WebSerialsEngineRegistry } from './web-serials-engine-registry.service';
 import { DuplicateBookError } from './web-serials-import.errors';
-import { WEB_SERIAL_CHAPTER_SIZE_CAP, WebSerialsImportService } from './web-serials-import.service';
+import { closeDownload, WEB_SERIAL_CHAPTER_SIZE_CAP, WebSerialsImportService } from './web-serials-import.service';
 import { classifyFailure, failedUnitsMessage, failureText, isEngineJobGone, type FailureReason } from './web-serials-failure.utils';
 import { GroupedMangaFetcher } from './web-serials-grouped-manga.fetcher';
 import { isGroupedMangaUnit, memberSequence, memberUnitKey, parseGroupedChapters, seriesRangeNumber } from './web-serials-grouped-chapters.utils';
@@ -470,6 +470,7 @@ export class WebSerialsJobRunnerService implements OnModuleDestroy {
     const { job, client, connection, remoteId, series } = context;
     const ref = item.remoteRef as ItemRemoteRef;
     if (!ref.unit) throw new ItemFailure('The unit description is missing');
+    await this.importer.assertDestinationWritable(job.targetLibraryId);
 
     if (isGroupedMangaUnit(job.kind, ref.unit)) {
       const bookId = await this.groupedManga.fetchAndImport(context, item, { ...ref, unit: ref.unit });
@@ -718,12 +719,6 @@ export class WebSerialsJobRunnerService implements OnModuleDestroy {
   protected sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
-}
-
-function closeDownload(download: EngineDownload): void {
-  const stream = download.stream as { destroy?: () => void; cancel?: () => Promise<void> };
-  if (typeof stream.destroy === 'function') stream.destroy();
-  else void stream.cancel?.().catch(() => undefined);
 }
 
 function missingChaptersNote(chapters: string[] | undefined): string | null {

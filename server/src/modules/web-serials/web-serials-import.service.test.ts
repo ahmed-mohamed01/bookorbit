@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { existsSync } from 'fs';
 import { mkdtemp, readdir, readFile, realpath, rm } from 'fs/promises';
 import { tmpdir } from 'os';
@@ -13,23 +14,30 @@ vi.mock('../book-dock/book-dock.repository', () => ({ BookDockRepository: class 
 vi.mock('./web-serials-series-unit.service', () => ({ WebSerialsSeriesUnitService: class {} }));
 
 let dir: string;
+let root: string;
 
 beforeEach(async () => {
-  dir = await realpath(await mkdtemp(join(tmpdir(), 'web-serials-import-')));
+  root = await realpath(await mkdtemp(join(tmpdir(), 'web-serials-import-')));
+  dir = join(root, 'dock');
 });
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true });
 });
 
 async function setup(finalize: Record<string, unknown> = { success: true, bookId: 99 }) {
-  const dockRepo = { create: vi.fn().mockResolvedValue({ id: 5 }), deleteByAbsolutePath: vi.fn().mockResolvedValue(undefined) };
+  const dockRepo = {
+    create: vi.fn().mockResolvedValue({ id: 5 }),
+    deleteByAbsolutePath: vi.fn().mockResolvedValue(undefined),
+    findLibraryFormats: vi.fn().mockResolvedValue({ readOnly: false }),
+  };
   const dockFinalize = { finalizeManagedFile: vi.fn().mockResolvedValue(finalize) };
-  const config = { getOrThrow: vi.fn().mockReturnValue(dir) };
+  const config = { getOrThrow: vi.fn((key: string) => (key === 'storage.bookDockPath' ? dir : root)) };
   const seriesUnits = { markChapter: vi.fn().mockResolvedValue(true) };
-  const service = new WebSerialsImportService(config as never, dockRepo as never, dockFinalize as never, seriesUnits as never);
+  const paths = { beginFileWrites: vi.fn().mockImplementation(() => Promise.resolve(new DisposableStack())) };
+  const service = new WebSerialsImportService(config as never, dockRepo as never, dockFinalize as never, seriesUnits as never, paths as never);
   await service.onApplicationBootstrap();
-  return { service, dockRepo, dockFinalize, seriesUnits };
+  return { service, dockRepo, dockFinalize, seriesUnits, paths };
 }
 
 function request(overrides: Partial<WebSerialUnitImport> = {}, body: string | Buffer = 'cbz-bytes'): WebSerialUnitImport {
@@ -47,6 +55,55 @@ function request(overrides: Partial<WebSerialUnitImport> = {}, body: string | Bu
 }
 
 describe('WebSerialsImportService', () => {
+  it('rejects a read-only destination before reading the download', async () => {
+    const { service, dockRepo, paths } = await setup();
+    dockRepo.findLibraryFormats.mockResolvedValueOnce({ readOnly: true });
+    const unit = request();
+    const stream = unit.download.stream as Readable;
+    const read = vi.spyOn(stream, '_read');
+
+    await expect(service.importUnit(unit)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(dockRepo.findLibraryFormats).toHaveBeenCalledWith(2);
+    expect(read).not.toHaveBeenCalled();
+    expect(stream.destroyed).toBe(true);
+    expect(paths.beginFileWrites).not.toHaveBeenCalled();
+    expect(await readdir(root)).toEqual(['dock']);
+  });
+
+  it('acquires the Dock lease after streaming and releases it after failure cleanup', async () => {
+    const { service, dockRepo, dockFinalize, paths } = await setup({ success: false });
+    const steps: string[] = [];
+    paths.beginFileWrites.mockImplementation(() => {
+      steps.push('lease');
+      const lease = new DisposableStack();
+      lease.defer(() => steps.push('release'));
+      return Promise.resolve(lease);
+    });
+    dockRepo.deleteByAbsolutePath.mockImplementation(() => {
+      steps.push('discard');
+      return Promise.resolve();
+    });
+    const unit = request();
+    (unit.download.stream as Readable).once('end', () => steps.push('download'));
+
+    await expect(service.importUnit(unit)).rejects.toBeInstanceOf(ImportStageError);
+    expect(dockFinalize.finalizeManagedFile).toHaveBeenCalled();
+    expect(steps).toEqual(['download', 'lease', 'discard', 'discard', 'release']);
+    expect(await readdir(dir)).toEqual([]);
+    expect(await readdir(await service.prepareUnitWorkDir(3, 8))).toEqual([]);
+  });
+
+  it('leaves the dock untouched when its staging paths are protected', async () => {
+    const { service, dockRepo, dockFinalize, paths } = await setup();
+    paths.beginFileWrites.mockRejectedValueOnce(new ForbiddenException('This library is read-only.'));
+
+    await expect(service.importUnit(request())).rejects.toBeInstanceOf(ForbiddenException);
+    expect(dockRepo.create).not.toHaveBeenCalled();
+    expect(dockRepo.deleteByAbsolutePath).not.toHaveBeenCalled();
+    expect(dockFinalize.finalizeManagedFile).not.toHaveBeenCalled();
+    expect(await readdir(dir)).toEqual([]);
+  });
+
   it('stages a grouped chapter through a part file and cleans the unit folder', async () => {
     const { service } = await setup();
     const workDir = await service.prepareUnitWorkDir(3, 8);

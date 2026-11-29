@@ -8,6 +8,7 @@ import {
   type WebSerialSuggestion,
   type AuthorSummary,
   type BookCard,
+  type BookDockFile,
   type HardcoverSearchBook,
   type MonitoredAuthorSearchResult,
   type MonitoredCatalogSearchHit,
@@ -29,13 +30,14 @@ import { formatSeriesParam } from '@/features/web-serials/lib/serialUrl'
 import { useExternalSearchText } from './useExternalSearchText'
 import { useLocalEntities } from './useLocalEntities'
 import { useContinueReading } from './useContinueReading'
+import { usePaletteDockSearch } from './usePaletteDockSearch'
 import { useExternalSearch } from './useExternalSearch'
 import { rankBooks, rankByRelevance, matchingAlternativeTitle } from '../lib/rank'
 import { countStrongMatches } from '../lib/strong-match'
 
 export const PALETTE_MIN_QUERY = 2
 
-export type PaletteTab = 'all' | 'books' | 'authors' | 'series' | 'settings' | 'watchlist' | 'hardcover' | 'lightNovels' | 'manga'
+export type PaletteTab = 'all' | 'dock' | 'books' | 'authors' | 'series' | 'settings' | 'watchlist' | 'hardcover' | 'lightNovels' | 'manga'
 
 export type PaletteItem =
   | { kind: 'lightNovel'; key: string; suggestion: WebSerialSuggestion }
@@ -48,6 +50,7 @@ export type PaletteItem =
   | { kind: 'hardcoverAuthor'; key: string; author: MonitoredAuthorSearchResult }
   | { kind: 'externalSearch'; key: string; label: string; description?: string; providers: Array<'hardcover' | 'manga' | 'lightNovels'> }
   | { kind: 'book'; key: string; book: BookCard }
+  | { kind: 'dockFile'; key: string; file: BookDockFile }
   | { kind: 'reading'; key: string; book: BookCard }
   | { kind: 'author'; key: string; author: AuthorSummary }
   | { kind: 'series'; key: string; series: SeriesSummary }
@@ -121,13 +124,18 @@ export function useCommandPaletteResults(query: Ref<string>, tab: Ref<PaletteTab
   const needle = computed(() => trimmed.value.toLocaleLowerCase())
   const isSearching = computed(() => trimmed.value.length >= PALETTE_MIN_QUERY)
 
+  const canSearchDock = computed(() => hasPermission('book_dock_access'))
+  const searchingDock = computed(() => canSearchDock.value && tab.value === 'dock')
+  const libraryQuery = computed(() => (searchingDock.value ? '' : trimmed.value))
+  const dock = usePaletteDockSearch(computed(() => (isOpen.value && searchingDock.value && isSearching.value ? trimmed.value : '')))
+
   // One result per title: linked books (an ebook and its audiobook) share a row.
-  const books = useGlobalSearch(query, { collapseLinked: true })
+  const books = useGlobalSearch(libraryQuery, { collapseLinked: true })
 
   const requestAccess = computed(() => hasPermission(Permission.BookRequestAccess))
   const { lightNovels, novelsAllowed, mangaSearchable, watchlist, authors, authorTotal, series, seriesTotal, entitiesLoading, capabilitiesReady } =
     useLocalEntities(
-      query,
+      libraryQuery,
       isOpen,
       requestAccess,
       computed(() => hasPermission(Permission.WebSerialAccess)),
@@ -135,7 +143,7 @@ export function useCommandPaletteResults(query: Ref<string>, tab: Ref<PaletteTab
   const continueReading = useContinueReading(isOpen)
 
   const { members, anyLoading, anyIdle, searchExternal } = useExternalSearch({
-    query: trimmed,
+    query: libraryQuery,
     tab,
     isOpen,
     hardcoverPermission: requestAccess,
@@ -314,7 +322,10 @@ export function useCommandPaletteResults(query: Ref<string>, tab: Ref<PaletteTab
   })
 
   const tabs = computed<PaletteTabOption[]>(() => {
-    if (!isSearching.value) return []
+    const library: PaletteTabOption = { id: 'all', label: t(canSearchDock.value ? 'commandPalette.kinds.library' : 'commandPalette.tabs.all') }
+    const dockTabs: PaletteTabOption[] = canSearchDock.value ? [{ id: 'dock', label: t('components.appHeader.bookDock') }] : []
+    if (!isSearching.value) return canSearchDock.value ? [library, ...dockTabs] : []
+    if (searchingDock.value) return [library, ...dockTabs]
     const options: PaletteTabOption[] = [
       { id: 'books', label: t('commandPalette.tabs.books'), count: books.bookTotal.value },
       { id: 'authors', label: t('commandPalette.tabs.authors'), count: authorTotal.value },
@@ -349,10 +360,11 @@ export function useCommandPaletteResults(query: Ref<string>, tab: Ref<PaletteTab
         }).length
       return option.count ?? 0
     }
-    const all = options.reduce((sum, option) => sum + allCount(option), 0) + placeHits.value.length
+    library.count = options.reduce((sum, option) => sum + allCount(option), 0) + placeHits.value.length
     return [
-      { id: 'all', label: t('commandPalette.tabs.all'), count: all },
+      library,
       ...options.filter((option) => (option.count ?? 0) > 0 || option.id === 'hardcover' || option.id === 'manga' || option.id === 'lightNovels'),
+      ...dockTabs,
     ]
   })
 
@@ -436,6 +448,18 @@ export function useCommandPaletteResults(query: Ref<string>, tab: Ref<PaletteTab
   })
 
   const sections = computed<PaletteSection[]>(() => {
+    if (searchingDock.value) {
+      const data = dock.results.value
+      if (!data?.items.length) return []
+      return [
+        {
+          id: 'dock',
+          label: t('commandPalette.dockFiles'),
+          count: data.total,
+          items: data.items.map((file) => ({ kind: 'dockFile', key: `dock:${file.id}`, file })),
+        },
+      ]
+    }
     if (!isSearching.value) {
       const result: PaletteSection[] = []
       if (continueReading.value.length) {
@@ -495,8 +519,13 @@ export function useCommandPaletteResults(query: Ref<string>, tab: Ref<PaletteTab
     return result
   })
 
-  const loading = computed(() => isSearching.value && (books.loading.value || entitiesLoading.value || anyLoading.value))
-  const settled = computed(() => isSearching.value && books.settled.value && !entitiesLoading.value && !anyLoading.value)
+  const loading = computed(
+    () => isSearching.value && (searchingDock.value ? dock.loading.value : books.loading.value || entitiesLoading.value || anyLoading.value),
+  )
+  const settled = computed(
+    () =>
+      isSearching.value && (searchingDock.value ? dock.results.value !== null : books.settled.value && !entitiesLoading.value && !anyLoading.value),
+  )
 
   function clear() {
     books.clear()
@@ -527,6 +556,8 @@ export function useCommandPaletteResults(query: Ref<string>, tab: Ref<PaletteTab
       case 'book':
       case 'reading':
         return { name: 'book-detail', params: { bookId: item.book.id } }
+      case 'dockFile':
+        return { name: 'book-dock', query: { file: String(item.file.id) } }
       case 'author':
         return { name: 'author-detail', params: { id: item.author.id } }
       case 'series':
@@ -568,6 +599,11 @@ export function useCommandPaletteResults(query: Ref<string>, tab: Ref<PaletteTab
     isSearching,
     loading,
     settled,
+    canSearchDock,
+    searchingDock,
+    dockPage: dock.page,
+    dockPageCount: dock.pageCount,
+    dockFailed: dock.failed,
     hasMoreBooks: books.hasMore,
     loadingMoreBooks: books.loadingMore,
     loadMoreBooks: books.loadMore,

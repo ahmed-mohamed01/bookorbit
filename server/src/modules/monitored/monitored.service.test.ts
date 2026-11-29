@@ -1779,13 +1779,14 @@ describe('MonitoredService release picker', () => {
    * A request that already exists and was folded in from Requests: its own row carries an ISBN and
    * a language the monitored picker never searched with.
    */
-  function grabHarness(options: { warm?: boolean; searchFinds?: boolean; grabRejects?: Error } = {}) {
+  function grabHarness(options: { warm?: boolean; searchFinds?: boolean; grabRejects?: Error; readOnly?: boolean } = {}) {
     const calls: string[] = [];
     const monitor = author();
     const entry = { monitor, work: work({ requestIds: { ebook: 42 } }) };
     const request = {
       id: 42,
       mediaKind: 'ebook',
+      targetLibraryId: 2,
       title: 'Folded In From Requests',
       authors: ['Someone Else'],
       isbn10: null,
@@ -1811,7 +1812,7 @@ describe('MonitoredService release picker', () => {
     });
     const assertCanFulfil = vi.fn(() => {
       calls.push('assertCanFulfil');
-      return Promise.resolve({ request });
+      return Promise.resolve({ request, targetLibraryReadOnly: options.readOnly });
     });
     const store = {
       getWorkWithMonitor: vi.fn().mockResolvedValue(entry),
@@ -1835,6 +1836,14 @@ describe('MonitoredService release picker', () => {
       overrides: { title: 'Test Work', authors: ['Test Author'], isbn: null, language: null, preferredFormats: [] },
     });
     expect(grab).toHaveBeenCalledWith(42, { indexerId: 3, releaseGuid: 'guid-1' }, viewer);
+  });
+
+  it('refuses a read-only destination before searching or starting a download', async () => {
+    const { instance, search, grab } = grabHarness({ readOnly: true });
+
+    await expect(instance.grabWorkRelease(viewer, work().id, picked)).rejects.toThrow('This library is read-only.');
+    expect(search).not.toHaveBeenCalled();
+    expect(grab).not.toHaveBeenCalled();
   });
 
   it('resolves to the book request the grab ran under, which is what the caller opens progress for', async () => {

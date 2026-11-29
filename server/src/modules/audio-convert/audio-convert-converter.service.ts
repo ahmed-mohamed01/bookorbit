@@ -14,11 +14,12 @@ import type {
   AudiobookChapter,
   AudiobookChapterSource,
 } from '@bookorbit/types';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Inject, Injectable, Logger } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import sharp from 'sharp';
 
 import { FileLockService, bookOperationLockKey } from '../../common/services/file-lock.service';
+import { libraryFilePolicy } from '../../common/services/library-file-policy';
 import { SelfWriteRegistry } from '../../common/services/self-write-registry.service';
 import { orderAudiobookTracks } from '../../common/utils/audiobook-chapters.utils';
 import { computeFileHash } from '../../common/utils/file-hash.utils';
@@ -27,6 +28,7 @@ import { audioToolsConfig, storageConfig } from '../../config/config';
 import { BookCoverStore } from '../book-cover-store/book-cover-store.service';
 import { FileWriteRepository } from '../file-write/file-write.repository';
 import { MetadataService } from '../metadata/metadata.service';
+import { PathService } from '../path/path.service';
 import { AudioProbeCache, probeAudio, runConvertFfmpeg } from './audio-convert-ffmpeg';
 import { AudioConvertRepository, toJob, type ConvertBookContext, type ConvertFileRow } from './audio-convert.repository';
 import {
@@ -127,6 +129,7 @@ export class AudioConvertConverterService {
     private readonly fileWriteRepo: FileWriteRepository,
     private readonly metadata: MetadataService,
     private readonly selfWrites: SelfWriteRegistry,
+    private readonly paths: PathService,
     @Inject(audioToolsConfig.KEY) private readonly tools: ConfigType<typeof audioToolsConfig>,
     @Inject(storageConfig.KEY) private readonly storage: ConfigType<typeof storageConfig>,
   ) {
@@ -175,7 +178,7 @@ export class AudioConvertConverterService {
       : null;
     const status =
       book && finalPath
-        ? await this.planStatus(ordered, probed, totalBytes, latest, dirname(finalPath))
+        ? await this.planStatus(ordered, probed, totalBytes, latest, dirname(finalPath), libraryFilePolicy.isReadOnly(book.libraryId, book.readOnly))
         : { status: 'cannot' as const, reason: 'no_audio' as const };
     const probes = probed.map((entry) => entry.probe).filter((probe): probe is AudioProbe & { chapterCount: number } => probe !== null);
     const auto = probes.length === probed.length && probes.length > 0 ? chooseAutoCodec(probes) : null;
@@ -210,10 +213,12 @@ export class AudioConvertConverterService {
     totalBytes: number,
     latest: AudioConvertJobRow | null,
     outputFolder: string,
+    readOnly: boolean,
   ): Promise<{ status: AudioConvertPlan['status']; reason: AudioConvertCannotReason | null }> {
     if (latest && ['waiting', 'queued', 'running'].includes(latest.status)) return { status: 'waiting', reason: null };
     const blocked = this.formatBlock(ordered);
     if (blocked === 'already_converted') return { status: 'converted', reason: null };
+    if (readOnly) return { status: 'cannot', reason: 'folder_not_writable' };
     if (blocked) return { status: 'cannot', reason: blocked };
     if (probed.some((entry) => entry.probe === null)) return { status: 'cannot', reason: 'probe_failed' };
     const space = await this.spaceProblem(outputFolder, totalBytes);
@@ -264,15 +269,22 @@ export class AudioConvertConverterService {
     const blocked = this.formatBlock(ordered);
     if (blocked) throw new ConvertError(blocked);
 
+    const finalPath = outputPathFor(
+      ordered.map((row) => row.absolutePath),
+      book.folderPath,
+    );
+    const tempOutput = join(dirname(finalPath), `.bookorbit-convert-${job.id}.m4b`);
+    using _write = await this.paths
+      .beginFileWrites([...ordered.map((row) => row.absolutePath), tempOutput, finalPath], [book.libraryId])
+      .catch((error: unknown) => {
+        if (error instanceof ForbiddenException) throw new ConvertError('folder_not_writable', error.message);
+        throw error;
+      });
     const snapshot = await snapshotFiles(ordered);
     const probed = await this.probeAll(ordered);
     if (probed.some((entry) => entry.probe === null)) throw new ConvertError('probe_failed');
     const probes = probed.map((entry) => entry.probe!);
     const totalBytes = ordered.reduce((sum, row) => sum + (row.sizeBytes ?? 0), 0);
-    const finalPath = outputPathFor(
-      ordered.map((row) => row.absolutePath),
-      book.folderPath,
-    );
     const space = await this.spaceProblem(dirname(finalPath), totalBytes);
     if (space) throw new ConvertError(space);
 
@@ -284,7 +296,6 @@ export class AudioConvertConverterService {
     const tags = settings.embedMetadata ? await this.loadTags(job.bookId) : null;
 
     const workDir = join(this.workRoot, job.id);
-    const tempOutput = join(dirname(finalPath), `.bookorbit-convert-${job.id}.m4b`);
     const workPaths: AudioConvertWorkPaths = { workDir, tempOutput };
     await this.repo.setWorkPaths(job.id, workPaths);
     await mkdir(workDir, { recursive: true });
@@ -628,6 +639,15 @@ export class AudioConvertConverterService {
    */
   async recoverInterrupted(job: AudioConvertJobRow): Promise<RecoveryOutcome> {
     const paths = job.workPaths ?? {};
+    const targets = [...(paths.originals ?? []), paths.finalPath, paths.tempOutput].filter((path) => path !== undefined);
+    let write: DisposableStack | undefined;
+    try {
+      if (targets.length) write = await this.paths.beginFileWrites(targets);
+    } catch (error) {
+      if (!(error instanceof ForbiddenException)) throw error;
+      return { status: 'failed', message: `Conversion recovery could not modify the library: ${error.message}` };
+    }
+    using _write = write;
     try {
       if (paths.phase === 'committed' && paths.finalPath) {
         const warnings = [...(paths.result?.warnings ?? [])];

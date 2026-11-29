@@ -22,7 +22,7 @@ function setup() {
   const indexStore = {
     checkContent: vi.fn().mockResolvedValue('content_changed'),
     verifyProvenance: vi.fn().mockResolvedValue({ valid: true }),
-    removeIndexFile: vi.fn().mockResolvedValue(1000),
+    removeIndexFile: vi.fn(async (_bookId: number, _path: string, removeRow: () => Promise<boolean>) => ((await removeRow()) ? 1000 : null)),
   };
   const workspace = {
     dir: vi.fn((id: string) => `/work/${id}`),
@@ -147,7 +147,7 @@ describe('EditionSyncQueueService.clearUnused', () => {
     });
     expect(repo.findUnused).toHaveBeenNthCalledWith(2, EDITION_SYNC_CLEAR_BATCH_SIZE, EDITION_SYNC_CLEAR_BATCH_SIZE);
     expect(indexStore.removeIndexFile).toHaveBeenCalledTimes(EDITION_SYNC_CLEAR_BATCH_SIZE);
-    expect(repo.deleteUnusedIndexRow.mock.invocationCallOrder[0]).toBeLessThan(indexStore.removeIndexFile.mock.invocationCallOrder[0]);
+    expect(indexStore.removeIndexFile.mock.invocationCallOrder[0]).toBeLessThan(repo.deleteUnusedIndexRow.mock.invocationCallOrder[0]);
     expect(repo.deleteUnusedIndexRow).toHaveBeenCalledWith(900, { status: 'failed', indexPath: null });
     expect(jobChanges.notify).toHaveBeenCalledTimes(1);
   });
@@ -158,7 +158,12 @@ describe('EditionSyncQueueService.clearUnused', () => {
       { bookId: 1, status: 'ready', indexPath: '/a', indexBytes: 5, workerJobId: null },
       { bookId: 2, status: 'ready', indexPath: '/b', indexBytes: 5, workerJobId: null },
     ]);
-    indexStore.removeIndexFile.mockRejectedValueOnce(new Error('EACCES')).mockResolvedValueOnce(5);
+    indexStore.removeIndexFile
+      .mockImplementationOnce(async (_bookId, _path, removeRow) => {
+        await removeRow();
+        throw new Error('EACCES');
+      })
+      .mockImplementationOnce(async (_bookId, _path, removeRow) => ((await removeRow()) ? 5 : null));
 
     await expect(service.clearUnused()).resolves.toEqual({ deleted: 1, freedBytes: 5 });
     expect(repo.deleteUnusedIndexRow).toHaveBeenCalledTimes(2);
@@ -167,11 +172,10 @@ describe('EditionSyncQueueService.clearUnused', () => {
   it('does not count or invalidate a row that was claimed or pinned during deletion', async () => {
     const { service, repo, indexStore, overlaySource, jobChanges } = setup();
     repo.findUnused.mockResolvedValueOnce([{ bookId: 1, status: 'ready', indexPath: '/a' }]);
-    indexStore.removeIndexFile.mockResolvedValue(0);
     repo.deleteUnusedIndexRow.mockResolvedValue(false);
     expect(await service.clearUnused()).toEqual({ deleted: 0, freedBytes: 0 });
     expect(overlaySource.invalidateBook).not.toHaveBeenCalled();
-    expect(indexStore.removeIndexFile).not.toHaveBeenCalled();
+    expect(indexStore.removeIndexFile).toHaveBeenCalledWith(1, '/a', expect.any(Function));
     expect(jobChanges.notify).not.toHaveBeenCalled();
   });
 });
@@ -257,7 +261,7 @@ it('clears only the rows the repository reports unused, whatever the server swit
   const { service, repo, indexStore } = setup();
   repo.isServerEnabled.mockResolvedValue(false);
   repo.findUnused.mockResolvedValueOnce([{ bookId: 3, status: 'ready', indexPath: '/c', indexBytes: 7, workerJobId: null }]);
-  indexStore.removeIndexFile.mockResolvedValue(7);
+  indexStore.removeIndexFile.mockImplementationOnce(async (_bookId, _path, removeRow) => ((await removeRow()) ? 7 : null));
   await expect(service.clearUnused()).resolves.toEqual({ deleted: 1, freedBytes: 7 });
   expect(repo.deleteUnusedIndexRow).toHaveBeenCalledTimes(1);
   expect(repo.deleteUnusedIndexRow).toHaveBeenCalledWith(3, { status: 'ready', indexPath: '/c' });

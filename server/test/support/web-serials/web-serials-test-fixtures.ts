@@ -147,7 +147,7 @@ export function setupServices(options: { settings?: Record<string, unknown>; lib
     searchTitles: vi.fn().mockResolvedValue([]),
   };
   const runner = { waitForJobToSettle: vi.fn().mockResolvedValue(true), abortJob: vi.fn(), interruptChapterFetch: vi.fn() };
-  const importer = { removeJobWorkDir: vi.fn().mockResolvedValue(undefined) };
+  const importer = { assertDestinationWritable: vi.fn().mockResolvedValue(undefined), removeJobWorkDir: vi.fn().mockResolvedValue(undefined) };
   const catalog = new WebSerialsCatalogService(
     repo as never,
     settings as never,

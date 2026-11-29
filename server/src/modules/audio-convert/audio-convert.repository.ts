@@ -58,6 +58,7 @@ function rowsOf<T>(result: unknown): T[] {
 export interface ConvertBookContext {
   bookId: number;
   libraryId: number;
+  readOnly: boolean;
   status: string;
   folderPath: string;
   title: string | null;
@@ -142,6 +143,7 @@ export class AudioConvertRepository {
       .select({
         bookId: schema.books.id,
         libraryId: schema.books.libraryId,
+        readOnly: schema.libraries.readOnly,
         status: schema.books.status,
         folderPath: schema.books.folderPath,
         primaryFileId: schema.books.primaryFileId,
@@ -152,6 +154,7 @@ export class AudioConvertRepository {
         lastMetadataFetchAt: schema.bookMetadata.lastMetadataFetchAt,
       })
       .from(schema.books)
+      .innerJoin(schema.libraries, eq(schema.libraries.id, schema.books.libraryId))
       .leftJoin(schema.bookMetadata, eq(schema.bookMetadata.bookId, schema.books.id))
       .where(eq(schema.books.id, bookId))
       .limit(1);
@@ -246,6 +249,7 @@ export class AudioConvertRepository {
       authors: string[] | null;
       first_path: string;
       plan_status: AudioConvertPlanStatus;
+      read_only: boolean;
       file_count: number;
       formats: string[];
       total_bytes: string | number;
@@ -272,7 +276,7 @@ export class AudioConvertRepository {
         authors: row.authors ?? [],
         relativeFolder: slash > 0 ? firstPath.slice(0, slash) : '',
         status: row.plan_status,
-        reason: row.plan_status === 'cannot' ? 'mixed_formats_with_m4b' : null,
+        reason: row.plan_status === 'cannot' ? (row.read_only ? 'folder_not_writable' : 'mixed_formats_with_m4b') : null,
         fileCount: row.file_count,
         formats: row.formats ?? [],
         totalBytes: Number(row.total_bytes),
@@ -319,14 +323,15 @@ export class AudioConvertRepository {
           AND lower(bf.format) IN (${AUDIO_FORMATS_SQL}) ${visible}
         GROUP BY bf.book_id
       ), s AS (
-        SELECT f.*,
+        SELECT f.*, l.read_only,
           CASE
             WHEN EXISTS (SELECT 1 FROM audio_convert_jobs j WHERE j.book_id = f.book_id AND j.status IN ${ACTIVE}) THEN 'waiting'
             WHEN f.file_count = 1 AND f.has_mp4 THEN 'converted'
-            WHEN f.has_mp4 AND NOT f.all_mp4 THEN 'cannot'
+            WHEN l.read_only OR (f.has_mp4 AND NOT f.all_mp4) THEN 'cannot'
             ELSE 'can_convert'
           END AS plan_status
         FROM f
+        JOIN libraries l ON l.id = ${libraryId}
       )`;
   }
 

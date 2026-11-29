@@ -203,6 +203,7 @@ export interface BookRequestJoinedRow {
   decidedByUsername: string | null;
   decidedByName: string | null;
   targetLibraryName: string | null;
+  targetLibraryReadOnly?: boolean | null;
 }
 
 type BookRequestJoinedWithAutoGrab = Omit<BookRequestJoinedRow, 'request'> & { request: BookRequestWithAutoGrab };
@@ -542,6 +543,7 @@ export class BookRequestRepository {
         requesterUsername: users.username,
         requesterName: users.name,
         targetLibraryName: libraries.name,
+        targetLibraryReadOnly: libraries.readOnly,
       })
       .from(bookRequests)
       .innerJoin(users, eq(users.id, bookRequests.userId))
