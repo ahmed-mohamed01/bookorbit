@@ -19,7 +19,7 @@ function make(artifact: unknown, file: unknown = { bookId: 7 }, slots: unknown =
 
 describe('BkStoryGuideEstimator', () => {
   it("quotes what the text's last build spent on the same model", async () => {
-    const { estimator, jobs } = make({ costMicros: 209_253, models });
+    const { estimator, jobs } = make({ costMicros: 209_253, models, pipeline: 'x1.bk1.as1' });
     const spy = vi.spyOn(Object.getPrototypeOf(BkStoryGuideEstimator.prototype), 'estimate').mockResolvedValue(upstream);
     expect(await estimator.estimate(text, ['bk'], models)).toEqual({ words: 1000, minutes: 3, cost: 0.2093 });
     expect(jobs.artifactInfo).toHaveBeenCalledWith('story-guides', 'key');
@@ -28,8 +28,9 @@ describe('BkStoryGuideEstimator', () => {
 
   it.each([
     ['no guide yet', null],
-    ['a guide built on another model', { costMicros: 209_253, models: { fast: { connectionId: 1, model: 'other' } } }],
-    ['a guide with no recorded cost', { costMicros: null, models }],
+    ['a Plus guide', { costMicros: 209_253, models, pipeline: 'x1.te1.na3.as4' }],
+    ['a guide built on another model', { costMicros: 209_253, pipeline: 'x1.bk1.as1', models: { fast: { connectionId: 1, model: 'other' } } }],
+    ['a guide with no recorded cost', { costMicros: null, models, pipeline: 'x1.bk1.as1' }],
   ])("falls back to upstream's estimate for %s", async (_label, artifact) => {
     const { estimator } = make(artifact);
     const spy = vi.spyOn(Object.getPrototypeOf(BkStoryGuideEstimator.prototype), 'estimate').mockResolvedValue(upstream);
@@ -59,6 +60,19 @@ describe('BkStoryGuideEstimator', () => {
     expect(await estimator.estimate(text, ['names'], {})).toBe(upstream);
     expect(jobs.artifactInfo).not.toHaveBeenCalled();
     spy.mockRestore();
+  });
+
+  it('prices and times the sequential strand call once per section', async () => {
+    const { estimator } = make(null);
+    const book = { ...text, sections: [{ words: 12_000 }, { words: 1000 }] };
+    expect(await estimator.estimate(book, ['strands'], models)).toEqual({ words: 13_000, minutes: 2, cost: 0.0021 });
+    expect(await estimator.minutesLeft(book, ['strands'], models, { order: ['strands'], phase: 'strands', done: 1, total: 2 })).toBe(1);
+  });
+
+  it('prices one guise call before detection and uses the live unit count during detection', async () => {
+    const { estimator } = make(null);
+    expect(await estimator.estimate(text, ['guises'], models)).toEqual({ words: 1000, minutes: 1, cost: 0.0075 });
+    expect(await estimator.minutesLeft(text, ['guises'], models, { order: ['guises'], phase: 'guises', done: 1, total: 3 })).toBe(2);
   });
 
   it('reports no minutes left for a bk build outside the descriptions pass', async () => {

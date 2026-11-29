@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
+import type { AiJobModels, AiJobSkipReason, ForkStoryGuidePayload } from '@bookorbit/types';
+import { AiUnitSkipped, type AiAssembleContext } from '../../../ai-jobs/ai-feature';
+import { linesUnits } from '../../../story-guides/pipeline/lines-step';
+import { mergeResult, namesResults, reviewResult, textResult } from '../../../story-guides/pipeline/step-context';
+import { storyLexicon } from '../../../story-guides/pipeline/story-lexicon';
+import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-guide-subject';
+import { peopleCardStep } from '../card/people-step';
+import { worldCardStep } from '../card/world-step';
+import type { CardUnitResult } from '../card/card-state';
+import type { CardStepContext } from '../card/card-step';
+import { guiseVerdicts } from '../guises';
+import { createPlusStoryGuidePipeline } from '../create-plus-pipeline';
+import type { PlusStoryGuidePayload } from '../passage-count';
+import { mergePlusNames } from '../plus-merge';
+import { applyPlusReview, type PlusReviewResult } from '../plus-review';
+import { plusTextResult } from '../plus-mode';
+
+export interface StoredStep {
+  step: string;
+  unit: string;
+  outcome?: string;
+  skipReason?: AiJobSkipReason;
+  result: unknown;
+}
+
+export interface ReplaySource {
+  path?: string;
+  raw?: [number, string][];
+}
+
+export function replayResults(steps: readonly StoredStep[]) {
+  const results = new Map<string, Map<string, unknown>>();
+  for (const { step, unit, outcome, result } of steps) {
+    if (outcome && outcome !== 'ok') continue;
+    let units = results.get(step);
+    if (!units) results.set(step, (units = new Map()));
+    assert(!units.has(unit), `Duplicate stored result for ${step}/${unit}`);
+    units.set(unit, result);
+  }
+  return results;
+}
+
+function savedReplies(saved: CardUnitResult, label: string): NonNullable<CardStepContext['completeCard']> {
+  assert(
+    Array.isArray(saved.raw) && saved.raw.every((group) => Array.isArray(group) && group.every((reply) => typeof reply === 'string')),
+    `Missing raw model replies for ${label}`,
+  );
+  assert(!saved.rawKeys || saved.rawKeys.length === saved.raw.length, `Invalid reply keys for ${label}`);
+  const groups = new Map(saved.rawKeys?.map((key, index) => [key, [...saved.raw[index]]]));
+  let next = 0;
+  // eslint-disable-next-line @typescript-eslint/require-await
+  return async (key) => {
+    if (!saved.rawKeys && !groups.has(key) && next < saved.raw.length) groups.set(key, [...saved.raw[next++]]);
+    const replies = groups.get(key);
+    if (!replies && !key.startsWith('portrait:')) throw new Error(`Missing stored answer for ${label} (${key})`);
+    const text = replies?.shift();
+    if (text === undefined) throw new AiUnitSkipped('invalid-json');
+    return { text, usage: { input: 0, output: 0 }, finish: 'stop', model: 'replay' };
+  };
+}
+
+export async function replayCardPayload(
+  stored: readonly StoredStep[],
+  payload: ForkStoryGuidePayload,
+  raw: ReadonlyMap<number, string>,
+  rebuildGuises = false,
+): Promise<PlusStoryGuidePayload> {
+  const data = replayResults(stored);
+  const empty = new Map();
+  const results = (step: string) => data.get(step) ?? empty;
+  const skipped = new Map<string, Map<string, AiJobSkipReason>>();
+  for (const row of stored) {
+    if (row.outcome !== 'skipped') continue;
+    let units = skipped.get(row.step);
+    if (!units) skipped.set(row.step, (units = new Map()));
+    units.set(row.unit, row.skipReason ?? 'refused');
+  }
+  const text = textResult({ results });
+  mergeResult({ results });
+  const review = reviewResult({ results });
+  if (rebuildGuises && results('guises').size) {
+    const lexicon = storyLexicon(payload.language);
+    const merge = mergePlusNames(text.passages, namesResults({ results }), lexicon, false, guiseVerdicts(results('guises')));
+    data.set('merge', new Map([['book', merge]]));
+    data.set('review', new Map([['cast', applyPlusReview(review.groups, merge, text, lexicon, new Set((review as PlusReviewResult).groupIds))]]));
+  }
+  assert(text.key === payload.textKey, 'The payload and text step have different text keys');
+  assert(plusTextResult({ results }).mode !== 'nonfiction', 'Card replay requires a fiction Plus build');
+  for (const { s } of text.chapters) assert(raw.has(s), `Missing original section text for spine index ${s}`);
+
+  const savedPeople = results('profiles') as ReadonlyMap<string, CardUnitResult>;
+  const savedWorld = results('cards') as ReadonlyMap<string, CardUnitResult>;
+  const cardResults = [...savedPeople.values(), ...savedWorld.values()];
+  const focus = cardResults.find(({ benchFocus }) => benchFocus)?.benchFocus ?? [];
+  for (const saved of cardResults) {
+    assert(isDeepStrictEqual(saved.benchFocus ?? [], focus), 'Stored card results have different bench focus settings');
+  }
+  const cut = /^cut[0-9a-z]+\.([01])\./.exec(payload.pipeline);
+  const worldEnabled = cut ? cut[1] === '1' : /\.ca\d+\./.test(payload.pipeline) || savedWorld.size > 0;
+  const subject = {
+    key: payload.textKey,
+    bookId: 0,
+    text: { sections: payload.sections, language: payload.language },
+  } as StoryGuideSubject;
+  const models: AiJobModels = {};
+  for (const slot of ['fast', 'careful'] as const) {
+    const model = payload.models[slot];
+    if (model) models[slot] = { model, connectionId: 0 };
+  }
+  const ctx: AiAssembleContext<StoryGuideSubject> = {
+    job: {
+      id: 'replay',
+      feature: 'story-guides',
+      kind: 'build',
+      subjectKey: subject.key,
+      subjectRef: { type: 'book-file', id: 0 },
+      generation: 0,
+      models,
+    },
+    subject,
+    results,
+    skipped: (step) => skipped.get(step) ?? empty,
+    signal: new AbortController().signal,
+    coverage: payload.coverage,
+    format: payload.format,
+  };
+
+  async function run(step: string, runner: ReturnType<typeof peopleCardStep>, saved: ReadonlyMap<string, CardUnitResult>, units: string[]) {
+    const replayed = new Map<string, unknown>();
+    data.set(step, replayed);
+    const known = new Set(units);
+    for (const id of saved.keys()) assert(known.has(id), `Stored ${step}/${id} has no current card unit`);
+    for (const id of units) {
+      const result = saved.get(id);
+      if (!result) continue;
+      const replay: CardStepContext = {
+        ...ctx,
+        step,
+        model: null,
+        // eslint-disable-next-line @typescript-eslint/require-await
+        complete: async () => {
+          throw new Error('Replay requires a stored model answer');
+        },
+        completeCard: savedReplies(result, `${step}/${id}`),
+      };
+      try {
+        replayed.set(id, await runner.run(replay, { id }));
+      } catch (error) {
+        if (!(error instanceof AiUnitSkipped)) throw error;
+      }
+    }
+  }
+
+  await run(
+    'profiles',
+    peopleCardStep(focus),
+    savedPeople,
+    linesUnits(text).units.map(({ id }) => id),
+  );
+  const world = worldCardStep(focus);
+  // Older world requests used different eligibility and had no separate timeline role.
+  if (worldEnabled && [...savedWorld.values()].some(({ timelineRoles }) => timelineRoles))
+    await run(
+      'cards',
+      world,
+      savedWorld,
+      world.units(ctx).map(({ id }) => id),
+    );
+  const pipeline = createPlusStoryGuidePipeline(
+    {
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async read() {
+        return {
+          key: payload.textKey,
+          sections: subject.text.sections,
+          book: {
+            kind: 'epub',
+            languages: [payload.language],
+            sections: [...raw].map(([index, text]) => ({ index, text, linear: true, titles: [], blocks: [], hash: '', error: null })),
+          },
+        };
+      },
+    },
+    { cards: worldEnabled, benchFocus: focus },
+  );
+  const replayed = (await pipeline.assemble(ctx)) as PlusStoryGuidePayload;
+  const originalTies = new Map(payload.ties.map((tie) => [tie.key, tie]));
+  const ties = replayed.ties.map((replayed) => {
+    const tie = { ...replayed };
+    const original = originalTies.get(tie.key);
+    if (original?.earlier) tie.earlier = original.earlier;
+    else delete tie.earlier;
+    if (original?.until) tie.until = original.until;
+    else delete tie.until;
+    return tie;
+  });
+  return { ...replayed, ties, pipeline: payload.pipeline, builtAt: payload.builtAt };
+}

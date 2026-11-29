@@ -41,8 +41,22 @@ function* guideAnchors(guide: ForkStoryGuidePayload): Generator<StoryGuideAnchor
       for (const name of entry.names) yield name.at;
       for (const line of entry.lines) yield line.through;
       for (const profile of entry.profiles ?? []) yield profile.through;
+      yield* entry.card?.appearanceUnits ?? [];
+      for (const appearance of entry.card?.strandAppearances ?? []) yield appearance.through;
+      for (const stage of entry.card?.stages ?? []) yield stage.from;
+      for (const section of entry.card?.sections ?? []) {
+        for (const version of section.versions ?? []) yield version.through;
+        for (const fact of section.facts ?? []) {
+          yield fact.from;
+          if (fact.until) yield fact.until;
+        }
+      }
     }
     for (const join of entity.joins) yield join.at;
+    if (entity.guise) {
+      yield entity.guise.from;
+      for (const link of entity.guise.of) yield link.from;
+    }
   }
 
   for (const tie of guide.ties) {
@@ -54,6 +68,17 @@ function* guideAnchors(guide: ForkStoryGuidePayload): Generator<StoryGuideAnchor
     if (link.until) yield link.until;
   }
   for (const summary of guide.summaries ?? []) yield summary.through;
+  for (const strand of guide.strands ?? []) {
+    if (strand.labelFrom) yield strand.labelFrom;
+    for (const range of strand.earlier) {
+      yield range.from;
+      if (range.until) yield range.until;
+    }
+  }
+  for (const event of guide.events ?? []) {
+    yield event.through;
+    if (event.at) yield event.at;
+  }
 
   const chronicle = guide.chronicle;
   if (!chronicle) return;

@@ -84,7 +84,7 @@ export class AiJobRunner {
   }
 
   private async execute(row: AiJobRow, owner: string, controller: AbortController): Promise<AiRunOutcome> {
-    const feature = this.registry.get(row.feature);
+    const feature = ((registered) => registered?.forPipeline?.(row.pipeline) ?? registered)(this.registry.get(row.feature));
     if (!feature) throw new AiJobFailure('error', `No feature ${row.feature} on this server`);
     const { subject } = await this.checks.verify(row, feature);
     const models = await this.prepare(row, owner, feature);

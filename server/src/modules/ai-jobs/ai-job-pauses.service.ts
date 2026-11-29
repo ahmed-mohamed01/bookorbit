@@ -22,7 +22,7 @@ export class AiJobPauses {
     if (row.reason === 'over-estimate') return 'over-estimate';
     if (!(await this.ports.settings.get(feature.id)).enabled) return 'off';
     let models = row.models ?? {};
-    const unrecorded = slotsOf(feature).filter((slot) => !models[slot]);
+    const unrecorded = slotsOf(feature.forPipeline?.(row.pipeline) ?? feature).filter((slot) => !models[slot]);
     if (unrecorded.length > 0) {
       const resolved = await this.ports.slots.resolve(feature.id, unrecorded);
       if (resolved.missing.length > 0) return 'slot-empty';

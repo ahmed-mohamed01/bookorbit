@@ -96,7 +96,7 @@ export class AiJobsService {
    * models, a rebuild any artifact. A rebuild starts a new generation, which no cached unit matches.
    */
   async request(input: AiJobRequest): Promise<AiJobRequestResult> {
-    const feature = this.manageable(input.feature, input.actor);
+    const feature = ((registered) => registered.forPipeline?.() ?? registered)(this.manageable(input.feature, input.actor));
     const subject = await resolve(feature, input.subjectRef);
     if ('refusal' in subject) return { kind: 'refused', refusal: subject.refusal };
     const refusal = await feature.check(subject);
@@ -234,7 +234,7 @@ export class AiJobsService {
   }
 
   private async retryFailed(job: AiJobRow, feature: AiFeature, subject: AiSubject, actor: RequestUser): Promise<AiJobRetryResult> {
-    const refusal = await feature.check(subject);
+    const refusal = await (feature.forPipeline?.(job.pipeline) ?? feature).check(subject);
     if (refusal) return { kind: 'refused', refusal };
     let retried: AiJobRow | null;
     try {

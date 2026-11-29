@@ -1,8 +1,21 @@
 import type { BookKnowledgeXrayEntity, BookKnowledgeXrayLink, BookKnowledgeXrayMode, StoryGuideChronicle } from "./book-knowledge";
-import type { StoryGuideEntity, StoryGuidePayloadV1 } from "./story-guide-payload";
+import type { StoryGuideEntity, StoryGuideJoin, StoryGuidePayloadV1 } from "./story-guide-payload";
 
-export type ForkStoryGuidePayload = Omit<StoryGuidePayloadV1, "entities"> & {
-  entities: (StoryGuideEntity & Partial<Pick<BookKnowledgeXrayEntity, "importance" | "count">>)[];
+import type { ForkStoryGuideCard, ForkStoryGuideEvent, ForkStoryGuideGuise, ForkStoryGuideStrand, ForkStoryGuideTie } from "./fork-story-guide-card";
+
+export * from "./fork-story-guide-card";
+
+export type ForkStoryGuidePayload = Omit<StoryGuidePayloadV1, "entities" | "ties"> & {
+  entities: (Omit<StoryGuideEntity, "joins"> &
+    Partial<Pick<BookKnowledgeXrayEntity, "importance" | "count">> & {
+      card?: ForkStoryGuideCard;
+      guise?: ForkStoryGuideGuise;
+      joins: (StoryGuideJoin & { card?: ForkStoryGuideCard })[];
+    })[];
+  ties: ForkStoryGuideTie[];
+  events?: ForkStoryGuideEvent[];
+  /** In story order. Each range becomes visible at its opening unit. */
+  strands?: ForkStoryGuideStrand[];
   links?: BookKnowledgeXrayLink[];
   chronicle?: StoryGuideChronicle;
   /** Absent on guides built before the mode was recorded; those read as fiction. */

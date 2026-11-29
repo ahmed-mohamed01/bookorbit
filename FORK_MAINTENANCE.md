@@ -1093,6 +1093,35 @@ Measured with `git diff -w --numstat upstream/main` on 2026-11-26 (36 added, 3 r
 The Book Knowledge file-selection hooks in `book.repository.ts` and `book-read.service.ts` are gone: the query is
 `BookKnowledgeRepository.knowledgeFileCandidates`.
 
+### Story Guide Plus batch 1
+
+| Upstream file | Hook                                                                                  | Footprint |
+| ------------- | ------------------------------------------------------------------------------------- | --------- |
+| None          | Standalone factory and replay bench under `server/src/modules/fork-story-guide/plus/` | 0 lines   |
+
+### Story Guide Plus batch 2
+
+The existing provider registration in `story-guides.module.ts` serves both fork pipelines.
+Batch 2 adds the following line replacements. Counts are relative to the end of batch 1.
+
+| Upstream file                                         | Added | Removed | Hook                                                                                                  |
+| ----------------------------------------------------- | ----: | ------: | ----------------------------------------------------------------------------------------------------- |
+| `server/src/modules/ai-jobs/ai-jobs.service.ts`       |     2 |       2 | Capture a concrete pipeline for a new request and check a failed retry against its recorded pipeline. |
+| `server/src/modules/ai-jobs/ai-job-runner.service.ts` |     1 |       1 | Resolve the job's recorded pipeline once before the worker checks the subject, slots or steps.        |
+| `server/src/modules/ai-jobs/ai-job-pauses.service.ts` |     1 |       1 | Resolve missing slots for the recorded pipeline during manual and automatic resume.                   |
+
+### Story Guide Plus batch 4
+
+| Upstream file | Hook                                                                                    | Footprint |
+| ------------- | --------------------------------------------------------------------------------------- | --------- |
+| None          | Nonfiction retention and cards, plus dated abbreviation joins, live in the Plus overlay | 0 lines   |
+
+### Story Guide Plus batch 5
+
+| Upstream file | Hook                                                                                                      | Footprint |
+| ------------- | --------------------------------------------------------------------------------------------------------- | --------- |
+| None          | Dated cards, strand labels, persona detection and cards, and nonfiction sections live in the Plus overlay | 0 lines   |
+
 ### Web Story Guide tab
 
 Measured with `git diff -w --numstat upstream/main` on 2026-11-27. The feature column
@@ -2323,6 +2352,111 @@ serves the BK panel and, like the fork content route, is `@InteractiveOnly()`. T
    stores the lower of its coverage and `coverageOf`, and that
    `storyGuidePhase` still maps `text`, `names`, `review`, `lines` and `assemble`. If upstream adds its
    own in-unit progress, delete ours and adapt `BkStoryGuideProgress`.
+
+## Story Guide Plus overlay
+
+**Owned (fork-only) files.** `server/src/modules/fork-story-guide/plus/` owns the Plus settings,
+pipeline steps and bench tools. `bk-pipeline/selected-story-guide-*.ts` selects the concrete pipeline
+behind the existing fork provider. The replay report lives at `.sgplus/replay/results.md`.
+`STORY_GUIDE_BENCH_FOCUS` limits fiction card and portrait requests to selected entries in bench builds.
+
+**Settings.** Administrators with Manage App Settings can read and replace
+`{pipeline, cards}` via GET and PUT `/api/v1/app-settings/story-guide`. The fork stores both in
+`app_settings` under the managed key `ai.fork.story-guide`, reads it at server start, and applies
+writes on the server handling the request after persistence. The defaults are `book-knowledge`
+and `cards: true`. A new build captures the selected pipeline name at enqueue. The worker and
+retry checks use the name stored on the job, and status compares an artifact with the active name.
+The format 1 payload retains the same name as its job. The fork declares the optional
+`AiFeature.forPipeline` hook in its own feature file. The AI jobs engine needs the hook because
+it takes the slots, steps and assembly name from a singleton feature across asynchronous calls.
+
+**Steps.** Plus reuses upstream's step definitions and assembler. The fork filters the merge
+input, prunes aliases by passage support and dates each review join independently. Its versioned
+`names` step reads each passage for names, ties and time in the same prompt. After merge and review,
+assembly resolves named ties using upstream's evidence checks and placement. A chapter with
+more earlier than present votes is marked earlier. Optional non-character cards use the chapter's
+own evidence and the previous card. Cards are dated at the end of their chapter or chapter part.
+
+**Batch 3.** The Plus `text/book` result records one mode for the build. Plus takes a saved
+Book Knowledge guide's mode for the same text key when available, then uses Book Knowledge's EPUB
+subject reader and classifier. With no recognized subject, local cues from the opening passages
+decide, defaulting to fiction. Nonfiction names include the book's title term when the passage uses
+it, and the Book Knowledge term extractor supplies bounded English checklist hints. Nonfiction
+cards define terms and attribute the book's stance. Cited people's profiles and lines describe
+their real-world identity and relevance to the book. Plus adapts Book Knowledge's nonfiction
+describe prompt to the existing card and profile formats. A claims rule (gap B3) was tried and
+removed: it cost RoT character cards 1 to 5 against upstream in the blind judge. Review wraps upstream's request builder, projecting the first
+and latest notes into each entry before upstream batches the request.
+
+**Batch 4.** After nonfiction review, Plus keeps real people and entries whose names or aliases
+have a definition signal in Book Knowledge's local term index. The fast slot decides the remaining
+entries by ID in one request per chapter with undecided entries. Each entry belongs to its first
+chapter and carries up to two short snippets. Later steps and assembly use the retained entries.
+Nonfiction cards have no passage threshold. They store the definition and the book's stance in
+one text, with the definition first. Later cards preserve the definition unless the chapter defines
+or redefines the term. An update below 60% of the prior word count leaves the prior card in place
+and records the dropped update. The nonfiction read asks for the book's shortest name for each
+term. In both modes, a parenthetical abbreviation with matching initials joins at the first
+attested pair, with the expansion as the head. Batch 4 used the `.p6` suffix.
+
+**Batch 5.** Fiction profiles and optional world cards apply and replay field changes by merged
+entry id. Passage counts select full, brief or line-only cards. Key events are written once,
+dated at the chapter part end and linked to the entries visible at that point. Assembly composes
+format 1 lines and profiles for existing readers and adds dated card sections and events.
+Nonfiction keeps its generation and exposes Definition and In the book from its stored profiles.
+Plus reuses upstream row membership, quote lookup and anchors. The pipeline ends in `.p10` and still runs the lines step.
+Fiction card guards strip echoed tags, trim fact text and check later names against the prose.
+A chapter-level strand step dates earlier facts and events as the main strand changes. World cards reuse that era and enforce chapter-independent place descriptions.
+Fiction cards now expire stale Now text, suppress repeated facts, filter card events by focus and use mention-specific idea evidence.
+Full fiction characters open with an identity and portrait, track dated bonds, and show Now events alongside the first and last three key events in story order.
+
+Strand labels are dated at their creation chapter's end, and people cards date their own stage
+phrases by unit. People and world prompts use the unit's tense, and people restatements take effect
+at the unit that shows a death or reclassifies an earlier opening. Personality and Bonds keep
+labelled earlier facts within the existing sections. Strand and stage headings use up to four words
+and appear above the facts in each section. Main-story rows seek missing nature and bonds, refresh
+the identity when it changes time, and use dated joins and personas to deduplicate bonds.
+World rows get chapter counts by visible strand. Full and brief places and single-strand groups
+store a dated timeline role in the opening and ask for it again when the strand split changes.
+The strand step also returns each chapter's setting, picked from the places named in it; roles rank
+chapters set in a place above chapters that only mention it. People answers whose line or intro opens
+with another character's name (not a possessive) are dropped, and non-character entries whose name-step
+kinds disagree are promoted from line-only to brief cards. Appearance asks for features that identify
+a person in a crowd and leaves passing states to Now.
+Place lines and intros are checked for standalone context. Blank text updates leave the current
+version in place, and deliberate section retirement uses an end anchor.
+Review can type named sets of beings as groups, including in bench focus builds. Brief group cards
+collect named members from their evidence. Assembly merges those members with dated membership ties
+and resolves aliases to the same entry. Place cards include related places and groups.
+Ties use all supporting passages for the earlier flag, and later values can close residence and
+employment ties at their evidence anchor. New passage results require a literal-kinship flag for
+family ties. The TypeScript and Python bench renderers show those dates. The optional fiction guises
+step classifies name families before merge and retries a truncated batch in two halves. Merge reuses
+or appends guise entities without renumbering the cast, and review keeps each guise apart from its
+wearer and dates their link from the passage
+evidence. Format 1 exposes those links and persona card fields. Focus includes linked guises and
+wearers. Stored results without these fields retain their original shape. Names-step marks remain
+a later batch.
+
+**Snapshot runs.** `STORY_GUIDE_SNAPSHOT_THROUGH_SECTION` configures an inclusive spine cut for
+Plus, with the whole book used when unset. The cut source keeps the full book's key for the
+existing reader and job lookups. The build logs the cut, uses only the retained sections, and
+stores a distinct pipeline name and proportionate coverage. Snapshot builds publish to the usual
+story-guide artifact slot, so use them on a bench server. Returning to full-book mode marks the
+snapshot outdated. From `server/`, run
+`node --import tsx src/modules/fork-story-guide/plus/bench/cut-pairs.ts A.json B.json '{"s":1,"o":0}' 12 SEED BOOK PREFIX`.
+The tool ranks shared visible entities by A's passage count, uses a visible name for the label,
+skips pairs with two empty descriptions, and uses `BOOK` for both the ID prefix and book label.
+
+The snapshot pair tool accepts two optional trailing `legacy` or `card` arguments, one per
+input. Legacy uses composed prose. Card renders visible sections and key events.
+
+**Removal.** Restore the Book Knowledge factory and feature providers in
+`bk-pipeline/bk-story-guide-pipeline.module.ts` and remove its Plus settings controller, config and
+providers. Revert the four AI job line replacements listed in the conflict surface, then delete
+the Plus directory and the selection files. Remove `ai.fork.story-guide` from `app_settings` if
+discarding the setting. Existing format 1 Plus artifacts remain readable and appear outdated
+under Book Knowledge.
 
 ## Remote read-aloud worker: local work folders
 
