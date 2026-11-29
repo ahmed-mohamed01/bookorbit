@@ -84,7 +84,22 @@ export async function replayCardPayload(
     const lexicon = storyLexicon(payload.language);
     const merge = mergePlusNames(text.passages, namesResults({ results }), lexicon, false, guiseVerdicts(results('guises')));
     data.set('merge', new Map([['book', merge]]));
-    data.set('review', new Map([['cast', applyPlusReview(review.groups, merge, text, lexicon, new Set((review as PlusReviewResult).groupIds))]]));
+    data.set(
+      'review',
+      new Map([
+        [
+          'cast',
+          applyPlusReview(
+            review.groups,
+            merge,
+            text,
+            lexicon,
+            new Set((review as PlusReviewResult).groupIds),
+            new Set((review as PlusReviewResult).characterIds),
+          ),
+        ],
+      ]),
+    );
   }
   assert(text.key === payload.textKey, 'The payload and text step have different text keys');
   assert(plusTextResult({ results }).mode !== 'nonfiction', 'Card replay requires a fiction Plus build');

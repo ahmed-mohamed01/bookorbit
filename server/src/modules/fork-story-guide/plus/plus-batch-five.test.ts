@@ -28,7 +28,7 @@ import { createPlusStoryGuidePipeline } from './create-plus-pipeline';
 import { nonCharacterCardsStep } from './non-character-cards';
 import { mergePlusNames } from './plus-merge';
 import { plusProfilesStep } from './plus-profiles';
-import { applyPlusReview, plusReviewStep } from './plus-review';
+import { applyPlusReview, plusReviewStep, type PlusReviewResult } from './plus-review';
 
 const maren: CardRow = { id: 0, name: 'Maren', kind: 'character', tier: 'full' };
 const known: LineNames = {
@@ -1337,6 +1337,29 @@ it('passes the visible chapter split to place generation and asks for standalone
   expect(ctx.requests[2].user).toContain('mentioned in main story 2 chapters; earlier time "Early training voyages" 1 chapters');
 });
 
+it('retypes fiction ideas the review names as characters or groups', async () => {
+  const goddess: SyntheticEntry = ['Mother Brine', [], 'idea'];
+  const people: SyntheticEntry = ['Hollin', [], 'idea'];
+  const custom: SyntheticEntry = ['Tide Oath', [], 'idea'];
+  const { results } = scene([['Maren prays to Mother Brine, swears the Tide Oath and trades with the Hollin.']], {
+    c1p1: [['Maren', [], 'character'], goddess, people, custom],
+  });
+  const id = (name: string) => results.merge.book.entities.find((entity) => entity.name === name)!.id;
+  const review = (await plusReviewStep().run(
+    fakeStepContext(results, (request) => {
+      expect(request.system).toContain('characterIds');
+      expect(request.system).toContain('a people or nationality');
+      return JSON.stringify({ groups: [], groupIds: [id('Hollin')], characterIds: [id('Mother Brine'), id('Hollin'), 999] });
+    }),
+    { id: 'cast' },
+  )) as PlusReviewResult;
+  const kind = (name: string) => review.cast.find((entry) => entry.id === id(name))!.kind;
+  expect(kind('Hollin')).toBe('group');
+  expect(kind('Mother Brine')).toBe('character');
+  expect(kind('Tide Oath')).toBe('idea');
+  expect(review.characterIds).toEqual([id('Mother Brine')]);
+});
+
 it('ranks a place role by chapters set there, not chapters that mention it', async () => {
   const harbour: SyntheticEntry = ['Saltmere', [], 'place'];
   const city: SyntheticEntry = ['Kestrel', [], 'place'];
@@ -1391,7 +1414,7 @@ it('dates shipped ties from all evidence, expires replaced ties and supplements 
   });
   const review = await plusReviewStep().run(
     fakeStepContext(results, (request) => {
-      expect(request.system).toContain('a pantheon of individually named gods');
+      expect(request.system).toContain('A pantheon (the Seven Lanterns, individually named gods)');
       return JSON.stringify({ groups: [], groupIds: [results.merge.book.entities.find(({ name }) => name === 'Seven Beacons')!.id] });
     }),
     { id: 'cast' },

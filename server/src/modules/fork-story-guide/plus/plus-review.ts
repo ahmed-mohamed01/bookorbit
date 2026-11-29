@@ -35,6 +35,7 @@ export interface PlusReviewResult extends StoryReviewResult {
   joins: PlusJoin[];
   guiseLinks?: PlusGuiseLink[];
   groupIds?: number[];
+  characterIds?: number[];
 }
 
 export function applyPlusReview(
@@ -43,13 +44,16 @@ export function applyPlusReview(
   text: TextStepResult,
   lexicon = ENGLISH_STORY_LEXICON,
   groupsByKind: ReadonlySet<number> = new Set(),
+  charactersByKind: ReadonlySet<number> = new Set(),
 ): PlusReviewResult {
-  if (groupsByKind.size) {
+  if (groupsByKind.size || charactersByKind.size) {
+    const retyped = (id: number) => (groupsByKind.has(id) ? ('group' as const) : charactersByKind.has(id) ? ('character' as const) : undefined);
     merge = {
       ...merge,
-      entities: merge.entities.map((entity) =>
-        groupsByKind.has(entity.id) ? { ...entity, kinds: [{ passage: entity.first, kind: 'group' as const }] } : entity,
-      ),
+      entities: merge.entities.map((entity) => {
+        const kind = retyped(entity.id);
+        return kind ? { ...entity, kinds: [{ passage: entity.first, kind }] } : entity;
+      }),
     };
   }
   const { entities } = merge;
@@ -208,6 +212,7 @@ export function applyPlusReview(
     cast,
     joins,
     ...(groupsByKind.size && { groupIds: [...groupsByKind] }),
+    ...(charactersByKind.size && { characterIds: [...charactersByKind] }),
     blocked: blocked.filter(({ id }) => !joined.has(id)),
     ...(guises.length && { guiseLinks: [...unique.values()] }),
   };
@@ -301,7 +306,7 @@ function plusReviewRequests(merge: PlusMergeResult, text: ReturnType<typeof plus
         .replace('cast of one novel', text.mode === 'nonfiction' ? 'index of one nonfiction book' : 'cast of one novel') +
       (text.mode === 'nonfiction'
         ? ''
-        : '\nAlso return groupIds, an array of IDs currently typed idea that the descriptions show are named sets of beings. For example, the Seven Lanterns (a pantheon of individually named gods), the Order of the Glass Reed (an order of priests), and the Copper Wake (a ship crew) are groups. An individual god or a belief is a separate entry. Include qualifying IDs even when they have no aliases.'),
+        : '\nAlso return groupIds and characterIds, two arrays of IDs currently typed idea that the descriptions show are really groups or characters. Idea in a novel is only for things no one could meet or join: a belief, law, custom, game, art, language with no people behind it, substance or saying.\n- groupIds: named sets of beings. A pantheon (the Seven Lanterns, individually named gods), an order (the Order of the Glass Reed), a crew (the Copper Wake), a people or nationality (the Hollin, even when their language shares the name), and a title or rank several people hold (Warden-General, its holders as a group).\n- characterIds: single beings. A god or goddess people pray to (Mother Brine), and a role someone plays on stage or as a false identity (Prince Corvin, a part an actor takes in a play).\nInclude qualifying IDs even when they have no aliases. An ID goes in at most one array.'),
   }));
 }
 
@@ -309,7 +314,7 @@ export function plusReviewStep() {
   const step = reviewAiStep();
   return {
     ...step,
-    version: step.version + 6,
+    version: step.version + 7,
     fingerprint(ctx: Parameters<typeof step.fingerprint>[0]) {
       return hashOf(
         'review',
@@ -323,19 +328,22 @@ export function plusReviewStep() {
       const lexicon = storyLexicon(ctx.subject.text.language);
       const answered: unknown[] = [];
       const groupIds = new Set<number>();
+      const characterIds = new Set<number>();
       for (const request of plusReviewRequests(merge, text, lexicon)) {
         const answer = await askForJson(ctx, request, (value) => {
           const groups = readReviewAnswer(value);
-          return groups && { groups, groupIds: Array.isArray(value.groupIds) ? (value.groupIds as unknown[]) : [] };
+          const ids = (key: string) => (Array.isArray(value[key]) ? (value[key] as unknown[]) : []);
+          return groups && { groups, groupIds: ids('groupIds'), characterIds: ids('characterIds') };
         });
         answered.push(...answer.groups);
         if (text.mode === 'nonfiction') continue;
         const batch = new Set(request.user.split('\n').map((line) => Number(line.split(' | ', 1)[0])));
-        for (const id of answer.groupIds) {
-          if (typeof id === 'number' && batch.has(id) && merge.entities[id] && entityKind(merge.entities[id]) === 'idea') groupIds.add(id);
-        }
+        const idea = (id: unknown): id is number =>
+          typeof id === 'number' && batch.has(id) && Boolean(merge.entities[id]) && entityKind(merge.entities[id]) === 'idea';
+        for (const id of answer.groupIds) if (idea(id)) groupIds.add(id);
+        for (const id of answer.characterIds) if (idea(id) && !groupIds.has(id)) characterIds.add(id);
       }
-      return applyPlusReview(reviewGroups(answered, merge, text), merge, text, lexicon, groupIds);
+      return applyPlusReview(reviewGroups(answered, merge, text), merge, text, lexicon, groupIds, characterIds);
     },
   };
 }
