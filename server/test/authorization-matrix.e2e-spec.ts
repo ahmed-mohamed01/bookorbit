@@ -40,6 +40,7 @@ import {
   type TestUserSession,
 } from './e2e/authorization-matrix/authorization-matrix-harness';
 import { createEpubFixture } from './e2e/authorization-matrix/authorization-matrix-fixture-builder';
+import { forkPermissionProbes, loadForkRoutes, loadForkUncoveredRoutes } from './e2e/authorization-matrix/fork-authorization-matrix';
 
 type SupportedHttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type InjectResponse = Awaited<ReturnType<NestFastifyApplication['inject']>>;
@@ -129,12 +130,13 @@ function loadRouteInventory(): RouteInventory {
   const routes = manifest.routeChunks.flatMap(
     (chunkFile) => JSON.parse(readFileSync(join(inventoryDir, chunkFile), 'utf8')) as RouteInventoryRoute[],
   );
+  const forkRoutes = loadForkRoutes<RouteInventoryRoute>(inventoryDir);
 
   return {
-    totalRoutes: manifest.totalRoutes,
+    totalRoutes: manifest.totalRoutes + forkRoutes.length,
     byPermission: manifest.byPermission,
     byLibraryAccess: manifest.byLibraryAccess,
-    routes,
+    routes: [...routes, ...forkRoutes],
   };
 }
 
@@ -145,7 +147,7 @@ function loadRouteInventory(): RouteInventory {
  */
 function loadUncoveredRoutes(): string[] {
   const file = join(currentDir, 'e2e/authorization-matrix/route-inventory/uncovered-routes.json');
-  return JSON.parse(readFileSync(file, 'utf8')) as string[];
+  return [...(JSON.parse(readFileSync(file, 'utf8')) as string[]), ...loadForkUncoveredRoutes(dirname(file))];
 }
 
 function liveRouteLabels(app: NestFastifyApplication): string[] {
@@ -783,6 +785,7 @@ describe('Authorization matrix (e2e)', () => {
           token: 'allPerms' | 'uploadUser' | 'readAloudUser';
         }
       > = {
+        ...forkPermissionProbes,
         [Permission.LibraryDownload]: {
           method: 'POST',
           path: '/books/export',

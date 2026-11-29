@@ -26,6 +26,7 @@ import { REQUEST_DOWNLOAD_JOB_DECORATOR } from './batch/request-download-job-dec
 import { BookRequestAutoGrabBootstrapService } from './book-request-auto-grab-bootstrap.service';
 import { BookRequestController } from './book-request.controller';
 import { BookRequestSelfFulfilController } from './book-request-self-fulfil.controller';
+import { BookRequestAdminForkController } from './book-request-admin-fork.controller';
 import { BookRequestSelfFulfilForkController } from './book-request-self-fulfil-fork.controller';
 import { BookRequestSourcesController } from './book-request-sources.controller';
 import { BookRequestSourcesService } from './book-request-sources.service';
@@ -118,6 +119,7 @@ import { ShelfmarkSchemaBootstrapService } from './shelfmark/shelfmark-schema-bo
     BookRequestSelfFulfilForkController,
     BookRequestSourcesController,
     BookRequestAdminController,
+    BookRequestAdminForkController,
     BookRequestAutomationController,
     DownloadClientController,
     IndexerController,

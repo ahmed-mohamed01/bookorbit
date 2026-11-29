@@ -949,6 +949,35 @@ and the root `typecheck` and `typecheck:full` lines, already fork-modified for `
 call it instead of `typecheck:client`. `client/package.json` stays byte-identical to upstream. Delete the
 script once upstream raises its cap to 8192 or more, or the client peak falls back under 6144 MB.
 
+### Fork admin controller and authorization matrix split
+
+Measured with `git diff -w --numstat upstream/main` on 2026-11-28, closing three follow-ups of the
+v3.10.0 merge.
+
+| Upstream file                                                                | Before | After | Where the fork code went                                                                                |
+| ---------------------------------------------------------------------------- | -----: | ----: | ------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/book-request/book-request-admin.controller.ts`           |   48/3 |   2/2 | `book-request-admin-fork.controller.ts`: release stream, batch create, retry and units                  |
+| `server/src/modules/book-request/book-request.module.ts`                     |   54/5 |  56/5 | One import and one `controllers` entry for `BookRequestAdminForkController`                             |
+| `server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.json` |  175/1 |   0/0 | `uncovered-routes.fork.json` (171 fork routes); upstream's file is byte-identical again                 |
+| `server/test/authorization-matrix.e2e-spec.ts`                               |    0/0 |   6/3 | Loads `routes.fork.json` and `uncovered-routes.fork.json`, spreads `forkPermissionProbes` into `probes` |
+
+**Admin controller.** `BookRequestAdminForkController` keeps `admin/book-requests` and class-level
+`ManageBookRequests`, with the same `@HttpCode` and `@Auditable` options, so paths, guards and audit rows
+do not change. What stays upstream is `inspectRelease` passing `@CurrentUser()` to the fork's
+`inspectRelease(id, dto, user)`. The fork-only `book-request-admin.controller.test.ts` became
+`book-request-admin-fork.controller.test.ts`. Checked live on a copy DB with outbound integrations off:
+22 calls (each moved route as a superuser and as a user without `ManageBookRequests`, plus bad ids and
+bodies and the SSE stream) gave the same status and body on the old and new code, apart from the stream's
+`searchedAt`.
+
+**Authorization matrix.** `test/e2e/authorization-matrix/fork-authorization-matrix.ts` owns the fork
+inventory rows (`route-inventory/routes.fork.json`: `GET /audiobookshelf/settings`,
+`GET /edition-sync/settings`, `GET /web-serials/capabilities`), the fork gap baseline and the allow-path
+probes for `audiobookshelf_sync`, `edition_sync` and `web_serial_access`. The "allow-path for each
+permission" case, red at 30 vs 33 permissions since before the merge, is green: 46 of 46 with an empty
+`SETUP_BOOTSTRAP_TOKEN`. A new fork route goes into `uncovered-routes.fork.json` (or `routes.fork.json`),
+never upstream's baseline.
+
 ### Book Knowledge as the story guide
 
 Measured with `git diff -w --numstat upstream/main` on 2026-11-26 (36 added, 3 removed, 26 of the added in one test).

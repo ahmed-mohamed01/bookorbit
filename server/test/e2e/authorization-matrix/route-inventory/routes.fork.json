@@ -1,0 +1,41 @@
+[
+  {
+    "file": "server/src/modules/audiobookshelf/audiobookshelf.controller.ts",
+    "className": "AudiobookshelfController",
+    "methodName": "getSettings",
+    "httpMethod": "GET",
+    "path": "/audiobookshelf/settings",
+    "permissions": ["Permission.AudiobookshelfSync"],
+    "libraryAccess": [],
+    "isPublic": false,
+    "allowDefault": false,
+    "useGuards": [],
+    "apiKey": "read"
+  },
+  {
+    "file": "server/src/modules/edition-sync/edition-sync.controller.ts",
+    "className": "EditionSyncController",
+    "methodName": "getSettings",
+    "httpMethod": "GET",
+    "path": "/edition-sync/settings",
+    "permissions": ["Permission.EditionSync"],
+    "libraryAccess": [],
+    "isPublic": false,
+    "allowDefault": false,
+    "useGuards": [],
+    "apiKey": "read"
+  },
+  {
+    "file": "server/src/modules/web-serials/web-serials.controller.ts",
+    "className": "WebSerialsController",
+    "methodName": "getCapabilities",
+    "httpMethod": "GET",
+    "path": "/web-serials/capabilities",
+    "permissions": ["Permission.WebSerialAccess"],
+    "libraryAccess": [],
+    "isPublic": false,
+    "allowDefault": false,
+    "useGuards": [],
+    "apiKey": "read"
+  }
+]

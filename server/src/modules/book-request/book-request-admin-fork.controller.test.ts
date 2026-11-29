@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { ReleaseSearchProgress, ReleaseSearchResult } from '@bookorbit/types';
 import { BookRequestAdminController } from './book-request-admin.controller';
+import { BookRequestAdminForkController } from './book-request-admin-fork.controller';
 import { BookRequestService } from './book-request.service';
 import { BookRequestBatchService } from './batch/book-request-batch.service';
 import { DownloadClientConfigService } from './download-clients/download-client-config.service';
@@ -15,10 +16,11 @@ import { RequestVerificationService } from './fulfillment/request-verification.s
 const result = { releases: [], indexers: [], cached: false } as unknown as ReleaseSearchResult;
 const progress = { ...result, pending: [] } as ReleaseSearchProgress;
 
-describe('BookRequestAdminController release stream', () => {
+describe('BookRequestAdminForkController', () => {
   let app: NestFastifyApplication;
   const search = vi.fn();
-  const fulfillment = { prepareReleaseSearch: vi.fn() };
+  const fulfillment = { listReleases: vi.fn().mockResolvedValue(result), prepareReleaseSearch: vi.fn() };
+  const batches = { create: vi.fn().mockResolvedValue({ requestId: 21 }), listUnits: vi.fn().mockResolvedValue([]) };
 
   beforeEach(async () => {
     search.mockReset().mockImplementation((onProgress) => {
@@ -27,12 +29,12 @@ describe('BookRequestAdminController release stream', () => {
     });
     fulfillment.prepareReleaseSearch.mockReset().mockResolvedValue(search);
     const module = await Test.createTestingModule({
-      controllers: [BookRequestAdminController],
+      controllers: [BookRequestAdminController, BookRequestAdminForkController],
       providers: [
         { provide: RequestFulfillmentService, useValue: fulfillment },
+        { provide: BookRequestBatchService, useValue: batches },
         ...[
           BookRequestService,
-          BookRequestBatchService,
           DownloadClientConfigService,
           RequestImportService,
           RequestSeedService,
@@ -52,6 +54,24 @@ describe('BookRequestAdminController release stream', () => {
 
   afterEach(async () => {
     await app.close();
+  });
+
+  it('serves static batch paths alongside parameterized admin paths', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/admin/book-requests/batch',
+      payload: { sourceRequestId: 7, indexerId: 1, releaseGuid: 'release', downloadClientId: 1, unitIndexes: [0] },
+    });
+    expect(created.statusCode).toBe(200);
+    expect(created.json()).toEqual({ requestId: 21 });
+
+    const units = await app.inject({ method: 'GET', url: '/admin/book-requests/batch/21/units' });
+    expect(units.statusCode).toBe(200);
+    expect(units.json()).toEqual([]);
+
+    const releases = await app.inject({ method: 'GET', url: '/admin/book-requests/7/releases' });
+    expect(releases.statusCode).toBe(200);
+    expect(releases.json()).toEqual(result);
   });
 
   it('emits progress then result with the default cache options', async () => {

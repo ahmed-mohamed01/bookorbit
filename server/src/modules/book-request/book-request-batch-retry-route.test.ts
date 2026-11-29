@@ -1,6 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 
-import { BookRequestAdminController } from './book-request-admin.controller';
+import { BookRequestAdminForkController } from './book-request-admin-fork.controller';
 import { BookRequestSelfFulfilForkController } from './book-request-self-fulfil-fork.controller';
 
 const user = { id: 5 } as never;
@@ -27,7 +27,7 @@ describe('batch retry routes', () => {
   it('admin route retries without an ownership check', async () => {
     const service = { getOne: vi.fn().mockResolvedValue({ id: 21 }) };
     const batches = { retry: vi.fn().mockResolvedValue(undefined) };
-    const controller = Object.assign(Object.create(BookRequestAdminController.prototype), { service, batches });
+    const controller = Object.assign(Object.create(BookRequestAdminForkController.prototype), { service, batches });
 
     await expect(controller.retryBatch(21, user)).resolves.toEqual({ id: 21 });
     expect(batches.retry).toHaveBeenCalledWith(user, 21);
