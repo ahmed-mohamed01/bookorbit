@@ -248,7 +248,7 @@ export class UserBookStatusService {
    * Mirrors the new read status onto the Kobo reading state so devices pick it up on
    * the next sync. Best-effort: a Kobo projection failure must not fail the status change.
    */
-  private async projectToKobo(userId: number, bookIds: number[], status: ReadStatus): Promise<void> {
+  async projectToKobo(userId: number, bookIds: number[], status: ReadStatus): Promise<void> {
     if (bookIds.length === 0) return;
     const startedAt = Date.now();
     try {
@@ -259,21 +259,6 @@ export class UserBookStatusService {
         `[user_book_status.kobo_projection] [fail] userId=${userId} count=${bookIds.length} status=${status} durationMs=${Date.now() - startedAt} errorClass=${err.constructor.name} error="${sanitizeLogValue(err.message)}" - kobo status projection failed`,
       );
     }
-  }
-
-  /**
-   * What a status change through updateManual tells others (achievements and integrations, Kobo), for
-   * an Audiobookshelf import that reopened a recent read and so changed the status without it.
-   */
-  async notifyAutoStatusChanged(userId: number, bookId: number, status: ReadStatus, previousStatus: ReadStatus | null): Promise<void> {
-    if (status === previousStatus) return;
-    this.achievementEvents.emit(ACHIEVEMENT_EVENT_BOOK_STATUS_CHANGED, {
-      userId,
-      bookId,
-      newStatus: status,
-      previousStatus,
-    });
-    await this.projectToKobo(userId, [bookId], status);
   }
 
   async autoUpdate(

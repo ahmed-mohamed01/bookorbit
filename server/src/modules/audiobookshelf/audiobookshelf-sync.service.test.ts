@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Logger } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AudiobookshelfReadingAttemptService } from '../user-book-status/audiobookshelf-reading-attempt.service';
 import { UserBookStatusService } from '../user-book-status/user-book-status.service';
 import { ACHIEVEMENT_EVENT_BOOK_STATUS_CHANGED, ACHIEVEMENT_EVENT_BOOK_PROGRESS_CHANGED } from '../achievement/achievement-events.service';
 import { AudiobookshelfApiError, type AbsMediaProgress } from './audiobookshelf-client.service';
@@ -33,12 +34,12 @@ const mockMatchService = {
 
 const mockAttempts = {
   importUnlinkedRead: vi.fn(),
+  notifyAutoStatusChanged: vi.fn(),
 };
 
 const mockStatusService = {
   findOne: vi.fn(),
   updateManual: vi.fn(),
-  notifyAutoStatusChanged: vi.fn(),
 };
 
 const mockSessionsService = {
@@ -216,6 +217,7 @@ describe('AudiobookshelfSyncService.sync', () => {
     mockClient.getMe.mockResolvedValue({ mediaProgress: [] });
     mockMatchService.matchLibrary.mockResolvedValue({ autoLinked: 0 });
     mockAttempts.importUnlinkedRead.mockResolvedValue(undefined);
+    mockAttempts.notifyAutoStatusChanged.mockReset();
     mockStatusService.updateManual.mockResolvedValue(undefined);
     mockSessionsService.syncSessions.mockResolvedValue({ inserted: 0, updated: 0 });
     mockSessionsService.deepReconciliationScan.mockResolvedValue({ inserted: 0, updated: 0 });
@@ -612,7 +614,8 @@ describe('AudiobookshelfSyncService.sync', () => {
     it.each(['reading', 'rereading'] as const)('notifies status and Kobo when ABS reopens as %s', async (status) => {
       const kobo = { isEnabled: vi.fn().mockResolvedValue(true), project: vi.fn().mockResolvedValue([10]) };
       const statusService = new UserBookStatusService({} as never, mockAchievementEvents as never, kobo as never);
-      mockStatusService.notifyAutoStatusChanged.mockImplementation(statusService.notifyAutoStatusChanged.bind(statusService));
+      const attempts = new AudiobookshelfReadingAttemptService({} as never, {} as never, {} as never, mockAchievementEvents as never, statusService);
+      mockAttempts.notifyAutoStatusChanged.mockImplementation(attempts.notifyAutoStatusChanged.bind(attempts));
       const bounced = makeMp({ isFinished: false, progress: 0.4, currentTime: 400, duration: 1000 });
       mockClient.getMe.mockResolvedValue({ mediaProgress: [bounced] });
       mockRepo.findSyncableBookStatesByAbsItemIds.mockResolvedValue([makeState({ bookId: 10 })]);

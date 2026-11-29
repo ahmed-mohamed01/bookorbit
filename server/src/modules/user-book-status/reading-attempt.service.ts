@@ -9,15 +9,15 @@ import type {
   UserBookStatus,
 } from '@bookorbit/types';
 
-import { ReadingAttemptRepository, type AttemptProjection, type AttemptTransaction } from './reading-attempt.repository';
+import { ReadingAttemptRepository, type AttemptProjection } from './reading-attempt.repository';
 import { ReadingAttemptEventsService } from './reading-attempt-events.service';
 import { READING_DATE_ERROR_CODES } from './user-book-status.constants';
-import { toDateKeyInTimeZone } from '../../common/utils/timezone.utils';
 import { hasReachedProgressThreshold } from '../../common/utils/progress-threshold.utils';
 
-export const REOPEN_RECENT_FINISH_MS = 24 * 60 * 60 * 1000;
+import * as history from './reading-attempt-history.queries';
+import { isRecentFinish, repeatsLatestFinish } from './reading-attempt-reopen';
 
-function dateToUtcDate(value: string | null): Date | null {
+export function dateToUtcDate(value: string | null): Date | null {
   return value ? new Date(`${value}T00:00:00.000Z`) : null;
 }
 
@@ -270,40 +270,6 @@ export class ReadingAttemptService {
     return result;
   }
 
-  /**
-   * A finish heard again rather than a new read: the latest completed read ended on [occurredOn] or
-   * later and nothing has been read or played since it was closed. A player left running past the end
-   * (its owner asleep, or the headset away) keeps pushing the same finish, and a position that bounces
-   * off the end looks like a reread; each used to open, then close, another empty read of the book.
-   */
-  private async repeatsLatestFinish(
-    tx: AttemptTransaction,
-    userId: number,
-    bookId: number,
-    occurredOn: string,
-    sameDayOnly = false,
-  ): Promise<boolean> {
-    const finished = await this.repo.findLatestCompleted(tx, userId, bookId);
-    if (!finished?.endedOn || (sameDayOnly ? finished.endedOn !== occurredOn : finished.endedOn < occurredOn)) return false;
-    return !(await this.repo.hasSessionsSince(tx, userId, bookId, finished.updatedAt));
-  }
-
-  private isRecentFinish(
-    latest: Awaited<ReturnType<ReadingAttemptRepository['findLatest']>>,
-    now: Date,
-    timeZone = 'UTC',
-  ): latest is NonNullable<typeof latest> {
-    const cutoff = new Date(now.getTime() - REOPEN_RECENT_FINISH_MS);
-    return (
-      !!latest &&
-      latest.outcome === 'completed' &&
-      latest.endedOn !== null &&
-      latest.updatedAt >= cutoff &&
-      latest.updatedAt <= now &&
-      latest.endedOn >= toDateKeyInTimeZone(cutoff, timeZone)
-    );
-  }
-
   async recordActivity(input: {
     userId: number;
     bookId: number;
@@ -359,9 +325,9 @@ export class ReadingAttemptService {
         return null;
       }
       if (!active && hasCompleted && !input.strongRereadEvidence && !input.meaningfulActivity) return null;
-      if (!active && hasCompleted && (await this.repeatsLatestFinish(tx, input.userId, input.bookId, input.occurredOn))) {
+      if (!active && hasCompleted && (await repeatsLatestFinish(history, tx, input.userId, input.bookId, input.occurredOn))) {
         if (input.meaningfulActivity && input.timeZone) {
-          const finished = await this.repo.findLatestCompleted(tx, input.userId, input.bookId);
+          const finished = await history.findLatestCompleted(tx, input.userId, input.bookId);
           if (finished && (finished.startedOn === null || input.occurredOn >= finished.startedOn)) {
             await this.repo.attachBackfilledSessions(
               tx,
@@ -388,7 +354,7 @@ export class ReadingAttemptService {
         changed = true;
       }
       if (!active && isFinished && hasCompleted && input.strongRereadEvidence) {
-        latest = this.isRecentFinish(latest, now, input.timeZone)
+        latest = isRecentFinish(latest, now, input.timeZone)
           ? await this.repo.update(tx, input.userId, input.bookId, latest.id, {
               endedOn: notBeforeStart(input.occurredOn, latest.startedOn),
               outcome: 'completed',
@@ -406,7 +372,7 @@ export class ReadingAttemptService {
       if (!active && !isFinished) {
         if (!hasCompleted && !hasReachedProgressThreshold(input.progress, input.readingThreshold)) return null;
         active =
-          hasCompleted && this.isRecentFinish(latest, now, input.timeZone)
+          hasCompleted && isRecentFinish(latest, now, input.timeZone)
             ? await this.repo.update(tx, input.userId, input.bookId, latest.id, { endedOn: null, outcome: null })
             : await this.repo.createActive(tx, {
                 userId: input.userId,
@@ -530,86 +496,6 @@ export class ReadingAttemptService {
     if (changed) await this.rebuildProjection(userId, bookId);
   }
 
-  /**
-   * ABS imports never touch external_provider/external_id: that slot is Hardcover's link target
-   * (see hardcover.repository.ts linkReadingAttempt), and stamping it from ABS made every
-   * ABS-touched book fail Hardcover sync with a read_link_conflict. Provenance comes from `origin`
-   * alone; dedupe keys on origin + endedOn instead of an external id, including soft-deleted rows
-   * so a user-deleted import stays deleted instead of resurrecting on the next sync.
-   */
-  async importUnlinkedRead(
-    userId: number,
-    bookId: number,
-    input: { origin: 'audiobookshelf'; startedOn: string | null; endedOn: string | null; occurredOn?: string; timeZone?: string },
-  ): Promise<'imported' | 'repeat' | 'reopened'> {
-    this.validateDates(input.startedOn, input.endedOn);
-    const result = await this.repo.bookTransaction(userId, bookId, async (tx): Promise<'imported' | 'repeat' | 'reopened'> => {
-      if (input.endedOn === null) {
-        const active = await this.repo.findActive(tx, userId, bookId);
-        if (active) return 'imported';
-        const deletedActive = await this.repo.findDeletedActiveByOrigin(tx, userId, bookId, input.origin);
-        if (deletedActive) return 'imported';
-        // Audiobookshelf un-finishes a book whenever a position short of the end reaches it, keeping the
-        // original start, so a finished book that bounces off its end reads as in progress again.
-        if (input.occurredOn && (await this.repeatsLatestFinish(tx, userId, bookId, input.occurredOn))) return 'repeat';
-        const latest = await this.repo.findLatest(tx, userId, bookId);
-        if ((await this.repo.hasCompleted(tx, userId, bookId)) && this.isRecentFinish(latest, new Date(), input.timeZone)) {
-          const reopened = await this.repo.update(tx, userId, bookId, latest.id, { endedOn: null, outcome: null });
-          await this.repo.project(tx, userId, bookId, {
-            status: (await this.repo.hasCompleted(tx, userId, bookId)) ? 'rereading' : 'reading',
-            source: 'auto',
-            startedAt: dateToUtcDate(reopened.startedOn),
-            finishedAt: null,
-          });
-          return 'reopened';
-        }
-        await this.repo.createActive(tx, {
-          userId,
-          bookId,
-          startedOn: input.startedOn,
-          origin: input.origin,
-        });
-        return 'imported';
-      }
-
-      const existing = await this.repo.findByOriginAndEndedOn(tx, userId, bookId, input.origin, input.endedOn);
-      if (existing) {
-        if (existing.deletedAt) return 'imported';
-        if (existing.startedOn === null && input.startedOn !== null) {
-          await this.repo.update(tx, userId, bookId, existing.id, { startedOn: input.startedOn });
-        }
-        return 'imported';
-      }
-
-      // A newer-than-the-finish active attempt belongs to a later read; leave it running and record
-      // the ABS finish as a separate completed attempt instead of force-closing it with an earlier
-      // date, which used to violate reading_attempts_end_after_start_chk.
-      const active = await this.repo.findActive(tx, userId, bookId);
-      if (active && (active.startedOn === null || active.startedOn <= input.endedOn)) {
-        await this.repo.update(tx, userId, bookId, active.id, {
-          ...(active.startedOn === null && input.startedOn !== null ? { startedOn: input.startedOn } : {}),
-          endedOn: input.endedOn,
-          outcome: 'completed',
-        });
-        return 'imported';
-      }
-
-      if (await this.repeatsLatestFinish(tx, userId, bookId, input.endedOn, true)) return 'repeat';
-
-      await this.repo.create(tx, {
-        userId,
-        bookId,
-        startedOn: input.startedOn,
-        endedOn: input.endedOn,
-        outcome: 'completed',
-        origin: input.origin,
-      });
-      return 'imported';
-    });
-    if (result === 'reopened') this.events.notifyChanged(userId);
-    return result;
-  }
-
   async update(userId: number, bookId: number, attemptId: number, patch: ReadingAttemptPatch): Promise<ReadingAttempt> {
     const { row, changed } = await this.repo.transaction(async (tx) => {
       const existing = await this.repo.findOwned(userId, bookId, attemptId, tx);
@@ -672,7 +558,7 @@ export class ReadingAttemptService {
     );
   }
 
-  private validateDates(startedOn: string | null, endedOn: string | null): void {
+  validateDates(startedOn: string | null, endedOn: string | null): void {
     if (startedOn && endedOn && endedOn < startedOn) {
       throw new BadRequestException({
         message: 'endedOn must be on or after startedOn',

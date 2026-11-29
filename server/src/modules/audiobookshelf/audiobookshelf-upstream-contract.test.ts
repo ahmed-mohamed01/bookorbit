@@ -21,7 +21,7 @@ import { normalizeMetadataIsbn as hardcoverNormalizeIsbn } from '../../common/te
  * -------------------------------------------------------------------------------------
  * DB-bound upstream dependencies are not exercised here because they require a live database,
  * scoped users, and real table rows:
- *   - ReadingAttemptService.importUnlinkedRead      (writes reading_attempts)
+ *   - AudiobookshelfReadingAttemptService.importUnlinkedRead (writes reading_attempts)
  *   - MetadataService.applyCoverFromSources         (cover precedence + disk/DB writes)
  *   - AudiobookService.putPlaybackState / ABS upsertAudioProgressGuarded (audiobook_progress writes)
  *   - shared reading-session / daily-stats table writes

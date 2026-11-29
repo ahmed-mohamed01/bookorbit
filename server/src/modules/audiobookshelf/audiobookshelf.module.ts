@@ -8,6 +8,7 @@ import { BookModule } from '../book/book.module';
 import { JobsModule } from '../jobs/jobs.module';
 import { LibraryModule } from '../library/library.module';
 import { UserModule } from '../user/user.module';
+import { AudiobookshelfReadingAttemptService } from '../user-book-status/audiobookshelf-reading-attempt.service';
 import { UserBookStatusModule } from '../user-book-status/user-book-status.module';
 import { AudiobookshelfMetadataModule } from './audiobookshelf-metadata.module';
 import { AudiobookshelfBookStateService } from './audiobookshelf-book-state.service';
@@ -50,6 +51,7 @@ import { AudiobookshelfSyncCoordinatorService } from './audiobookshelf-sync-coor
     AudiobookshelfSessionsService,
     AudiobookshelfSyncCoordinatorService,
     AudiobookshelfProgressPushService,
+    AudiobookshelfReadingAttemptService,
     AudiobookshelfSyncService,
     AudiobookshelfSyncSchedulerService,
     AudiobookshelfSyncJobSource,

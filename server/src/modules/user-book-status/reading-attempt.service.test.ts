@@ -2,16 +2,18 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReadingAttemptService } from './reading-attempt.service';
 import { ReadingAttemptEventsService } from './reading-attempt-events.service';
-import { makeFakeRepo } from '../../../test/helpers/reading-attempt-repository.fake';
+import { makeFakeAttemptHistory } from '../../../test/helpers/audiobookshelf-reading-attempt.fake';
+
+vi.mock('./reading-attempt-history.queries');
 
 describe('ReadingAttemptService', () => {
-  let fake: ReturnType<typeof makeFakeRepo>;
+  let fake: ReturnType<typeof makeFakeAttemptHistory>;
   let service: ReadingAttemptService;
 
   afterEach(() => vi.useRealTimers());
 
   beforeEach(() => {
-    fake = makeFakeRepo();
+    fake = makeFakeAttemptHistory();
     service = new ReadingAttemptService(fake.repo as never, new ReadingAttemptEventsService());
   });
 
@@ -584,168 +586,6 @@ describe('ReadingAttemptService', () => {
     });
   });
 
-  describe('importUnlinkedRead', () => {
-    it('adopts an existing active attempt silently for an in-progress import', async () => {
-      const active = await fake.repo.createActive({}, { userId: 1, bookId: 10, startedOn: '2026-01-01', origin: 'kobo' });
-
-      await service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: '2026-01-05', endedOn: null });
-
-      expect(fake.rows).toHaveLength(1);
-      expect(active).toMatchObject({ startedOn: '2026-01-01', origin: 'kobo', outcome: null });
-    });
-
-    it('opens a new active attempt with no external identity when none exists', async () => {
-      await service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: '2026-01-05', endedOn: null });
-
-      expect(fake.rows).toHaveLength(1);
-      expect(fake.rows[0]).toMatchObject({
-        startedOn: '2026-01-05',
-        endedOn: null,
-        outcome: null,
-        origin: 'audiobookshelf',
-        externalProvider: null,
-        externalId: null,
-      });
-    });
-
-    it('does not resurrect a soft-deleted in-progress ABS import', async () => {
-      const row = await fake.repo.create(
-        {},
-        { userId: 1, bookId: 10, startedOn: '2026-01-01', endedOn: null, outcome: null, origin: 'audiobookshelf' },
-      );
-      row.deletedAt = new Date();
-
-      await service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: '2026-01-05', endedOn: null });
-
-      expect(fake.rows).toHaveLength(1);
-      expect(row.deletedAt).not.toBeNull();
-    });
-
-    it('dedupes a finished import already recorded for this origin and finish date', async () => {
-      await fake.repo.create(
-        {},
-        {
-          userId: 1,
-          bookId: 10,
-          startedOn: '2026-01-01',
-          endedOn: '2026-01-10',
-          outcome: 'completed',
-          origin: 'audiobookshelf',
-        },
-      );
-
-      await service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: '2026-01-05', endedOn: '2026-01-10' });
-
-      expect(fake.rows).toHaveLength(1);
-      expect(fake.rows[0]).toMatchObject({ startedOn: '2026-01-01', endedOn: '2026-01-10' });
-    });
-
-    it('does not resurrect a soft-deleted finished ABS tombstone with the same finish date', async () => {
-      const row = await fake.repo.create(
-        {},
-        {
-          userId: 1,
-          bookId: 10,
-          startedOn: '2026-01-01',
-          endedOn: '2026-01-10',
-          outcome: 'completed',
-          origin: 'audiobookshelf',
-        },
-      );
-      row.deletedAt = new Date();
-
-      await service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: '2026-01-01', endedOn: '2026-01-10' });
-
-      expect(fake.rows).toHaveLength(1);
-      expect(row.deletedAt).not.toBeNull();
-    });
-
-    it('backfills a missing startedOn on a deduped finished import', async () => {
-      await fake.repo.create(
-        {},
-        {
-          userId: 1,
-          bookId: 10,
-          startedOn: null,
-          endedOn: '2026-01-10',
-          outcome: 'completed',
-          origin: 'audiobookshelf',
-        },
-      );
-
-      await service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: '2026-01-02', endedOn: '2026-01-10' });
-
-      expect(fake.rows).toHaveLength(1);
-      expect(fake.rows[0]).toMatchObject({ startedOn: '2026-01-02', endedOn: '2026-01-10' });
-    });
-
-    it('closes an active attempt whose start date is on or before the ABS finish date', async () => {
-      const active = await fake.repo.createActive({}, { userId: 1, bookId: 10, startedOn: '2026-01-01', origin: 'audiobookshelf' });
-
-      await service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: null, endedOn: '2026-01-10' });
-
-      expect(fake.rows).toHaveLength(1);
-      expect(active).toMatchObject({ startedOn: '2026-01-01', endedOn: '2026-01-10', outcome: 'completed' });
-    });
-
-    it('keeps a Hardcover-stamped active attempt identity when closing it from an ABS finish', async () => {
-      const active = await fake.repo.create(
-        {},
-        {
-          userId: 1,
-          bookId: 10,
-          startedOn: '2026-01-01',
-          endedOn: null,
-          outcome: null,
-          origin: 'hardcover',
-          externalProvider: 'hardcover',
-          externalId: '99',
-        },
-      );
-
-      await service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: null, endedOn: '2026-01-10' });
-
-      expect(fake.rows).toHaveLength(1);
-      expect(active).toMatchObject({
-        endedOn: '2026-01-10',
-        outcome: 'completed',
-        externalProvider: 'hardcover',
-        externalId: '99',
-      });
-    });
-
-    it('creates a separate completed attempt when the active attempt started after the ABS finish date', async () => {
-      const active = await fake.repo.createActive({}, { userId: 1, bookId: 10, startedOn: '2026-02-01', origin: 'audiobookshelf' });
-
-      await service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: '2026-01-01', endedOn: '2026-01-10' });
-
-      expect(fake.rows).toHaveLength(2);
-      expect(active).toMatchObject({ startedOn: '2026-02-01', endedOn: null, outcome: null });
-      expect(fake.rows[1]).toMatchObject({
-        startedOn: '2026-01-01',
-        endedOn: '2026-01-10',
-        outcome: 'completed',
-        origin: 'audiobookshelf',
-        externalProvider: null,
-        externalId: null,
-      });
-    });
-
-    it('creates a completed attempt with no external identity when no active attempt exists', async () => {
-      await service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: '2026-01-01', endedOn: '2026-01-10' });
-
-      expect(fake.rows).toHaveLength(1);
-      expect(fake.rows[0]).toMatchObject({
-        startedOn: '2026-01-01',
-        endedOn: '2026-01-10',
-        outcome: 'completed',
-        origin: 'audiobookshelf',
-        externalProvider: null,
-        externalId: null,
-      });
-    });
-  });
-
   describe('recent finish catch-up', () => {
     beforeEach(() => {
       vi.useFakeTimers();
@@ -809,36 +649,12 @@ describe('ReadingAttemptService', () => {
       expect(fake.rows).toHaveLength(1);
       expect(fake.rows[0]).toMatchObject({ id: row.id, endedOn: today(), outcome: 'completed' });
     });
-    it('reopens an ABS in-progress import and projects reading', async () => {
-      const row = await finish();
-      await expect(
-        service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: today(), endedOn: null, occurredOn: today() }),
-      ).resolves.toBe('reopened');
-      expect(fake.rows).toHaveLength(1);
-      expect(fake.rows[0]).toMatchObject({ id: row.id, outcome: null });
-      expect(fake.projections.at(-1)).toMatchObject({ status: 'reading', source: 'auto', finishedAt: null });
-    });
     it.each(['abandoned', 'skimmed'] as const)('does not reopen a completion before a later %s attempt', async (outcome) => {
       await finish();
       await fake.repo.create({}, { userId: 1, bookId: 10, startedOn: today(), endedOn: today(), outcome, origin: 'manual' });
       await push();
       expect(fake.rows).toHaveLength(3);
       expect(fake.rows[0].outcome).toBe('completed');
-    });
-    it('uses the reader timezone for the recent finish date cutoff', async () => {
-      vi.setSystemTime(new Date('2026-11-13T01:00:00Z'));
-      const row = await finish(2, '2026-11-11');
-      await expect(
-        service.importUnlinkedRead(1, 10, {
-          origin: 'audiobookshelf',
-          startedOn: null,
-          endedOn: null,
-          occurredOn: today(),
-          timeZone: 'America/Los_Angeles',
-        }),
-      ).resolves.toBe('reopened');
-      expect(fake.rows).toHaveLength(1);
-      expect(fake.rows[0]).toMatchObject({ id: row.id, outcome: null });
     });
     it('keeps deliberate manual rereading as a new attempt', async () => {
       await finish();
@@ -864,19 +680,6 @@ describe('ReadingAttemptService', () => {
         strongRereadEvidence,
         meaningfulActivity: false,
       });
-    const absInProgress = (occurredOn = '2026-07-12') =>
-      service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: '2025-05-29', endedOn: null, occurredOn });
-
-    it('opens no read when Audiobookshelf un-finishes the book the day it finished', async () => {
-      await finishedRead();
-
-      for (let i = 0; i < 5; i++) {
-        await expect(absInProgress()).resolves.toBe('repeat');
-        await push(100, false);
-      }
-
-      expect(fake.rows).toHaveLength(1);
-    });
 
     it('opens no read when the position bounces off the end the day it finished', async () => {
       await finishedRead();
@@ -886,17 +689,6 @@ describe('ReadingAttemptService', () => {
         await push(100, true);
       }
 
-      expect(fake.rows).toHaveLength(1);
-    });
-
-    it('reopens the same read once something was read after the finish', async () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(new Date('2026-07-12T18:00:00Z'));
-      await finishedRead();
-      fake.sessionStarts.push({ userId: 1, bookId: 10, startedAt: new Date('2026-07-12T15:00:00.000Z') });
-
-      await expect(push(5, true)).resolves.toMatchObject({ status: 'reading' });
-      await expect(absInProgress()).resolves.toBe('imported');
       expect(fake.rows).toHaveLength(1);
     });
 
@@ -979,7 +771,7 @@ describe('ReadingAttemptService', () => {
       ).resolves.toBeNull();
       expect(fake.rows).toHaveLength(1);
       expect(fake.repo.attachBackfilledSessions).toHaveBeenCalledWith({}, 1, 10, fake.rows[0].id, 'UTC', '2025-05-29', '2026-07-12');
-      if (!strongRereadEvidence) expect(fake.repo.hasSessionsSince).not.toHaveBeenCalled();
+      if (!strongRereadEvidence) expect(fake.reads.hasSessionsSince).not.toHaveBeenCalled();
     });
 
     it.each([true, false])('backfills future activity with an explicit start: %s', async (explicitStart) => {
@@ -1031,47 +823,6 @@ describe('ReadingAttemptService', () => {
       ).resolves.toBeNull();
       expect(fake.rows).toHaveLength(1);
       expect(fake.repo.attachBackfilledSessions).toHaveBeenCalled();
-    });
-
-    it('imports an older Audiobookshelf finish before a later BookOrbit read', async () => {
-      await fake.repo.create({}, { userId: 1, bookId: 10, startedOn: null, endedOn: '2025-06-10', outcome: 'completed', origin: 'bookorbit' });
-      await expect(service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: null, endedOn: '2023-03-01' })).resolves.toBe('imported');
-      expect(fake.rows).toHaveLength(2);
-      expect(fake.rows[1]).toMatchObject({ endedOn: '2023-03-01', outcome: 'completed', origin: 'audiobookshelf' });
-    });
-
-    it('ignores an Audiobookshelf finish already recorded by BookOrbit on the same day', async () => {
-      await fake.repo.create(
-        {},
-        {
-          userId: 1,
-          bookId: 10,
-          startedOn: '2026-07-01',
-          endedOn: '2026-07-12',
-          outcome: 'completed',
-          origin: 'bookorbit',
-        },
-      );
-
-      await expect(service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: null, endedOn: '2026-07-12' })).resolves.toBe('repeat');
-      expect(fake.rows).toHaveLength(1);
-    });
-
-    it('imports an Audiobookshelf finish on a later day than the BookOrbit finish', async () => {
-      await fake.repo.create(
-        {},
-        {
-          userId: 1,
-          bookId: 10,
-          startedOn: '2026-07-01',
-          endedOn: '2026-07-12',
-          outcome: 'completed',
-          origin: 'bookorbit',
-        },
-      );
-
-      await expect(service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: null, endedOn: '2026-07-13' })).resolves.toBe('imported');
-      expect(fake.rows).toHaveLength(2);
     });
 
     it('still opens a reread on a later day outside the reopen window', async () => {

@@ -978,6 +978,20 @@ permission" case, red at 30 vs 33 permissions since before the merge, is green: 
 `SETUP_BOOTSTRAP_TOKEN`. A new fork route goes into `uncovered-routes.fork.json` (or `routes.fork.json`),
 never upstream's baseline.
 
+### Audiobookshelf read import extraction
+
+Measured before and after against the same `upstream/main` with `git diff -w --numstat`.
+The six files went from 803 changed lines to 350, counting additions and deletions.
+
+| Upstream file                                                         | Before (+/-) | After (+/-) | Remaining hook                                                                                                                      |
+| --------------------------------------------------------------------- | -----------: | ----------: | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/user-book-status/reading-attempt.service.ts`      |        160/6 |        47/7 | Core activity handling calls the shared reopen helpers. Date validation and UTC date conversion are exposed for reuse.              |
+| `server/src/modules/user-book-status/reading-attempt.service.test.ts` |        531/1 |       285/4 | Core activity and projection coverage; ABS import cases moved to the fork suite.                                                    |
+| `server/src/modules/user-book-status/reading-attempt.repository.ts`   |         64/1 |         0/0 | Matches upstream byte for byte.                                                                                                     |
+| `server/src/modules/user-book-status/user-book-status.service.ts`     |         18/0 |         4/1 | Passes activity timestamps into `recordActivity` and exposes the existing best-effort Kobo projection for ABS reopen notifications. |
+| `server/src/modules/user-book-status/user-book-status.module.ts`      |          0/0 |         1/1 | Exports `ReadingAttemptRepository`.                                                                                                 |
+| `server/test/helpers/reading-attempt-repository.fake.ts`              |         21/1 |         0/0 | Matches upstream byte for byte.                                                                                                     |
+
 ### Book Knowledge as the story guide
 
 Measured with `git diff -w --numstat upstream/main` on 2026-11-26 (36 added, 3 removed, 26 of the added in one test).
@@ -1114,7 +1128,7 @@ are excluded.
 | `scanner/scanner.service.ts`                                                                             | 353 (2026-11-24)  | ABS           | Phase B (fork-internal shrink only; see rejected list)                                                  |
 | `metadata/metadata.service.ts`                                                                           | 134               | ABS           | cover/sidecar precedence, no ABS identifiers                                                            |
 | `metadata-fetch/providers/hardcover/hardcover.client.ts` + `.types.ts`                                   | 168 / 114         | monitored     | author search, contributions, per-format editions; reuse `BOOK_FIELDS`                                  |
-| `user-book-status/reading-attempt.service.ts` / `.repository.ts`                                         | 61 / 37           | ABS           | irreducible core (origin-based dedupe, soft-delete aware)                                               |
+| `user-book-status/reading-attempt.service.ts` / `.repository.ts`                                         | 54 / 0            | ABS           | 2026-11-28 read import extraction; core activity handling remains in the service                        |
 | `book-request/book-request.repository.ts` / `.service.ts` / dto                                          | 47 / 18 / 8       | monitored     | `auto_grab` column, research filter, create passthrough                                                 |
 | `reader/epub/epub.service.ts`                                                                            | 128               | alignment     | `extractSpineText` seam + Range/ETag/HEAD streaming via fork-only `EpubMediaStreamService`              |
 | client `settings/LibrariesSettings.vue` / `LibraryRowActions.vue`                                        | 39 / 10           | ABS           | re-extract metadata library action                                                                      |
@@ -1180,11 +1194,19 @@ write dishonest source data.
 Hardcover's link target (`hardcover.repository.ts` `linkReadingAttempt` only stamps an attempt whose
 slot is empty or already Hardcover's, else reports a conflict), and an earlier version of ABS sync
 stamped it too, so every ABS-touched book permanently failed Hardcover sync with `read_link_conflict`.
-ABS provenance is `origin: 'audiobookshelf'` alone; `ReadingAttemptService.importUnlinkedRead` dedupes
+ABS provenance is `origin: 'audiobookshelf'` alone. `AudiobookshelfReadingAttemptService.importUnlinkedRead` dedupes
 finished imports by origin plus finish date, checking soft-deleted rows too so a user-deleted import
 stays deleted instead of resurrecting on the next sync. The schema-bootstrap overlay in
 `audiobookshelf-schema.ts` runs an idempotent `UPDATE` on every boot to clear any legacy stamps left
 by the old behaviour.
+
+**Read import ownership.** The fork service in `user-book-status/audiobookshelf-reading-attempt.service.ts`
+is registered by `AudiobookshelfModule` and uses the upstream per-book transaction and date validation.
+`UserBookStatusModule` exports `ReadingAttemptRepository` for that transaction. The ABS service owns the
+reopen status event and best-effort Kobo projection through `UserBookStatusService.projectToKobo`.
+`reading-attempt-history.queries.ts` owns the transaction-scoped history reads, and
+`reading-attempt-reopen.ts` shares the repeat and recent-finish rules with core `recordActivity`.
+The ABS import suite uses the upstream fake's attempt rows through a fork-owned history fake.
 
 **First reads respect the library reading threshold (since the v3.10.0 merge).** Upstream's
 `recordActivity` opens no attempt below the threshold when the book has no active and no completed read.

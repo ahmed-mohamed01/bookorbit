@@ -9,7 +9,7 @@ import { ACHIEVEMENT_EVENT_BOOK_PROGRESS_CHANGED, AchievementEventsService } fro
 import { BookService } from '../book/book.service';
 import { JobChangesService } from '../jobs/job-changes.service';
 import { LibraryService } from '../library/library.service';
-import { ReadingAttemptService } from '../user-book-status/reading-attempt.service';
+import { AudiobookshelfReadingAttemptService } from '../user-book-status/audiobookshelf-reading-attempt.service';
 import { UserBookStatusService } from '../user-book-status/user-book-status.service';
 import { AudiobookshelfApiError, AudiobookshelfClientService, type AbsMediaProgress } from './audiobookshelf-client.service';
 import { AudiobookshelfMatchService } from './audiobookshelf-match.service';
@@ -147,7 +147,7 @@ export class AudiobookshelfSyncService {
     private readonly repo: AudiobookshelfRepository,
     private readonly client: AudiobookshelfClientService,
     private readonly matchService: AudiobookshelfMatchService,
-    private readonly attempts: ReadingAttemptService,
+    private readonly attempts: AudiobookshelfReadingAttemptService,
     private readonly statusService: UserBookStatusService,
     private readonly sessionsService: AudiobookshelfSessionsService,
     private readonly libraryService: LibraryService,
@@ -462,7 +462,7 @@ export class AudiobookshelfSyncService {
       } else {
         statusApplied = imported === 'reopened';
         appliedStatus = imported === 'reopened' ? ((await this.statusService.findOne(userId, bookId))?.status ?? current) : current;
-        if (imported === 'reopened') await this.statusService.notifyAutoStatusChanged(userId, bookId, appliedStatus, current);
+        if (imported === 'reopened') await this.attempts.notifyAutoStatusChanged(userId, bookId, appliedStatus, current);
       }
     }
 

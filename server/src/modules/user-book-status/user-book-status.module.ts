@@ -21,6 +21,6 @@ import { ReadingAttemptEventsModule } from './reading-attempt-events.module';
     ReadingAttemptRepository,
     ReadingAttemptBackfillService,
   ],
-  exports: [KoreaderReadingAttemptService, UserBookStatusService, ReadingAttemptService, ReadingAttemptEventsModule],
+  exports: [KoreaderReadingAttemptService, UserBookStatusService, ReadingAttemptService, ReadingAttemptEventsModule, ReadingAttemptRepository],
 })
 export class UserBookStatusModule {}
