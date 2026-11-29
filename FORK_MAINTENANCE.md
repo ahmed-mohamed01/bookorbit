@@ -992,6 +992,20 @@ The six files went from 803 changed lines to 350, counting additions and deletio
 | `server/src/modules/user-book-status/user-book-status.module.ts`      |          0/0 |         1/1 | Exports `ReadingAttemptRepository`.                                                                                                 |
 | `server/test/helpers/reading-attempt-repository.fake.ts`              |         21/1 |         0/0 | Matches upstream byte for byte.                                                                                                     |
 
+### v3.10.0 conflict-surface reductions
+
+Measured with `git diff -w --numstat upstream/main`. Before is the v3.10.0 merge tree and after
+includes the follow-up fixes.
+
+| Upstream file                                                                        | Before (+/-) | After (+/-) | Remaining hook                                                                                                 |
+| ------------------------------------------------------------------------------------ | -----------: | ----------: | -------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/book-request/indexers/adapters/torznab.adapter.ts`               |         79/5 |        13/6 | Calls the fork-owned `torznab-category-names.ts` cache.                                                        |
+| `packages/types/src/indexer.ts`                                                      |         92/1 |        18/1 | Uses types from `fork-indexer.ts`.                                                                             |
+| `packages/types/src/index.ts`                                                        |         13/0 |        14/0 | Re-exports `fork-indexer.ts`.                                                                                  |
+| `server/src/modules/metadata/metadata.service.ts`                                    |        143/9 |        96/9 | Passes series memberships, lock state and the optional identity normalizer to `series-membership-merge.ts`.    |
+| `server/src/modules/book-request/fulfillment/request-fulfillment.service.test.ts`    |       560/21 |       47/18 | Fork-only cases moved to `request-fulfillment-fork.service.test.ts`.                                           |
+| `server/src/modules/book-metadata-fetch/book-metadata-fetch-orchestrator.service.ts` |          5/0 |         8/0 | Reads with `seriesMemberships.findByBookId` and writes fetched series memberships through the metadata writer. |
+
 ### Book Knowledge as the story guide
 
 Measured with `git diff -w --numstat upstream/main` on 2026-11-26 (36 added, 3 removed, 26 of the added in one test).

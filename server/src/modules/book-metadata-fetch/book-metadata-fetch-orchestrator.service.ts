@@ -4,6 +4,7 @@ import { MetadataProviderKey, NotificationType, Permission, parseSeriesIndex } f
 import { NotificationService } from '../notification/notification.service';
 import { chapterProvenance, normalizeAudiobookChapters } from '../../common/utils/audiobook-chapters.utils';
 import { coverFetchInputs, resolveIsAudiobook, resolveSearchMediaKind, type CoverFetchState } from '../../common/utils/book-media.utils';
+import { SeriesMembershipService } from '../../common/services/series-membership.service';
 import { IdlePoll } from '../../common/utils/idle-poll';
 import { AudiobookChaptersService } from '../audiobook-chapters/audiobook-chapters.service';
 import { JobChangesService } from '../jobs/job-changes.service';
@@ -82,6 +83,7 @@ export class BookMetadataFetchOrchestratorService implements OnApplicationBootst
     @Optional() private readonly audiobookChapters?: AudiobookChaptersService,
     @Optional() private readonly providerIdStore?: ProviderIdStore,
     @Optional() private readonly jobChanges?: JobChangesService,
+    @Optional() private readonly seriesMemberships?: SeriesMembershipService,
   ) {}
 
   async onApplicationBootstrap() {
@@ -338,7 +340,8 @@ export class BookMetadataFetchOrchestratorService implements OnApplicationBootst
         narrators: narratorRows.map((n) => n.name),
         chapters: meta?.chapters,
         hardcoverEditionId: meta?.hardcoverEditionId,
-        seriesMemberships: await this.metadataService.findSeriesMemberships(bookId),
+        seriesMemberships:
+          (await this.seriesMemberships?.findByBookId(bookId))?.map(({ seriesName, seriesIndex }) => ({ seriesName, seriesIndex })) ?? [],
       };
       if (meta?.lockedFields?.length) existingFields.lockedFields = meta.lockedFields;
       const coverInputs = coverFetchInputs(coverState);
@@ -477,7 +480,7 @@ export class BookMetadataFetchOrchestratorService implements OnApplicationBootst
     await this.bookReadService.updateMetadataFields(bookId, scalarFields);
     // After the scalar write, which re-syncs the primary series; the list keeps that primary first.
     if (filteredResolved.seriesMemberships !== undefined) {
-      await this.metadataService.replaceSeriesMemberships(bookId, filteredResolved.seriesMemberships);
+      await this.seriesMemberships?.replaceForBook(bookId, filteredResolved.seriesMemberships);
     }
 
     if (filteredResolved.communityRatings !== undefined) {

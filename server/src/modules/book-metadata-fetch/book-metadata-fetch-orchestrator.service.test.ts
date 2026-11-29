@@ -55,8 +55,10 @@ function makeService(withGateway = true, withJobChanges = false) {
     replaceNarrators: vi.fn().mockResolvedValue(undefined),
     upsertComicMetadata: vi.fn().mockResolvedValue(undefined),
     downloadAndSaveCover: vi.fn().mockResolvedValue(true),
-    findSeriesMemberships: vi.fn().mockResolvedValue([]),
-    replaceSeriesMemberships: vi.fn().mockResolvedValue(undefined),
+  };
+  const seriesMemberships = {
+    findByBookId: vi.fn().mockResolvedValue([]),
+    replaceForBook: vi.fn().mockResolvedValue(undefined),
   };
   const comicMetadataRepository = {
     findByBookId: vi.fn().mockResolvedValue(null),
@@ -106,6 +108,7 @@ function makeService(withGateway = true, withJobChanges = false) {
     undefined,
     undefined,
     withJobChanges ? (jobChanges as never) : undefined,
+    seriesMemberships as never,
   );
 
   return {
@@ -116,6 +119,7 @@ function makeService(withGateway = true, withJobChanges = false) {
     bookReadService,
     pipeline,
     metadataService,
+    seriesMemberships,
     comicMetadataRepository,
     scoreService,
     bookMetadataLockService,
@@ -399,7 +403,7 @@ describe('BookMetadataFetchOrchestratorService', () => {
   });
 
   it('persists resolved series memberships after the scalar series write', async () => {
-    const { service, bookMetadataLockService, bookReadService, metadataService } = makeService();
+    const { service, bookMetadataLockService, bookReadService, seriesMemberships } = makeService();
     const memberships = [
       { seriesName: 'The Mistborn Saga: The Original Trilogy', seriesIndex: '1' },
       { seriesName: 'The Cosmere', seriesIndex: null },
@@ -412,19 +416,19 @@ describe('BookMetadataFetchOrchestratorService', () => {
 
     await (service as any).persistResolved(88, {}, {}, [], [], []);
 
-    expect(metadataService.replaceSeriesMemberships).toHaveBeenCalledWith(88, memberships);
+    expect(seriesMemberships.replaceForBook).toHaveBeenCalledWith(88, memberships);
     expect(bookReadService.updateMetadataFields.mock.invocationCallOrder[0]).toBeLessThan(
-      metadataService.replaceSeriesMemberships.mock.invocationCallOrder[0],
+      seriesMemberships.replaceForBook.mock.invocationCallOrder[0],
     );
   });
 
   it('leaves series memberships alone when none resolved', async () => {
-    const { service, bookMetadataLockService, metadataService } = makeService();
+    const { service, bookMetadataLockService, seriesMemberships } = makeService();
     bookMetadataLockService.filterResolvedMetadata.mockResolvedValue({ resolved: { seriesName: 'Series' }, providerIds: {}, skippedFields: [] });
 
     await (service as any).persistResolved(88, {}, {}, [], [], []);
 
-    expect(metadataService.replaceSeriesMemberships).not.toHaveBeenCalled();
+    expect(seriesMemberships.replaceForBook).not.toHaveBeenCalled();
   });
 
   it('processOne marks failures with extracted http status', async () => {

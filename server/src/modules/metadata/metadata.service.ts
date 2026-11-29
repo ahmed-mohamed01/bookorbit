@@ -48,6 +48,7 @@ import { chaptersReachLastFile, mergeAudioChapters, type AudioChapterSource } fr
 import { probeAudioChapters, probeAudioFile, type AudioChapterProbe, type AudioFileProbe } from './extractors/audio.extractor';
 import type { FormatExtractOptions, ParsedBookData } from './extractors/format-extractor.interface';
 import type { CoverReadSource } from './lib/cover-source-resolution';
+import { persistSeriesMemberships } from './lib/series-membership-merge';
 import { METADATA_AUDIO_FORMATS, MetadataExtractionService } from './metadata-extraction.service';
 import { MetadataEventsService, METADATA_AUTHORS_REPLACED } from './metadata-events.service';
 import { BookCoverStore } from '../book-cover-store/book-cover-store.service';
@@ -887,15 +888,6 @@ export class MetadataService {
     await this.comicMetadataRepository.upsert(bookId, fields);
   }
 
-  async findSeriesMemberships(bookId: number): Promise<{ seriesName: string; seriesIndex: string | null }[]> {
-    const memberships = (await this.seriesMemberships?.findByBookId(bookId)) ?? [];
-    return memberships.map(({ seriesName, seriesIndex }) => ({ seriesName, seriesIndex }));
-  }
-
-  async replaceSeriesMemberships(bookId: number, memberships: { seriesName: string; seriesIndex?: string | null }[]): Promise<void> {
-    await this.seriesMemberships?.replaceForBook(bookId, memberships);
-  }
-
   async replaceGenres(bookId: number, parsedGenres: string[], options: RelationMutationOptions = {}) {
     const uniqueGenres = this.normalizeUniqueRelationNames(parsedGenres);
 
@@ -1184,7 +1176,8 @@ export class MetadataService {
 
     if (useMemberships) {
       const seriesLocked = skippedFields.includes('seriesName') || skippedFields.includes('seriesIndex');
-      await this.persistSeriesMemberships(bookId, data.seriesMemberships!, seriesLocked);
+      const normalizeName = this.seriesIdentity?.normalizeName.bind(this.seriesIdentity);
+      await persistSeriesMemberships(this.seriesMemberships, bookId, data.seriesMemberships!, seriesLocked, normalizeName);
     }
 
     if (filtered.authors !== undefined) {
@@ -1206,46 +1199,6 @@ export class MetadataService {
     }
 
     this.logger.debug(`[metadata.persist_audio] [end] bookId=${bookId} title="${sanitizeLogValue(data.title ?? '')}" - audio metadata persisted`);
-  }
-
-  private async persistSeriesMemberships(
-    bookId: number,
-    memberships: { seriesName: string; seriesIndex: string | null }[],
-    seriesLocked: boolean,
-  ): Promise<void> {
-    if (!this.seriesMemberships) return;
-
-    if (!seriesLocked) {
-      await this.seriesMemberships.replaceForBook(bookId, memberships);
-      return;
-    }
-
-    const current = await this.seriesMemberships.findByBookId(bookId);
-    const seen = new Set<string>();
-    for (const membership of current) {
-      const key = this.normalizeSeriesKey(membership.seriesName);
-      if (key) seen.add(key);
-    }
-
-    const additions = memberships.filter((membership) => {
-      const key = this.normalizeSeriesKey(membership.seriesName);
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-
-    if (additions.length === 0) return;
-
-    await this.seriesMemberships.replaceForBook(bookId, [
-      ...current.map((membership) => ({ seriesName: membership.seriesName, seriesIndex: membership.seriesIndex })),
-      ...additions,
-    ]);
-  }
-
-  private normalizeSeriesKey(name: string): string | null {
-    if (this.seriesIdentity) return this.seriesIdentity.normalizeName(name);
-    const trimmed = name.trim().toLowerCase();
-    return trimmed.length > 0 ? trimmed : null;
   }
 
   /** The unit class the book holds once this write lands: the one written, else the one stored. */

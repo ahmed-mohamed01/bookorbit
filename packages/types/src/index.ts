@@ -55,6 +55,7 @@ export * from "./book-request-review";
 export * from "./book-request-upload";
 export * from "./download-client";
 export * from "./indexer";
+export * from "./fork-indexer";
 export * from "./indexer-manager";
 export * from "./request-credential";
 export * from "./file-write";
