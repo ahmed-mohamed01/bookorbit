@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { defineComponent, h, ref } from 'vue'
+import { mount } from '@vue/test-utils'
 import type { BookDetail } from '@bookorbit/types'
-import { useStoryGuideTabAvailability } from './useStoryGuideTabAvailability'
+import { STORY_GUIDE_TAB_AVAILABLE, useStoryGuideCardOnDetails, useStoryGuideTabAvailability } from './useStoryGuideTabAvailability'
 
 const app = vi.hoisted(() => ({ feature: true }))
 const storyGuides = ref<{ building: boolean; served: boolean } | null>(null)
@@ -47,5 +48,28 @@ describe('useStoryGuideTabAvailability', () => {
     expect(useStoryGuideTabAvailability(() => book('epub')).value).toBe(true)
     storyGuides.value = { building: true, served: false }
     expect(useStoryGuideTabAvailability(() => book('m4b')).value).toBe(true)
+  })
+})
+
+describe('useStoryGuideCardOnDetails', () => {
+  function cardShown(provided?: boolean) {
+    let shown = false
+    const Probe = defineComponent({
+      setup() {
+        const card = useStoryGuideCardOnDetails()
+        return () => {
+          shown = card.value
+          return h('i')
+        }
+      },
+    })
+    mount(Probe, { global: { provide: provided === undefined ? {} : { [STORY_GUIDE_TAB_AVAILABLE as symbol]: ref(provided) } } })
+    return shown
+  }
+
+  it('drops the Details card while the Story Guide tab shows and keeps it without the tab', () => {
+    expect(cardShown(true)).toBe(false)
+    expect(cardShown(false)).toBe(true)
+    expect(cardShown()).toBe(true)
   })
 })

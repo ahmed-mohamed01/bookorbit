@@ -1160,19 +1160,23 @@ Batch 2 adds the following line replacements. Counts are relative to the end of 
 
 ### Web Story Guide tab
 
-Measured with `git diff -w --numstat upstream/main` on 2026-11-27. The `en.json` total
-uses the 2026-11-30 measurement in the build stats table below. The feature column isolates
-this tab's changes from earlier fork changes in the same files.
+Measured with `git diff -w --numstat upstream/main` on 2026-11-27, the `en.json` and `DetailsTab.vue`
+rows on 2026-11-30. The feature column isolates this tab's changes from earlier fork changes in the same files.
 
-| Upstream file                                                   | Feature added / removed | Total added / removed | Hook                                                                         |
-| --------------------------------------------------------------- | ----------------------: | --------------------: | ---------------------------------------------------------------------------- |
-| `client/src/features/book/lib/book-detail-tabs.ts`              |                   1 / 1 |                 1 / 1 | Recognize the tab query value                                                |
-| `client/src/features/book/components/detail/BookDetailTabs.vue` |                   5 / 1 |                 5 / 1 | Read the optional availability flag and insert the tab after Chapters        |
-| `client/src/views/BookDetailView.vue`                           |                   7 / 1 |                21 / 7 | Provide availability, lazy-load the tab and fall back to Details             |
-| `packages/types/src/index.ts`                                   |                   1 / 0 |                13 / 0 | Re-export the fork recap contract                                            |
-| `client/src/locales/en.json`                                    |                 173 / 0 |            2899 / 120 | Tab, window title, section, toolbar, profile card and unavailable-state copy |
+| Upstream file                                                    | Feature added / removed | Total added / removed | Hook                                                                                       |
+| ---------------------------------------------------------------- | ----------------------: | --------------------: | ------------------------------------------------------------------------------------------ |
+| `client/src/features/book/lib/book-detail-tabs.ts`               |                   1 / 1 |                 1 / 1 | Recognize the tab query value                                                              |
+| `client/src/features/book/components/detail/BookDetailTabs.vue`  |                   5 / 1 |                 5 / 1 | Read the optional availability flag and insert the tab after Chapters                      |
+| `client/src/views/BookDetailView.vue`                            |                   7 / 1 |                21 / 7 | Provide availability, lazy-load the tab and fall back to Details                           |
+| `client/src/features/book/components/detail/tabs/DetailsTab.vue` |                   4 / 2 |             158 / 153 | Hide upstream's `StoryGuideCard` while the tab is available (`useStoryGuideCardOnDetails`) |
+| `packages/types/src/index.ts`                                    |                   1 / 0 |                13 / 0 | Re-export the fork recap contract                                                          |
+| `client/src/locales/en.json`                                     |                 177 / 0 |             2913 / 47 | Tab, window title, section, toolbar, map, profile card and unavailable-state copy          |
 
 The cut-based ranking lives entirely in the tab overlay and adds no upstream hooks.
+
+While the Story Guide tab is available, the Details tab drops upstream's `StoryGuideCard`: the tab
+already shows the same progress, update banner, actions menu and built note. Without the tab the card
+returns, so a server without story guides loses nothing.
 
 ### Story guide build stats
 
@@ -1183,7 +1187,7 @@ change from earlier fork changes in the same files.
 | --------------------------------------------------------- | ----------------------: | --------------------: | ---------------------------------------------------------------------------------------------------- |
 | `server/src/modules/ai-jobs/ai-job-worker.service.ts`     |                   1 / 0 |                 1 / 0 | After a completed job's timings are learned, call the registered feature's optional `published(row)` |
 | `server/src/modules/story-guides/story-guides.service.ts` |                   1 / 0 |                 2 / 1 | `statusFor` merges the feature's optional `buildStats(artifact, withCost)` into `guide`              |
-| `client/src/locales/en.json`                              |                  10 / 0 |            2899 / 120 | `book.detail.storyGuideTab.buildStats` copy                                                          |
+| `client/src/locales/en.json`                              |                  10 / 0 |             2913 / 47 | `book.detail.storyGuideTab.buildStats` copy                                                          |
 
 The `StoryGuideInfo.build` field is a module augmentation in the fork types file
 `packages/types/src/fork-story-guide-build.ts`, re-exported from `fork-story-recap.ts`, so
@@ -1716,6 +1720,22 @@ chapters" button) and the Timeline page their chapters 10, 20 or 50 at a time, o
 or oldest first. Both lists share one order and page size per browser, newest first and 10 by default,
 so a choice holds across sections; only the reader's own choice of All renders more than 50 chapters. The pager names the first and last chapter on the page. Ties show the chronicle's pair note for the two names,
 else the quote, both inside the cut. The constellation draws at most 120 links, strongest first.
+
+The constellation pans and zooms: drag to move, pinch, Ctrl or Cmd with the wheel, or the zoom buttons
+(steps of 1.25, up to 6x, disabled at the limits), and a button for the whole map that also clears a pick. Selecting a star, by
+pointer or keyboard, fans its ties out on a ring around it, places up to eight stars one tie further just
+outside the ring with faint lines and a little dimmer, pushes the lit stars apart, dims the rest and
+zooms to fit them (at most 4x), all over 380 ms; Escape, Clear or a click on empty map goes back, and a
+page turn keeps the reader's zoom and, while its star is still on the map, the pick, panning along when its spot
+moves. Hidden Often together lines do not light or move stars. Names keep their size in screen pixels at any zoom and
+map width; lines keep theirs at any zoom but thin on a narrow map, to no less than half; stars grow only a little as
+the map zooms. At 1x a swipe on the map scrolls the page, and once zoomed it pans the map;
+names are drawn in rank order, the pick's web first, and one that would overlap a drawn name is left
+out, as is one the view's edge would cut. The selected star's card sits beside the map on a wide
+layout and under it on a narrow one, at full length, and Often together leaves the legend
+when the guide has no links. This follows Absorb's Constellations map; the layout math is in
+`constellation-focus.ts`, name placement in `constellation-labels.ts`, and the camera, animation and
+gestures in `useConstellationView.ts`.
 
 A bar under the position card holds the tab's tools, like the library and Watchlist bars: one search
 box, the People / Places / Terms kinds with counts, the shared order and page size (shown only where a

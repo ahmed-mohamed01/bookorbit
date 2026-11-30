@@ -1,4 +1,4 @@
-import { computed, watch, type InjectionKey, type Ref } from 'vue'
+import { computed, inject, watch, type InjectionKey, type Ref } from 'vue'
 import type { BookDetail } from '@bookorbit/types'
 import { useAppInfo } from '@/features/settings/composables/useAppInfo'
 
@@ -18,4 +18,10 @@ export function useStoryGuideTabAvailability(book: () => BookDetail | null | und
     const info = storyGuides.value
     return !!book() && supportsFeature('story-guides') && (!info || info.building || info.served)
   })
+}
+
+/** Upstream's story guide card on Details repeats the Story Guide tab's status, built note and actions, so it shows only without the tab. */
+export function useStoryGuideCardOnDetails() {
+  const tab = inject(STORY_GUIDE_TAB_AVAILABLE, null)
+  return computed(() => !tab?.value)
 }
