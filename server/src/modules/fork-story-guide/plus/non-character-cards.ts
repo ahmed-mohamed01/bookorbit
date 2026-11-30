@@ -164,7 +164,7 @@ export function nonCharacterCardsStep(benchFocus: readonly string[] = []): AiSte
   const select = (ctx: AiRunContext<StoryGuideSubject>) => (plusTextResult(ctx).mode === 'nonfiction' ? nonfiction : world);
   return {
     ...nonfiction,
-    version: nonfiction.version + 11,
+    version: nonfiction.version + 12,
     dependsOn: [...nonfiction.dependsOn, 'names', 'strands'],
     units: (ctx) => select(ctx).units(ctx),
     fingerprint: (ctx, unit) => select(ctx).fingerprint(ctx, unit),

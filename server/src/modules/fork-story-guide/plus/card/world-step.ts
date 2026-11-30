@@ -7,7 +7,7 @@ import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-gui
 import { cardFocus } from './bench-focus';
 import type { PlusReviewResult } from '../plus-review';
 import type { CardEra } from './card-fields';
-import { countDrop, guardCards, readCardRows, type CardRow, type DropCounts } from './card-state';
+import { countDrop, guardCards, openingCheckDue, readCardRows, type CardRow, type DropCounts } from './card-state';
 import {
   askCardJson,
   awaitCardAnswers,
@@ -19,13 +19,16 @@ import {
   priorCards,
   runCardUnit,
 } from './card-step';
-import { ideaWorldEvidence, WORLD_NOTES_PER_ROW, worldEvidence } from './world-evidence';
+import { ideaWorldEvidence, WORLD_NOTES_PER_ROW, WORLD_RECHECK_NOTES, worldEvidence } from './world-evidence';
 import { WORLD_FAMILIES, WORLD_ROWS_PER_REQUEST, worldPrompt } from './world-prompts';
 
 export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<StoryGuideSubject>, 'units' | 'fingerprint' | 'run'> {
   const book = cardContext();
   const focus = cardFocus(benchFocus);
-  const cache = new WeakMap<object, Map<string, { rows: CardRow[]; unit: number }>>();
+  const cache = new WeakMap<
+    object,
+    { units: Map<string, { rows: CardRow[]; unit: number }>; history: Map<number, { unit: number; note: string }[]> }
+  >();
   function unitsWithRows(ctx: Parameters<AiStep<StoryGuideSubject>['units']>[0]) {
     const { text, index, merge, review, timeline } = book(ctx);
     const saved = cache.get(review);
@@ -35,6 +38,7 @@ export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<S
     const passages = new Map(text.passages.map((passage) => [passage.id, passage]));
     const names = namesResults(ctx);
     const rows = index.units.map(() => new Map<number, CardRow>());
+    const history = new Map<number, { unit: number; note: string }[]>();
     const addRow = (unit: number, id: number) => {
       const kind = index.kinds[id];
       const tier = kind === 'group' && index.tiers[id] === 'line' ? 'brief' : index.tiers[id];
@@ -61,7 +65,7 @@ export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<S
       return row;
     };
     for (const entity of merge.entities) {
-      for (const { id, passage, note } of worldEvidence(entity, passages)) {
+      for (const { id, passage, evidence: labelled } of worldEvidence(entity, passages)) {
         const unit = index.unitOf.get(id)!;
         const target = index.route(entity.id, unit);
         const evidence =
@@ -69,12 +73,18 @@ export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<S
             ? (names.get(id)?.entries ?? [])
                 .filter((entry) => entry.kind === 'idea' && merge.placement[id]?.[nameKey(entry.name)] === entity.id)
                 .map((entry) => ideaWorldEvidence(entry, passage))
-            : [note];
+            : [labelled];
         if (!evidence.length) continue;
         const row = addRow(unit, target);
-        if (row) row.notes!.push(...evidence.filter(Boolean).slice(0, WORLD_NOTES_PER_ROW - row.notes!.length));
+        if (!row) continue;
+        const notes = evidence.filter(Boolean);
+        row.notes!.push(...notes.slice(0, WORLD_NOTES_PER_ROW - row.notes!.length));
+        const mentions = history.get(target) ?? [];
+        for (const note of notes) mentions.push({ unit, note });
+        history.set(target, mentions);
       }
     }
+    for (const mentions of history.values()) mentions.sort((a, b) => a.unit - b.unit);
     index.joins.forEach((joins, unit) => {
       for (const id of joins.keys()) {
         if (rows[unit].has(id)) continue;
@@ -166,14 +176,15 @@ export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<S
         rows[unit].size ? [[id, { rows: [...rows[unit].values()], unit }] as [string, { rows: CardRow[]; unit: number }]] : [],
       ),
     );
-    cache.set(review, indexed);
-    return indexed;
+    const result = { units: indexed, history };
+    cache.set(review, result);
+    return result;
   }
 
   const prepared = new WeakMap<object, ReturnType<typeof build>>();
   function prepare(ctx: Parameters<AiStep<StoryGuideSubject>['units']>[0], id: string) {
     const { timeline, index } = book(ctx);
-    const { unit } = unitsWithRows(ctx).get(id)!;
+    const { unit } = unitsWithRows(ctx).units.get(id)!;
     const prior = priorCards(ctx, 'cards', unit, timeline, index);
     let value = prepared.get(prior);
     if (!value) prepared.set(prior, (value = build(ctx, id, prior.cards)));
@@ -182,13 +193,20 @@ export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<S
 
   function build(ctx: Parameters<AiStep<StoryGuideSubject>['units']>[0], id: string, cards: ReturnType<typeof priorCards>['cards']) {
     const { timeline, namesAt, merge, review, index } = book(ctx);
-    const { rows: scheduled, unit } = unitsWithRows(ctx).get(id)!;
+    const { units, history } = unitsWithRows(ctx);
+    const { rows: scheduled, unit } = units.get(id)!;
     const era: CardEra = timeline?.[unit].earlier.includes(timeline[unit].strand) ? 'earlier' : 'present';
-    const rows = scheduled.map((row) =>
-      row.timelineRoleKey && cards.get(row.id)?.texts.role && cards.get(row.id)?.timelineRoleKey !== row.timelineRoleKey
-        ? { ...row, reviseTimelineRole: true }
-        : row,
-    );
+    const rows = scheduled.map((row) => {
+      const card = cards.get(row.id);
+      const next =
+        row.timelineRoleKey && card?.texts.role && card.timelineRoleKey !== row.timelineRoleKey ? { ...row, reviseTimelineRole: true } : row;
+      if (row.appeared === false || !openingCheckDue(card, era)) return next;
+      const earlier = (history.get(row.id) ?? [])
+        .filter((item) => item.unit < unit)
+        .slice(-WORLD_RECHECK_NOTES)
+        .map(({ note }) => note);
+      return { ...next, recheck: true as const, notes: [...next.notes!, ...(earlier.length ? ['Earlier mentions:', ...earlier] : [])] };
+    });
     const narration = index.narration.unit(unit);
     const batches = WORLD_FAMILIES.flatMap((family) => {
       const eligible = rows.filter(
@@ -209,7 +227,7 @@ export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<S
   }
 
   return {
-    units: (ctx) => [...unitsWithRows(ctx).keys()].map((id) => ({ id })),
+    units: (ctx) => [...unitsWithRows(ctx).units.keys()].map((id) => ({ id })),
     fingerprint(ctx, { id }) {
       const { rows, cards, batches, era, selection } = prepare(ctx, id);
       return hashOf(

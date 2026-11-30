@@ -9,17 +9,20 @@ import { CardReplay, namePattern, openCardUnit, replayCards, type CardReplayBook
 import { priorCards } from './card-step';
 import { nameLocator } from './card-timeline';
 import { spellingPatterns } from './other-subject';
+import { peoplePrompt } from './people-prompt';
 import { peopleCardStep } from './people-step';
+import { PORTRAIT_SYSTEM } from './portrait';
+import { worldPrompt } from './world-prompts';
 import { worldCardStep } from './world-step';
 
 const word = (prefix: string, i: number) => `${prefix}${String.fromCharCode(97 + Math.floor(i / 26))}${String.fromCharCode(97 + (i % 26))}o`;
 
-function scene(people: number, places: number, groups = 0) {
+function scene(people: number, places: number, groups = 0, actions = ['gathered.', 'gathered.', 'gathered.']) {
   const cast = Array.from({ length: people }, (_, i) => word('Ka', i));
   const ports = Array.from({ length: places }, (_, i) => word('Po', i));
   const guilds = Array.from({ length: groups }, (_, i) => word('Gu', i));
-  const sentence = `${[...cast, ...ports, ...guilds].join(', ')} gathered.`;
-  const text = syntheticText([[sentence], [sentence], [sentence]]);
+  const subjects = [...cast, ...ports, ...guilds].join(', ');
+  const text = syntheticText(actions.map((action) => [`${subjects} ${action}`]));
   for (const chapter of text.chapters) {
     chapter.lines = text.passages.filter((passage) => passage.chapter === chapter.number).map(({ start, text }) => ({ at: start, text }));
   }
@@ -28,7 +31,7 @@ function scene(people: number, places: number, groups = 0) {
     ...ports.map((name): SyntheticEntry => [name, [], 'place', `${name} is a harbour`]),
     ...guilds.map((name): SyntheticEntry => [name, [], 'group', `${name} is a guild`]),
   ];
-  const names = syntheticNames(text, { c1p1: entries, c2p1: entries, c3p1: entries });
+  const names = syntheticNames(text, Object.fromEntries(text.passages.map(({ id }) => [id, entries])));
   const merge = mergePlusNames(text.passages, names);
   const review = applyPlusReview([], merge, text);
   const id = (name: string) => merge.entities.find((entity) => entity.name === name)!.id;
@@ -38,6 +41,84 @@ function scene(people: number, places: number, groups = 0) {
 const rowIds = (request: AiStepRequest) => [...request.user.matchAll(/^\[(\d+)\] /gmu)].map(([, id]) => Number(id));
 const peopleReply = (request: AiStepRequest, events: unknown[] = []) =>
   JSON.stringify({ people: rowIds(request).map((id) => ({ id, line: 'A sailor of the fleet.' })), events });
+
+describe('card opening checks', () => {
+  it('checks a person once and requests a new portrait when the line changes', async () => {
+    const { results, cast, id } = scene(1, 0, 0, Array<string>(4).fill('gathered.'));
+    const [person] = cast;
+    const step = peopleCardStep();
+    const line = `${person} is a deckhand sworn to the harbour guild.`;
+    const profiles: Record<string, CardUnitResult> = {};
+    const context = (chapter: string) =>
+      fakeStepContext({ ...results, profiles }, (request) => {
+        if (request.system === PORTRAIT_SYSTEM) return JSON.stringify({ summary: 'She wears a green cap and has scarred hands. She is stubborn.' });
+        if (chapter === 'c1')
+          return JSON.stringify({
+            people: [{ id: id(person), line: 'A sailor of the fleet.', looks: ['green cap', 'scarred hands'], nature: ['stubborn'] }],
+          });
+        if (chapter === 'c3') return JSON.stringify({ people: [{ id: id(person), line }] });
+        return peopleReply(request);
+      });
+    for (const chapter of ['c1', 'c2']) {
+      const ctx = context(chapter);
+      profiles[chapter] = await step.run(ctx, { id: chapter });
+      expect(ctx.requests[0].user).not.toContain('| check opening');
+    }
+    expect(profiles.c1.changes[0].texts?.intro).toBeDefined();
+    const third = context('c3');
+    profiles.c3 = await step.run(third, { id: 'c3' });
+    expect.soft(third.requests[0].user).toContain('| check opening');
+    expect.soft(third.requests[0].user).not.toContain('line: A sailor of the fleet.');
+    expect.soft(profiles.c3.changes[0]).toMatchObject({ texts: { line }, rechecked: true });
+    expect.soft(third.requests.some(({ system, user }) => system === PORTRAIT_SYSTEM && JSON.parse(user).line === line)).toBe(true);
+    const fourth = context('c4');
+    await step.run(fourth, { id: 'c4' });
+    expect(fourth.requests[0].user).not.toContain('| check opening');
+  });
+
+  it('checks a world entry once with labelled evidence through the current unit', async () => {
+    const actions = ['shelters the fleet.', 'collects harbour dues.', 'stands inland.', 'held a moonstone fair.'];
+    const { results, ports, id } = scene(0, 1, 0, actions);
+    const [place] = ports;
+    const step = worldCardStep();
+    const old = { line: 'A port town', intro: `${place} is a port town with a walled quay.`, role: 'part of the main story' };
+    const intro = 'An inland refuge stands beneath crumbling cliffs.';
+    const cards: Record<string, CardUnitResult> = {};
+    const context = (chapter: string) =>
+      fakeStepContext({ ...results, cards }, () => JSON.stringify({ cards: [{ id: id(place), ...(chapter === 'c3' ? { intro } : old) }] }));
+    for (const chapter of ['c1', 'c2']) {
+      const ctx = context(chapter);
+      cards[chapter] = await step.run(ctx, { id: chapter });
+      expect(ctx.requests[0].user).not.toContain('| check opening');
+    }
+    expect(cards.c1.changes[0].texts?.intro).toBe(old.intro);
+    const third = context('c3');
+    cards.c3 = await step.run(third, { id: 'c3' });
+    const prompt = third.requests[0].user;
+    expect.soft(prompt).toContain('| check opening');
+    expect
+      .soft(prompt)
+      .toContain(
+        `Earlier mentions:\nnote: ${place} is a harbour\ntext: ${place} ${actions[0]}\nnote: ${place} is a harbour\ntext: ${place} ${actions[1]}`,
+      );
+    expect.soft(prompt).toContain(`text: ${place} ${actions[2]}`);
+    expect.soft(prompt).not.toContain('intro: ');
+    expect.soft(prompt).not.toContain('moonstone');
+    expect.soft(cards.c3.dropped).toEqual({});
+    expect.soft(cards.c3.changes[0]).toMatchObject({ texts: { intro }, rechecked: true });
+    const fourth = context('c4');
+    await step.run(fourth, { id: 'c4' });
+    expect(fourth.requests[0].user).not.toContain('| check opening');
+  });
+
+  it('includes the opening, kinship and definition instructions in the prompts', () => {
+    const people = peoplePrompt('', 'present', false).system;
+    for (const phrase of ['check opening', 'was never true', 'that is membership, not kinship']) expect.soft(people).toContain(phrase);
+    const world = worldPrompt(['place'], '', false).system;
+    for (const phrase of ['check opening', 'Trust the text over the note', 'never say what another entry is or does'])
+      expect.soft(world).toContain(phrase);
+  });
+});
 
 describe('card step failures stay inside their batch', () => {
   it('keeps the world families that answered when one family fails', async () => {

@@ -253,7 +253,7 @@ describe('Story Guide Plus batch 3', () => {
       }),
     ).toBe(JSON.stringify(reviewRequests(merge, text)[0]));
     expect(card.schema).toBeUndefined();
-    expect(card.user).toContain('Advanced cognition\nSuperintelligence refers to advanced cognition.');
-    expect(card.user).toContain('Exceeds human ability\nAda Vale studied Superintelligence.');
+    expect(card.user).toContain('note: Advanced cognition\ntext: Superintelligence refers to advanced cognition.');
+    expect(card.user).toContain('note: Exceeds human ability\ntext: Ada Vale studied Superintelligence.');
   });
 });

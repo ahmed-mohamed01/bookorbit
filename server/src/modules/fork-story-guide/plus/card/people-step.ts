@@ -8,7 +8,7 @@ import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-gui
 import { cardFocus } from './bench-focus';
 import { guardEvents, recordedEvents } from './card-events';
 import { hasPortrait, LATELY_STALE_UNITS, PEOPLE_ROWS_PER_REQUEST, type CardEra } from './card-fields';
-import { applyCardChange, contentWords, countDrop, guardCards, readCardRows, type CardRow, type DropCounts } from './card-state';
+import { applyCardChange, contentWords, countDrop, guardCards, openingCheckDue, readCardRows, type CardRow, type DropCounts } from './card-state';
 import {
   askCardJson,
   awaitCardAnswers,
@@ -26,7 +26,7 @@ import { peoplePrompt } from './people-prompt';
 import { guardPortrait, portraitRequest, PORTRAIT_SYSTEM, PERSONA_PORTRAIT_SYSTEM } from './portrait';
 
 // Bump when the people guard changes what it keeps, so cached answers are checked again.
-const PEOPLE_GUARD_VERSION = 5;
+const PEOPLE_GUARD_VERSION = 6;
 
 export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<StoryGuideSubject>, 'fingerprint' | 'run'> {
   const book = cardContext();
@@ -136,6 +136,10 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
         const card = cards.get(row.id);
         if (!row.reframeEarlier && card?.lineStrand && timeline[at].earlier.includes(card.lineStrand)) row.identityFromEarlier = true;
       }
+    }
+    for (const row of rows) {
+      if (row.appeared !== false && !row.reframeEarlier && !row.identityFromEarlier && !row.guise && openingCheckDue(cards.get(row.id), era))
+        row.recheck = true;
     }
     if (selection && index.links.length) rows.sort((a, b) => Number(Boolean(b.guise || b.identities)) - Number(Boolean(a.guise || a.identities)));
     const rowIds = new Set(rows.map(({ id }) => id));

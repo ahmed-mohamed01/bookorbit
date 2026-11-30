@@ -18,6 +18,7 @@ import {
   contentWords,
   trimFactAtClause,
   guardCards,
+  openingCheckDue,
   replayCards,
   type CardRow,
   type CardUnitResult,
@@ -139,6 +140,80 @@ describe('Story Guide Plus batch 5', () => {
     expect(apply(4, [{ id: 0, line: line.replace('guided', 'steered') }], cards).dropped).toEqual({ similar: 1 });
     const changed = apply(5, [{ id: 0, line: 'Maren inherited the harbour charter.' }], cards, 'present', [maren], new Set([0]));
     expect(changed.changes[0].texts).toEqual({ line: 'Maren inherited the harbour charter.' });
+  });
+
+  describe('opening checks', () => {
+    const line = 'Tobin guided lantern barges through northern channels, carrying winter grain and medicine.';
+    const checked: CardRow = { ...maren, recheck: true };
+
+    function opening() {
+      const cards = replayCards([]).cards;
+      apply(0, [{ id: 0, line }], cards);
+      apply(1, [], cards);
+      return cards;
+    }
+
+    it('replaces a locked line', () => {
+      const cards = opening();
+      const corrected = 'Maren Voss is a Saltmere harbour pilot.';
+      const { changes, dropped } = apply(2, [{ id: 0, line: corrected }], cards, 'present', [checked]);
+      expect.soft(dropped).toEqual({});
+      expect.soft(changes[0].texts?.line).toBe(corrected);
+      expect.soft(changes[0].rechecked).toBe(true);
+      expect(cards.get(0)?.rechecked).toBe(true);
+    });
+
+    it('records agreement without changing the opening', () => {
+      const cards = opening();
+      const { changes, dropped } = apply(2, [{ id: 0, line: line.replace('guided', 'steered') }], cards, 'present', [checked]);
+      expect(dropped).toEqual({ similar: 1 });
+      expect(changes[0].texts).toBeUndefined();
+      expect(changes[0].rechecked).toBe(true);
+    });
+
+    it('records an unanswered check and keeps the old text', () => {
+      const cards = opening();
+      const { changes } = apply(2, [], cards, 'present', [checked]);
+      expect(changes[0].clear).toBeUndefined();
+      expect(cards.get(0)?.texts.line).toEqual({ text: line, from: 0 });
+      expect(changes[0].rechecked).toBe(true);
+    });
+
+    it('is due from the third appearance on a present card with an opening', () => {
+      const card = opening().get(0)!;
+      expect(openingCheckDue(undefined, 'present')).toBe(false);
+      for (const appearances of [0, 1]) expect(openingCheckDue({ ...card, appearances }, 'present')).toBe(false);
+      expect(openingCheckDue(card, 'present')).toBe(true);
+      expect(openingCheckDue({ ...card, appearances: 3 }, 'present')).toBe(true);
+      expect(openingCheckDue({ ...card, rechecked: true }, 'present')).toBe(false);
+      expect(openingCheckDue(card, 'earlier')).toBe(false);
+      expect(openingCheckDue({ ...card, seenPresent: false }, 'present')).toBe(false);
+      expect(openingCheckDue({ ...card, texts: {} }, 'present')).toBe(false);
+    });
+
+    it('marks the row and hides its opening while showing its facts', () => {
+      const cards = opening();
+      const card = cards.get(0)!;
+      card.texts.intro = { text: 'A pilot who knows the bar.', from: 0 };
+      card.lists.bonds = [{ text: 'Tobin: former mentor', from: 0, era: 'present' }];
+      const prompt = cardRowPrompt(checked, cards, false);
+      expect.soft(prompt).toContain('| check opening');
+      expect.soft(prompt).not.toContain('line: ');
+      expect.soft(prompt).not.toContain('intro: ');
+      expect(prompt).toContain('B1 Tobin: former mentor');
+      expect(cardRowPrompt({ ...checked, tier: 'brief' }, cards, false)).not.toContain('intro: ');
+    });
+
+    it('replays the check flag and preserves the shape of older results', () => {
+      const cards = replayCards([]).cards;
+      const first = apply(0, [{ id: 0, line }], cards);
+      const second = apply(1, [], cards);
+      const oldResults = [first, second];
+      expect(replayCards(oldResults).cards).toEqual(cards);
+      expect(replayCards(oldResults).cards.get(0)).not.toHaveProperty('rechecked');
+      const third: CardUnitResult = { ...second, unit: 2, changes: [{ ...second.changes[0], rechecked: true }] };
+      expect(replayCards([...oldResults, third]).cards.get(0)?.rechecked).toBe(true);
+    });
   });
 
   it('deduplicates facts across sections and versions keyed skills', () => {
@@ -586,16 +661,18 @@ describe('Story Guide Plus batch 5', () => {
   });
 
   it('stores raw answers and exempts rewrites only for accepted fact events in a present unit', async () => {
-    const { results } = scene([['Maren waits.'], ['Maren waits.'], ['Maren resigned.'], ['Ivara watched Maren.']], {
+    const { results } = scene([['Maren waits.'], ['Maren waits.'], ['Maren waits.'], ['Maren resigned.'], ['Ivara watched Maren.']], {
       c1p1: [['Maren']],
       c2p1: [['Maren']],
       c3p1: [['Maren']],
-      c4p1: [['Maren'], ['Ivara']],
+      c4p1: [['Maren']],
+      c5p1: [['Maren'], ['Ivara']],
     });
     const prior = replayCards([]).cards;
     const first = apply(0, [{ id: 0, line: 'Maren guarded prison ships throughout winter.' }], prior);
     const second = apply(1, [], prior);
-    const seeded = { ...results, profiles: { c1: first, c2: second } };
+    const third = apply(2, [], prior, 'present', [{ ...maren, recheck: true }]);
+    const seeded = { ...results, profiles: { c1: first, c2: second, c3: third } };
     const profiles = plusProfilesStep();
     const event = { text: 'Maren resigned her post.', who: [0], weight: 3, quote: 'Maren resigned' };
     const answer = (entry: object) => JSON.stringify({ people: [{ id: 0, line: 'Maren opened a bakery.' }], events: [entry] });
@@ -607,7 +684,7 @@ describe('Story Guide Plus batch 5', () => {
       expect(
         await profiles.run(
           fakeStepContext(seeded, () => answer(entry)),
-          { id: 'c3' },
+          { id: 'c4' },
         ),
       ).toMatchObject({ dropped: { 'lost-facts': 1 }, raw: [[answer(entry)]] });
     }
@@ -616,7 +693,7 @@ describe('Story Guide Plus batch 5', () => {
     const finish = ctx.complete.bind(ctx);
     ctx.complete = async (request) => ({ ...(await finish(request)), usage: { input: 731, output: 42 } });
     try {
-      expect(await profiles.run(ctx, { id: 'c3' })).toMatchObject({
+      expect(await profiles.run(ctx, { id: 'c4' })).toMatchObject({
         changes: [{ texts: { line: 'Maren opened a bakery.' } }],
         events: [{ weight: 3 }],
         raw: [[answer(event)]],
@@ -916,7 +993,7 @@ describe('Story Guide Plus batch 5', () => {
 
   it('shows a dated nonfiction entry as one unlabeled section', async () => {
     const { read, sections, results } = scene([['Brinework is a craft.'], ['Brinework supports the salt trade.']], {
-      c1p1: [['Brinework', [], 'idea']],
+      c1p1: [['Brinework', [], 'idea', 'Separates salt from water']],
       c2p1: [['Brinework', [], 'idea']],
     });
     const definition = 'A craft that separates salt from water.';
@@ -934,6 +1011,10 @@ describe('Story Guide Plus batch 5', () => {
       undefined,
       { text: { sections, words: 2, language: 'en' } as StoryGuideSubject['text'] },
     );
+    const nonfiction = fakeStepContext({ ...results, text: { book: { ...results.text.book, mode: 'nonfiction' } } }, () => '{"cards":[]}');
+    await nonCharacterCardsStep().run(nonfiction, { id: 'c1' });
+    expect(JSON.parse(nonfiction.requests[0].user).entries[0].notes).toEqual(['Separates salt from water\nBrinework is a craft.']);
+    expect(nonfiction.requests[0].user).not.toMatch(/(?:note|text): /u);
     const payload = await createPlusStoryGuidePipeline({ read }).assemble({ ...ctx, coverage: 1, format: 1 });
     expect(payload).toMatchObject({ mode: 'nonfiction' });
     expect(payload.entities[0]).toMatchObject({

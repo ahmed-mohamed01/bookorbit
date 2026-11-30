@@ -17,7 +17,7 @@ export function plusProfilesStep(benchFocus: readonly string[] = []) {
   const laterNames = nonfictionLaterNames();
   return {
     ...step,
-    version: step.version + 23,
+    version: step.version + 24,
     dependsOn: [...step.dependsOn, 'names', 'strands'],
     fingerprint(ctx: Parameters<typeof step.fingerprint>[0], unit: Parameters<typeof step.fingerprint>[1]) {
       return plusTextResult(ctx).mode === 'nonfiction' ? hashOf(step.fingerprint(ctx, unit), NONFICTION_PEOPLE) : people.fingerprint(ctx, unit);

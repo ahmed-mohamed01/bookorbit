@@ -1121,6 +1121,7 @@ Batch 2 adds the following line replacements. Counts are relative to the end of 
 | Upstream file | Hook                                                                                                                       | Footprint |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------- | --------- |
 | None          | Dated cards, strand labels, narrator ledger, persona detection and cards, and nonfiction sections live in the Plus overlay | 0 lines   |
+| None          | Fiction opening checks and labelled world evidence live in the Plus overlay                                                | 0 lines   |
 
 ### Story Guide Plus often-together links
 
@@ -2640,6 +2641,13 @@ already did for often-together links, and the bench describer marks a tie earlie
 every strand in `strands` has an earlier range at the reading position.
 The beta pipeline is `x1.v030b03070d020507040r020103.ca18.p21`.
 Identity is version 5, strands is version 7, and assembly is upstream + 19.
+
+Fiction people and world cards check their opening once, at the third appearance or the next
+eligible present appearance. World evidence labels reader notes and book excerpts and includes
+up to four earlier mentions for the check. Profiles are upstream + 24, the cards step is version 19
+(nonfiction base + 12), and the people guard is version 6. Assembly remains upstream + 19 (`.p21`).
+The pipeline is `x1.v030b03070d020507040s020103.ca19.p21` with world cards and
+`x1.v030b03070d020507040s020103.p21` without them. Upstream footprint is 0 lines.
 
 Before fiction entries merge, Plus checks at least five named first-person passage readings
 for an 80 percent dominant name. A rival with at most two readings qualifies as a misreading

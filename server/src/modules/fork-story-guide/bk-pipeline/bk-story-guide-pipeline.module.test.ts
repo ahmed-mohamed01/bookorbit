@@ -94,7 +94,7 @@ describe('bkStoryGuidePipelineProviders', () => {
 
   it.each([
     ['x1.bk1.as1', 'nonfiction'],
-    ['x1.v030b03070d020507040r020103.ca18.p21', null],
+    ['x1.v030b03070d020507040s020103.ca19.p21', null],
     ['cut0.1.abcdefgh1234', null],
   ] as const)('only reuses the saved mode from Book Knowledge (%s)', async (pipeline, expected) => {
     const readArtifact = vi.fn<AiJobsService['readArtifact']>().mockResolvedValue({

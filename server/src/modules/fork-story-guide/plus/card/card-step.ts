@@ -214,7 +214,13 @@ export function cardRowPrompt(row: CardRow, state: ReadonlyMap<number, CardState
     return ` | joins now, kept apart until now as "${name}"${texts.length ? `: ${texts.join('; ')}` : ''}`;
   });
   const texts = Object.entries(card?.texts ?? {})
-    .filter(([key, { text }]) => text && (!portrait || key !== 'intro') && (row.guise?.type !== 'persona' || key !== 'lately'))
+    .filter(
+      ([key, { text }]) =>
+        text &&
+        (!portrait || key !== 'intro') &&
+        (row.guise?.type !== 'persona' || key !== 'lately') &&
+        !(row.recheck && (key === 'line' || key === 'intro')),
+    )
     .map(([key, { text }]) => `${key}: ${text}`);
   const fields = new Map<string, string[]>();
   for (const { field, tag, text, era } of cardFactTags(row, card)) {
@@ -230,7 +236,7 @@ export function cardRowPrompt(row: CardRow, state: ReadonlyMap<number, CardState
       : [];
   const deceased = card?.death && (!card.death.strand || (earlier && card.death.strand === strand));
   return [
-    `[${row.id}] ${row.name}${aliases} | ${row.tier}${status}${row.reframeEarlier ? ' | revise as earlier only' : ''}${deceased ? ' | deceased' : ''}${needs.length ? ` | needs main-story ${needs.join(' and ')}` : ''}${joined.join('')}${guise}${identities}${narrator}`,
+    `[${row.id}] ${row.name}${aliases} | ${row.tier}${status}${row.reframeEarlier ? ' | revise as earlier only' : ''}${row.recheck ? ' | check opening' : ''}${deceased ? ' | deceased' : ''}${needs.length ? ` | needs main-story ${needs.join(' and ')}` : ''}${joined.join('')}${guise}${identities}${narrator}`,
     ...texts,
     ...(row.reviseTimelineRole ? ['Timeline role changed'] : []),
     ...(row.timelineRoleRequired && (row.reviseTimelineRole || !card?.texts.role) ? ['Role required: return a role clause'] : []),

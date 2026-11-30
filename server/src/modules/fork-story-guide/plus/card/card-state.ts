@@ -45,6 +45,7 @@ export interface CardRow {
   timelineRoleRequired?: boolean;
   timelineRoleKey?: string;
   appeared?: false;
+  recheck?: true;
   narratorStandIn?: true;
   selfName?: true;
   guise?: { type: GuiseType; of: CardIdentity[]; revealed: boolean; starts: boolean };
@@ -74,6 +75,18 @@ export interface CardState {
   death?: { unit: number; strand?: string };
   lineStrand?: string;
   timelineRoleKey?: string;
+  rechecked?: true;
+}
+
+export function openingCheckDue(card: CardState | undefined, era: CardEra): boolean {
+  return (
+    era === 'present' &&
+    !!card &&
+    !card.rechecked &&
+    card.seenPresent &&
+    card.appearances + 1 >= RETENTION_APPEARANCES &&
+    Boolean(card.texts.line || card.texts.intro)
+  );
 }
 
 export interface CardChange {
@@ -87,6 +100,7 @@ export interface CardChange {
   died?: true;
   reframeEarlier?: true;
   timelineRoleKey?: string;
+  rechecked?: true;
   clear?: string[];
   joinedStrands?: string[];
   retire?: { field: string; index: number }[];
@@ -128,6 +142,7 @@ export function applyCardChange(state: Map<number, CardState>, change: CardChang
     card.seenPresent ||= card.seenStrands.some((strand) => !chapter.earlier.includes(strand));
   }
   if (change.timelineRoleKey) card.timelineRoleKey = change.timelineRoleKey;
+  if (change.rechecked) card.rechecked = true;
   if (change.died) card.death = { unit, ...(era === 'earlier' && chapter && { strand: chapter.strand }) };
   const stage = timeLabel(change.then);
   if (stage && era === 'earlier' && chapter) (card.stages ??= {})[chapter.strand] = { text: stage, from: unit };
@@ -510,6 +525,7 @@ function guardRow(
   const seenPresent = Boolean(card?.seenPresent);
   const earlier = era === 'earlier' || Boolean(row.reframeEarlier);
   const grace = !earlier && row.appeared !== false && (row.identityFromEarlier || (!seenPresent && Boolean(card?.appearances)));
+  const recheck = Boolean(row.recheck) && !earlier && row.appeared !== false;
   const died =
     row.kind === 'character' &&
     row.appeared !== false &&
@@ -595,6 +611,7 @@ function guardRow(
     const comparable = id === 'line' || id === 'intro';
     const keepPrior =
       comparable &&
+      !recheck &&
       !(id === 'line' ? lineGrace : grace) &&
       (Boolean(card && card.appearances + Number(row.appeared !== false) >= RETENTION_APPEARANCES) || (earlier && seenPresent));
     const problem =
@@ -604,7 +621,7 @@ function guardRow(
             value,
             memberTexts.map(({ text }) => text),
             keepPrior,
-            turningPoint && era === 'present',
+            (turningPoint && era === 'present') || (recheck && comparable),
             earlier && seenPresent,
             names,
           )
@@ -750,6 +767,7 @@ function guardRow(
     id: row.id,
     tier: row.tier,
     ...(row.appeared !== false && { appeared: true }),
+    ...(recheck && { rechecked: true as const }),
     ...(Object.keys(texts).length > 0 && { texts }),
     ...(heading && { then: heading }),
     ...((role || clear.includes('role')) && row.timelineRoleKey && { timelineRoleKey: row.timelineRoleKey }),

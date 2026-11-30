@@ -2,7 +2,12 @@ import type { StoryMergeResult, StoryNameEntry } from '../../../story-guides/pip
 import type { StoryPassage } from '../../../story-guides/pipeline/text-step';
 
 export const WORLD_NOTES_PER_ROW = 3;
+export const WORLD_RECHECK_NOTES = 4;
 const sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' });
+
+function labelledEvidence(what: string | undefined, excerpt: string): string {
+  return [what && `note: ${what}`, excerpt && `text: ${excerpt}`].filter(Boolean).join('\n');
+}
 
 export function ideaWorldEvidence(entry: StoryNameEntry, passage: StoryPassage): string {
   const anchors = [entry.at[entry.name], ...Object.values(entry.at)];
@@ -12,7 +17,7 @@ export function ideaWorldEvidence(entry: StoryNameEntry, passage: StoryPassage):
     sentence && anchor
       ? passage.text.slice(Math.max(sentence.index, anchor.offset - 180), Math.min(sentence.index + sentence.segment.length, anchor.offset + 260))
       : '';
-  return [entry.what, excerpt.trim()].filter(Boolean).join('\n');
+  return labelledEvidence(entry.what, excerpt.trim());
 }
 
 export function* worldEvidence(entity: StoryMergeResult['entities'][number], passages: ReadonlyMap<string, StoryPassage>) {
@@ -23,6 +28,7 @@ export function* worldEvidence(entity: StoryMergeResult['entities'][number], pas
     if (!passage) continue;
     const offset = names.get(id) ?? passage.text.indexOf(entity.name);
     const excerpt = offset >= 0 ? passage.text.slice(Math.max(0, offset - 180), offset + 260) : '';
-    yield { id, passage, note: [notes.get(id), excerpt].filter(Boolean).join('\n') };
+    const what = notes.get(id);
+    yield { id, passage, note: [what, excerpt].filter(Boolean).join('\n'), evidence: labelledEvidence(what, excerpt) };
   }
 }
