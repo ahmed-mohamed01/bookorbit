@@ -1,15 +1,18 @@
+import { AiJobFailure, AiUnitSkipped } from '../../ai-jobs/ai-feature';
 import { hashOf } from '../../ai-jobs/ai-fingerprint';
 import { askForJson } from '../../story-guides/pipeline/json-reply';
 import { entityKind } from '../../story-guides/pipeline/merge-step';
-import { mostCommon, nameKey } from '../../story-guides/pipeline/name-text';
+import { mostCommon, nameKey, namesConflict, splitWords } from '../../story-guides/pipeline/name-text';
 import { applyReview, readReviewAnswer, reviewAiStep, reviewGroups, reviewRequests, firstSighting } from '../../story-guides/pipeline/review-step';
 import { mergeResult, passageOrder } from '../../story-guides/pipeline/step-context';
-import { ENGLISH_STORY_LEXICON, storyLexicon } from '../../story-guides/pipeline/story-lexicon';
-import type { PassageSpan, StoryJoin, StoryReviewGroup, StoryReviewResult } from '../../story-guides/pipeline/story-guide.types';
+import { ENGLISH_STORY_LEXICON, storyLexicon, type StoryLexicon } from '../../story-guides/pipeline/story-lexicon';
+import type { PassageSpan, StoryJoin, StoryMergedName, StoryReviewGroup, StoryReviewResult } from '../../story-guides/pipeline/story-guide.types';
 import type { TextStepResult } from '../../story-guides/pipeline/text-step';
 import { sharedAlias } from './alias-date';
 import { compareSpans, containedName, laterSighting } from './member-dates';
 import type { PlusMergeResult } from './plus-merge';
+import { narratorVotes } from './narrator-ledger';
+import { nameMentions } from './narrator-mentions';
 import { plusTextResult } from './plus-mode';
 import { pairReveal } from './reveal-dates';
 
@@ -18,6 +21,7 @@ interface DatedLink {
   b: number;
   at: PassageSpan;
   reveal: boolean;
+  identity?: true;
   endOfChapter?: true;
 }
 
@@ -66,7 +70,8 @@ export function applyPlusReview(
     const guise = entities[entity];
     const names = new Set(guise.names.map(({ key }) => key));
     for (const { id, name } of entities) {
-      if (!sides.has(id) && !wearers.has(id) && (names.has(nameKey(name)) || containedName(guise.name, name, lexicon))) sides.set(id, entity);
+      if (!entities[id].narrated && !sides.has(id) && !wearers.has(id) && (names.has(nameKey(name)) || containedName(guise.name, name, lexicon)))
+        sides.set(id, entity);
     }
   }
   const groups = guises.length
@@ -88,7 +93,9 @@ export function applyPlusReview(
     lexicon,
   );
   const evidence = entities.map((entity) => merge.aliasEvidence[entity.id] ?? entity.names);
-  const kinds = entities.map(entityKind);
+  const kinds = entities.map((entity) => (entity.narrated ? ('character' as const) : entityKind(entity)));
+  const familyNames = familyCandidates(evidence, kinds, lexicon);
+  const narratorLink = (a: number, b: number) => entities[a].narrated || entities[b].narrated;
   const blockers = new Map<number, Set<string>>();
   for (const { id, reason } of baseline.blocked) {
     if (reason === 'reveal-without-quote') continue;
@@ -98,7 +105,10 @@ export function applyPlusReview(
   }
   const groupCounts = new Map<number, number>();
   for (const { ids } of groups) for (const id of ids) groupCounts.set(id, (groupCounts.get(id) ?? 0) + 1);
-  const links: DatedLink[] = merge.variants.map(([a, b]) => ({ a, b, at: laterSighting(entities[a], entities[b], order), reveal: false }));
+  const links: DatedLink[] = merge.variants
+    .filter(([a, b]) => !narratorLink(a, b))
+    .map(([a, b]) => ({ a, b, at: laterSighting(entities[a], entities[b], order), reveal: false }));
+  const narratorLinks: DatedLink[] = [];
   const linked = new Set(links.map(({ a, b }) => pairKey(a, b)));
   const blocked = baseline.blocked.filter(({ reason }) => reason !== 'reveal-without-quote');
   for (const group of groups) {
@@ -125,6 +135,7 @@ export function applyPlusReview(
     const pairs = candidates.flatMap((id): [number, number][] => {
       if (id !== approvedHead && (carries(approvedHead, id) || (kinds[id] === mainKind && !conflicts.has(id)))) return [[approvedHead, id]];
       if (id !== strongest && strongest !== approvedHead && carries(strongest, id)) return [[strongest, id]];
+      if (id !== approvedHead && kinds[id] === mainKind && conflicts.has(id)) return [[approvedHead, id]];
       return [];
     });
     for (const [head, id] of pairs) {
@@ -134,12 +145,33 @@ export function applyPlusReview(
       const alias = sharedAlias(a, b, evidence).sort((left, right) => compareSpans(order, left.at, right.at))[0];
       const plain = kinds[head] === 'character' && kinds[id] === 'character' && containedName(a.name, b.name, lexicon);
       const key = pairKey(head, id);
+      const characters = kinds[head] === 'character' && kinds[id] === 'character';
+      const family = familyConflicts(familyNames[head], familyNames[id]);
+      const sameSurname = family || (conflicts.has(id) && [...familyNames[head].keys()].some((surname) => familyNames[id].has(surname)));
+      const identityAlias =
+        characters &&
+        sameSurname &&
+        alias &&
+        !COLLECTIVE_NAME.test(alias.key) &&
+        !familyNames[head].has(lexicon.nameFold(alias.key)) &&
+        !familyNames[id].has(lexicon.nameFold(alias.key));
+      if (characters && sameSurname && !identityAlias) {
+        const reveal = identityReveal(text.passages, evidence[head], evidence[id], group.modelFrom ?? group.from);
+        if (reveal) {
+          const at = compareSpans(order, reveal, first) < 0 ? first : reveal;
+          links.push({ a: head, b: id, at, reveal: true, identity: true });
+          linked.add(key);
+          continue;
+        }
+      }
+      if (conflicts.has(id) && !carries(head, id) && !identityAlias) continue;
       if (plain || alias || group.modelFrom === null || group.modelFrom <= chapterOf.get(first.passage)!) {
         const at = plain || !alias || compareSpans(order, alias.at, first) < 0 ? first : alias.at;
-        links.push({ a: head, b: id, at, reveal: !plain && alias !== undefined && at !== first });
+        links.push({ a: head, b: id, at, reveal: !plain && alias !== undefined && at !== first, ...(identityAlias && { identity: true }) });
       } else if (!linked.has(key)) {
         const reveal = pairReveal(text.passages, evidence[head], evidence[id], group.modelFrom);
         if (!reveal) {
+          if (a.narrated && b.narrated) narratorLinks.push({ a: head, b: id, at: first, reveal: false });
           blocked.push({ id, reason: 'reveal-without-quote' });
           continue;
         }
@@ -149,15 +181,24 @@ export function applyPlusReview(
     }
   }
 
-  const abbreviations = (merge.abbreviations ?? []).filter(({ abbreviation, expansion }) => sides.get(abbreviation) === sides.get(expansion));
+  const abbreviations = (merge.abbreviations ?? []).filter(
+    ({ abbreviation, expansion }) => !narratorLink(abbreviation, expansion) && sides.get(abbreviation) === sides.get(expansion),
+  );
   const abbreviationIds = new Set(abbreviations.map(({ abbreviation }) => abbreviation));
   // Other links to the abbreviation could connect it before the explicit pair appears.
   const dated = links.filter(({ a, b }) => sides.get(a) === sides.get(b) && !abbreviationIds.has(a) && !abbreviationIds.has(b));
-  for (const [b, a] of sides) if (a !== b) dated.push({ a, b, at: laterSighting(entities[a], entities[b], order), reveal: false });
+  for (const [b, a] of sides)
+    if (a !== b && !narratorLink(a, b)) dated.push({ a, b, at: laterSighting(entities[a], entities[b], order), reveal: false });
   for (const { abbreviation, expansion, at } of abbreviations) {
-    dated.push({ a: expansion, b: abbreviation, at, reveal: true });
+    dated.push({ a: expansion, b: abbreviation, at, reveal: true, identity: true });
   }
-  const { cast, joins } = castFromDatedLinks(merge, dated, order, chapterOf, kinds);
+  const baselineCast = castFromDatedLinks(merge, dated, order, chapterOf, kinds, familyNames);
+  const candidateCast =
+    merge.rawNarration && narratorLinks.length
+      ? castFromDatedLinks(merge, [...dated, ...narratorLinks], order, chapterOf, kinds, familyNames)
+      : undefined;
+  const { cast, joins } =
+    candidateCast && narratorVotes(merge.rawNarration!, merge, candidateCast).single !== undefined ? candidateCast : baselineCast;
   const joined = new Map(joins.map(({ member, into }) => [member, into]));
   const guiseLinks = guises.flatMap(({ entity, type, of, linkAt, wearerLinks }): PlusGuiseLink[] => {
     if (type === 'invented') return [];
@@ -222,16 +263,110 @@ function pairKey(a: number, b: number): string {
   return a < b ? `${a}:${b}` : `${b}:${a}`;
 }
 
+const IDENTITY_CONNECTOR =
+  /^\s*,?\s*(?:(?:is|was)\s+(?:(?:really|actually|short for|(?:also )?known as)\s+)?|(?:also known as|alias|aka|otherwise known as)\s+|whose (?:real |true )?name (?:is|was)\s+|(?:goes|went) by\s+)$/iu;
+const SAME_PERSON = /^\s+(?:are|were)\s+(?:the same (?:person|man|woman)|one (?:person|man|woman|and the same))\b/iu;
+const COLLECTIVE_NAME = /\b(?:twins|siblings|brothers|sisters|family|gemelos|gemelas|hermanos|hermanas|familia)\b/u;
+
+function identityReveal(
+  passages: TextStepResult['passages'],
+  a: readonly StoryMergedName[],
+  b: readonly StoryMergedName[],
+  from: number,
+): PassageSpan | undefined {
+  const aKeys = new Set(a.map(({ key }) => key));
+  const bKeys = new Set(b.map(({ key }) => key));
+  const aNames = a.filter(({ key }) => !bKeys.has(key) && !COLLECTIVE_NAME.test(key)).map(({ text }) => text);
+  const bNames = b.filter(({ key }) => !aKeys.has(key) && !COLLECTIVE_NAME.test(key)).map(({ text }) => text);
+  if (!aNames.length || !bNames.length) return undefined;
+  for (const passage of passages) {
+    if (passage.chapter < from) continue;
+    const names = [
+      ...nameMentions(passage.text, aNames).map((mention) => ({ ...mention, side: 'a' })),
+      ...nameMentions(passage.text, bNames).map((mention) => ({ ...mention, side: 'b' })),
+    ].sort((left, right) => left.index - right.index);
+    for (let i = 1; i < names.length; i++) {
+      const left = names[i - 1];
+      const right = names[i];
+      if (left.side === right.side || left.index + left.text.length > right.index) continue;
+      const gap = passage.text.slice(left.index + left.text.length, right.index);
+      const end = right.index + right.text.length;
+      const tail = passage.text.slice(end);
+      if (/^['’]\p{L}/u.test(tail)) continue;
+      const suffix = /^\s+and\s+$/iu.test(gap) ? SAME_PERSON.exec(tail)?.[0] : undefined;
+      if (!gap.includes('\n') && (IDENTITY_CONNECTOR.test(gap) || (suffix && !suffix.includes('\n'))))
+        return { passage: passage.id, offset: left.index, text: passage.text.slice(left.index, end + (suffix?.length ?? 0)) };
+    }
+  }
+}
+
+interface FamilyName {
+  words: string[];
+  namedByFirst: boolean;
+}
+
+type FamilyNames = Map<string, FamilyName[]>;
+
+function familyCandidates(
+  evidence: readonly (readonly StoryMergedName[])[],
+  kinds: readonly ReturnType<typeof entityKind>[],
+  { titles, namePrefixWords, nameFold }: StoryLexicon,
+): FamilyNames[] {
+  return evidence.map((names, id) => {
+    const bySurname: FamilyNames = new Map();
+    if (kinds[id] !== 'character') return bySurname;
+    const bare = names.map(({ key }) =>
+      splitWords(key)
+        .filter((word) => !titles.has(word) && !namePrefixWords.has(word))
+        .map(nameFold),
+    );
+    const alone = new Set(bare.filter((words) => words.length === 1).map(([word]) => word));
+    for (const words of bare) {
+      if (words.length < 2) continue;
+      const surname = words.at(-1)!;
+      const candidates = bySurname.get(surname) ?? [];
+      candidates.push({ words, namedByFirst: alone.has(words[0]) });
+      bySurname.set(surname, candidates);
+    }
+    return bySurname;
+  });
+}
+
+export function familyConflicts(a: FamilyNames, b: FamilyNames): boolean {
+  const [fewer, more] = a.size <= b.size ? [a, b] : [b, a];
+  for (const [surname, left] of fewer) {
+    const right = more.get(surname);
+    if (right && left.some((x) => right.some((y) => (x.namedByFirst || y.namedByFirst) && namesConflict(x.words, y.words)))) return true;
+  }
+  return false;
+}
+
+function joinFamilyNames(a: FamilyNames, b: FamilyNames): FamilyNames {
+  const [more, fewer] = a.size >= b.size ? [a, b] : [b, a];
+  for (const [surname, names] of fewer) {
+    const current = more.get(surname);
+    if (!current) more.set(surname, names);
+    else {
+      const [longer, shorter] = current.length >= names.length ? [current, names] : [names, current];
+      for (const name of shorter) longer.push(name);
+      more.set(surname, longer);
+    }
+  }
+  return more;
+}
+
 function castFromDatedLinks(
   merge: PlusMergeResult,
   links: DatedLink[],
   order: ReadonlyMap<string, number>,
   chapterOf: ReadonlyMap<string, number>,
   kinds: ReturnType<typeof entityKind>[],
+  familyNames: readonly FamilyNames[],
 ): Pick<StoryReviewResult, 'cast'> & { joins: PlusJoin[] } {
   const { entities } = merge;
   const parent = entities.map(({ id }) => id);
   const tree = entities.map((): DatedLink[] => []);
+  const families = familyNames.map((names) => new Map([...names].map(([surname, candidates]) => [surname, [...candidates]])));
   function root(id: number): number {
     while (parent[id] !== id) {
       parent[id] = parent[parent[id]];
@@ -241,13 +376,17 @@ function castFromDatedLinks(
   }
 
   // The earliest connecting edges form a tree. A reader can connect a member to the head only after the last edge on that path.
+  // A family conflict requires direct identity evidence to join the cast entries.
   const compare = (a: DatedLink, b: DatedLink) =>
     compareSpans(order, a.at, b.at) || Number(Boolean(a.endOfChapter)) - Number(Boolean(b.endOfChapter));
   for (const link of links.sort(compare)) {
     const a = root(link.a);
     const b = root(link.b);
-    if (a === b) continue;
-    parent[Math.max(a, b)] = Math.min(a, b);
+    if (a === b || (!link.identity && familyConflicts(families[a], families[b]))) continue;
+    const [head, joined] = a < b ? [a, b] : [b, a];
+    parent[joined] = head;
+    families[head] = joinFamilyNames(families[head], families[joined]);
+    families[joined] = new Map();
     tree[link.a].push(link);
     tree[link.b].push(link);
   }
@@ -261,7 +400,8 @@ function castFromDatedLinks(
   }
   const seenOrder = (a: number, b: number) => order.get(entities[a].first)! - order.get(entities[b].first)! || a - b;
   const expansionHeads = new Map<number, number>();
-  for (const { expansion } of merge.abbreviations ?? []) {
+  for (const { abbreviation, expansion } of merge.abbreviations ?? []) {
+    if (entities[abbreviation].narrated || entities[expansion].narrated) continue;
     const component = root(expansion);
     if (!expansionHeads.has(component)) expansionHeads.set(component, expansion);
   }
@@ -314,7 +454,7 @@ export function plusReviewStep() {
   const step = reviewAiStep();
   return {
     ...step,
-    version: step.version + 7,
+    version: step.version + 11,
     fingerprint(ctx: Parameters<typeof step.fingerprint>[0]) {
       return hashOf(
         'review',
@@ -334,6 +474,11 @@ export function plusReviewStep() {
           const groups = readReviewAnswer(value);
           const ids = (key: string) => (Array.isArray(value[key]) ? (value[key] as unknown[]) : []);
           return groups && { groups, groupIds: ids('groupIds'), characterIds: ids('characterIds') };
+        }).catch((error: unknown) => {
+          if (error instanceof AiUnitSkipped && error.reason === 'invalid-json') {
+            throw new AiJobFailure('error', 'Story Guide Plus review returned invalid JSON twice');
+          }
+          throw error;
         });
         answered.push(...answer.groups);
         if (text.mode === 'nonfiction') continue;

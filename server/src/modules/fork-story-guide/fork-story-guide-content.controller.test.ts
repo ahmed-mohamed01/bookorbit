@@ -20,6 +20,7 @@ describe('ForkStoryGuideContentController', () => {
   const fileId = 42;
   const user = makeUser({ credential: { kind: 'session', sessionId: 7 } });
   const etag = '"guide.f1"';
+  const versionedTag = '"guide.f1.bk1"';
   const builtAt = '2026-11-21T00:00:00Z';
   const body = { format: 1, textKey: 'book-text-key', builtAt, entities: [], chronicle: { version: 1, basis: builtAt, entities: {} } };
   const content = vi.fn<StoryGuidesService['content']>();
@@ -34,13 +35,13 @@ describe('ForkStoryGuideContentController', () => {
     controller = module.get(ForkStoryGuideContentController);
   });
 
-  it("serves the row body with its chronicle and upstream's ETag", async () => {
+  it('serves the row body with its chronicle and a versioned ETag', async () => {
     const { reply, asFastifyReply } = makeReply();
 
     await controller.read(fileId, {}, user, asFastifyReply);
 
     expect(reply.status).not.toHaveBeenCalled();
-    expect(reply.header).toHaveBeenCalledWith('ETag', etag);
+    expect(reply.header).toHaveBeenCalledWith('ETag', versionedTag);
     expect(reply.header).toHaveBeenCalledWith('Cache-Control', 'private, no-cache');
     expect(reply.send).toHaveBeenCalledWith(body);
   });
@@ -49,13 +50,21 @@ describe('ForkStoryGuideContentController', () => {
     content.mockResolvedValue({ kind: 'not-modified', etag });
     const { reply, asFastifyReply } = makeReply();
 
-    await controller.read(fileId, {}, user, asFastifyReply, etag);
+    await controller.read(fileId, {}, user, asFastifyReply, versionedTag);
 
     expect(content).toHaveBeenCalledWith(fileId, [1], user, etag);
     expect(reply.status).toHaveBeenCalledWith(HttpStatus.NOT_MODIFIED);
-    expect(reply.header).toHaveBeenCalledWith('ETag', etag);
+    expect(reply.header).toHaveBeenCalledWith('ETag', versionedTag);
     expect(reply.header).toHaveBeenCalledWith('Cache-Control', 'private, no-cache');
     expect(reply.send).toHaveBeenCalledWith();
+  });
+
+  it.each([etag, '"guide.f1.bk0"'])('serves a fresh body for an old ETag %s', async (old) => {
+    const { reply, asFastifyReply } = makeReply();
+    await controller.read(fileId, {}, user, asFastifyReply, old);
+    expect(content).toHaveBeenCalledWith(fileId, [1], user, undefined);
+    expect(reply.header).toHaveBeenCalledWith('ETag', versionedTag);
+    expect(reply.send).toHaveBeenCalledWith(body);
   });
 
   it('sends a 404 with the reason when no guide exists', async () => {
@@ -111,6 +120,6 @@ describe('ForkStoryGuideContentController', () => {
     const sent = reply.send.mock.calls[0][0];
     expect(sent.chronicle.entities).toEqual({ a: { about: [{ through: { s: 0, o: 1, q: 'x' }, text: 'Fixed profile' }] } });
     expect(sent.links).toEqual([]);
-    expect(reply.header).toHaveBeenCalledWith('ETag', etag);
+    expect(reply.header).toHaveBeenCalledWith('ETag', versionedTag);
   });
 });

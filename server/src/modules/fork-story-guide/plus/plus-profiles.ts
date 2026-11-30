@@ -1,22 +1,26 @@
+import { hashOf } from '../../ai-jobs/ai-fingerprint';
 import { AiJobFailure } from '../../ai-jobs/ai-feature';
-import { laterNames, linesUnits } from '../../story-guides/pipeline/lines-step';
+import { linesUnits } from '../../story-guides/pipeline/lines-step';
 import { profilesAiStep, profilesRows, profilesState, unitText } from '../../story-guides/pipeline/profiles-step';
 import { mergeResult, reviewResult } from '../../story-guides/pipeline/step-context';
 import { storyLexicon } from '../../story-guides/pipeline/story-lexicon';
 import type { StoryProfilesResult } from '../../story-guides/pipeline/story-guide.types';
 import { plusTextResult } from './plus-mode';
 import { peopleCardStep } from './card/people-step';
+import { NONFICTION_PEOPLE } from './nonfiction-prompts';
 import { writePlusProfiles } from './profile-length';
+import { nonfictionLaterNames } from './text-later-names';
 
 export function plusProfilesStep(benchFocus: readonly string[] = []) {
   const step = profilesAiStep();
   const people = peopleCardStep(benchFocus);
+  const laterNames = nonfictionLaterNames();
   return {
     ...step,
-    version: step.version + 17,
+    version: step.version + 23,
     dependsOn: [...step.dependsOn, 'names', 'strands'],
     fingerprint(ctx: Parameters<typeof step.fingerprint>[0], unit: Parameters<typeof step.fingerprint>[1]) {
-      return plusTextResult(ctx).mode === 'nonfiction' ? step.fingerprint(ctx, unit) : people.fingerprint(ctx, unit);
+      return plusTextResult(ctx).mode === 'nonfiction' ? hashOf(step.fingerprint(ctx, unit), NONFICTION_PEOPLE) : people.fingerprint(ctx, unit);
     },
     async run(ctx: Parameters<typeof step.run>[0], { id }: Parameters<typeof step.run>[1]) {
       const text = plusTextResult(ctx);

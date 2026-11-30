@@ -1,8 +1,8 @@
 import { Logger } from '@nestjs/common';
-import type { StoryGuideEntityKind } from '@bookorbit/types';
+import type { AiJobSkipReason, StoryGuideEntityKind } from '@bookorbit/types';
 import { sanitizeLogValue } from '../../../../common/utils/log-sanitize.utils';
-import { aiErrorSpent } from '../../../ai-jobs/ai-jobs.ports';
-import type { AiRunContext, AiStepContext, AiStepRequest } from '../../../ai-jobs/ai-feature';
+import { aiErrorCode, aiErrorSpent } from '../../../ai-jobs/ai-jobs.ports';
+import { AiUnitSkipped, type AiRunContext, type AiStepContext, type AiStepRequest } from '../../../ai-jobs/ai-feature';
 import { askForJson } from '../../../story-guides/pipeline/json-reply';
 import { laterNames, linesUnits } from '../../../story-guides/pipeline/lines-step';
 import { nameKey } from '../../../story-guides/pipeline/name-text';
@@ -11,15 +11,17 @@ import { mergeResult, reviewResult } from '../../../story-guides/pipeline/step-c
 import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-guide-subject';
 import type { TextStepResult } from '../../../story-guides/pipeline/text-step';
 import { strandTimeline } from '../strands';
+import { narrationIndex, type PlusNarratorReview } from '../narrator-ledger';
 import { plusTextResult } from '../plus-mode';
 import type { PlusJoin } from '../plus-review';
 import { guiseRows } from './guise-rows';
 import { cardTier, hasPortrait } from './card-fields';
-import { cardFactTags, replayCards, type CardNames, type CardRow, type CardState, type CardUnitResult } from './card-state';
+import { CardReplay, cardFactTags, type CardNames, type CardReplayBook, type CardRow, type CardState, type CardUnitResult } from './card-state';
 
 const logger = new Logger('StoryGuidePlus');
 
 export function cardBookIndex(text: TextStepResult, merge: ReturnType<typeof mergeResult>, review: ReturnType<typeof reviewResult>) {
+  const narration = narrationIndex(text, merge, review as PlusNarratorReview);
   const { units, unitOf } = linesUnits(text);
   const passages = units.map(() => [] as TextStepResult['passages']);
   const lastByChapter = new Map(units.map(({ index, through }) => [through.chapter, index]));
@@ -30,8 +32,10 @@ export function cardBookIndex(text: TextStepResult, merge: ReturnType<typeof mer
       { ...join, unit: (join.endOfChapter ? lastByChapter.get(join.chapter) : unitOf.get(join.at.passage))! },
     ]),
   );
+  const votes = new Set((review as PlusNarratorReview).narration?.identity?.members);
   const joins = units.map(() => new Map<number, NonNullable<CardRow['joined']>>());
   for (const join of joinOf.values()) {
+    if (votes.has(join.member) && !merge.entities[join.member].passages.some((passage) => unitOf.get(passage)! < join.unit)) continue;
     const group = joins[join.unit].get(join.into) ?? [];
     group.push({ id: join.member, name: merge.entities[join.member].name });
     joins[join.unit].set(join.into, group);
@@ -49,8 +53,10 @@ export function cardBookIndex(text: TextStepResult, merge: ReturnType<typeof mer
   // An entry whose notes disagree on what it is (a god and the landing named for her) needs a card
   // written from all its notes; its first note alone would describe only one of the two.
   const mixed = (id: number) => new Set(merge.entities[id].kinds.map(({ kind }) => kind)).size > 1;
+  const narrated = new Set((review as PlusNarratorReview).narration?.decisions.flatMap(({ entity }) => (entity === undefined ? [] : [entity])));
   const tiers = kinds.map((kind, id) => {
     const tier = cardTier(kind, counts[id], text.passages.length);
+    if (tier === 'line' && narrated.has(id)) return 'brief';
     return tier === 'line' && kind !== 'character' && mixed(id) ? 'brief' : tier;
   });
   const named = units.map(() => new Set<number>());
@@ -60,6 +66,7 @@ export function cardBookIndex(text: TextStepResult, merge: ReturnType<typeof mer
       if (unit !== undefined) named[unit].add(route(entity.id, unit));
     }
   }
+  for (const { index } of units) for (const id of narration.entities(index)) named[index].add(id);
   const guises = guiseRows(text, merge, review, unitOf, lastByChapter);
   const spellings = new Map<string, { id: number; from: number }[]>();
   for (const entity of merge.entities) {
@@ -98,37 +105,41 @@ export function cardBookIndex(text: TextStepResult, merge: ReturnType<typeof mer
       return result;
     };
   };
-  return { units, unitOf, passages, joins, joinOf, route, kinds, tiers, named, bondKey, ...guises };
+  return { units, unitOf, passages, joins, joinOf, route, kinds, tiers, named, bondKey, narration, ...guises };
 }
 
 export function cardContext() {
   const indexes = new WeakMap<object, ReturnType<typeof cardBookIndex>>();
   const strands = strandTimeline();
   const nameCheckers = new WeakMap<object, ReturnType<typeof cardNameChecker>>();
+  const timelines = new WeakMap<object, { index: object; timeline: ReturnType<typeof cardTimeline> }>();
   return (ctx: AiRunContext<StoryGuideSubject>) => {
     const text = plusTextResult(ctx);
     const merge = mergeResult(ctx);
     const review = reviewResult(ctx);
     let index = indexes.get(review);
     if (!index) indexes.set(review, (index = cardBookIndex(text, merge, review)));
-    let namesAt = nameCheckers.get(merge);
-    if (!namesAt) nameCheckers.set(merge, (namesAt = cardNameChecker(text, merge, index)));
-    return { text, merge, review, index, timeline: cardTimeline(index, strands(ctx)), namesAt };
+    let namesAt = nameCheckers.get(review);
+    if (!namesAt) nameCheckers.set(review, (namesAt = cardNameChecker(index)));
+    const chapters = strands(ctx);
+    let saved = chapters && timelines.get(chapters);
+    if (chapters && saved?.index !== index) timelines.set(chapters, (saved = { index, timeline: cardTimeline(index, chapters) }));
+    return { text, merge, review, index, timeline: saved ? saved.timeline : undefined, namesAt };
   };
 }
 
-function cardNameChecker(text: TextStepResult, merge: ReturnType<typeof mergeResult>, index: ReturnType<typeof cardBookIndex>) {
+function cardNameChecker(index: ReturnType<typeof cardBookIndex>) {
   const source = index.passages.map((passages) => passages.map(({ text }) => text.replace(/’/g, "'").replace(/\s+/gu, ' ')));
   const firstSightings = new Map<string, number>();
   return (unit: number, lexicon: Parameters<typeof laterNames>[3]): CardNames => {
-    const names = laterNames(unit, text, merge, lexicon);
+    const names = index.narration.names(unit, lexicon);
     const patterns = new Map(names.later.map(({ text, pattern }) => [text, pattern]));
     return {
       ...names,
       // The names pass can miss a spelling the reader has already seen in the prose.
       seenInText(name) {
         const pattern = patterns.get(name);
-        if (!pattern) return false;
+        if (!pattern || names.hidden.has(nameKey(name))) return false;
         let first = firstSightings.get(name);
         if (first === undefined) {
           const found = source.findIndex((passages) => passages.some((passage) => passage.search(pattern) !== -1));
@@ -148,17 +159,33 @@ export function cardTimeline(index: Pick<ReturnType<typeof cardBookIndex>, 'unit
   });
 }
 
+const replays = new WeakMap<ReadonlyMap<string, unknown>, CardReplay>();
+
+/** The cards before `unit`, replayed once per run and shared by the unit's fingerprint and run; read-only. */
 export function priorCards(
   ctx: AiRunContext<StoryGuideSubject>,
   step: 'profiles' | 'cards',
   unit: number,
-  timeline?: ReturnType<typeof cardTimeline>,
+  timeline: ReturnType<typeof cardTimeline>,
+  book: CardReplayBook,
 ) {
-  return replayCards(
-    Array.from(ctx.results(step).values(), (result) => result as CardUnitResult).filter((result) => result.unit < unit),
-    timeline,
-    unit,
-  );
+  const results = ctx.results(step);
+  let replay = replays.get(results);
+  if (!replay || replay.timeline !== timeline || replay.book !== book) replays.set(results, (replay = new CardReplay(timeline, book)));
+  return replay.before(unit, results.values() as Iterable<CardUnitResult>);
+}
+
+/** Why a card request was left out, for a failure that should cost only its own batch. */
+export function cardSkipReason(error: unknown): AiJobSkipReason | null {
+  if (error instanceof AiUnitSkipped) return error.reason;
+  const code = aiErrorCode(error);
+  return code === 'too-long' || code === 'invalid-json' ? code : null;
+}
+
+export function chunkRows<T>(rows: readonly T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let start = 0; start < rows.length; start += size) chunks.push(rows.slice(start, start + size));
+  return chunks;
 }
 
 export function cardRowPrompt(row: CardRow, state: ReadonlyMap<number, CardState>, earlier: boolean, strand?: string): string {
@@ -171,6 +198,7 @@ export function cardRowPrompt(row: CardRow, state: ReadonlyMap<number, CardState
         ? ` | ${row.guise.revealed ? 'revealed now as an ' : ''}identity of ${of}`
         : '';
   const identities = row.identities?.length ? ` | identities: ${row.identities.map(({ id, name }) => `[${id}] ${name}`).join(', ')}` : '';
+  const narrator = row.narratorStandIn ? ' | unnamed narrator' : row.selfName ? ' | narrator self-name' : '';
   const aliases = row.aliases?.length ? ` | also: ${row.aliases.join(', ')}` : '';
   const status = !card?.appearances
     ? ' | new'
@@ -202,7 +230,7 @@ export function cardRowPrompt(row: CardRow, state: ReadonlyMap<number, CardState
       : [];
   const deceased = card?.death && (!card.death.strand || (earlier && card.death.strand === strand));
   return [
-    `[${row.id}] ${row.name}${aliases} | ${row.tier}${status}${row.reframeEarlier ? ' | revise as earlier only' : ''}${deceased ? ' | deceased' : ''}${needs.length ? ` | needs main-story ${needs.join(' and ')}` : ''}${joined.join('')}${guise}${identities}`,
+    `[${row.id}] ${row.name}${aliases} | ${row.tier}${status}${row.reframeEarlier ? ' | revise as earlier only' : ''}${deceased ? ' | deceased' : ''}${needs.length ? ` | needs main-story ${needs.join(' and ')}` : ''}${joined.join('')}${guise}${identities}${narrator}`,
     ...texts,
     ...(row.reviseTimelineRole ? ['Timeline role changed'] : []),
     ...(row.timelineRoleRequired && (row.reviseTimelineRole || !card?.texts.role) ? ['Role required: return a role clause'] : []),

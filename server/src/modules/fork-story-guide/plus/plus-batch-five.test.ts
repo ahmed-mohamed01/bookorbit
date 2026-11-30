@@ -387,10 +387,11 @@ describe('Story Guide Plus batch 5', () => {
       dropped: { era: 3 },
       events: [{ era: 'earlier' }],
     });
-    const worldContext = fakeStepContext({ ...results, strands, profiles: { c1: opening, c2: flashback } }, () =>
+    const worldContext = fakeStepContext({ ...results, strands, profiles: { c1: opening, c2: { ...flashback, era: 'present' } } }, () =>
       JSON.stringify({ cards: [{ id: 1, looks: ['warehouses on stilts'] }] }),
     );
-    expect(world.dependsOn).toContain('profiles');
+    expect(world.dependsOn).toContain('strands');
+    expect(world.dependsOn).not.toContain('profiles');
     expect(await world.run(worldContext, { id: 'c2' })).toMatchObject({
       era: 'earlier',
       changes: [{ add: [{ field: 'looks', era: 'earlier' }] }],
@@ -710,7 +711,8 @@ describe('Story Guide Plus batch 5', () => {
     const build = fakeStepContext({ ...results, profiles: { ...profileResults, c8: resumed } }, undefined, ctx.subject);
     const payload = await createPlusStoryGuidePipeline({ read }).assemble({ ...build, coverage: 1, format: 1 });
     const entity = payload.entities[0];
-    expect(payload.pipeline).toMatch(/\.p10$/u);
+    expect(payload).toMatchObject({ mode: 'fiction' });
+    expect(payload.pipeline).toMatch(/\.p21$/u);
     expect(entity.card?.appearanceUnits).toEqual([0, 1, 6, 7].map((s) => ({ s, end: true })));
     expect(entity.card?.sections.find(({ id }) => id === 'lately')?.versions).toEqual([
       { through: { s: 0, end: true }, text: lately, until: { s: 5, end: true } },
@@ -745,6 +747,7 @@ describe('Story Guide Plus batch 5', () => {
       cards,
     );
     first.changes[0].texts!.intro = 'She handles trouble quietly. Tobin trusts her advice.';
+    first.changes[0].texts!.lately = 'Waiting on the pier for Tobin.';
     const second = apply(1, [], cards);
     second.changes[0].texts = { intro: 'She has silver buttons and wears her hair under copper pins. She handles trouble quietly.' };
     const third = apply(2, [], cards);
@@ -759,6 +762,7 @@ describe('Story Guide Plus batch 5', () => {
       ['looks', 'Appearance'],
       ['nature', 'Personality'],
       ['bonds', 'Bonds'],
+      ['lately', 'Now'],
     ]);
     const [before, during, after] = entity.profiles!.map(({ text }) => text);
     expect(before).toContain('Appearance: silver buttons');
@@ -772,6 +776,7 @@ describe('Story Guide Plus batch 5', () => {
         'Appearance: silver buttons; silver cloak; silver hair with braided copper clasps',
         'Personality: cautious around strangers',
         'Bonds: Tobin: younger brother she raised',
+        'Now: Waiting on the pier for Tobin.',
       ].join('\n'),
     );
   });
@@ -894,11 +899,22 @@ describe('Story Guide Plus batch 5', () => {
     payload.events = [{ id: 1, at: jump, through: at, text: 'The pilot took command.', where: payload.entities[0].key, who: [], weight: 2 }];
     const text = 'Saltmere heard the bells. The pilot came ashore. After mist fell, a later break followed.';
     expect(buildStoryGuideCut(payload, { chapterIndex: 0, offset: 24, text })?.placedQuotes).toEqual(['Saltmere', jump.q]);
-    expect(buildStoryGuideCut(payload, { chapterIndex: 0, offset: 49, text })?.placedQuotes).toEqual(['Saltmere', at.q, jump.q]);
-    expect(buildStoryGuideCut(payload, { chapterIndex: 0, offset: text.length, text })?.placedQuotes).toEqual(['Saltmere', at.q, retired.q, jump.q]);
+    expect(buildStoryGuideCut(payload, { chapterIndex: 0, offset: 49, text })?.placedQuotes).toEqual([
+      'Saltmere',
+      at.q,
+      jump.q,
+      'Saltmere heard the bells.',
+    ]);
+    expect(buildStoryGuideCut(payload, { chapterIndex: 0, offset: text.length, text })?.placedQuotes).toEqual([
+      'Saltmere',
+      at.q,
+      retired.q,
+      jump.q,
+      'Saltmere heard the bells.',
+    ]);
   });
 
-  it('derives dated nonfiction Definition and In the book sections from existing generation', async () => {
+  it('shows a dated nonfiction entry as one unlabeled section', async () => {
     const { read, sections, results } = scene([['Brinework is a craft.'], ['Brinework supports the salt trade.']], {
       c1p1: [['Brinework', [], 'idea']],
       c2p1: [['Brinework', [], 'idea']],
@@ -912,21 +928,28 @@ describe('Story Guide Plus batch 5', () => {
         'keep-terms': { book: [0] },
         cards: {
           c1: { through: { chapter: 1, part: null }, profiles: [{ entity: 0, name: 'Brinework', text: definition }] },
-          c2: { through: { chapter: 2, part: null }, profiles: [{ entity: 0, name: 'Brinework', text: definition + '\n\n' + inBook }] },
+          c2: { through: { chapter: 2, part: null }, profiles: [{ entity: 0, name: 'Brinework', text: `${definition} ${inBook}` }] },
         },
       },
       undefined,
       { text: { sections, words: 2, language: 'en' } as StoryGuideSubject['text'] },
     );
     const payload = await createPlusStoryGuidePipeline({ read }).assemble({ ...ctx, coverage: 1, format: 1 });
+    expect(payload).toMatchObject({ mode: 'nonfiction' });
     expect(payload.entities[0]).toMatchObject({
-      profiles: [{ text: definition }, { text: definition + '\n\n' + inBook }],
+      profiles: [{ text: definition }, { text: `${definition} ${inBook}` }],
       card: {
         v: 1,
         tier: 'full',
         sections: [
-          { id: 'intro', label: 'Definition', versions: [{ text: definition, through: { s: 0, end: true } }] },
-          { id: 'inStory', label: 'In the book', versions: [{ text: inBook, through: { s: 1, end: true } }] },
+          {
+            id: 'intro',
+            label: '',
+            versions: [
+              { text: definition, through: { s: 0, end: true } },
+              { text: `${definition} ${inBook}`, through: { s: 1, end: true } },
+            ],
+          },
         ],
       },
     });
@@ -1097,8 +1120,8 @@ describe('Story Guide Plus batch 5', () => {
       appearanceUnits: [0, 2, 4, 6, 8, 10].map(through),
       sections: [
         { id: 'intro', label: 'Summary', type: 'text' as const, versions: [{ through: through(0), text: 'Quiet and patient.' }] },
-        { id: 'lately', label: 'Now', type: 'text' as const, versions: [{ through: through(8), text: 'At the quay.' }] },
         { id: 'looks', label: 'Appearance', type: 'facts' as const, facts: [{ from: through(0), text: 'Silver hair' }] },
+        { id: 'lately', label: 'Now', type: 'text' as const, versions: [{ through: through(8), text: 'At the quay.' }] },
       ],
     };
     const entity = {
@@ -1132,19 +1155,39 @@ describe('Story Guide Plus batch 5', () => {
     expect(renderCardDescription(entity, card, events, ({ s }) => s <= 8)).toBe(
       [
         'Maren is a harbour pilot. Quiet and patient.',
-        'Now: At the quay.',
-        '- Maren took an apprentice.',
-        '- Maren gained the charter.',
-        '- Maren bought a dinghy.',
         'Appearance: Silver hair',
+        'Now: At the quay.',
+        '- Maren bought a dinghy.',
+        '- Maren gained the charter.',
+        '- Maren took an apprentice.',
         'Key events',
         '- Maren earned her licence.',
         '- Maren lost her berth.',
       ].join('\n'),
     );
-    expect(renderCardDescription(entity, card, events, ({ s }) => s <= 4)).toContain('Now\n- Maren sold her skiff.');
+    expect(renderCardDescription(entity, card, events, ({ s }) => s <= 4)).toContain(
+      'Now\n- Maren earned her licence.\n- Maren opened a chandlery.\n- Maren sold her skiff.',
+    );
     expect(renderCardDescription(entity, card, events.slice(0, 2), ({ s }) => s <= 8)).toContain(
-      'Now: At the quay.\n- Maren opened a chandlery.\nAppearance: Silver hair\nKey events\n- Maren earned her licence.',
+      'Appearance: Silver hair\nNow: At the quay.\n- Maren opened a chandlery.\nKey events\n- Maren earned her licence.',
+    );
+  });
+
+  it('orders recent events in one chapter by where the book tells them', () => {
+    const through = { s: 3, end: true as const };
+    const card: ForkStoryGuideCard = { v: 1, tier: 'full', sections: [], appearanceUnits: [through] };
+    const entity = { name: 'Maren', key: 'maren', kind: 'character' as const, joins: [], names: [], fixed: false, lines: [] };
+    const told = (id: number, o: number, text: string): ForkStoryGuideEvent => ({
+      id,
+      through,
+      at: { s: 3, o, q: text },
+      text,
+      who: ['maren'],
+      weight: 3,
+    });
+    const events = [told(1, 900, 'Maren left the harbour.'), told(2, 100, 'Maren won the case.'), told(3, 500, 'Maren was paid.')];
+    expect(renderCardDescription(entity, card, events, () => true)).toContain(
+      'Now\n- Maren won the case.\n- Maren was paid.\n- Maren left the harbour.',
     );
   });
 
@@ -1485,6 +1528,21 @@ it('dates shipped ties from all evidence, expires replaced ties and supplements 
   expect(render(maren, 2, payload.ties)).toContain('works for Alder Hall (earlier)');
   expect(render(maren, 2, payload.ties)).not.toContain('until');
   expect(render(maren, 3, payload.ties)).toContain('works for Alder Hall (earlier, until The new harbour)');
+  const lateStrand = payload.ties.map((tie) => (tie === works ? { ...tie, earlier: true as const, strands: ['late'] } : tie));
+  const renderLate = (cut: number) =>
+    renderCardDescription(
+      maren,
+      maren.card,
+      [],
+      ({ s }) => s <= cut,
+      [...(payload.strands ?? []), { id: 'late', earlier: [{ from: { s: 3, end: true } }] }],
+      payload.entities,
+      lateStrand,
+      () => 'The new harbour',
+    );
+  expect(renderLate(2)).toContain('works for Alder Hall');
+  expect(renderLate(2)).not.toContain('works for Alder Hall (earlier');
+  expect(renderLate(3)).toContain('works for Alder Hall (earlier, until The new harbour)');
   const legacyTies = payload.ties.map((tie) => {
     const legacy = { ...tie };
     delete legacy.earlier;

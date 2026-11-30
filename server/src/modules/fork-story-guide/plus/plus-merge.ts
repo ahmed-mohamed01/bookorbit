@@ -10,6 +10,7 @@ import { pruneAliases } from './alias-support';
 import { filterJunkNames } from './junk-names';
 import { variantPairs } from './name-variants';
 import { findAbbreviations, separateAbbreviationAliases, type AbbreviationJoin } from './abbreviation-joins';
+import { misreadNarratorPassages, rawNarration, type NarratorNames, type RawNarration } from './narrator-ledger';
 import { plusTextResult } from './plus-mode';
 
 export interface PlusMergeResult extends StoryMergeResult {
@@ -17,6 +18,27 @@ export interface PlusMergeResult extends StoryMergeResult {
   variants: [number, number][];
   guises?: PlusGuise[];
   abbreviations?: AbbreviationJoin[];
+  rawNarration?: RawNarration;
+  misreadNarrators?: string[];
+}
+
+export function splitMisreadNarrator(read: NarratorNames): StoryNamesResult {
+  const primary = new Set(read.entries.map(({ name }) => nameKey(name)));
+  const entries = read.entries.flatMap((entry) => {
+    if (entry.name !== read.narrator) return [entry];
+    const names = [entry.name];
+    for (const alias of entry.aliases) {
+      const key = nameKey(alias);
+      if (!entry.at[alias] || primary.has(key)) continue;
+      primary.add(key);
+      names.push(alias);
+    }
+    return names.map((name) => ({ name, kind: entry.kind, what: '', aliases: [], at: { [name]: entry.at[name] } }));
+  });
+  const corrected = { ...read, narrator: null, entries };
+  delete corrected.narratorAt;
+  delete corrected.narratorSelfName;
+  return corrected;
 }
 
 export function mergePlusNames(
@@ -29,8 +51,12 @@ export function mergePlusNames(
   const clean = filterJunkNames(names, nonfiction);
   const matches = findAbbreviations(passages, clean);
   const filtered = separateAbbreviationAliases(clean, matches);
-  const merge = mergeNames(passages, filtered, lexicon);
-  const entities = pruneAliases(merge, filtered);
+  const initialNarration = nonfiction ? undefined : rawNarration(passages, filtered, lexicon);
+  const misreads = initialNarration ? misreadNarratorPassages(initialNarration, clean) : [];
+  for (const id of misreads) clean.set(id, splitMisreadNarrator(clean.get(id)!));
+  const corrected = misreads.length > 0 ? separateAbbreviationAliases(clean, matches) : filtered;
+  const merge = mergeNames(passages, corrected, lexicon);
+  const entities = pruneAliases(merge, corrected);
   const ids = new Map(entities.map(({ id, name }) => [nameKey(name), id]));
   const abbreviations = [...matches.values()].flatMap(({ abbreviation, expansion, at }) => {
     const member = ids.get(abbreviation);
@@ -44,14 +70,38 @@ export function mergePlusNames(
     variants: variantPairs(merge),
     ...(abbreviations.length > 0 && { abbreviations }),
   };
-  return nonfiction ? result : splitGuises(result, verdicts, filtered, passages, lexicon);
+  if (!initialNarration) return result;
+  const raw = misreads.length > 0 ? rawNarration(passages, corrected, lexicon) : initialNarration;
+  const privateNames = new Set(raw.candidates.filter(({ privateAt }) => privateAt).map(({ name }) => nameKey(name)));
+  const split = splitGuises(
+    result,
+    verdicts.filter(({ names }) => !names.some((name) => privateNames.has(name))),
+    corrected,
+    passages,
+    lexicon,
+  );
+  const votes = new Map<number, number>();
+  for (const { passage, name } of raw.passages) {
+    if (!name) continue;
+    const id = split.placement[passage]?.[nameKey(name)];
+    if (id !== undefined) votes.set(id, (votes.get(id) ?? 0) + 1);
+  }
+  return {
+    ...split,
+    rawNarration: raw,
+    ...(misreads.length > 0 && { misreadNarrators: misreads }),
+    entities: split.entities.map((entity) => {
+      const narrated = votes.get(entity.id);
+      return narrated === entity.narrated ? entity : { ...entity, narrated };
+    }),
+  };
 }
 
 export function plusMergeStep() {
   const step = mergeAiStep();
   return {
     ...step,
-    version: step.version + 3,
+    version: step.version + 5,
     dependsOn: [...step.dependsOn, 'guises'],
     fingerprint: (ctx: Parameters<typeof step.fingerprint>[0]) => hashOf('merge', guiseVerdicts(ctx.results('guises'))),
     run(ctx: Parameters<typeof step.run>[0]) {

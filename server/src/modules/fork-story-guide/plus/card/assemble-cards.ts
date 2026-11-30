@@ -10,15 +10,11 @@ import type {
 import { compareAnchors } from '../../../story-guides/fixes/apply-fixes';
 import { firstSighting } from '../../../story-guides/pipeline/review-step';
 import { StoryAnchors } from '../../../story-guides/pipeline/anchors';
+import { narratorSelfNames, type NarratorEntity, type PlusNarratorReview } from '../narrator-ledger';
 import { laterNames } from '../../../story-guides/pipeline/lines-step';
+import { nameKey } from '../../../story-guides/pipeline/name-text';
 import { storyLexicon } from '../../../story-guides/pipeline/story-lexicon';
-import type {
-  StoryLinesResult,
-  StoryMergeResult,
-  StoryProfilesResult,
-  StoryReviewResult,
-  StoryTiesResult,
-} from '../../../story-guides/pipeline/story-guide.types';
+import type { StoryLinesResult, StoryMergeResult, StoryProfilesResult, StoryReviewResult } from '../../../story-guides/pipeline/story-guide.types';
 import type { TextStepResult } from '../../../story-guides/pipeline/text-step';
 import type { PlusStoryGuidePayload } from '../passage-count';
 import { cardFields, hasPortrait, LATELY_STALE_UNITS, LINE_WORDS, PLACE_LINE_WORDS } from './card-fields';
@@ -26,7 +22,7 @@ import {
   applyCardChange,
   composeCard,
   guardedText,
-  rebaseCards,
+  openCardUnit,
   shownCardFacts,
   type CardFact,
   type CardState,
@@ -37,6 +33,7 @@ import { cardFocus } from './bench-focus';
 import { cardBookIndex, cardTimeline } from './card-step';
 import { dateTies } from './tie-time';
 import { addWorldTieSections } from './world-ties';
+import { cardChronicle } from './card-timeline';
 
 type ShownFact = CardFact & { field: string };
 
@@ -61,6 +58,7 @@ export function composeFictionCards(
   const liveShown = new Map<number, Map<CardFact, ShownFact>>();
   const recent = new Map<number, number>();
   const events: CardUnitResult['events'] = [];
+  const timelineNotes = units.map(() => new Map<number, string>());
   const lines = units.map(({ through }): StoryLinesResult => ({ through, lines: [], dropped: [], rewritten: 0 }));
   const profiles = units.map(({ through }): StoryProfilesResult => ({ through, profiles: [], dropped: [], rewritten: 0 }));
   const previousProfiles = new Map<number, string>();
@@ -87,31 +85,14 @@ export function composeFictionCards(
   };
   for (const { index: unit } of units) {
     const chapter = timeline?.[unit];
-    const rebase = timeline && rebaseCards(cards, timeline, unit);
-    const changed = rebase?.changed ?? new Set<number>();
-    for (const id of changed) {
-      const card = cards.get(id)!;
-      if (card.seenPresent && card.texts.intro?.text && hasPortrait({ kind: kinds[id], tier: card.tier })) {
-        delete card.texts.intro;
-        closeText(id, 'intro', unit);
-      }
-    }
-    for (const id of rebase?.closedLately ?? []) {
-      closeText(id, 'lately', unit);
-      recent.delete(id);
+    const opened = openCardUnit(cards, timeline, unit, index);
+    const changed = opened.changed;
+    for (const { id, field } of opened.closed) {
+      closeText(id, field, unit);
+      if (field === 'lately') recent.delete(id);
       changed.add(id);
     }
-    for (const [id, mark] of index.marks) {
-      if (mark.from !== unit || mark.type === 'role') continue;
-      const card = cards.get(id);
-      if (!card) continue;
-      if (card.texts.lately) {
-        delete card.texts.lately;
-        closeText(id, 'lately', unit);
-        recent.delete(id);
-      }
-      changed.add(id);
-    }
+    for (const id of opened.marked) changed.add(id);
     if (index.links.some((link) => link.unit === unit) || index.joins[unit].size) {
       for (const [id, card] of cards) if (card.lists.bonds?.length) changed.add(id);
     }
@@ -122,6 +103,7 @@ export function composeFictionCards(
       for (const change of changes) {
         const { id } = change;
         applyCardChange(cards, change, unit, era, chapter);
+        if (change.note) timelineNotes[unit].set(id, change.note);
         const stage = timeLabel(change.then);
         if (stage && chapter && era === 'earlier') {
           const history = stages.get(id) ?? [];
@@ -210,7 +192,7 @@ export function composeFictionCards(
     )
       continue;
     let names = nameChecks.get(unit);
-    if (!names) nameChecks.set(unit, (names = laterNames(unit, text, merge, lexicon)));
+    if (!names) nameChecks.set(unit, (names = index.narration.names(unit, lexicon)));
     const line = guardedText(note, kinds[target] === 'place' ? PLACE_LINE_WORDS : LINE_WORDS, names, {});
     if (!line) continue;
     fallback.add(target);
@@ -218,6 +200,7 @@ export function composeFictionCards(
   }
   return {
     index,
+    narration: (review as PlusNarratorReview).narration,
     order,
     stages,
     timeline,
@@ -226,6 +209,7 @@ export function composeFictionCards(
     versions,
     factVersions,
     events,
+    timelineNotes,
     lines: new Map(units.flatMap(({ id, index }) => (lines[index].lines.length ? [[id, lines[index]] as const] : []))),
     profiles: new Map(units.flatMap(({ id, index }) => (profiles[index].profiles.length ? [[id, profiles[index]] as const] : []))),
   };
@@ -236,7 +220,7 @@ export function addFictionCards(
   book: ReturnType<typeof composeFictionCards>,
   merge: StoryMergeResult,
   anchors: StoryAnchors,
-  evidence?: Iterable<StoryTiesResult>,
+  evidence?: Parameters<typeof dateTies>[1],
 ): PlusStoryGuidePayload {
   const { index, cards, versions, factVersions, timeline } = book;
   const through = index.units.map((unit) => anchors.through(unit.through));
@@ -260,7 +244,16 @@ export function addFictionCards(
       appearances.set(id, history);
     }
   }
-  const ids = new Map(merge.entities.map(({ name, id }) => [name, id]));
+  const standIn = merge.entities.find((entity: NarratorEntity) => entity.narratorStandIn) as NarratorEntity | undefined;
+  const standInAt = standIn?.narratorOpening && anchors.span(standIn.narratorOpening);
+  const ids = new Map(merge.entities.filter(({ id }) => id !== standIn?.id).map(({ name, id }) => [name, id]));
+  const privateNames = new Map<number, ReturnType<typeof narratorSelfNames>>();
+  for (const selfName of narratorSelfNames(book.narration, book.order)) {
+    const head = index.joinOf.get(selfName.entity)?.into ?? selfName.entity;
+    const names = privateNames.get(head) ?? [];
+    if (!names.some(({ name }) => nameKey(name) === nameKey(selfName.name))) names.push(selfName);
+    privateNames.set(head, names);
+  }
   const keys = new Map<number, string>();
   const makeCard = (id: number): ForkStoryGuideCard | undefined => {
     const state = cards.get(id);
@@ -276,7 +269,7 @@ export function addFictionCards(
       });
       if (history.length) sections.push({ id: field.id, label: field.label, type: 'text', versions: history });
     };
-    for (const field of texts.filter(({ id }) => id === 'intro' || id === 'lately')) addText(field);
+    for (const field of texts.filter(({ id }) => id === 'intro')) addText(field);
     for (const { id: field, label } of lists) {
       const facts = (factVersions.get(id) ?? [])
         .filter((fact) => fact.field === field)
@@ -297,14 +290,17 @@ export function addFictionCards(
         });
       if (facts.length) sections.push({ id: field, label, type: 'facts', facts });
     }
+    for (const field of texts.filter(({ id }) => id === 'lately')) addText(field);
     for (const field of texts.filter(({ id }) => id !== 'intro' && id !== 'lately')) addText(field);
     const appearanceUnits = appearances.get(id);
     const datedAppearances = strandAppearances.get(id);
     const stages = book.stages.get(id)?.flatMap(({ strand, unit, text }) => (through[unit] ? [{ strand, from: through[unit], text }] : []));
-    return sections.length || appearanceUnits?.length || datedAppearances?.length || stages?.length
+    const narratorStandIn = (merge.entities[id] as NarratorEntity).narratorStandIn;
+    return narratorStandIn || sections.length || appearanceUnits?.length || datedAppearances?.length || stages?.length
       ? {
           v: 1,
           tier: state.tier,
+          ...(narratorStandIn && { narratorStandIn }),
           sections,
           ...(stages?.length && { stages }),
           ...(appearanceUnits && { appearanceUnits }),
@@ -312,14 +308,26 @@ export function addFictionCards(
         }
       : undefined;
   };
-  const attach = <T extends { name: string; key: string }>(entry: T): T & { card?: ForkStoryGuideCard } => {
-    const id = ids.get(entry.name);
+  const attach = <T extends { name: string; key: string }>(
+    entry: T,
+    id = ids.get(entry.name),
+  ): T & { card?: ForkStoryGuideCard; narratorStandIn?: true } => {
     if (id === undefined) return entry;
     keys.set(id, entry.key);
     const card = makeCard(id);
-    return card ? { ...entry, card } : entry;
+    const standIn = (merge.entities[id] as NarratorEntity).narratorStandIn;
+    return { ...entry, ...(card && { card }), ...(standIn && { narratorStandIn: standIn }) };
   };
-  const attached = payload.entities.map((entity) => ({ ...attach(entity), joins: entity.joins.map(attach) }));
+  const attached = payload.entities.map((entity) => ({
+    ...attach(entity),
+    joins: entity.joins.map((join) => {
+      const id =
+        standIn && standInAt && join.name === standIn.name && join.names.some(({ at }) => compareAnchors(at, standInAt) === 0)
+          ? standIn.id
+          : ids.get(join.name);
+      return attach(join, id);
+    }),
+  }));
   const guises = new Map<number, ForkStoryGuideGuise>();
   const guiseTies: PlusStoryGuidePayload['ties'] = [];
   const linkedPairs = new Map<string, Set<string>>();
@@ -333,6 +341,7 @@ export function addFictionCards(
         const from = link.endOfChapter ? through[link.unit] : anchors.span(link.at);
         if (!key || !from) return [];
         const [type, label] = tieTypes[mark.type];
+        const strand = evidence ? timeline?.[link.unit].strand : undefined;
         guiseTies.push({
           a,
           b: key,
@@ -343,9 +352,10 @@ export function addFictionCards(
           label,
           count: 1,
           fixed: false,
-          ...(evidence && timeline?.at(-1)?.earlier.includes(timeline[link.unit].strand) && { earlier: true }),
+          ...(strand && timeline?.at(-1)?.earlier.includes(strand) && { earlier: true }),
+          ...(strand && { strands: [strand] }),
         });
-        return [{ key, from }];
+        return [{ key, from, ...(strand && { strand }) }];
       })
       .sort((a, b) => compareAnchors(a.from, b.from));
     const own = mark.from === mark.firstUnit ? anchors.span(firstSighting(merge.entities[id], book.order)) : through[mark.from];
@@ -365,8 +375,26 @@ export function addFictionCards(
     }
   }
   const entities = attached.map((entity) => {
-    const guise = guises.get(ids.get(entity.name)!);
-    return guise ? { ...entity, guise } : entity;
+    const id = ids.get(entity.name)!;
+    const guise = guises.get(id);
+    const selfNames = privateNames.get(id);
+    if (!selfNames?.length) return guise ? { ...entity, guise } : entity;
+    const hidden = new Set(selfNames.map(({ name }) => nameKey(name)));
+    const publicNames = (names: typeof entity.names) => names.filter(({ text }) => !hidden.has(nameKey(text)));
+    const names = publicNames(entity.names);
+    const joins = entity.joins.map((join) => ({ ...join, names: publicNames(join.names) }));
+    let title: string | undefined;
+    for (const { entity: member, name, at } of selfNames) {
+      const anchor = anchors.span(at);
+      if (!anchor) continue;
+      const link = index.joinOf.get(member);
+      const target = link && link.reveal !== false ? joins.find(({ key }) => key === keys.get(member))?.names : names;
+      if (!target) continue;
+      target.push({ text: name, at: anchor });
+      title ??= name;
+    }
+    for (const list of [names, ...joins.map(({ names }) => names)]) list.sort((a, b) => compareAnchors(a.at, b.at));
+    return { ...entity, name: title ?? entity.name, names, joins, ...(guise && { guise }) };
   });
   const baseTies = guiseTies.length
     ? [...payload.ties.filter(({ a, b }) => !linkedPairs.get(a)?.has(b) && !linkedPairs.get(b)?.has(a)), ...guiseTies]
@@ -411,24 +439,23 @@ export function addFictionCards(
     const labelFrom = labelChapter === undefined ? null : anchors.through({ chapter: labelChapter, part: null });
     return { id, earlier, ...(label && labelFrom && { label: timeLabel(label), labelFrom }) };
   });
-  return { ...payload, entities: evidence ? addWorldTieSections(entities, ties) : entities, ties, events, ...(strands && { strands }) };
+  return {
+    ...payload,
+    entities: evidence ? addWorldTieSections(entities, ties) : entities,
+    ties,
+    events,
+    ...(strands && { strands }),
+    chronicle: cardChronicle(index, merge, book.timelineNotes, keys, through, anchors, payload.builtAt),
+  };
 }
 
 export function addNonfictionCards(payload: PlusStoryGuidePayload): PlusStoryGuidePayload {
   const attach = <T extends { profiles?: StoryGuideLine[] }>(entry: T, person: boolean): T & { card?: ForkStoryGuideCard } => {
-    const definition: StoryGuideLine[] = [];
-    const inBook: StoryGuideLine[] = [];
-    const add = (list: StoryGuideLine[], text: string, through: StoryGuideAnchor) => {
-      if (text.trim() && text !== list.at(-1)?.text) list.push({ through, text });
-    };
+    const versions: StoryGuideLine[] = [];
     for (const { text, through } of entry.profiles ?? []) {
-      const [intro, stance = ''] = person ? [text] : text.split('\n\n', 2);
-      add(definition, intro, through);
-      add(inBook, stance, through);
+      if (text.trim() && text !== versions.at(-1)?.text) versions.push({ through, text });
     }
-    const sections: ForkStoryGuideCardSection[] = [];
-    if (definition.length) sections.push({ id: 'intro', label: person ? '' : 'Definition', type: 'text', versions: definition });
-    if (inBook.length) sections.push({ id: 'inStory', label: 'In the book', type: 'text', versions: inBook });
+    const sections: ForkStoryGuideCardSection[] = versions.length ? [{ id: 'intro', label: '', type: 'text', versions }] : [];
     return sections.length ? { ...entry, card: { v: 1, tier: person ? 'brief' : 'full', sections } } : entry;
   };
   return {

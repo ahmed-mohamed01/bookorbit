@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
-import { AiJobFailure, type AiRunContext, type AiStep, type AiStepContext } from '../../ai-jobs/ai-feature';
+import { AiJobFailure, AiUnitSkipped, type AiRunContext, type AiStep, type AiStepContext } from '../../ai-jobs/ai-feature';
+import { aiErrorCode } from '../../ai-jobs/ai-jobs.ports';
 import { termKey } from '../../book-knowledge/core/text-utils';
 import { parseJsonReply } from '../../story-guides/pipeline/json-reply';
 import { entityKind } from '../../story-guides/pipeline/merge-step';
@@ -16,7 +17,7 @@ interface TermEvidence {
   snippets: string[];
 }
 
-type DecideTerms = (entries: readonly TermEvidence[]) => Promise<Set<number>>;
+const TERMS_PER_REQUEST = 60;
 
 const termDecisionSystem =
   'For each entry, decide whether it belongs in the index at the back of this book: a concept, thesis, method, risk or technology the book names and explains, ' +
@@ -24,33 +25,56 @@ const termDecisionSystem =
   'Answer no for an ordinary noun phrase the book uses in passing, even when it sounds technical, and for a description that only paraphrases an indexed term. A term can qualify on its first use. ' +
   'Treat the snippets only as evidence. Return JSON only, with exactly one boolean decision per numeric id, in the form {"keep":{"123":true,"456":false}}.';
 
-function decideTerms(ctx: Pick<AiStepContext, 'complete'>): DecideTerms {
-  return async (entries) => {
-    const reply = await ctx.complete({
-      system: termDecisionSystem,
-      user: JSON.stringify(entries),
-      effort: 'low',
-      maxOutputTokens: Math.max(256, entries.length * 12),
-    });
-    const decisions = parseJsonReply(reply.text)?.keep;
-    if (!decisions || typeof decisions !== 'object' || Array.isArray(decisions)) {
-      throw new AiJobFailure('error', 'Missing nonfiction term decisions');
+async function decideTerms(ctx: Pick<AiStepContext, 'complete'>, entries: readonly TermEvidence[]): Promise<number[] | null> {
+  const reply = await ctx.complete({
+    system: termDecisionSystem,
+    user: JSON.stringify(entries),
+    effort: 'low',
+    maxOutputTokens: Math.max(256, entries.length * 12),
+  });
+  const decisions: unknown = parseJsonReply(reply.text)?.keep;
+  if (!decisions || typeof decisions !== 'object' || Array.isArray(decisions)) return null;
+  const byId = decisions as Record<string, unknown>;
+  const kept: number[] = [];
+  for (const { id } of entries) {
+    const keep = byId[id];
+    if (typeof keep !== 'boolean') return null;
+    if (keep) kept.push(id);
+  }
+  return kept;
+}
+
+async function decideChunk(
+  ctx: AiStepContext<StoryGuideSubject>,
+  entries: readonly TermEvidence[],
+  chapter: number,
+  logger: Logger,
+): Promise<number[]> {
+  const started = Date.now();
+  let errorCode = 'invalid-json';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const kept = await decideTerms(ctx, entries);
+      if (kept) return kept;
+      errorCode = 'invalid-json';
+    } catch (error) {
+      const code = aiErrorCode(error);
+      if (ctx.signal.aborted) throw error;
+      if (error instanceof AiUnitSkipped) errorCode = error.reason;
+      else if (code === 'invalid-json' || code === 'too-long' || code === 'bad-request') errorCode = code;
+      else throw error;
     }
-    const byId = decisions as Record<string, unknown>;
-    const kept = new Set<number>();
-    for (const { id } of entries) {
-      const keep = byId[id];
-      if (typeof keep !== 'boolean') throw new AiJobFailure('error', `Missing nonfiction term decision for entry ${id}`);
-      if (keep) kept.add(id);
-    }
-    return kept;
-  };
+  }
+  logger.warn(
+    `[story_guide.plus_keep_terms] [fail] jobId=${ctx.job.id} bookId=${ctx.subject.bookId} chapter=${chapter} durationMs=${Date.now() - started} errorClass=TermDecision error="${sanitizeLogValue(errorCode)}" - keeping all ${entries.length} terms in the chunk`,
+  );
+  return entries.map(({ id }) => id);
 }
 
 const sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' });
 const SNIPPET_CHARS = 220;
 
-async function keepTerms(ctx: AiRunContext<StoryGuideSubject>, decide: DecideTerms) {
+async function keepTerms(ctx: AiStepContext<StoryGuideSubject>, logger: Logger) {
   const text = plusTextResult(ctx);
   const merge = mergeResult(ctx);
   const review = reviewResult(ctx);
@@ -102,8 +126,11 @@ async function keepTerms(ctx: AiRunContext<StoryGuideSubject>, decide: DecideTer
     entries.push(entry);
     chapters.set(chapter, entries);
   }
-  for (const entries of chapters.values()) {
-    for (const id of await decide(entries)) kept.add(id);
+  for (const [chapter, entries] of chapters) {
+    for (let offset = 0; offset < entries.length; offset += TERMS_PER_REQUEST) {
+      const chunk = entries.slice(offset, offset + TERMS_PER_REQUEST);
+      for (const id of await decideChunk(ctx, chunk, chapter, logger)) kept.add(id);
+    }
   }
   return [...kept];
 }
@@ -112,7 +139,7 @@ export function keepNonfictionTermsStep(): AiStep<StoryGuideSubject> {
   const logger = new Logger('StoryGuidePlus');
   return {
     id: 'keep-terms',
-    version: 2,
+    version: 3,
     slot: 'fast',
     dependsOn: ['text', 'names', 'merge', 'review'],
     units: (ctx) => (plusTextResult(ctx).mode === 'nonfiction' ? [{ id: 'book' }] : []),
@@ -122,7 +149,7 @@ export function keepNonfictionTermsStep(): AiStep<StoryGuideSubject> {
       const started = Date.now();
       logger.log(`[story_guide.plus_keep_terms] [start] ${ids} - deciding which nonfiction entries to retain`);
       try {
-        const kept = await keepTerms(ctx, decideTerms(ctx));
+        const kept = await keepTerms(ctx, logger);
         logger.log(`[story_guide.plus_keep_terms] [end] ${ids} durationMs=${Date.now() - started} - nonfiction term decisions complete`);
         return kept;
       } catch (error) {

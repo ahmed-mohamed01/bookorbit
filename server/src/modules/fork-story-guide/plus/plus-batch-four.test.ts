@@ -1,3 +1,5 @@
+import { Logger } from '@nestjs/common';
+import { AiError } from '../../ai-jobs/ai-jobs.ports';
 import { mergeResult, reviewResult } from '../../story-guides/pipeline/step-context';
 import { fakeStepContext, syntheticNames, syntheticText } from '../../story-guides/pipeline/step-context.testing';
 import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
@@ -66,6 +68,53 @@ describe('Story Guide Plus batch 4', () => {
     expect(reviewResult(retained).cast.map(({ id }) => id)).toEqual([0, 1, 2]);
   });
 
+  it('retries a bounded chapter chunk and keeps it after two bad replies while still applying the next decisions', async () => {
+    const terms = Array.from({ length: 61 }, (_, index) => `term ${100 + index}`);
+    const { id, results } = fixture([[terms.join('. ') + '.'], ['other method.']], {
+      c1p1: terms.map((term) => [term, [], 'idea']),
+      c2p1: [['other method', [], 'idea']],
+    });
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    try {
+      const context = fakeStepContext(results, (_request, index) => {
+        if (index === 0) return '{"keep":{}}';
+        if (index === 1) return JSON.stringify({ keep: { [id(terms[0])]: 'true' } });
+        if (index === 2) return JSON.stringify({ keep: { [id(terms.at(-1)!)]: false } });
+        if (index === 3) return 'unreadable';
+        return JSON.stringify({ keep: { [id('other method')]: true } });
+      });
+      const step = keepNonfictionTermsStep();
+      expect(await step.run(context, { id: 'book' })).toEqual([...terms.slice(0, -1).map(id), id('other method')]);
+      expect(context.requests.map(({ user }) => JSON.parse(user).length)).toEqual([60, 60, 1, 1, 1]);
+      expect(context.requests[0]).toEqual(context.requests[1]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/chapter=1 .*keeping all 60 terms/));
+
+      const down = new AiError('provider-down', 'Unavailable');
+      const interrupted = fakeStepContext(results, () => down);
+      await expect(step.run(interrupted, { id: 'book' })).rejects.toBe(down);
+      expect(interrupted.requests).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('logs retention start and failure when its result is missing', async () => {
+    const { results } = fixture([['A method is explained.']], { c1p1: [['method', [], 'idea']] });
+    const ctx = fakeStepContext(results);
+    const pipeline = createPlusStoryGuidePipeline({ read: vi.fn() });
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    try {
+      await expect(pipeline.assemble({ ...ctx, coverage: 1, format: 1 })).rejects.toMatchObject({ reason: 'error' });
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('[story_guide.plus_retention] [start]'));
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/\[story_guide.plus_retention\] \[fail\].*durationMs=\d+ errorClass=AiJobFailure/));
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
   it('skips the model if all entries are defined or people', async () => {
     const { id, results } = fixture([['Ada Vale defined a tripwire.']], { c1p1: [['Ada Vale'], ['tripwire', [], 'idea']] }, 'nonfiction', [
       'tripwire',
@@ -93,18 +142,30 @@ describe('Story Guide Plus batch 4', () => {
     const retained = { ...results, 'keep-terms': { book: [id('agent')] } };
     const subject = { text: { sections, words: 6, language: 'en' } as StoryGuideSubject['text'] };
     const definition = 'A system that takes actions.';
-    const ctx = fakeStepContext(retained, () => JSON.stringify({ cards: [{ id: 0, definition, inBook: '', defines: false }] }), subject);
+    const ctx = fakeStepContext(retained, () => JSON.stringify({ cards: [{ id: 0, entry: definition }] }), subject);
     const cards = pipeline.steps.find(({ id }) => id === 'cards')!;
     expect(cards.units(ctx)).toEqual([{ id: 'c1' }]);
     const card = await cards.run(ctx, { id: 'c1' });
-    expect(JSON.parse(ctx.requests[0].user)).toMatchObject([{ id: 0, name: 'agent' }]);
-    const payload = await pipeline.assemble({
-      ...fakeStepContext({ ...retained, cards: { c1: card } }, undefined, subject),
-      coverage: 1,
-      format: 1,
-    });
-    expect(payload.entities).toHaveLength(1);
-    expect(payload.entities[0]).toMatchObject({ name: 'agent', passageCount: 1, profiles: [{ text: definition }] });
+    expect(JSON.parse(ctx.requests[0].user)).toMatchObject({ entries: [{ id: 0, name: 'agent' }] });
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+    try {
+      const payload = await pipeline.assemble({
+        ...fakeStepContext({ ...retained, cards: { c1: card } }, undefined, subject),
+        coverage: 1,
+        format: 1,
+      });
+      expect(payload.entities).toHaveLength(1);
+      expect(payload.entities[0]).toMatchObject({ name: 'agent', passageCount: 1, profiles: [{ text: definition }] });
+      for (const phase of ['retention', 'ties', 'links']) {
+        const event = `[story_guide.plus_${phase}]`;
+        const messages = log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith(event));
+        expect(messages).toHaveLength(2);
+        expect(messages[0]).toContain('[start]');
+        expect(messages[1]).toMatch(/\[end\].*durationMs=\d+/);
+      }
+    } finally {
+      log.mockRestore();
+    }
 
     const fiction = fakeStepContext({ ...results, text: { book: { ...text, mode: 'fiction' } } });
     expect(pipeline.steps.find(({ id }) => id === 'keep-terms')!.units(fiction)).toEqual([]);
@@ -112,7 +173,7 @@ describe('Story Guide Plus batch 4', () => {
     expect(fiction.requests).toEqual([]);
   });
 
-  it('preserves the definition, rejects a short late rewrite, and accepts a chapter redefinition', async () => {
+  it('grows one entry across chapters, rejects a short late rewrite, and keeps the entry when a chapter adds nothing', async () => {
     const { id, results } = fixture([['An agent acts.'], ['An agent observes.'], ['An agent chooses.'], ['This chapter broadens the term agent.']], {
       c1p1: [['agent', [], 'idea']],
       c2p1: [['agent', [], 'idea']],
@@ -120,34 +181,23 @@ describe('Story Guide Plus batch 4', () => {
       c4p1: [['agent', [], 'idea']],
     });
     const cards = nonCharacterCardsStep();
-    const previousDefinition = 'A system capable of taking actions in an environment.';
-    const initialStance =
-      'The author distinguishes the actions of the system from the effects of its surroundings and identifies the system by how it responds to changes.';
-    const nextStance =
-      'The book distinguishes the system from its surroundings and emphasizes how its observations of that environment can affect the actions it chooses.';
-    const revisedDefinition = 'A system that can act in an environment, including when it delegates its actions.';
+    const first = 'An agent is a system capable of taking actions in an environment. The author introduces it in Chapter 1 as the unit of analysis.';
+    const grown = `${first} Chapter 2 adds that its observations of the environment shape the actions it chooses.`;
     const saved: Record<string, unknown> = {};
-    const run = async (unit: string, definition: string, inBook: string, defines: boolean) => {
-      const context = fakeStepContext({ ...results, cards: saved }, () =>
-        JSON.stringify({ cards: [{ id: id('agent'), definition, inBook, defines }] }),
-      );
+    const run = async (unit: string, entry: string) => {
+      const context = fakeStepContext({ ...results, cards: saved }, () => JSON.stringify({ cards: [{ id: id('agent'), entry }] }));
       const result = await cards.run(context, { id: unit });
       saved[unit] = result;
       return { result, input: JSON.parse(context.requests[0].user) };
     };
-    expect((await run('c1', previousDefinition, initialStance, true)).result).toMatchObject({
-      profiles: [{ text: `${previousDefinition}\n\n${initialStance}` }],
-    });
-    expect((await run('c2', 'An observer.', nextStance, false)).result).toMatchObject({
-      profiles: [{ text: `${previousDefinition}\n\n${nextStance}` }],
-    });
-    expect((await run('c3', 'A chooser.', 'It chooses.', false)).result).toMatchObject({
-      profiles: [],
-      dropped: [{ text: `${previousDefinition}\n\nIt chooses.`, reason: 'too-short' }],
-    });
-    const revised = await run('c4', revisedDefinition, nextStance, true);
-    expect(revised.input).toMatchObject([{ current: { definition: previousDefinition, inBook: nextStance } }]);
-    expect(revised.result).toMatchObject({ profiles: [{ text: `${revisedDefinition}\n\n${nextStance}` }], dropped: [] });
+    expect((await run('c1', first)).result).toMatchObject({ profiles: [{ text: first }] });
+    const second = await run('c2', grown);
+    expect(second.input).toMatchObject({ chapter: null, entries: [{ current: first }] });
+    expect(second.result).toMatchObject({ profiles: [{ text: grown }] });
+    expect((await run('c3', 'It chooses.')).result).toMatchObject({ profiles: [], dropped: [{ text: 'It chooses.', reason: 'too-short' }] });
+    const fourth = await run('c4', '');
+    expect(fourth.input).toMatchObject({ entries: [{ current: grown }] });
+    expect(fourth.result).toMatchObject({ profiles: [], dropped: [] });
   });
 
   it.each([

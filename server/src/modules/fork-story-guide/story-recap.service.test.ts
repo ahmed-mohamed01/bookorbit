@@ -43,7 +43,7 @@ describe('StoryRecapService', () => {
 
   beforeEach(async () => {
     getProgress.mockReset().mockResolvedValue({ cfi, percentage });
-    content.mockReset().mockResolvedValue({ kind: 'found', body: guide });
+    content.mockReset().mockResolvedValue({ kind: 'found', body: guide, etag: '"guide.f1"' });
     getChapter.mockReset().mockResolvedValueOnce(chapter).mockResolvedValue(null);
     answer.mockReset().mockResolvedValue([{ type: 'done', text: 'The door is open.', cached: true, careful: false }]);
 
@@ -158,7 +158,7 @@ describe('StoryRecapService', () => {
     ],
     ['nothing when only a later section is titled', [{ s: 0 }, { s: 2, title: 'Later' }], null],
   ])('names an untitled current chapter after %s', async (_, sections, chapterTitle) => {
-    content.mockResolvedValue({ kind: 'found', body: { ...guide, sections } });
+    content.mockResolvedValue({ kind: 'found', body: { ...guide, sections }, etag: '"guide.f1"' });
     await expect(recap(false)).resolves.toMatchObject({ position: { chapterIndex: 1, chapterTitle } });
   });
 
@@ -183,13 +183,21 @@ describe('StoryRecapService', () => {
     log.mockRestore();
   });
 
-  it('logs a failed stop=0 read', async () => {
+  it.each([
+    { includeStop: false, error: new ForbiddenException(), logged: false },
+    { includeStop: true, error: new ForbiddenException(), logged: true },
+    { includeStop: false, error: new Error('unavailable'), logged: true },
+  ])('logs recap failures with includeStop=$includeStop and $error.name when warranted', async ({ includeStop, error, logged }) => {
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
-    getProgress.mockRejectedValue(new ForbiddenException());
-    await expect(recap(false)).rejects.toBeInstanceOf(ForbiddenException);
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringMatching(/^\[story_guide\.recap\] \[fail\] fileId=12 userId=42 includeStop=false durationMs=\d+ /),
-    );
+    getProgress.mockRejectedValue(error);
+    await expect(recap(includeStop)).rejects.toBe(error);
+    if (logged) {
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          new RegExp(`^\\[story_guide\\.recap\\] \\[fail\\].* includeStop=${includeStop} durationMs=\\d+ .* errorClass=${error.name} `),
+        ),
+      );
+    } else expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 });

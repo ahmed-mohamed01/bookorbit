@@ -61,14 +61,17 @@ export function rewriteBkExtras<T>(payload: T): T {
   };
 }
 
-/**
- * Upstream's guide content for the fork readers, with the BK extras brought in line with reader fixes. The
- * ETag comes from the stored hash and the fixes revision, so rewriting after `content` keeps it valid.
- */
+const BK_EXTRAS_REWRITE_VERSION = 1;
+const REWRITE_ETAG_SUFFIX = `.bk${BK_EXTRAS_REWRITE_VERSION}"`;
+
 export async function bkGuideContent(
   guides: Pick<StoryGuidesService, 'content'>,
   ...args: Parameters<StoryGuidesService['content']>
 ): ReturnType<StoryGuidesService['content']> {
-  const content = await guides.content(...args);
-  return content.kind === 'found' ? { ...content, body: rewriteBkExtras(content.body) } : content;
+  const [fileId, formats, user, ifNoneMatch] = args;
+  const upstreamTag = ifNoneMatch?.endsWith(REWRITE_ETAG_SUFFIX) ? ifNoneMatch.slice(0, -REWRITE_ETAG_SUFFIX.length) + '"' : undefined;
+  const content = await (ifNoneMatch === undefined ? guides.content(...args) : guides.content(fileId, formats, user, upstreamTag));
+  if (content.kind === 'missing') return content;
+  const etag = content.etag.slice(0, -1) + REWRITE_ETAG_SUFFIX;
+  return content.kind === 'found' ? { ...content, etag, body: rewriteBkExtras(content.body) } : { ...content, etag };
 }

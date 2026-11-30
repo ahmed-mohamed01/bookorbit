@@ -286,6 +286,7 @@ export class StoryGuidesService {
     const artifact = jobStatus?.artifact ?? null;
     const guide = artifact ? this.guideInfo(artifact, models, canManage) : null;
     if (guide && canManage && key) guide.orphanedFixes = await this.fixes.orphanCount(key);
+    if (guide && artifact) Object.assign(guide, await this.feature.buildStats?.(artifact, canManage && seesCost(user)));
     const job = jobStatus?.job ? await this.jobInfo(jobStatus.job, jobStatus.ahead, canManage, seesCost(user), { text, artifact, models }) : null;
 
     const maxWords = own.limits.maxWords ?? DEFINITION.limits.maxWords.default;

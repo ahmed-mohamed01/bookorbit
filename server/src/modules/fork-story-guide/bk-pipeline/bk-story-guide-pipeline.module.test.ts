@@ -16,10 +16,12 @@ import { StoryGuidePlusSettingsService } from '../plus/plus-settings.service';
 import { storyGuidePlusConfig } from '../plus/plus.config';
 import { BkStoryGuideEstimator } from './bk-story-guide-estimator';
 import { BkStoryGuideFeature } from './bk-story-guide-feature';
-import { bkStoryGuidePipelineProviders } from './bk-story-guide-pipeline.module';
+import { bkStoryGuidePipelineProviders, savedModeReader } from './bk-story-guide-pipeline.module';
 import { BkStoryGuideRunner } from './bk-story-guide-runner.service';
 import { SelectedStoryGuideFeature } from './selected-story-guide-feature';
 import { SelectedStoryGuidePipeline } from './selected-story-guide-pipeline';
+import { StoryGuideBuildStatsRepository } from '../build-stats/story-guide-build-stats.repository';
+import { StoryGuideBuildStatsService } from '../build-stats/story-guide-build-stats.service';
 
 describe('bkStoryGuidePipelineProviders', () => {
   it("replaces upstream's estimator, pipeline and feature when listed after them", async () => {
@@ -38,6 +40,7 @@ describe('bkStoryGuidePipelineProviders', () => {
         { provide: storyGuidePlusConfig.KEY, useValue: {} },
         stub(AiJobsService),
         stub(StoryGuidesRepository),
+        stub(StoryGuideBuildStatsRepository),
         stub(BookService),
         StoryGuideEstimator,
         { provide: STORY_GUIDE_PIPELINE, useValue: { steps: [{ id: 'names' }], assembleVersion: 1 } },
@@ -51,6 +54,11 @@ describe('bkStoryGuidePipelineProviders', () => {
     expect(module.get(STORY_GUIDE_PIPELINE).steps[0].id).toBe('bk');
     expect(module.get(StoryGuideFeature)).toBeInstanceOf(BkStoryGuideFeature);
     const feature = module.get<SelectedStoryGuideFeature>(StoryGuideFeature);
+    const record = vi.spyOn(module.get(StoryGuideBuildStatsService), 'record').mockResolvedValue();
+    const published = { id: 'job-1', pipeline: feature.forPipeline().pipeline } as never;
+    await feature.published(published);
+    expect(record).toHaveBeenCalledWith(published, expect.any(Function));
+    expect(record.mock.calls[0]![1]().map(({ id }) => id)).toEqual(['bk']);
     const pipeline = module.get<SelectedStoryGuidePipeline>(STORY_GUIDE_PIPELINE);
     const settings = module.get(StoryGuidePlusSettingsService);
     expect(feature.steps[0].id).toBe('bk');
@@ -63,7 +71,7 @@ describe('bkStoryGuidePipelineProviders', () => {
     expect(feature.pipeline).toBe(pipeline.select().name);
     expect(feature.steps.map(({ id }) => id)).toContain('cards');
     expect(feature.steps.map(({ id }) => id)).not.toContain('ties');
-    expect(feature.pipeline).toMatch(/\.st4re\d+.*\.ca\d+\.p10$/);
+    expect(feature.pipeline).toMatch(/\.v[a-z0-9]{26}\.ca\d+\.p21$/);
     expect(feature.pipeline.length).toBeLessThanOrEqual(40);
     expect(feature.forPipeline(queuedBk.pipeline).steps.map(({ id }) => id)).toEqual(['bk']);
     expect(queuedBk.steps.map(({ id }) => id)).toEqual(['bk']);
@@ -82,6 +90,22 @@ describe('bkStoryGuidePipelineProviders', () => {
     expect(feature.pipeline).toBe(queuedBk.pipeline);
     expect(feature.forPipeline(queuedPlus.pipeline).steps.map(({ id }) => id)).toContain('cards');
     await module.close();
+  });
+
+  it.each([
+    ['x1.bk1.as1', 'nonfiction'],
+    ['x1.v030b03070d020507040r020103.ca18.p21', null],
+    ['cut0.1.abcdefgh1234', null],
+  ] as const)('only reuses the saved mode from Book Knowledge (%s)', async (pipeline, expected) => {
+    const readArtifact = vi.fn<AiJobsService['readArtifact']>().mockResolvedValue({
+      kind: 'found',
+      format: 1,
+      body: { mode: 'nonfiction', pipeline },
+      sha256: 'sha',
+      builtAt: new Date(),
+    });
+    const read = savedModeReader({ readArtifact });
+    await expect(read('key')).resolves.toBe(expected);
   });
 
   it('loads saved values and defaults safely when settings are missing or invalid', async () => {

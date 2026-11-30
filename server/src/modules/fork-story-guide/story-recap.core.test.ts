@@ -1,8 +1,8 @@
-import type { StoryGuideLine } from '@bookorbit/types';
+import type { ForkStoryGuidePayload, StoryGuideLine } from '@bookorbit/types';
 import { describe, expect, it, vi } from 'vitest';
 
 import { parseChapterDocument } from '../position-converter/position-converter.core';
-import { pickStretch, placeCfi, visibleSummaries } from './story-recap.core';
+import { buildStoryGuideCut, pickStretch, placeCfi, visibleSummaries } from './story-recap.core';
 
 function chapterWith(text: string) {
   return parseChapterDocument(`<html><head/><body><p>${text}</p></body></html>`);
@@ -77,6 +77,66 @@ describe('visibleSummaries', () => {
     ];
     expect(visibleSummaries(summaries, { chapterIndex: 2, offset: 27, text }, () => null)).toEqual([{ s: 2, title: null, text: 'The door opens.' }]);
     expect(visibleSummaries(summaries, { chapterIndex: 2, offset: text.length, text }, () => null)).toHaveLength(2);
+  });
+});
+
+describe('buildStoryGuideCut', () => {
+  it('places unique expiration quotes for ties and card text versions at the reading offset', () => {
+    const tieUntil = 'She moved away.';
+    const versionUntil = 'She left the watch.';
+    const text = `${tieUntil} ${versionUntil}`;
+    const through = { s: 0, end: true } as const;
+    const guide: ForkStoryGuidePayload = {
+      format: 1,
+      textKey: 'text',
+      pipeline: 'test',
+      builtAt: '',
+      language: 'en',
+      models: {},
+      coverage: 1,
+      fixesRevision: 0,
+      sections: [],
+      ties: [
+        {
+          key: 'maren|lives_at|harbour',
+          a: 'maren',
+          b: 'harbour',
+          type: 'lives_at',
+          label: 'lives at',
+          at: through,
+          quotes: [],
+          count: 1,
+          fixed: false,
+          until: { s: 1, o: 0, q: tieUntil },
+        },
+      ],
+      entities: [
+        {
+          key: 'maren',
+          name: 'Maren',
+          kind: 'character',
+          fixed: false,
+          names: [],
+          lines: [],
+          joins: [],
+          card: {
+            v: 1,
+            tier: 'full',
+            sections: [
+              {
+                id: 'lately',
+                label: 'Now',
+                type: 'text',
+                versions: [{ text: 'On watch', through, until: { s: 1, o: tieUntil.length + 1, q: versionUntil } }],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    expect(buildStoryGuideCut(guide, { chapterIndex: 1, offset: tieUntil.length - 1, text })?.placedQuotes).toEqual([]);
+    expect(buildStoryGuideCut(guide, { chapterIndex: 1, offset: tieUntil.length, text })?.placedQuotes).toEqual([tieUntil]);
+    expect(buildStoryGuideCut(guide, { chapterIndex: 1, offset: text.length, text })?.placedQuotes).toEqual([versionUntil, tieUntil]);
   });
 });
 

@@ -10,6 +10,7 @@ import { mergeResult, namesResults } from '../../story-guides/pipeline/step-cont
 import { storyLexicon } from '../../story-guides/pipeline/story-lexicon';
 import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
 import type { TextStepResult } from '../../story-guides/pipeline/text-step';
+import { narrationIndex, type PlusNarratorReview } from './narrator-ledger';
 import { plusTextResult } from './plus-mode';
 
 export const TIME_LABEL_WORDS = 4;
@@ -44,9 +45,11 @@ scene does not move the chapter. Place the scene in which it is told.
 
 Answer with JSON only.
 - An existing strand: {"strand":"A","setting":"..."}
-- A new strand: {"strand":"new","when":"before" or "after","than":"A","note":"...","label":"...","setting":"..."}
-  than is the nearest existing strand. note has at most 30 words: who the strand follows, their age
-  or stage of life, and where. No plot.
+- A new strand: {"strand":"new","gap":"years_before" or "years_after","than":"A","note":"...","label":"...","setting":"..."}
+  than is the nearest existing strand. gap says when this chapter is set compared with than:
+  years_before or years_after. If it is set in the same period as than, gap is same_period and the
+  chapter joins than: a new point of view, place or group of people in the same period is not a new
+  strand. note has at most 30 words: who the strand follows, their age or stage of life, and where. No plot.
 - If the lines do not show it: {"strand":"unclear","setting":"..."}
 
 A label has at most ${TIME_LABEL_WORDS} words and names this time so that it can stand as a heading over facts from
@@ -66,6 +69,7 @@ Answer with JSON only as {"note":"...","label":"...","setting":"..."}.`;
 
 const logger = new Logger('StoryGuidePlus');
 const STRAND_IDS = ['A', 'B', 'C', 'D', 'E', 'F'];
+const LEGACY_GAPS: Record<string, string> = { before: 'years_before', after: 'years_after' };
 
 interface ChapterEvidence {
   number: number;
@@ -171,16 +175,18 @@ function placeChapter(state: StrandState, chapter: ChapterEvidence, answer?: Rec
   const { strands, main } = state;
   const note = typeof answer?.note === 'string' ? splitWords(answer.note).slice(0, 30).join(' ') : '';
   let strand = strands.find(({ id }) => answer?.strand === id);
-  if (!main || (answer?.strand === 'new' && note && strands.length < STRAND_IDS.length)) {
-    const neighbor = strands.findIndex(({ id }) => answer?.than === id);
-    if (!main || (neighbor >= 0 && (answer?.when === 'before' || answer?.when === 'after'))) {
+  const gap = answer?.gap ?? LEGACY_GAPS[String(answer?.when)];
+  const neighbor = strands.findIndex(({ id }) => answer?.than === id);
+  if (answer?.strand === 'new' && gap === 'same_period' && neighbor >= 0) strand = strands[neighbor];
+  else if (!main || (answer?.strand === 'new' && note && strands.length < STRAND_IDS.length)) {
+    if (!main || (neighbor >= 0 && (gap === 'years_before' || gap === 'years_after'))) {
       strand = { id: STRAND_IDS[strands.length], note, words: 0 };
       const label = timeLabel(answer?.label);
       if (label) {
         strand.label = label;
         strand.labelChapter = chapter.number;
       }
-      strands.splice(main ? neighbor + Number(answer?.when === 'after') : 0, 0, strand);
+      strands.splice(main ? neighbor + Number(gap === 'years_after') : 0, 0, strand);
     }
   }
   if (!strand) {
@@ -238,13 +244,19 @@ export function strandTimeline() {
       const checked = new Map(answers);
       const text = plusTextResult(ctx);
       const lexicon = storyLexicon(ctx.subject.text.language);
-      const lastUnit = new Map(linesUnits(text).units.map(({ index, through }) => [through.chapter, index]));
+      const review = ctx.results('review').get('cast') as PlusNarratorReview | undefined;
+      const narration = review?.narration && narrationIndex(text, mergeResult(ctx), review);
+      const firstUnit = new Map<number, number>();
+      for (const { index, through } of linesUnits(text).units) {
+        if (!firstUnit.has(through.chapter)) firstUnit.set(through.chapter, index);
+      }
       for (const [id, raw] of answers) {
         const answer = raw as Record<string, unknown>;
         if (typeof answer?.label !== 'string') continue;
         const label = timeLabel(answer.label);
-        const unit = lastUnit.get(Number(id.slice(1)));
-        const unsafe = unit === undefined || namedLater(label, laterNames(unit, text, mergeResult(ctx), lexicon)).length > 0;
+        const unit = firstUnit.get(Number(id.slice(1)));
+        const unsafe =
+          unit === undefined || namedLater(label, narration?.names(unit, lexicon) ?? laterNames(unit, text, mergeResult(ctx), lexicon)).length > 0;
         checked.set(id, { ...answer, label: unsafe ? undefined : label });
       }
       cache.set(answers, (timeline = replay(evidence(ctx), checked)));
@@ -256,10 +268,19 @@ export function strandTimeline() {
 export function strandsStep(): AiStep<StoryGuideSubject> {
   const evidence = evidenceCache();
   const prefixes = new WeakMap<AbortSignal, { next: number; state: StrandState }>();
+  const narrations = new WeakMap<PlusNarratorReview, ReturnType<typeof narrationIndex>>();
   function request(ctx: Context, id: string): AiStepRequest & { schema: NonNullable<AiStepRequest['schema']> } {
     const chapters = evidence(ctx);
     const at = chapters.findIndex(({ number }) => id === `c${number}`);
     const chapter = chapters[at];
+    const review = ctx.results('review').get('cast') as PlusNarratorReview | undefined;
+    let narration = review?.narration && narrations.get(review);
+    if (review?.narration && !narration) {
+      narration = narrationIndex(plusTextResult(ctx), mergeResult(ctx), review);
+      narrations.set(review, narration);
+    }
+    const narrationLine = narration?.chapter(chapter.number);
+    const excerpt = narrationLine ? `${narrationLine}\n\n${chapter.excerpt}` : chapter.excerpt;
     const options = { effort: 'minimal', maxOutputTokens: 200 } as const;
     const string = { type: 'string' };
     const object = (properties: Record<string, unknown>, required = Object.keys(properties)) => ({
@@ -272,7 +293,7 @@ export function strandsStep(): AiStep<StoryGuideSubject> {
       return {
         ...options,
         system: FIRST_SYSTEM,
-        user: `${placesLine(chapter)}\n\n${chapter.excerpt}`,
+        user: `${placesLine(chapter)}\n\n${excerpt}`,
         schema: object({ note: string, label: string, setting: string }, ['note', 'label']),
       };
     let prefix = prefixes.get(ctx.signal);
@@ -299,11 +320,11 @@ export function strandsStep(): AiStep<StoryGuideSubject> {
     return {
       ...options,
       system: SYSTEM,
-      user: `Sections so far:\n${sections.join('\n')}\n\nStrands, in story order:\n${notes.join('\n')}\n\nNames in this chapter seen before: ${affinityLine.join('; ')}\n\n${placesLine(chapter)}\n\n${chapter.excerpt}`,
+      user: `Sections so far:\n${sections.join('\n')}\n\nStrands, in story order:\n${notes.join('\n')}\n\nNames in this chapter seen before: ${affinityLine.join('; ')}\n\n${placesLine(chapter)}\n\n${excerpt}`,
       schema: object(
         {
           strand: { ...string, enum: [...ids, 'new', 'unclear'] },
-          when: { ...string, enum: ['before', 'after'] },
+          gap: { ...string, enum: ['same_period', 'years_before', 'years_after'] },
           than: { ...string, enum: ids },
           note: string,
           label: string,
@@ -315,7 +336,7 @@ export function strandsStep(): AiStep<StoryGuideSubject> {
   }
   return {
     id: 'strands',
-    version: 4,
+    version: 7,
     slot: 'fast',
     dependsOn: ['text', 'names', 'merge'],
     sequential: true,

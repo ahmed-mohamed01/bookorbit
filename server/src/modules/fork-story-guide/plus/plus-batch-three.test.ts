@@ -1,3 +1,4 @@
+import { hashOf } from '../../ai-jobs/ai-fingerprint';
 import { assembleStoryGuide } from '../../story-guides/pipeline/assemble-step';
 import { linesAiStep } from '../../story-guides/pipeline/lines-step';
 import { namesRequest } from '../../story-guides/pipeline/names-step';
@@ -7,8 +8,9 @@ import type { StoryNamesResult, StoryProfilesResult } from '../../story-guides/p
 import { TIES_MAX_OUTPUT_TOKENS, TIES_SYSTEM } from '../../story-guides/pipeline/ties-step';
 import { buildCutPairs } from './bench/cut-pairs';
 import { createPlusStoryGuidePipeline } from './create-plus-pipeline';
+import { plusLinesStep } from './nonfiction-prompts';
 import { nonCharacterCardsStep } from './non-character-cards';
-import { passageReadStep } from './passage-read';
+import { FICTION_PLUS_TYPE_LINES, FICTION_RELATION_RULES, passageReadStep } from './passage-read';
 import { mergePlusNames } from './plus-merge';
 import { decidePlusMode, plusTextStep } from './plus-mode';
 import { plusProfilesStep } from './plus-profiles';
@@ -97,7 +99,6 @@ describe('Story Guide Plus batch 3', () => {
           { name: 'intelligenc', kind: 'idea' },
         ],
         narrator: person,
-        relations: [],
       });
     const ctx = fakeStepContext({ text: { book: text } }, reply, { title: term, authors: [person] });
     const step = passageReadStep();
@@ -113,9 +114,26 @@ describe('Story Guide Plus batch 3', () => {
     expect(ctx.requests[0].system).toContain('terms, ideas, methods, events, works and real people');
     expect(ctx.requests[0].system).toContain('why the book cites them');
     expect(ctx.requests[0].system).not.toContain('main story');
-    const fiction = fakeStepContext({ text: { book: { ...text, mode: 'fiction' } } }, reply, { title: term });
+    expect(ctx.requests[0].system).not.toContain('Family tie types');
+    expect(ctx.requests[0].user).not.toContain('"relations"');
+    const fiction = fakeStepContext(
+      { text: { book: { ...text, mode: 'fiction' } } },
+      () => JSON.stringify({ ...JSON.parse(reply()), relations: [] }),
+      { title: term },
+    );
     const fictionResult = (await step.run(fiction, { id: 'c1p1' })) as StoryNamesResult;
     expect(fictionResult.entries.map(({ name }) => name)).not.toContain(term);
+  });
+
+  it('keys nonfiction lines on the system prompt it sends', async () => {
+    const { results } = fixture('nonfiction');
+    const ctx = fakeStepContext(results, () => '{"lines":{}}');
+    const step = plusLinesStep();
+    const unit = step.units(ctx)[0];
+    await step.run(ctx, unit);
+    const prompt = ctx.requests[0]?.system;
+    expect(prompt).toContain('each cited person');
+    expect(step.fingerprint(ctx, unit)).toBe(hashOf(linesAiStep().fingerprint(ctx, unit), prompt));
   });
 
   it('asks for a cited person’s real-world identity and reason for citation', async () => {
@@ -124,29 +142,31 @@ describe('Story Guide Plus batch 3', () => {
       JSON.stringify({ profiles: [{ name: person, profile: 'A researcher cited for work on cognition.' }] }),
     );
     expect(await plusProfilesStep().run(ctx, { id: 'c1p1' })).toMatchObject({ profiles: [{ name: person }] });
-    expect(ctx.requests[0].system).toContain('who they are in the world and why the book cites them');
+    expect(ctx.requests[0].system).toContain('who the person is in the world');
     expect(ctx.requests[0].system).not.toContain('character in a novel');
     expect(ctx.requests[0].user).toContain('People:');
   });
 
-  it('chains 60-word definition cards across parts and shows only the first card at the cut', async () => {
+  it('chains one-paragraph entries across parts and shows only the first entry at the cut', async () => {
     const { text, raw, merge, review, results } = fixture('nonfiction');
     const entity = merge.entities.find(({ name }) => name === term)!.id;
     const cards = nonCharacterCardsStep();
-    const first = fakeStepContext(results, () => JSON.stringify({ cards: [{ id: entity, definition, inBook: '', defines: true }] }));
+    const first = fakeStepContext(results, () => JSON.stringify({ cards: [{ id: entity, entry: definition }] }));
     expect(cards.units(first)).toEqual([{ id: 'c1p1' }, { id: 'c1p2' }]);
     const part1 = (await cards.run(first, { id: 'c1p1' })) as StoryProfilesResult;
     expect(part1).toMatchObject({ through: { chapter: 1, part: 1 }, profiles: [{ text: definition }] });
-    expect(first.requests[0].system).toContain('never more than 60');
-    expect(first.requests[0].system).toContain('book’s claim or stance');
+    expect(first.requests[0].system).toContain('at most 100 words');
+    expect(first.requests[0].system).toContain('only when the book says so');
+    expect(first.requests[0].system).not.toContain('Definition');
+    expect(JSON.parse(first.requests[0].user)).toMatchObject({ chapter: null, entries: [{ id: entity, current: null }] });
     const next = fakeStepContext({ ...results, cards: { c1p1: part1 } }, () =>
       JSON.stringify({
-        cards: [{ id: entity, definition: '', inBook: 'The book argues this intellect could transform institutions.', defines: false }],
+        cards: [{ id: entity, entry: `${definition} The book argues this intellect could transform institutions.` }],
       }),
     );
     const part2 = (await cards.run(next, { id: 'c1p2' })) as StoryProfilesResult;
     expect(part2).toMatchObject({ through: { chapter: 1, part: 2 }, profiles: [{ entity }] });
-    expect(JSON.parse(next.requests[0].user)).toMatchObject([{ id: entity, current: { definition, inBook: '' } }]);
+    expect(JSON.parse(next.requests[0].user)).toMatchObject({ entries: [{ id: entity, current: definition }] });
     const { payload } = assembleStoryGuide({
       textKey: 'key',
       pipeline: 'test',
@@ -172,7 +192,7 @@ describe('Story Guide Plus batch 3', () => {
     });
   });
 
-  it('keeps the fiction names, review and lines rules with passage time removed', async () => {
+  it('keeps the fiction names and review rules and skips the lines pass', async () => {
     const { text, merge, results, review } = fixture('fiction');
     const passage = text.passages[1];
     const cardText = 'A kind of intellect that exceeds human ability.';
@@ -191,31 +211,32 @@ describe('Story Guide Plus batch 3', () => {
       changes: [{ id: 0, texts: { intro: cardText } }],
       dropped: {},
     });
-    const upstreamLines = fakeStepContext(results, () => '{"lines":{}}');
-    await linesAiStep().run(upstreamLines, unit);
-    expect(await step('lines').run(ctx, unit)).toEqual(
-      await linesAiStep().run(
-        fakeStepContext(results, () => '{"lines":{}}'),
-        unit,
-      ),
-    );
-    const [names, reviewRequest, card, lines] = ctx.requests;
+    expect(step('lines').units(ctx)).toEqual([]);
+    const [names, reviewRequest, card] = ctx.requests;
     const oldNames = namesRequest(ctx.subject, passage.text);
     const ties = TIES_SYSTEM.slice(TIES_SYSTEM.indexOf('Use only these types'), TIES_SYSTEM.indexOf('Answer with JSON only'));
     expect(names.system).toContain('Family tie types require blood, marriage or adoption');
     expect(names.system).toContain('Use member_of when the passage identifies a being as one of a named set');
     expect(names.system).toContain('A place may use up to 22 words for what');
+    expect(names.system).toContain('- opposes (people or groups working against each other through the plot');
+    for (const type of ['protects', 'distrusts', 'likes, dislikes', 'written_by, designed_by, built_by, founded_by, led_by, discovered_by']) {
+      expect(names.system).toContain(`\n- ${type} (`);
+    }
+    expect(names.system).toContain('opposes is the one exception to "a relationship is a lasting tie');
+    expect(names.system).toContain('owns also covers a person or company owning a being');
+    expect(names.system).toContain('A relation stated only inside a disguise, cover story, lie or false introduction is not a relation.');
+    expect(names.system).toContain('up to 12');
+    expect(`${names.system}${names.user}`).not.toContain('empty relations list');
     expect(JSON.stringify({ ...names, system: names.system?.replace(/\nFamily tie types[^\n]*\nA place may use[^\n]*/, '') })).toBe(
       JSON.stringify({
         ...oldNames,
         system:
           oldNames.system +
           '\n\n' +
-          ties +
-          '\nFor a and b use the names or aliases from your own entries, exactly as written there. Use the name when the text identifies the narrator as a person.',
-        user:
-          oldNames.user +
-          '\nAdd "relations": [{"a":"...", "type":"...", "b":"...", "quote":"..."}] to that same JSON object. Use an empty relations list when there are no ties.',
+          ties.replace('Rules:\n', FICTION_PLUS_TYPE_LINES + 'Rules:\n') +
+          FICTION_RELATION_RULES +
+          '\nFor a and b use the names or aliases from your own entries, exactly as written there. Use the name when the text identifies the narrator as a person. Prefer the name used by people in the story for the narrator entry. Return narratorQuote, the first verbatim sentence that identifies I by the narrator name in this passage, or null. Return narratorSelfName only for a private name the narrator gives themself, grounded as a name or alias in the narrator entry, otherwise null.',
+        user: oldNames.user + '\nAdd "relations": [{"a":"...", "type":"...", "b":"...", "quote":"..."}] to that same JSON object.',
         maxOutputTokens: oldNames.maxOutputTokens + TIES_MAX_OUTPUT_TOKENS,
       }),
     );
@@ -234,6 +255,5 @@ describe('Story Guide Plus batch 3', () => {
     expect(card.schema).toBeUndefined();
     expect(card.user).toContain('Advanced cognition\nSuperintelligence refers to advanced cognition.');
     expect(card.user).toContain('Exceeds human ability\nAda Vale studied Superintelligence.');
-    expect(JSON.stringify(lines)).toBe(JSON.stringify(upstreamLines.requests[0]));
   });
 });

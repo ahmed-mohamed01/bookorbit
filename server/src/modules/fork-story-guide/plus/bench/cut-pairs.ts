@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { StoryGuideAnchor, StoryGuideLine } from '@bookorbit/types';
+import { compareAnchors } from '../../../story-guides/fixes/apply-fixes';
 import { nameKey } from '../../../story-guides/pipeline/name-text';
 import type { PlusStoryGuidePayload } from '../passage-count';
 
@@ -60,11 +61,13 @@ function description(payload: PlusStoryGuidePayload, entity: Entity, cut: Cut, m
 function visible(payload: PlusStoryGuidePayload, cut: Cut) {
   return payload.entities
     .flatMap((entity) => {
-      const names = entity.names.filter(({ at }) => atCut(at, cut)).map(({ text }) => text);
-      if (names.length === 0) return [];
+      if (!entity.names.some(({ at }) => atCut(at, cut))) return [];
+      const names = [...entity.names, ...entity.joins.filter(({ at }) => atCut(at, cut)).flatMap(({ names }) => names)]
+        .filter(({ at }) => atCut(at, cut))
+        .sort((a, b) => compareAnchors(a.at, b.at))
+        .map(({ text }) => text);
       const keys = [...new Set(names.map(nameKey))];
-      const canonical = nameKey(entity.name);
-      const name = keys.includes(canonical) ? entity.name : names[0];
+      const name = names.includes(entity.name) ? entity.name : names[0];
       return [{ entity, keys, name, canonical: nameKey(name) }];
     })
     .sort(

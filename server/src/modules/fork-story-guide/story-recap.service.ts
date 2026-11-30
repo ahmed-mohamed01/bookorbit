@@ -51,7 +51,7 @@ export class StoryRecapService {
     try {
       const result = await this.buildRecap(fileId, user, includeStop, acceptLanguage, signal, metrics);
       const { stop } = result;
-      if (stop.state === 'failed') {
+      if (includeStop && stop.state === 'failed') {
         this.logger.warn(
           `[story_guide.recap] [fail] ${outcome(stop.state)} errorClass=ReadingHelp error="${sanitizeLogValue(stop.code ?? 'Reading help did not complete')}" - story recap answer failed`,
         );
@@ -60,10 +60,13 @@ export class StoryRecapService {
       }
       return result;
     } catch (error) {
-      const errorClass = error instanceof Error ? sanitizeLogValue(error.name) : 'Error';
-      this.logger.warn(
-        `[story_guide.recap] [fail] ${outcome('failed')} errorClass=${errorClass} error="Story recap unavailable" - story recap failed`,
-      );
+      const status = error instanceof HttpException ? error.getStatus() : 500;
+      if (includeStop || status < 400 || status >= 500) {
+        const errorClass = error instanceof Error ? sanitizeLogValue(error.name) : 'Error';
+        this.logger.warn(
+          `[story_guide.recap] [fail] ${outcome('failed')} errorClass=${errorClass} error="Story recap unavailable" - story recap failed`,
+        );
+      }
       throw error;
     }
   }

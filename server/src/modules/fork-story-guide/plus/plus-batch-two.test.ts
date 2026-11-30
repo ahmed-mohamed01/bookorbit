@@ -163,7 +163,7 @@ describe('Story Guide Plus batch 2', () => {
       expect(logger.mock.calls.filter(([message]) => String(message).includes('story_guide.snapshot'))).toHaveLength(1);
       expect(pipeline.steps.some(({ id }) => id === 'cards')).toBe(false);
       const full = createPlusStoryGuidePipeline(source, { cards: false });
-      expect(full.name).toMatch(/\.p10$/);
+      expect(full.name).toMatch(/\.p21$/);
       expect(createPlusStoryGuidePipeline(source).name.length).toBeLessThanOrEqual(40);
       expect(pipeline.name).not.toBe(full.name);
     } finally {

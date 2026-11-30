@@ -1,3 +1,4 @@
+import type { ReadBookKnowledgeMode } from '../plus/plus-mode';
 import { describe, expect, it, vi } from 'vitest';
 import { BK_ESTIMATE_FALLBACK_FACTOR, BkStoryGuideEstimator } from './bk-story-guide-estimator';
 
@@ -7,13 +8,13 @@ const upstream = { words: 1000, minutes: 3, cost: 0.05 };
 
 const priced = { fast: { prices: { input: 1, output: 1 } }, careful: { prices: { input: 1, output: 1 } } };
 
-function make(artifact: unknown, file: unknown = { bookId: 7 }, slots: unknown = priced) {
+function make(artifact: unknown, file: unknown = { bookId: 7 }, slots: unknown = priced, mode?: ReadBookKnowledgeMode) {
   const settings = { slots: vi.fn().mockResolvedValue(slots) };
   const rates = { table: vi.fn().mockResolvedValue({ msPerUnit: () => 60_000 }) };
   const runner = { minutesLeft: vi.fn().mockReturnValue(4) };
   const texts = { file: vi.fn().mockResolvedValue(file) };
   const jobs = { artifactInfo: vi.fn().mockResolvedValue(artifact) };
-  const estimator = new BkStoryGuideEstimator([settings, {}, rates] as never, texts, runner as never, jobs as never);
+  const estimator = new BkStoryGuideEstimator([settings, {}, rates] as never, texts, runner as never, jobs as never, undefined, mode);
   return { estimator, runner, texts, jobs };
 }
 
@@ -62,6 +63,22 @@ describe('BkStoryGuideEstimator', () => {
     spy.mockRestore();
   });
 
+  it.each(['fiction', 'nonfiction', null] as const)('prices and times the Plus lines pass for saved mode %s', async (mode) => {
+    const { estimator } = make(null, undefined, priced, vi.fn().mockResolvedValue(mode));
+    const steps = ['lines'];
+    const progress = { order: ['text', 'lines'], phase: 'text', done: 1, total: 1 };
+    const book = { ...text, sections: [{ words: 1000 }, { words: 1000 }, { words: 1000 }] };
+    const estimate = await estimator.estimate(book, steps, models);
+    const minutes = await estimator.minutesLeft(book, steps, models, progress);
+    if (mode === 'fiction') {
+      expect(estimate).toEqual({ words: 3000, cost: 0, minutes: 0 });
+      expect(minutes).toBe(1);
+    } else {
+      expect(estimate.cost).toBeGreaterThan(0);
+      expect(minutes).toBe(3);
+    }
+  });
+
   it('prices and times the sequential strand call once per section', async () => {
     const { estimator } = make(null);
     const book = { ...text, sections: [{ words: 12_000 }, { words: 1000 }] };
@@ -73,6 +90,11 @@ describe('BkStoryGuideEstimator', () => {
     const { estimator } = make(null);
     expect(await estimator.estimate(text, ['guises'], models)).toEqual({ words: 1000, minutes: 1, cost: 0.0075 });
     expect(await estimator.minutesLeft(text, ['guises'], models, { order: ['guises'], phase: 'guises', done: 1, total: 3 })).toBe(2);
+  });
+
+  it('budgets for one conditional narrator call on the careful slot', async () => {
+    const { estimator } = make(null, { bookId: 7 }, { fast: { prices: null }, careful: { prices: { input: 2, output: 3 } } });
+    expect(await estimator.estimate(text, ['pov-naming'], models)).toEqual({ words: 1000, minutes: 1, cost: 0.0049 });
   });
 
   it('reports no minutes left for a bk build outside the descriptions pass', async () => {

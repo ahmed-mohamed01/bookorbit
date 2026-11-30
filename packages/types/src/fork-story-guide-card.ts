@@ -10,7 +10,8 @@ export interface ForkStoryGuideStrand {
 export interface ForkStoryGuideGuise {
   type: "persona" | "role" | "invented";
   from: StoryGuideAnchor;
-  of: { key: string; from: StoryGuideAnchor }[];
+  /** strand is the strand of the passage that links the guise, for per-position earlier checks. */
+  of: { key: string; from: StoryGuideAnchor; strand?: string }[];
 }
 
 export interface ForkStoryGuideCardSection {
@@ -45,6 +46,7 @@ export interface ForkStoryGuideCardSection {
 
 export interface ForkStoryGuideCard {
   v: 1;
+  narratorStandIn?: true;
   tier: "full" | "brief";
   sections: ForkStoryGuideCardSection[];
   stages?: { strand: string; from: StoryGuideAnchor; text: string }[];
@@ -79,8 +81,17 @@ export interface ForkStoryGuideEvent {
 }
 
 export interface ForkStoryGuideTie extends StoryGuideTie {
-  /** Every supporting passage is in an earlier strand. */
+  /** Any type: upstream's registry or one of Plus's, which a client that does not know it shows by label. */
+  type: string;
+  /** English fallback for a Plus type, read as "b <reverseLabel> a". */
+  reverseLabel?: string;
+  /** Every supporting passage is in an earlier strand at the end of the book. */
   earlier?: true;
+  /**
+   * The strands of the supporting passages. A reader at a position marks the tie earlier when every
+   * listed strand has an earlier range covering that position, as for card facts.
+   */
+  strands?: string[];
   /** The evidence anchor for the relationship that supersedes this one. */
   until?: StoryGuideAnchor;
 }

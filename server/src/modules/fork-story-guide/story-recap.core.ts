@@ -45,7 +45,10 @@ function* guideAnchors(guide: ForkStoryGuidePayload): Generator<StoryGuideAnchor
       for (const appearance of entry.card?.strandAppearances ?? []) yield appearance.through;
       for (const stage of entry.card?.stages ?? []) yield stage.from;
       for (const section of entry.card?.sections ?? []) {
-        for (const version of section.versions ?? []) yield version.through;
+        for (const version of section.versions ?? []) {
+          yield version.through;
+          if (version.until) yield version.until;
+        }
         for (const fact of section.facts ?? []) {
           yield fact.from;
           if (fact.until) yield fact.until;
@@ -61,6 +64,7 @@ function* guideAnchors(guide: ForkStoryGuidePayload): Generator<StoryGuideAnchor
 
   for (const tie of guide.ties) {
     yield tie.at;
+    if (tie.until) yield tie.until;
     yield* tie.quotes;
   }
   for (const link of guide.links ?? []) {

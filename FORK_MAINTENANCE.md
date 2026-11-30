@@ -1118,24 +1118,76 @@ Batch 2 adds the following line replacements. Counts are relative to the end of 
 
 ### Story Guide Plus batch 5
 
-| Upstream file | Hook                                                                                                      | Footprint |
-| ------------- | --------------------------------------------------------------------------------------------------------- | --------- |
-| None          | Dated cards, strand labels, persona detection and cards, and nonfiction sections live in the Plus overlay | 0 lines   |
+| Upstream file | Hook                                                                                                                       | Footprint |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------- | --------- |
+| None          | Dated cards, strand labels, narrator ledger, persona detection and cards, and nonfiction sections live in the Plus overlay | 0 lines   |
+
+### Story Guide Plus often-together links
+
+| Upstream file | Hook                                                                                          | Footprint |
+| ------------- | --------------------------------------------------------------------------------------------- | --------- |
+| None          | `plus/often-together.ts` reuses Book Knowledge's `windowLinks`; one call in the Plus assembly | 0 lines   |
+
+### Story Guide Plus tie and join guards
+
+| Upstream file | Hook                                                                                                                             | Footprint |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| None          | Narrator mention rules, the family join guard, the cover-story rule and the nonfiction concept link cap live in the Plus overlay | 0 lines   |
+
+### Story Guide Plus character timeline
+
+| Upstream file | Hook                                                                                               | Footprint |
+| ------------- | -------------------------------------------------------------------------------------------------- | --------- |
+| None          | The people card step's optional `note` and `plus/card/card-timeline.ts` build the fork `chronicle` | 0 lines   |
+
+### Story Guide Plus narrator titles
+
+| Upstream file | Hook                                                         | Footprint |
+| ------------- | ------------------------------------------------------------ | --------- |
+| None          | The Plus people cards and assembly use dated narrator titles | 0 lines   |
+
+### Story Guide Plus beta fixes
+
+| Upstream file | Hook                                                                                    | Footprint |
+| ------------- | --------------------------------------------------------------------------------------- | --------- |
+| None          | Pipeline, content cache, estimation, reader cuts and card batch recovery use fork files | 0 lines   |
+
+### Story Guide Plus narrator misreadings
+
+| Upstream file | Hook                                                                                               | Footprint |
+| ------------- | -------------------------------------------------------------------------------------------------- | --------- |
+| None          | Plus corrects narrator readings before merge, reuses them for ties and keeps dominant names public | 0 lines   |
 
 ### Web Story Guide tab
 
-Measured with `git diff -w --numstat upstream/main` on 2026-11-27. The feature column
-isolates this tab's changes from earlier fork changes in the same files.
+Measured with `git diff -w --numstat upstream/main` on 2026-11-27. The `en.json` total
+uses the 2026-11-30 measurement in the build stats table below. The feature column isolates
+this tab's changes from earlier fork changes in the same files.
 
-| Upstream file                                                   | Feature added / removed | Total added / removed | Hook                                                                  |
-| --------------------------------------------------------------- | ----------------------: | --------------------: | --------------------------------------------------------------------- |
-| `client/src/features/book/lib/book-detail-tabs.ts`              |                   1 / 1 |                 1 / 1 | Recognize the tab query value                                         |
-| `client/src/features/book/components/detail/BookDetailTabs.vue` |                   5 / 1 |                 5 / 1 | Read the optional availability flag and insert the tab after Chapters |
-| `client/src/views/BookDetailView.vue`                           |                   7 / 1 |                21 / 7 | Provide availability, lazy-load the tab and fall back to Details      |
-| `packages/types/src/index.ts`                                   |                   1 / 0 |                13 / 0 | Re-export the fork recap contract                                     |
-| `client/src/locales/en.json`                                    |                 167 / 0 |             2890 / 52 | Tab, window title, section, toolbar and unavailable-state copy        |
+| Upstream file                                                   | Feature added / removed | Total added / removed | Hook                                                                         |
+| --------------------------------------------------------------- | ----------------------: | --------------------: | ---------------------------------------------------------------------------- |
+| `client/src/features/book/lib/book-detail-tabs.ts`              |                   1 / 1 |                 1 / 1 | Recognize the tab query value                                                |
+| `client/src/features/book/components/detail/BookDetailTabs.vue` |                   5 / 1 |                 5 / 1 | Read the optional availability flag and insert the tab after Chapters        |
+| `client/src/views/BookDetailView.vue`                           |                   7 / 1 |                21 / 7 | Provide availability, lazy-load the tab and fall back to Details             |
+| `packages/types/src/index.ts`                                   |                   1 / 0 |                13 / 0 | Re-export the fork recap contract                                            |
+| `client/src/locales/en.json`                                    |                 173 / 0 |            2899 / 120 | Tab, window title, section, toolbar, profile card and unavailable-state copy |
 
 The cut-based ranking lives entirely in the tab overlay and adds no upstream hooks.
+
+### Story guide build stats
+
+Measured with `git diff -w --numstat upstream/main` on 2026-11-30. The feature column isolates this
+change from earlier fork changes in the same files.
+
+| Upstream file                                             | Feature added / removed | Total added / removed | Hook                                                                                                 |
+| --------------------------------------------------------- | ----------------------: | --------------------: | ---------------------------------------------------------------------------------------------------- |
+| `server/src/modules/ai-jobs/ai-job-worker.service.ts`     |                   1 / 0 |                 1 / 0 | After a completed job's timings are learned, call the registered feature's optional `published(row)` |
+| `server/src/modules/story-guides/story-guides.service.ts` |                   1 / 0 |                 2 / 1 | `statusFor` merges the feature's optional `buildStats(artifact, withCost)` into `guide`              |
+| `client/src/locales/en.json`                              |                  10 / 0 |            2899 / 120 | `book.detail.storyGuideTab.buildStats` copy                                                          |
+
+The `StoryGuideInfo.build` field is a module augmentation in the fork types file
+`packages/types/src/fork-story-guide-build.ts`, re-exported from `fork-story-recap.ts`, so
+`packages/types/src/story-guide.ts` and `index.ts` are unchanged.
 
 ### Jobs queue action and request drawer hooks
 
@@ -1712,6 +1764,44 @@ their available fields.
 `packages/types/src/fork-story-recap.ts`. The cut extends the existing
 `server/src/modules/fork-story-guide/` recap route. The hooks above register the web surface.
 Disabling the page's availability provider falls back to Details, preserving the original card.
+
+## Story guide build stats overlay
+
+The Story Guide tab footer shows, under "Built ... with ...", what the whole book took to build: model
+time for everyone, and dollars for managers (the same `canManage && seesCost` gate upstream uses for a
+job's `spentCost`). A partly estimated time reads "~43 min" with a tooltip; the cost is exact and never
+gets "~". Guides published before this change have no stored row and show only the built line.
+
+**Owned (fork-only) files.** `server/src/modules/fork-story-guide/build-stats/` (pure computation,
+service, repository, `pgTable`, bootstrap SQL and its bootstrap service, tests);
+`packages/types/src/fork-story-guide-build.ts`; `client/src/features/story-guide-tab/components/StoryGuideBuildStats.vue`
+and `lib/story-guide-build-stats.ts`. `SelectedStoryGuideFeature` declares and implements the two optional
+hooks (`AiFeature.published`, `StoryGuideFeature.buildStats`) and takes the service from
+`bkStoryGuidePipelineProviders`; `BkPipelineModule` provides the repository and the bootstrap.
+
+**Why at publish time.** A later job for the same book, even a cancelled or failed one, re-stamps every
+cached `ai_job_steps` row it reuses to itself, and `ai_step_timings` keeps only five runs per step and model.
+Reading the numbers from `artifact.job_id` later would undercount the stored guide. So the worker's
+`published` hook runs once, after `complete` and after the job's step timings are learned, and the result is
+stored in `fork_story_guide_build_stats` keyed by `job_id` (FK to `ai_jobs`, `ON DELETE CASCADE`) with the
+artifact's `sha256`. The status reads the row for `artifact.jobId` and uses it only when the sha matches.
+Nothing is backfilled.
+
+**Computation.** Cost: the sum of `cost_micros` over the job's `ai_job_steps` rows for the feature and
+subject; null only when no row is priced. Time: the sum of the job's `ai_step_timings.duration_ms`. Units
+on a model step (rows with a model) beyond the units the job timed were reused: each is priced at the learned
+per-lane `msPerUnit` for that step and the job's slot model, divided by the lanes of the step's newest kept
+run (1 without one), and marks the total estimated. A reused step without a learned rate counts 0 and still
+marks it estimated. Code-only steps have no model rows and are ignored. Logs use `[story_guide.build_stats]`;
+a failure never fails the job or the status.
+
+**Schema.** Bootstrap SQL only (`story-guide-build-stats-schema.ts`, applied in `onModuleInit` by
+`StoryGuideBuildStatsSchemaBootstrapService`), never a Drizzle migration. Upstream ignores the table.
+
+**Removal.** Delete the two hook lines in `ai-job-worker.service.ts` and `story-guides.service.ts`, the
+`build-stats/` folder, its providers in `bk-story-guide-pipeline.module.ts`, the `stats` argument and the two
+hook methods in `selected-story-guide-feature.ts`, the types file and its re-export, the footer component
+and the `buildStats` locale keys. Drop `fork_story_guide_build_stats` if discarding the data.
 
 ## Storyteller read-along overlay (removed 2026-10-28, upstream v3.6.0 merge)
 
@@ -2306,8 +2396,9 @@ those guides as eligible for Update. At serve time `rewriteBkExtras` runs after 
 reader fixes. It updates `about` from the fixed profiles and reconciles chronicle keys, pairs and
 links. Fixes keyed to old upstream entities may become orphans after a BK rebuild. The rewrite runs in
 the three fork readers (Absorb content route, recap, BK reader) through `bkGuideContent`, after
-`StoryGuidesService.content` returns, so upstream's service is untouched. The ETag comes from the stored
-hash and the fixes revision, so rewriting the body keeps conditional requests right. Upstream's own mobile
+`StoryGuidesService.content` returns, so upstream's service is untouched. The fork ETag adds the extras rewrite version to
+upstream's stored hash, format and fixes revision. A matching rewrite suffix is removed before
+the upstream comparison. Upstream's own mobile
 route serves the fixed guide without the extras rewrite; it does not read the extras.
 
 **Versions.** `BK_PROMPT_VERSION` is a 31-bit FNV-1a hash of the nine BK versions it depends on, in
@@ -2379,7 +2470,9 @@ own evidence and the previous card. Cards are dated at the end of their chapter 
 
 **Batch 3.** The Plus `text/book` result records one mode for the build. Plus takes a saved
 Book Knowledge guide's mode for the same text key when available, then uses Book Knowledge's EPUB
-subject reader and classifier. With no recognized subject, local cues from the opening passages
+subject reader and classifier. Fiction and nonfiction Plus assembly both publish the selected
+`mode`. Mode reuse accepts Book Knowledge artifacts, so a previous Plus classification cannot
+become the saved input to the next build. With no recognized subject, local cues from the opening passages
 decide, defaulting to fiction. Nonfiction names include the book's title term when the passage uses
 it, and the Book Knowledge term extractor supplies bounded English checklist hints. Nonfiction
 cards define terms and attribute the book's stance. Cited people's profiles and lines describe
@@ -2390,7 +2483,7 @@ and latest notes into each entry before upstream batches the request.
 
 **Batch 4.** After nonfiction review, Plus keeps real people and entries whose names or aliases
 have a definition signal in Book Knowledge's local term index. The fast slot decides the remaining
-entries by ID in one request per chapter with undecided entries. Each entry belongs to its first
+entries by ID in chapter batches. Each entry belongs to its first
 chapter and carries up to two short snippets. Later steps and assembly use the retained entries.
 Nonfiction cards have no passage threshold. They store the definition and the book's stance in
 one text, with the definition first. Later cards preserve the definition unless the chapter defines
@@ -2402,16 +2495,38 @@ attested pair, with the expansion as the head. Batch 4 used the `.p6` suffix.
 **Batch 5.** Fiction profiles and optional world cards apply and replay field changes by merged
 entry id. Passage counts select full, brief or line-only cards. Key events are written once,
 dated at the chapter part end and linked to the entries visible at that point. Assembly composes
-format 1 lines and profiles for existing readers and adds dated card sections and events.
-Nonfiction keeps its generation and exposes Definition and In the book from its stored profiles.
-Plus reuses upstream row membership, quote lookup and anchors. The pipeline ends in `.p10` and still runs the lines step.
+format 1 lines and profiles for existing readers and adds dated card sections and events. Card sections run intro, then the fact sections, then Now (`lately`), then any other texts; the plain-text profile keeps Now right after the opening so the word limit trims facts first.
+Nonfiction cards are one unlabeled paragraph per entry from Plus-owned prompts: what the term is, where
+the author introduces it, its part in the argument, origins only when the book states them, and how later
+chapters develop it. Each chapter returns the whole entry, and the nonfiction steps key their cache on the prompt text.
+Plus reuses upstream row membership, quote lookup and anchors. The narrator title assembly used `.p18` (`.p17` before narrator titles, `.p16` before the character timeline, `.p15` before the narrator mention rules and the nonfiction concept link cap, `.p14` before the card's Now section moved below the fact sections, `.p13` before the narrator counted in often-together links, `.p12` before those links).
 Fiction card guards strip echoed tags, trim fact text and check later names against the prose.
 A chapter-level strand step dates earlier facts and events as the main strand changes. World cards reuse that era and enforce chapter-independent place descriptions.
 Fiction cards now expire stale Now text, suppress repeated facts, filter card events by focus and use mention-specific idea evidence.
 Full fiction characters open with an identity and portrait, track dated bonds, and show Now events alongside the first and last three key events in story order.
+Links: nonfiction later-name checks on cards and people profiles flag only kept terms the text has not used by that unit, and drops record the flagged `names`. A fork step `nf-links` (packed as `nf`) links kept terms per passage with Plus's own type registry (`plus/fork-tie-types.ts`); nonfiction names requests collect terms and real people. Fiction relations get Plus types (protects, distrusts, opposes, likes, dislikes, creation types), first-person sides mapped to the ledger narrator and a passage-level evidence rule for non-family types. Plus-typed ties never reach upstream's `checkTies`, `shipTies` or assembler: `create-plus-pipeline.ts` splits them out, `plus/plus-ties.ts` places, merges and resolves contradictions, and they are appended to `payload.ties` with `label`, `reverseLabel` and a passage `count`. No upstream file changes.
+Character timeline: each people card row may return `note`, one sentence (asked under 25 words, kept up to 35) on what that character does or undergoes in the unit, in the unit's tense; rows not in the unit, guise rows and non-characters drop it (`note-row`), and it passes the card text guards. Fiction assembly (`plus/card/card-timeline.ts`) writes the format 1 `chronicle` (version 1, `basis` = `builtAt`, empty `about`): one timeline entry per unit an entry is named in, keyed by its payload or join key, `through` the unit end, `chapter` null, `note` the row's note or null. `at` is the anchor of the line that opens with the entry's first placed mention in the unit, so two characters' notes never share a quote anchor and the reader does not merge them; a mention that does not map, or an anchor another note already uses, falls back to the chapter end. The null entries give the reader's importance ranking and Last seen the same per-unit evidence a Book Knowledge chronicle does. Nonfiction Plus guides have no chronicle. The bench card renderer takes an optional chronicle and lists visible notes under Timeline; card replay keeps the chronicle `basis` in step with the restored `builtAt`.
+Often-together links: `plus/often-together.ts` gives fiction and nonfiction Plus guides Book Knowledge's untyped `links` (`{a, b, score, count, at}`, no `until`). It finds each passage's placed names (`merge.placement`) in the passage text, splits passages into sentences and runs Book Knowledge's `windowLinks` over them with passages as units and a chapter end as a section end, through a structural cast adapter; the status-line and heading-pair inputs are not used. A joined name counts for its own entry until the join (the next chapter for an end-of-chapter join), pairs inside one cast entity are dropped, and pairs with a tie are kept for the reader to skip, as Book Knowledge does. `at` is the last words of the passage where the pair is first admitted, through `StoryAnchors`, or the chapter end when that does not map. In a passage the narration ledger gives a narrator, a first-person word (the book lexicon's `firstPersonWords`) outside quoted speech counts as a mention of that narrator, so a narrator who is rarely named still gets links; quoted speech is evaluated per paragraph and includes nested single and double quotes, guillemets and line-opening dialogue dashes. Assembly logs start, duration and counts or failure for link computation.
+Narrator mentions (`plus/narrator-mentions.ts`): a singular name on the narrator's cast counts unless it starts with a lowercase article or possessive determiner, or follows an article, a number, or a possessive determiner or noun. Plurals are detected by `variantKey` using names on the same cast. A single quote opens after whitespace or at the start of a paragraph and needs a plausible closing mark in that paragraph. Passages with double quotes or guillemets use single quotes only inside other speech. The quote scanner distinguishes nested marks, possessives and elisions. The lexicon supplies line-opening dash dialogue, whose speech alternates with unquoted speaker tags and narration. Often-together links skip class mentions. In fiction ties, a cited quote with a spoken first-person word needs an unquoted first-person speaker tag or an unquoted first-person word within six words of the spoken quote edge with no intervening cast name. This evidence also lets any entry on the narrator's cast qualify when the quote otherwise names only the class. Tie checks mask class mentions without shifting UTF-16 offsets, keep the original quote span, and mask spoken first-person words for Plus's evidence rule. The narrator title change also publishes the pending tie and often-together changes with the assembly version at upstream + 16.
+Narrator titles: fictional entries use the earliest ledger self-name as the payload title, dated to
+its first reveal. Public names remain searchable aliases, and a name on a separately revealed
+identity stays on its dated join. The existing public key stays in fixes, ties, links, the chronicle
+and card references. People rows keep their public title before the reveal, then ask for an identity
+line starting with the self-name and crediting whoever uses the public name when the chapter shows it.
+Profiles are upstream + 21, the people guard is version 5, and assembly is upstream + 16.
+The naming verdict accepts a distinct self-name that other characters also use. Shared self-names
+switch the narrator's title and identity line at their dated anchor and stay available to other cards
+according to ordinary name visibility. Private self-names keep their visibility gate. The ledger can
+attach the name to an established narrator when its anchor has no local narrator vote.
+The naming step is version 2 and the identity ledger is version 3.
+The pre-beta narrator title pipeline was `x1.v030a02060c020305030p0201.ca16.p18`.
+Family join guard: review's dated-link union (`castFromDatedLinks` in `plus/plus-review.ts`) indexes full names by surname in each component. Conflicting first names (upstream's `namesConflict`) block a shared-surname join when at least one character is also named by that first name alone. A dated identity statement, explicit alias naming the other entry, or attested abbreviation lets that edge pass. Mere co-mentions, a shared surname and collective names cannot supply that evidence. The review step version is upstream + 10.
+The fiction names prompt says a relation stated only inside a disguise, cover story, lie or false introduction is not a relation; the names step version is upstream + 8.
+Nonfiction concept link cap (`capConceptLinks` in `plus/plus-ties.ts`, after `resolveNonfictionLinks`): each entry ranks all its concept-to-concept links (the `CONCEPT_LINK_TYPES` in `plus/fork-tie-types.ts`, a concept on both sides) as a and as b in one list and keeps the top six, ranked by passage count, then the other end's entity `passageCount` (a joined key counts as its entity), then evidence (quote when both sides have occurrences in the quote in the same term index that validates links, including folded plurals, else passage), then the earlier anchor, then the key; a link survives only when both ends keep it, and an entry with `passageCount` of two or more left with no concept link gets its best one back. People and creation links are uncapped.
 
-Strand labels are dated at their creation chapter's end, and people cards date their own stage
-phrases by unit. People and world prompts use the unit's tense, and people restatements take effect
+Published strand labels are dated at their creation chapter's end. The label also feeds card
+headings from the first part, so the strand step checks it against names visible in the first unit
+of the chapter. People cards date their own stage phrases by unit. People and world prompts use the unit's tense, and people restatements take effect
 at the unit that shows a death or reclassifies an earlier opening. Personality and Bonds keep
 labelled earlier facts within the existing sections. Strand and stage headings use up to four words
 and appear above the facts in each section. Main-story rows seek missing nature and bonds, refresh
@@ -2425,7 +2540,7 @@ kinds disagree are promoted from line-only to brief cards. Appearance asks for f
 a person in a crowd and leaves passing states to Now.
 Place lines and intros are checked for standalone context. Blank text updates leave the current
 version in place, and deliberate section retirement uses an end anchor.
-Review can type named sets of beings as groups, including in bench focus builds. Brief group cards
+Review can type named sets of beings as groups, including in bench focus builds. In fiction, review also retypes entries the names step called idea into group (peoples, ranks, pantheons) or character (gods, stage roles). Brief group cards
 collect named members from their evidence. Assembly merges those members with dated membership ties
 and resolves aliases to the same entry. Place cards include related places and groups.
 Ties use all supporting passages for the earlier flag, and later values can close residence and
@@ -2437,6 +2552,69 @@ wearer and dates their link from the passage
 evidence. Format 1 exposes those links and persona card fields. Focus includes linked guises and
 wearers. Stored results without these fields retain their original shape. Names-step marks remain
 a later batch.
+
+Plus records first-person passages from its existing reads. Review keeps narrator names out of
+automatic variant joins, and a single careful-slot check distinguishes ordinary delayed naming
+from discovery. The dated narrator ledger adds appearances and supplies passage-scoped names to
+the writing steps. An identity known from the start can join its narrator readings at the first
+narrated passage. Other identities preserve the inherited review join and its reveal flag,
+including when changing the cast head. The writing steps exempt a narrator member's name from
+the later-name guard from the unit where its join is visible, or throughout for an identity
+known from the start. Private self-names still follow their own visibility dates. An unnamed stand-in joins the named entry at the naming passage. Format 1
+carries an optional stand-in flag on the entry and card.
+
+**Beta fixes.** A provider outage during guise classification pauses the job. A bad request
+still skips that optional unit. Cast review fails after two invalid JSON replies, so Try again
+can rerun it. The names pass uses upstream's reply-length splitter, combines names and relations
+in passage order, and grounds them once against the full passage. Nonfiction names keep the term
+checklist and omit the fiction tie rules. Nonfiction retention decides up to 60 IDs per request
+within each chapter, retries bad replies once, and warns and keeps that chunk on a second bad reply.
+The packed name includes `ke` for retention (26 digits). Older 22- and 24-digit names still expand.
+Fiction gets its lines from card assembly. The estimate omits the separate lines pass when the
+saved mode is fiction and budgets for it when mode is unknown. The nonfiction lines cache includes
+its own system prompt. Pair-reveal dating walks sorted mentions to bound comparisons on long lines.
+Assembly measures ties, retention and link computation separately. Story recap suppresses failure
+logs for position-only reads that throw a 4xx. The fork guide content ETag includes the BK extras
+rewrite version and passes only a matching version's underlying tag to upstream.
+
+New strand answers give a `gap` of `same_period`, `years_before` or `years_after`.
+A same-period answer joins the named strand, and only answers set years apart create a new
+strand. Tie `until` is shipped only when the superseding evidence comes later in reading
+order. Ties carry `strands` and guise links carry `strand` for resolving earlier at the
+reading position, like card facts. The existing `earlier` flag serves older readers.
+
+People and world card requests are capped at 30 rows per batch, and events may name people
+from any batch. People replies use an 8,000-token cap. A truncated batch of multiple people
+retries once in halves. People batches that are refused, filtered or return invalid JSON are
+dropped individually. Drop counts include only failed requests that leave rows unanswered,
+including a failed half. World families and portraits keep usable results when a sibling call
+is cut short or returns an unusable reply. World
+`cards` depends on `strands` for the unit's era. The card steps use `openCardUnit` to apply
+portrait rebases and close Now at guise reveals, then reuse prepared requests and replay prior
+units once per run through `CardReplay`; assembly opens each unit through the same helper.
+Bench playback uses stored people skip reasons when present and treats an empty batch
+without a reason as cut short, so its halves replay.
+The recap cut places tie and card text version `until` quotes at the reading offset even when
+no other field cites them. The web reader drops a tie once its `until` anchor is visible, as it
+already did for often-together links, and the bench describer marks a tie earlier only while
+every strand in `strands` has an earlier range at the reading position.
+The beta pipeline is `x1.v030b03070d020507040r020103.ca18.p21`.
+Identity is version 5, strands is version 7, and assembly is upstream + 19.
+
+Before fiction entries merge, Plus checks at least five named first-person passage readings
+for an 80 percent dominant name. A rival with at most two readings qualifies as a misreading
+when it also has a plain entry in another passage. Plus clears the passage's narrator vote,
+splits its grounded aliases into standalone entries, and discards the misattributed
+description. The ledger can fill the passage from its run, and tie assembly uses the same
+split entries. Merge is version 7. Later step fingerprints already include the merge result
+through their dependencies.
+
+The identity step uses the same dominance test when a passage or the POV naming verdict
+marks a narrator name private. A flagged dominant name stays public and takes precedence
+as the narrator title when it is the first narrator naming or the name is known from the
+start; in a discovery plot that another name opens, it stays a dated private name, so it
+never titles the narrator before its reveal. Other names follow the dated narrator joins above.
+Assembly consumes the identity result.
 
 **Snapshot runs.** `STORY_GUIDE_SNAPSHOT_THROUGH_SECTION` configures an inclusive spine cut for
 Plus, with the whole book used when unset. The cut source keeps the full book's key for the

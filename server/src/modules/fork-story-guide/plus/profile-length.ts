@@ -1,6 +1,6 @@
 import type { AiStepContext } from '../../ai-jobs/ai-feature';
 import { askForJson, parseJsonReply } from '../../story-guides/pipeline/json-reply';
-import { isPlaceholder, type LineNames } from '../../story-guides/pipeline/lines-step';
+import { isPlaceholder, namedLater, type LineNames } from '../../story-guides/pipeline/lines-step';
 import { nameKey, splitWords } from '../../story-guides/pipeline/name-text';
 import {
   PROFILE_MAX_WORDS,
@@ -54,8 +54,11 @@ export async function writePlusProfiles(
     written.add(row.entity);
     if (profile !== row.current) result.profiles.push({ entity: row.entity, name: row.name, text: profile });
   };
-  const drop = (row: ProfilesRow, text: string, reason: StoryProfileDropReason) =>
-    result.dropped.push({ entity: row.entity, name: row.name, text, reason });
+  const drops: (StoryProfilesResult['dropped'][number] & { names?: string[] })[] = result.dropped;
+  const drop = (row: ProfilesRow, text: string, reason: StoryProfileDropReason, flagged = text) => {
+    const names = nonfiction && reason === 'names-later-entity' ? namedLater(flagged, later) : [];
+    drops.push({ entity: row.entity, name: row.name, text, reason, ...(names.length > 0 && { names }) });
+  };
   for (const row of rows) {
     const original = answer.get(nameKey(row.name))?.trim();
     if (!original || isPlaceholder(original, later.lexicon)) continue;

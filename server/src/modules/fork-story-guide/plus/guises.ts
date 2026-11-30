@@ -324,7 +324,7 @@ export function guisesStep(): AiStep<StoryGuideSubject> {
   const batch = (ctx: Context, id: string) => batches(ctx)[guiseUnitIndex(id)];
   return {
     id: 'guises',
-    version: 2,
+    version: 3,
     slot: 'fast',
     dependsOn: ['text', 'names'],
     optional: true,
@@ -362,7 +362,7 @@ export function guisesStep(): AiStep<StoryGuideSubject> {
           `[story_guide.plus_guises] [fail] ${ids} durationMs=${Date.now() - started} errorClass=${error instanceof Error ? error.name : 'Unknown'} error="${message}" - name family classification failed`,
         );
         const code = aiErrorCode(error);
-        if (!ctx.signal.aborted && (code === 'bad-request' || code === 'provider-down')) throw new AiUnitSkipped('invalid-json');
+        if (!ctx.signal.aborted && code === 'bad-request') throw new AiUnitSkipped('invalid-json');
         throw error;
       }
     },

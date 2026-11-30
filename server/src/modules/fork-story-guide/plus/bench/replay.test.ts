@@ -1,4 +1,4 @@
-import type { AiStepRequest } from '../../../ai-jobs/ai-feature';
+import { AiUnitSkipped, type AiStepRequest } from '../../../ai-jobs/ai-feature';
 import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-guide-subject';
 import { fakeStepContext, syntheticNames, syntheticText, type SyntheticEntry } from '../../../story-guides/pipeline/step-context.testing';
 import type { StoryTextSource } from '../../../story-guides/pipeline/text-step';
@@ -73,6 +73,23 @@ it.each([{ benchFocus: [] }, { benchFocus: ['maren-vale', 'salt quay'] }])(
     }
   },
 );
+
+it('replays a filtered people batch without asking for missing halves', async () => {
+  const { read, sections, results } = fixture();
+  const subject = { key: results.text.book.key, text: { language: 'en', sections } as StoryGuideSubject['text'] };
+  const profiles = {};
+  const data = { ...results, profiles };
+  const ctx = fakeStepContext(data, () => new AiUnitSkipped('filtered'), subject);
+  Object.assign(profiles, { c1: await peopleCardStep().run(ctx, { id: 'c1' }) });
+  const original = (await createPlusStoryGuidePipeline({ read }, { cards: false }).assemble({
+    ...ctx,
+    coverage: 1,
+    format: 1,
+  })) as PlusStoryGuidePayload;
+  const raw = new Map((await read(ctx.subject.file)).book.sections.map(({ index, text }) => [index, text]));
+  const stored = Object.entries(data).flatMap(([step, units]) => Object.entries(units).map(([unit, result]) => ({ step, unit, result })));
+  expect(await replayCardPayload(stored, original, raw)).toEqual(original);
+});
 
 it('filters people and world rows, includes incoming joins, and fingerprints the focus setting', async () => {
   const { results } = fixture();

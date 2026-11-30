@@ -1,5 +1,6 @@
 import { STORY_GUIDE_FEATURE, type AiJobEstimate, type AiJobModels } from '@bookorbit/types';
 
+import type { ReadBookKnowledgeMode } from '../plus/plus-mode';
 import { STORY_GUIDE_STEP_COSTS } from '../../story-guides/story-guide-estimate';
 import { StoryGuideEstimator, type StoryGuideRunProgress } from '../../story-guides/story-guide-estimator.service';
 import type { AiJobsService } from '../../ai-jobs/ai-jobs.service';
@@ -37,6 +38,7 @@ export class BkStoryGuideEstimator extends StoryGuideEstimator {
     private readonly runner: Pick<BkStoryGuideRunner, 'minutesLeft'>,
     private readonly jobs: Pick<AiJobsService, 'artifactInfo'>,
     private readonly throughSection?: number,
+    private readonly readSavedMode?: ReadBookKnowledgeMode,
   ) {
     super(...deps);
   }
@@ -44,6 +46,7 @@ export class BkStoryGuideEstimator extends StoryGuideEstimator {
   override async estimate(text: Text, steps: readonly string[], models: AiJobModels): Promise<AiJobEstimate> {
     if (!steps.includes('bk')) {
       const sections = text.sections.filter(({ s }) => this.throughSection === undefined || s === undefined || s <= this.throughSection);
+      steps = await this.plusSteps(text, steps);
       const upstream = super.estimate(
         { ...text, sections },
         steps.map((step) => (step === 'cards' ? 'profiles' : step)),
@@ -51,17 +54,21 @@ export class BkStoryGuideEstimator extends StoryGuideEstimator {
       );
       const strands = steps.includes('strands') ? sections.length : 0;
       const guises = Number(steps.includes('guises') && sections.length > 0);
-      if (!strands && !guises) return upstream;
-      const [base, slots, minutes] = await Promise.all([upstream, this.deps[0].slots(), this.plusMinutes(strands, guises, models)]);
+      const narrator = Number(steps.includes('pov-naming') && sections.length > 0);
+      if (!strands && !guises && !narrator) return upstream;
+      const [base, slots, minutes] = await Promise.all([upstream, this.deps[0].slots(), this.plusMinutes(strands, guises, narrator, models)]);
       const input = strands * 900 + guises * 6000;
       const output = strands * 150 + guises * 1500;
-      const prices = slots.fast.prices;
+      const fast = slots.fast.prices;
+      const careful = slots.careful.prices;
+      const fastCost = strands || guises ? (fast ? input * fast.input + output * fast.output : null) : 0;
+      const narratorCost = narrator ? (careful ? 2000 * careful.input + 300 * careful.output : null) : 0;
       return {
         ...base,
         cost:
-          base.cost === null || !prices
+          base.cost === null || fastCost === null || narratorCost === null
             ? null
-            : Math.round((base.cost + (input * prices.input + output * prices.output) / 1_000_000) * 10_000) / 10_000,
+            : Math.round((base.cost + (fastCost + narratorCost) / 1_000_000) * 10_000) / 10_000,
         minutes: base.minutes === null || minutes === null ? null : base.minutes + minutes,
       };
     }
@@ -72,6 +79,12 @@ export class BkStoryGuideEstimator extends StoryGuideEstimator {
       minutes: upstream.minutes === null ? null : Math.ceil(upstream.minutes * BK_ESTIMATE_FALLBACK_FACTOR),
       cost: spent ?? (upstream.cost === null ? null : Math.round(upstream.cost * BK_ESTIMATE_FALLBACK_FACTOR * 10_000) / 10_000),
     };
+  }
+
+  private async plusSteps(text: Text, steps: readonly string[]): Promise<readonly string[]> {
+    if (!steps.includes('lines') || !text.textKey) return steps;
+    const mode = await this.readSavedMode?.(text.textKey);
+    return mode === 'fiction' ? steps.filter((step) => step !== 'lines') : steps;
   }
 
   /** What the text's last build spent, in dollars, while the Fast slot still names the model it ran on. */
@@ -92,11 +105,12 @@ export class BkStoryGuideEstimator extends StoryGuideEstimator {
     return Math.round(artifact.costMicros / 100) / 10_000;
   }
 
-  private async plusMinutes(strands: number, guises: number, models: AiJobModels): Promise<number | null> {
+  private async plusMinutes(strands: number, guises: number, narrator: number, models: AiJobModels): Promise<number | null> {
     const rates = await this.deps[2].table(STORY_GUIDE_FEATURE);
     const strandRate = strands ? rates.msPerUnit('strands', models.fast) : 0;
     const guiseRate = guises ? rates.msPerUnit('guises', models.fast) : 0;
-    return strandRate == null || guiseRate == null ? null : Math.ceil((strands * strandRate + guises * guiseRate) / 60_000);
+    const narratorRate = narrator ? (rates.msPerUnit('pov-naming', models.careful) ?? 0) : 0;
+    return strandRate == null || guiseRate == null ? null : Math.ceil((strands * strandRate + guises * guiseRate + narrator * narratorRate) / 60_000);
   }
 
   /** Upstream's step rates cannot time a BK build; the running build times its own description chunks. */
@@ -104,6 +118,7 @@ export class BkStoryGuideEstimator extends StoryGuideEstimator {
     if (!progress.order.includes('bk')) {
       const sections = text.sections.filter(({ s }) => this.throughSection === undefined || s === undefined || s <= this.throughSection);
       const phaseIndex = progress.phase === null ? -1 : progress.order.indexOf(progress.phase);
+      if (progress.order.indexOf('lines') > phaseIndex) steps = await this.plusSteps(text, steps);
       const remaining = (step: string, calls: number) =>
         progress.phase === step
           ? Math.max(0, progress.total - progress.done)
@@ -112,16 +127,17 @@ export class BkStoryGuideEstimator extends StoryGuideEstimator {
             : 0;
       const strands = remaining('strands', sections.length);
       const guises = remaining('guises', Number(sections.length > 0));
-      if (!strands && !guises) return super.minutesLeft({ ...text, sections }, steps, models, progress);
+      const narrator = remaining('pov-naming', Number(sections.length > 0));
+      if (!strands && !guises && !narrator) return super.minutesLeft({ ...text, sections }, steps, models, progress);
       const hasOtherWork = progress.order.some(
         (step, index) =>
           Object.hasOwn(STORY_GUIDE_STEP_COSTS, step) &&
           (index === phaseIndex ? progress.done < progress.total : index > phaseIndex && steps.includes(step)),
       );
-      if (!hasOtherWork) return this.plusMinutes(strands, guises, models);
+      if (!hasOtherWork) return this.plusMinutes(strands, guises, narrator, models);
       const [base, minutes] = await Promise.all([
         super.minutesLeft({ ...text, sections }, steps, models, progress),
-        this.plusMinutes(strands, guises, models),
+        this.plusMinutes(strands, guises, narrator, models),
       ]);
       return base === null || minutes === null ? null : base + minutes;
     }

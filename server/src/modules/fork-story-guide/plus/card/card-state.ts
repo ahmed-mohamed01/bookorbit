@@ -1,4 +1,4 @@
-import type { StoryGuideEntityKind } from '@bookorbit/types';
+import type { AiJobSkipReason, StoryGuideEntityKind } from '@bookorbit/types';
 import { isPlaceholder, namedLater, type LineNames } from '../../../story-guides/pipeline/lines-step';
 import { escapeRegExp, nameKey, splitWords, WORD_CHAR } from '../../../story-guides/pipeline/name-text';
 import { ENGLISH_STORY_LEXICON } from '../../../story-guides/pipeline/story-lexicon';
@@ -18,6 +18,7 @@ import {
   RETENTION_APPEARANCES,
   SHOWN_FACT_SHARE,
   SIMILAR_TEXT_SHARE,
+  TIMELINE_NOTE_MAX_WORDS,
   type CardEra,
   type CardTier,
   type FactField,
@@ -44,6 +45,8 @@ export interface CardRow {
   timelineRoleRequired?: boolean;
   timelineRoleKey?: string;
   appeared?: false;
+  narratorStandIn?: true;
+  selfName?: true;
   guise?: { type: GuiseType; of: CardIdentity[]; revealed: boolean; starts: boolean };
   identities?: CardIdentity[];
 }
@@ -87,10 +90,11 @@ export interface CardChange {
   clear?: string[];
   joinedStrands?: string[];
   retire?: { field: string; index: number }[];
+  note?: string;
 }
 
 export type DropCounts = Record<string, number>;
-export type CardNames = LineNames & { seenInText?: (name: string) => boolean };
+export type CardNames = LineNames & { seenInText?: (name: string) => boolean; narratorStandIn?: true };
 export interface CardUnitResult {
   unit: number;
   era: CardEra;
@@ -98,6 +102,7 @@ export interface CardUnitResult {
   events: CardEvent[];
   raw: string[][];
   rawKeys?: string[];
+  rawSkips?: Record<string, AiJobSkipReason>;
   timelineRoles?: true;
   benchFocus?: readonly string[];
   dropped: DropCounts;
@@ -165,21 +170,154 @@ export function rebaseCards(cards: Map<number, CardState>, timeline: readonly Ch
   return { changed, closedLately };
 }
 
-export function replayCards(results: Iterable<CardUnitResult>, timeline?: readonly ChapterStrand[], through?: number) {
+export interface CardReplayBook {
+  kinds: readonly StoryGuideEntityKind[];
+  marks: ReadonlyMap<number, { type: GuiseType; from: number }>;
+}
+
+const NO_BOOK: CardReplayBook = { kinds: [], marks: new Map() };
+
+export interface OpenedCardUnit {
+  changed: Set<number>;
+  closed: { id: number; field: 'intro' | 'lately' }[];
+  marked: number[];
+}
+
+/**
+ * What happens to the cards when a unit starts, before its own changes: the strand rebase, the
+ * portrait intro it retires, and the lately a guise mark closes. The steps and the assembly share
+ * it, so a skipped unit cannot leave the steps comparing against an intro the payload dropped.
+ */
+export function openCardUnit(
+  cards: Map<number, CardState>,
+  timeline: readonly ChapterStrand[] | undefined,
+  unit: number,
+  book: CardReplayBook,
+  own: (id: number) => CardState = (id) => cards.get(id)!,
+): OpenedCardUnit {
+  const closed: OpenedCardUnit['closed'] = [];
+  let changed = new Set<number>();
+  if (timeline?.[unit]?.rebase) {
+    for (const id of cards.keys()) own(id);
+    const rebase = rebaseCards(cards, timeline, unit);
+    changed = rebase.changed;
+    closed.push(...rebase.closedLately.map((id) => ({ id, field: 'lately' as const })));
+    for (const id of changed) {
+      const card = cards.get(id)!;
+      if (card.seenPresent && card.texts.intro?.text && hasPortrait({ kind: book.kinds[id], tier: card.tier })) {
+        delete card.texts.intro;
+        closed.push({ id, field: 'intro' });
+      }
+    }
+  }
+  const marked: number[] = [];
+  for (const [id, mark] of book.marks) {
+    if (mark.from !== unit || mark.type === 'role' || !cards.has(id)) continue;
+    if (cards.get(id)!.texts.lately) {
+      delete own(id).texts.lately;
+      closed.push({ id, field: 'lately' });
+    }
+    marked.push(id);
+  }
+  return { changed, closed, marked };
+}
+
+export function replayCards(
+  results: Iterable<CardUnitResult>,
+  timeline?: readonly ChapterStrand[],
+  through?: number,
+  book: CardReplayBook = NO_BOOK,
+) {
   const cards = new Map<number, CardState>();
   const events: CardEvent[] = [];
   let next = 0;
   for (const { unit, era, changes, events: added } of [...results].sort((a, b) => a.unit - b.unit)) {
-    if (timeline) while (next <= unit) rebaseCards(cards, timeline, next++);
+    while (next <= unit) openCardUnit(cards, timeline, next++, book);
     for (const change of changes) applyCardChange(cards, change, unit, era, timeline?.[unit]);
     events.push(...added);
   }
   let rebased = new Set<number>();
-  if (timeline && through !== undefined) {
-    while (next < through) rebaseCards(cards, timeline, next++);
-    rebased = rebaseCards(cards, timeline, through).changed;
+  if (through !== undefined) {
+    while (next < through) openCardUnit(cards, timeline, next++, book);
+    rebased = openCardUnit(cards, timeline, through, book).changed;
   }
   return { cards, events, rebased };
+}
+
+export type CardReplayState = ReturnType<typeof replayCards>;
+
+const sameResults = (a: readonly CardUnitResult[], b: readonly CardUnitResult[], length = a.length) =>
+  a.length >= length && b.length >= length && a.slice(0, length).every((result, index) => result === b[index]);
+
+function copyOnWrite(cards: Map<number, CardState>, owned: Set<number>) {
+  return (id: number) => {
+    const card = cards.get(id)!;
+    if (owned.has(id)) return card;
+    const copy = structuredClone(card);
+    cards.set(id, copy);
+    owned.add(id);
+    return copy;
+  };
+}
+
+/**
+ * `replayCards` kept as a running prefix: each stored result is applied once per run, and a unit's
+ * state is a snapshot that shares untouched cards. Snapshots must be treated as read-only.
+ */
+export class CardReplay {
+  private cards = new Map<number, CardState>();
+  private owned = new Set<number>();
+  private events: CardEvent[] = [];
+  private applied: CardUnitResult[] = [];
+  private next = 0;
+  private last?: { unit: number; from: CardUnitResult[]; state: CardReplayState };
+
+  constructor(
+    readonly timeline: readonly ChapterStrand[] | undefined,
+    readonly book: CardReplayBook = NO_BOOK,
+  ) {}
+
+  before(unit: number, results: Iterable<CardUnitResult>): CardReplayState {
+    const needed = [...results].filter((result) => result.unit < unit).sort((a, b) => a.unit - b.unit);
+    if (this.last?.unit === unit && this.last.from.length === needed.length && sameResults(this.last.from, needed)) return this.last.state;
+    if (!sameResults(needed, this.applied, this.applied.length)) this.reset();
+    for (const result of needed.slice(this.applied.length)) this.apply(result);
+    const state = this.snapshot(unit);
+    this.last = { unit, from: needed, state };
+    return state;
+  }
+
+  private reset() {
+    this.cards = new Map();
+    this.owned = new Set();
+    this.events = [];
+    this.applied = [];
+    this.next = 0;
+  }
+
+  private apply(result: CardUnitResult) {
+    const own = copyOnWrite(this.cards, this.owned);
+    while (this.next <= result.unit) openCardUnit(this.cards, this.timeline, this.next++, this.book, own);
+    for (const change of result.changes) {
+      if (this.cards.has(change.id)) own(change.id);
+      applyCardChange(this.cards, change, result.unit, result.era, this.timeline?.[result.unit]);
+      this.owned.add(change.id);
+    }
+    this.events.push(...result.events);
+    this.applied.push(result);
+  }
+
+  private snapshot(unit: number): CardReplayState {
+    const cards = new Map(this.cards);
+    this.owned = new Set();
+    const own = copyOnWrite(cards, new Set());
+    let rebased = new Set<number>();
+    for (let next = this.next; next <= unit; next++) {
+      const opened = openCardUnit(cards, this.timeline, next, this.book, own);
+      if (next === unit) rebased = opened.changed;
+    }
+    return { cards, events: [...this.events], rebased };
+  }
 }
 
 export function contentWords(text: string): Set<string> {
@@ -215,13 +353,28 @@ export function guardedText(value: unknown, cap: number, names: CardNames, dropp
     const text = trimProfile(original, cap) ?? (trimFact ? trimFactAtClause(original, cap) : null);
     if (!text) countDrop(dropped, 'too-long');
     else if (isPlaceholder(text, lexicon)) countDrop(dropped, 'placeholder');
-    else if (lexicon.narrator.test(text)) countDrop(dropped, 'narrator');
+    else if (!names.narratorStandIn && lexicon.narrator.test(text)) countDrop(dropped, 'narrator');
     else if (lexicon.hedge.test(text)) countDrop(dropped, 'hedged');
     else if (namesFirstMetLater(text, names).length) countDrop(dropped, 'names-later-entity');
     else return text;
   }
   return undefined;
 }
+
+const NAME_PATTERN_CACHE_SIZE = 20000;
+const namePatterns = new Map<string, RegExp>();
+
+/** Case-insensitive name patterns, compiled once per spelling instead of once per row and field. */
+export function namePattern(source: string): RegExp {
+  let pattern = namePatterns.get(source);
+  if (!pattern) {
+    if (namePatterns.size >= NAME_PATTERN_CACHE_SIZE) namePatterns.clear();
+    namePatterns.set(source, (pattern = new RegExp(source, 'iu')));
+  }
+  return pattern;
+}
+
+const wholeName = (name: string) => namePattern(`(?<!${WORD_CHAR})${escapeRegExp(name.replace(/’/gu, "'"))}(?!${WORD_CHAR})`);
 
 const cleanFact = (text: string) => text.replace(/(?:\s*\(earlier\))+\s*$/iu, '');
 
@@ -234,6 +387,17 @@ const factTagPatterns = Object.fromEntries(
 ) as Partial<Record<StoryGuideEntityKind, RegExp>>;
 
 const sentenceSegmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' });
+const PUBLIC_NAME_CLAUSE_WORDS = 5;
+
+function firstSentence(text: string, honorifics: ReadonlySet<string>): string {
+  let sentence = '';
+  for (const { segment } of sentenceSegmenter.segment(text)) {
+    sentence += segment;
+    const last = /(\p{L}+)\.\s*$/u.exec(segment)?.[1];
+    if (!last || !honorifics.has(last.toLowerCase())) break;
+  }
+  return sentence;
+}
 
 const chapterReference = /\b(?:this|the)\s+chapter\b/iu;
 
@@ -279,6 +443,7 @@ export function guardCards(
   bondKey: (name: string) => string = nameKey,
 ): CardChange[] {
   const allowed = new Set(rows.map(({ id }) => id));
+  const standInLive = rows.some((row) => row.narratorStandIn) || undefined;
   const entries = new Map<number, Record<string, unknown>>();
   for (const item of answer) {
     const entry = item && typeof item === 'object' ? (item as Record<string, unknown>) : undefined;
@@ -294,7 +459,20 @@ export function guardCards(
       ),
       ...(changes.get(id)?.add ?? []).filter(({ field }) => personaTraitFields.has(field)).map(({ text }) => text),
     ]);
-    changes.set(row.id, guardRow(row, entries.get(row.id) ?? {}, prior, era, names, turningPoints.has(row.id), dropped, personaFacts, bondKey));
+    changes.set(
+      row.id,
+      guardRow(
+        row,
+        entries.get(row.id) ?? {},
+        prior,
+        era,
+        { ...names, narratorStandIn: standInLive },
+        turningPoints.has(row.id),
+        dropped,
+        personaFacts,
+        bondKey,
+      ),
+    );
   };
   for (const row of rows) if (row.guise?.type === 'persona') guard(row);
   for (const row of rows) if (!changes.has(row.id)) guard(row);
@@ -321,7 +499,7 @@ function guardRow(
   answer: Record<string, unknown>,
   prior: ReadonlyMap<number, CardState>,
   era: CardEra,
-  names: LineNames,
+  names: CardNames,
   turningPoint: boolean,
   dropped: DropCounts,
   personaFacts: readonly string[],
@@ -340,7 +518,10 @@ function guardRow(
     (earlier ? !seenPresent : !card?.death || !!card.death.strand);
   const persona = row.guise?.type === 'persona';
   const invented = row.guise?.type === 'invented';
-  const lineGrace = grace || Boolean(persona && row.guise?.starts);
+  const nameStart = row.selfName && namePattern(`^${escapeRegExp(row.name.replace(/’/gu, "'"))}(?!${WORD_CHAR})`);
+  const startsWithSelfName = (text: string) => nameStart && nameStart.test(text.replace(/’/gu, "'"));
+  const addsSelfName = row.selfName && !startsWithSelfName(card?.texts.line?.text ?? '');
+  const lineGrace = grace || addsSelfName || Boolean(persona && row.guise?.starts);
   const fields = cardFields(row.kind, row.tier, row.guise?.type);
   const portrait = hasPortrait(row);
   const textFields = fields.texts.filter(({ id }) => !portrait || id !== 'intro');
@@ -350,6 +531,7 @@ function guardRow(
     if (row.reframeEarlier) return field === 'line' || field === 'intro';
     if (field === 'role') return row.timelineRoleRequired === true;
     if (row.reviseTimelineRole && (field === 'line' || field === 'intro')) return true;
+    if (addsSelfName && field === 'line') return true;
     if (field === 'members') return true;
     if (field === 'then') return earlier && !invented && row.kind === 'character';
     if (persona && (field === 'lately' || (field === 'intro' && row.tier === 'brief'))) return false;
@@ -359,7 +541,7 @@ function guardRow(
   if (row.kind === 'character' && !invented) supported.add('then');
   const values = new Map<string, unknown>();
   for (const [key, value] of Object.entries(answer)) {
-    if (key === 'id' || key === 'died' || key === 'restate') continue;
+    if (key === 'id' || key === 'died' || key === 'restate' || key === 'note') continue;
     if (!supported.has(key)) countDrop(dropped, 'tier-or-field');
     else if (!permitted(key)) countDrop(dropped, 'era');
     else values.set(key, value);
@@ -368,7 +550,7 @@ function guardRow(
   const checkText = (value: unknown, words: number, field: string, list = false) => {
     if (typeof value === 'string') {
       let text = value;
-      if (portrait && field === 'line') text = sentenceSegmenter.segment(text.trim()).containing(0)?.segment ?? '';
+      if (portrait && field === 'line') text = firstSentence(text.trim(), (names.lexicon ?? ENGLISH_STORY_LEXICON).honorifics);
       if (row.kind === 'place' && (field === 'intro' || list) && chapterReference.test(text)) {
         countDrop(dropped, 'chapter-reference');
         return undefined;
@@ -392,15 +574,22 @@ function guardRow(
     const current = card?.texts[id];
     const memberTexts = joined.flatMap((member) => member.texts[id] ?? []);
     if (id === 'intro' && needsRole && !role) continue;
-    let value = id === 'role' ? role : values.has(id) ? checkText(values.get(id), words, id) : undefined;
+    const hasName = (text: string | undefined, name: string) => Boolean(text) && wholeName(name).test(text!.replace(/’/gu, "'"));
+    const raw = values.get(id);
+    const aliasWords =
+      id === 'line' && row.selfName && typeof raw === 'string'
+        ? Math.max(0, ...(row.aliases ?? []).filter((alias) => hasName(raw, alias)).map((alias) => splitWords(alias).length))
+        : 0;
+    const cap = words + (aliasWords ? aliasWords + PUBLIC_NAME_CLAUSE_WORDS : 0);
+    let value = id === 'role' ? role : values.has(id) ? checkText(raw, cap, id) : undefined;
     const namesWearer = (text: string) =>
-      row.guise?.of.some(({ names, name }) =>
-        [...names, name].some((spelling) =>
-          new RegExp(`(?<!${WORD_CHAR})${escapeRegExp(spelling.replace(/’/gu, "'"))}(?!${WORD_CHAR})`, 'iu').test(text.replace(/’/gu, "'")),
-        ),
-      );
+      row.guise?.of.some(({ names, name }) => [...names, name].some((spelling) => wholeName(spelling).test(text.replace(/’/gu, "'"))));
     if (persona && id === 'line' && value && !namesWearer(value)) {
       countDrop(dropped, 'persona-line');
+      value = undefined;
+    }
+    if (row.selfName && id === 'line' && value && !startsWithSelfName(value)) {
+      countDrop(dropped, 'self-name-first');
       value = undefined;
     }
     const comparable = id === 'line' || id === 'intro';
@@ -424,7 +613,8 @@ function guardRow(
     const inherited = memberTexts.reduce<DatedCardText | undefined>((best, text) => (!best || text.from > best.from ? text : best), current);
     const fallback = !grace && (rule === 'churn' || !current) && inherited !== current ? checkText(inherited?.text, words, id) : undefined;
     const next = (problem ? undefined : value) ?? fallback;
-    if (next && next !== current?.text && (!persona || id !== 'line' || namesWearer(next))) texts[id] = next;
+    if (next && next !== current?.text && (id !== 'line' || ((!persona || namesWearer(next)) && (!row.selfName || startsWithSelfName(next)))))
+      texts[id] = next;
   }
 
   const add: NonNullable<CardChange['add']> = [];
@@ -551,6 +741,11 @@ function guardRow(
       for (const [index, fact] of facts.entries()) if (fact.until === undefined) retire.push({ field, index });
     }
   const joinedStrands = joined.flatMap((member) => member.seenStrands ?? []);
+  let note: string | undefined;
+  if (answer.note !== undefined) {
+    if (row.kind !== 'character' || row.guise || row.appeared === false || row.reframeEarlier) countDrop(dropped, 'note-row');
+    else note = guardedText(answer.note, TIMELINE_NOTE_MAX_WORDS, names, dropped);
+  }
   return {
     id: row.id,
     tier: row.tier,
@@ -565,6 +760,7 @@ function guardRow(
     ...(retire.length > 0 && { retire }),
     ...(confirmed ? { confirmed: true as const } : {}),
     ...(joinedStrands.length > 0 && { joinedStrands }),
+    ...(note && { note }),
   };
 }
 

@@ -9,6 +9,7 @@ import {
   MAX_EVENTS_PER_UNIT,
   MAX_EVENT_PEOPLE,
   PERSON_LINE_WORDS,
+  TIMELINE_NOTE_WORDS,
 } from './card-fields';
 
 const [looks, nature, bonds, skills] = CARD_FIELDS.character.lists;
@@ -21,6 +22,7 @@ const PEOPLE = `You keep reference cards for people in a novel. A reader who has
 - bonds: named people with lasting ties shown in this chapter part, such as family, an oath, love, rivalry, a mentor or a partner. An encounter alone does not establish a bond. Write "Name: relation" with at most ${bonds.words} words per item and keep up to ${bonds.cap} live bonds. One entry per person across known aliases and guises. Family terms require stated blood, marriage or adoption. Use "father figure" or "mother figure" only if the text treats the person that way. Otherwise give their actual role, such as master, leader or patron.
 - skills: trades, training, powers, magic, ranks, levels and their own gear, as "Name: detail" or the name alone.
 - lately: where they are and what they are in the middle of at the end, at most ${CARD_FIELDS.character.texts[2].words} words in the present tense. Write a state.
+- note: one sentence for the timeline of this person's story, aiming under ${TIMELINE_NOTE_WORDS} words: what this person does or what happens to them in this chapter part, in the chapter part's instructed tense and the third person, about this person only. Leave note out when they do nothing here: being mentioned, remembered or talked about, or someone else acting, does not count. Report a claim as something said, never as fact.
 
 On the first full description of a person with a full card, record every supported field. In any chapter part that describes an appearance detail or ability the card does not yet have, send it in looks or skills even if nothing else changes. Check these fields before sending only lately or leaving a person out.
 - Send the whole line or intro only to add a lasting fact, preserving current facts, or when the chapter makes something untrue. Put recent plot in lately or a key event.
@@ -35,7 +37,7 @@ On the first full description of a person with a full card, record every support
 - Each row is one person. Write only facts about that person on their row. When the chapter is mostly about someone who has no row, send nothing for them, and send a listed person nothing beyond what the chapter shows about that person.
 - Leave out any field the chapter gives nothing for.
 
-Use only this chapter and these cards. Never use knowledge of the book, series or adaptations. Do not guess, hedge or name anyone the chapter and cards have not named. Never use "the narrator". Write in the language of the chapter.
+Use only this chapter and these cards. Never use knowledge of the book, series or adaptations. Do not guess, hedge or name anyone the chapter and cards have not named. For a first-person character, begin the identity line with the row name. Describe the character in the third person, using the pronouns the book uses for them. For an unnamed narrator row, use "the narrator" in the language of the chapter and avoid gendered pronouns until the text supplies them. When a row is marked narrator self-name, start the identity line with the self-name shown as the row name. Rewrite the line if it starts with a previous name. When the chapter shows who addresses or refers to the character by a public name, say who uses the public name. Before the self-name is revealed in the row, use the public row name and omit the private name. Do not repeat the row name as its own description. Never mention point of view, who tells the story, or the act of narrating it. Write in the language of the chapter.
 Never write the words strand, earlier strand or later strand in any text; say flashbacks or name the time instead.
 A character's accusation, rumour, prophecy, cover story or mistaken belief is a claim. Keep claims out of line, intro and fact lists. Lately can describe a character's response to a claim.`;
 
@@ -49,9 +51,9 @@ For a claim, the event is the saying. Name who says it and set claim to true. Co
 Set past to true for something recounted from before the main story and write that event in past tense. Omit claim, past and replaces when absent. Quote the chapter only in quote.
 
 Example, from an invented book. Maren Voss pilots ships in Saltmere and raised her brother Tobin after their mother drowned. She can read currents by moonlight and has a rope scar on her left palm. Orrin strips Maren's licence after she wrecks the Heron to stop a slaver. A dockhand accuses her of taking silver to do it. Maren spends the evening mending nets with Tobin.
-{"people":[{"id":4,"line":"Maren Voss is a former Saltmere harbour pilot and Tobin’s elder sister.","looks":["rope scar on her left palm"],"bonds":["Tobin: younger brother she raised"],"skills":["Navigation: reads currents by moonlight"],"lately":"Out of work in Saltmere and looking for a way to clear her name."}],"events":[{"text":"Orrin strips Maren Voss of her pilot's licence after she wrecks the Heron.","who":[4,9],"where":21,"quote":"struck the bar with a sound like a door closing","weight":3},{"text":"A dockhand accuses Maren Voss of taking silver to wreck the Heron.","who":[4],"where":21,"quote":"paid in silver, I heard","weight":2,"claim":true}]}
+{"people":[{"id":4,"line":"Maren Voss is a former Saltmere harbour pilot and Tobin’s elder sister.","looks":["rope scar on her left palm"],"bonds":["Tobin: younger brother she raised"],"skills":["Navigation: reads currents by moonlight"],"lately":"Out of work in Saltmere and looking for a way to clear her name.","note":"Maren wrecks the Heron to stop a slaver and loses her pilot's licence."}],"events":[{"text":"Orrin strips Maren Voss of her pilot's licence after she wrecks the Heron.","who":[4,9],"where":21,"quote":"struck the bar with a sound like a door closing","weight":3},{"text":"A dockhand accuses Maren Voss of taking silver to wreck the Heron.","who":[4],"where":21,"quote":"paid in silver, I heard","weight":2,"claim":true}]}
 In the next chapter Maren sails to the salt flats to find the slaver’s buyer. Send only the changed state.
-{"people":[{"id":4,"lately":"On the salt flats, hunting the slaver’s buyer."}],"events":[]}`;
+{"people":[{"id":4,"lately":"On the salt flats, hunting the slaver’s buyer.","note":"Maren sails to the salt flats to find the slaver’s buyer."}],"events":[]}`;
 
 const EARLIER_RULES = `Write all facts, events and descriptions from this strand in past tense. For someone seen in the present, update a brief intro only to add a lasting past fact, using past tense and keeping present facts. Nature and skills may gain facts this chapter shows. They are kept as facts of that earlier time. The same rule applies to bonds. Keep existing details for any bond already on the card. Leave out line, looks, gone and lately. People who live only in the earlier strand so far get a normal card for this time, without lately. All events in this chapter are earlier, so leave past out.
 For each person you write facts for, you may send then: a heading of at most ${TIME_LABEL_WORDS} words for who they
@@ -64,11 +66,11 @@ const GUISES = `A row marked "identity of [id]" is a part that person plays, not
   serves, at most 35 words. story: the past, home, family and means the identity claims, each a few
   words. looks: the dress, props, voice and bearing of the disguise. nature: how the identity comes
   across to those who meet it, as performed. bonds: named people who deal with it, as "Name: what
-  they take it for", or "Name: knows the truth". Leave out lately. For a brief identity send only line and part.
+  they take it for", or "Name: knows the truth". Leave out lately and note. For a brief identity send only line and part.
 - On the real person's row: only what is true of them underneath. A manner, opinion, past or tie
   they show only as part of the act never goes in their nature, looks or bonds. Skill at playing
   the part is theirs and goes in their skills. Their lately says what they are doing, and may name
-  the identity they are using.
+  the identity they are using, and their note says what they do under it.
 - A cover story is not a claim to keep out here: it is what the identity's row is for.
 - A row marked "revealed now" was written as if it were a person. Rewrite its line to say whose
   identity it is. Leave its other facts: they describe the part.
@@ -99,6 +101,7 @@ const people = (earlier: boolean, guises: boolean) =>
         bonds: array(string),
         skills: array(string),
         lately: string,
+        note: string,
         gone: array(string),
         died: boolean,
         restate: array(object({ tag: string, text: string }, ['tag', 'text'])),
@@ -135,7 +138,7 @@ export function peoplePrompt(user: string, timeline: keyof typeof TIMELINE, with
     ].join('\n\n'),
     user,
     schema: object({ people: people(timeline === 'earlier', guises), ...(withEvents && { events }) }, ['people']),
-    maxOutputTokens: 12000,
+    maxOutputTokens: 8000,
     effort: 'medium',
   };
 }

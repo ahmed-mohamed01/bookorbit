@@ -2,6 +2,8 @@ import { AiUnitSkipped } from '../../ai-jobs/ai-feature';
 import { linesUnits } from '../../story-guides/pipeline/lines-step';
 import { fakeStepContext, syntheticNames, syntheticText, type SyntheticEntry } from '../../story-guides/pipeline/step-context.testing';
 import { cardTimeline } from './card/card-step';
+import { mergePlusNames } from './plus-merge';
+import { namesResults } from '../../story-guides/pipeline/step-context';
 import { strandTimeline, strandsStep } from './strands';
 
 const later = { strand: 'new', when: 'after', than: 'A', note: 'Adults on the coast.' };
@@ -28,6 +30,52 @@ describe('Story Guide Plus strands', () => {
       { strand: 'B', main: 'B', earlier: ['A'], rebase: true },
     ]);
     expect([...prefix.chapters.values()].slice(0, 2)).toEqual([...full.chapters.values()].slice(0, 2));
+  });
+
+  it('checks strand labels against the first part of a split chapter', () => {
+    const results = fiction(
+      [['Maren keeps watch.', 'Elric takes over.']],
+      { 1: [1, 1] },
+      {
+        c1p1: [['Maren']],
+        c1p2: [['Elric']],
+      },
+    );
+    const text = results.text.book;
+    const merge = mergePlusNames(text.passages, namesResults(fakeStepContext(results)));
+    const c1 = { note: 'A watch at the harbour.' };
+    const chaptersFor = (label: string) => {
+      const ctx = fakeStepContext({ ...results, merge: { book: merge }, strands: { c1: { ...c1, label } } });
+      return cardTimeline(linesUnits(text), strandTimeline()(ctx))!;
+    };
+    expect(chaptersFor('Elric on Watch').every(({ labels }) => !labels?.A)).toBe(true);
+    expect(chaptersFor('Maren on Watch').map(({ labels }) => labels?.A)).toEqual(['Maren on Watch', 'Maren on Watch']);
+  });
+
+  it('joins a same-period point of view to its neighbour and dates only years-apart strands', () => {
+    const results = fiction([['a '.repeat(30)], ['b '.repeat(90)], ['c '.repeat(90)], ['d '.repeat(90)], ['e'], ['f']]);
+    const strands = {
+      c1: { note: 'An adult soldier at the wall.' },
+      c2: { strand: 'new', gap: 'same_period', than: 'A', note: 'Another soldier elsewhere.' },
+      c3: { strand: 'new', gap: 'years_before', than: 'A', note: 'The soldier as a child.' },
+      c4: { strand: 'new', gap: 'years_after', than: 'A', note: 'The soldier long afterwards.' },
+      c5: { strand: 'new', gap: 'same_period', than: 'B', note: 'A classmate of the child.' },
+      c6: { strand: 'new', than: 'A', note: 'No gap given.' },
+    };
+    const timeline = strandTimeline()(fakeStepContext({ ...results, strands }))!;
+    expect(timeline.strands.map(({ id, note }) => [id, note])).toEqual([
+      ['B', 'The soldier as a child.'],
+      ['A', 'An adult soldier at the wall.'],
+      ['C', 'The soldier long afterwards.'],
+    ]);
+    expect([...timeline.chapters.values()]).toMatchObject([
+      { strand: 'A', main: 'A', earlier: [] },
+      { strand: 'A', main: 'A', earlier: [] },
+      { strand: 'B', main: 'A', earlier: ['B'] },
+      { strand: 'C', main: 'C', earlier: ['B', 'A'] },
+      { strand: 'B', main: 'C', earlier: ['B', 'A'] },
+      { strand: 'C', main: 'C', earlier: ['B', 'A'] },
+    ]);
   });
 
   it('lifts the earlier label when a thin later frame drops below 25%', () => {
@@ -89,8 +137,13 @@ describe('Story Guide Plus strands', () => {
     expect(step.units(ctx)).toHaveLength(14);
     expect(await step.run(ctx, { id: 'c1' })).toEqual(seeded.c1);
     expect(ctx.requests[0].schema?.required).toEqual(['note', 'label']);
+    expect(await step.run(ctx, { id: 'c2' })).toEqual({ strand: 'A' });
+    const placement = ctx.requests[1];
+    expect(placement.schema?.properties).toMatchObject({ gap: { enum: ['same_period', 'years_before', 'years_after'] } });
+    expect(placement.schema?.properties).not.toHaveProperty('when');
+    expect(placement.system).toContain('a new point of view, place or group of people in the same period is not a new\n  strand');
     expect(await step.run(ctx, { id: 'c13' })).toEqual({ strand: 'A' });
-    const request = ctx.requests[1];
+    const request = ctx.requests[2];
     expect(request).toMatchObject({ effort: 'minimal', maxOutputTokens: 200 });
     expect(request.user.match(/^\d+\. Heading.*$/gm)).toHaveLength(12);
     expect(request.user).toContain('13. Heading 13 -> ?');

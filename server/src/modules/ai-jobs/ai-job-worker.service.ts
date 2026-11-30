@@ -145,6 +145,7 @@ export class AiJobWorker implements OnApplicationShutdown {
         if (!done) return;
         await this.activity.record(row.id, 'info', null, 'completed', { coverage: Math.round(outcome.artifact.coverage * 1000) / 1000 });
         await this.learn(row, outcome.timings);
+        await this.registry.get(row.feature)?.published?.(done);
         await this.ports.budget.release(row.id).catch(() => undefined);
         await this.notifier.notify(done, 'completed');
         return;

@@ -36,6 +36,7 @@ const facts: Record<string, string> = {
 };
 
 export const WORLD_FAMILIES = [['place'], ['group'], ['object', 'idea', 'event']] as const;
+export const WORLD_ROWS_PER_REQUEST = 30;
 type WorldKind = (typeof WORLD_FAMILIES)[number][number];
 
 export function worldPrompt(family: readonly WorldKind[], user: string, earlier: boolean): AiStepRequest {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import type { AiJobModels, AiJobSkipReason, ForkStoryGuidePayload } from '@bookorbit/types';
 import { AiUnitSkipped, type AiAssembleContext } from '../../../ai-jobs/ai-feature';
+import { AiError } from '../../../ai/ai-client.types';
 import { linesUnits } from '../../../story-guides/pipeline/lines-step';
 import { mergeResult, namesResults, reviewResult, textResult } from '../../../story-guides/pipeline/step-context';
 import { storyLexicon } from '../../../story-guides/pipeline/story-lexicon';
@@ -15,6 +16,7 @@ import { createPlusStoryGuidePipeline } from '../create-plus-pipeline';
 import type { PlusStoryGuidePayload } from '../passage-count';
 import { mergePlusNames } from '../plus-merge';
 import { applyPlusReview, type PlusReviewResult } from '../plus-review';
+import { narratedView } from '../narrator-step';
 import { plusTextResult } from '../plus-mode';
 
 export interface StoredStep {
@@ -49,12 +51,16 @@ function savedReplies(saved: CardUnitResult, label: string): NonNullable<CardSte
   );
   assert(!saved.rawKeys || saved.rawKeys.length === saved.raw.length, `Invalid reply keys for ${label}`);
   const groups = new Map(saved.rawKeys?.map((key, index) => [key, [...saved.raw[index]]]));
+  const cutShort = new Set(saved.rawKeys?.filter((_, index) => saved.raw[index].length === 0));
   let next = 0;
   // eslint-disable-next-line @typescript-eslint/require-await
   return async (key) => {
     if (!saved.rawKeys && !groups.has(key) && next < saved.raw.length) groups.set(key, [...saved.raw[next++]]);
     const replies = groups.get(key);
     if (!replies && !key.startsWith('portrait:')) throw new Error(`Missing stored answer for ${label} (${key})`);
+    const reason = saved.rawSkips?.[key];
+    if (reason) throw new AiUnitSkipped(reason);
+    if (cutShort.has(key)) throw new AiError('too-long', 'cut short');
     const text = replies?.shift();
     if (text === undefined) throw new AiUnitSkipped('invalid-json');
     return { text, usage: { input: 0, output: 0 }, finish: 'stop', model: 'replay' };
@@ -142,6 +148,7 @@ export async function replayCardPayload(
     format: payload.format,
   };
 
+  const narrated = narratedView();
   async function run(step: string, runner: ReturnType<typeof peopleCardStep>, saved: ReadonlyMap<string, CardUnitResult>, units: string[]) {
     const replayed = new Map<string, unknown>();
     data.set(step, replayed);
@@ -161,7 +168,7 @@ export async function replayCardPayload(
         completeCard: savedReplies(result, `${step}/${id}`),
       };
       try {
-        replayed.set(id, await runner.run(replay, { id }));
+        replayed.set(id, await runner.run(narrated(replay), { id }));
       } catch (error) {
         if (!(error instanceof AiUnitSkipped)) throw error;
       }
@@ -181,7 +188,7 @@ export async function replayCardPayload(
       'cards',
       world,
       savedWorld,
-      world.units(ctx).map(({ id }) => id),
+      world.units(narrated(ctx)).map(({ id }) => id),
     );
   const pipeline = createPlusStoryGuidePipeline(
     {
@@ -211,5 +218,11 @@ export async function replayCardPayload(
     else delete tie.until;
     return tie;
   });
-  return { ...replayed, ties, pipeline: payload.pipeline, builtAt: payload.builtAt };
+  return {
+    ...replayed,
+    ties,
+    pipeline: payload.pipeline,
+    builtAt: payload.builtAt,
+    ...(replayed.chronicle && { chronicle: { ...replayed.chronicle, basis: payload.builtAt } }),
+  };
 }

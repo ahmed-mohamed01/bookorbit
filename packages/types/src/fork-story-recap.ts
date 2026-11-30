@@ -4,13 +4,15 @@ import type { StoryGuideEntity, StoryGuideJoin, StoryGuidePayloadV1 } from "./st
 import type { ForkStoryGuideCard, ForkStoryGuideEvent, ForkStoryGuideGuise, ForkStoryGuideStrand, ForkStoryGuideTie } from "./fork-story-guide-card";
 
 export * from "./fork-story-guide-card";
+export * from "./fork-story-guide-build";
 
 export type ForkStoryGuidePayload = Omit<StoryGuidePayloadV1, "entities" | "ties"> & {
   entities: (Omit<StoryGuideEntity, "joins"> &
     Partial<Pick<BookKnowledgeXrayEntity, "importance" | "count">> & {
       card?: ForkStoryGuideCard;
+      narratorStandIn?: true;
       guise?: ForkStoryGuideGuise;
-      joins: (StoryGuideJoin & { card?: ForkStoryGuideCard })[];
+      joins: (StoryGuideJoin & { card?: ForkStoryGuideCard; narratorStandIn?: true })[];
     })[];
   ties: ForkStoryGuideTie[];
   events?: ForkStoryGuideEvent[];

@@ -1,4 +1,11 @@
-import type { ForkStoryGuideCard, ForkStoryGuideEvent, ForkStoryGuideStrand, ForkStoryGuideTie, StoryGuideAnchor } from '@bookorbit/types';
+import type {
+  ForkStoryGuideCard,
+  ForkStoryGuideEvent,
+  ForkStoryGuideStrand,
+  ForkStoryGuideTie,
+  StoryGuideAnchor,
+  StoryGuideChronicle,
+} from '@bookorbit/types';
 import { compareAnchors } from '../../../story-guides/fixes/apply-fixes';
 import { escapeRegExp, WORD_CHAR } from '../../../story-guides/pipeline/name-text';
 import { EVENT_VIEW_LIMIT, hasPortrait, LATELY_STALE_UNITS, PERSON_KEY_EVENTS_PER_END, VISIBLE_MAJOR_EVENTS_LIMIT } from '../card/card-fields';
@@ -49,11 +56,12 @@ function cardEvents(
   const person = hasPortrait({ kind: entity.kind, tier: card.tier });
   if (card.tier !== 'full' || (!person && cap === undefined)) return { recent: [], key: [], hidden: 0 };
   const matching = matchingCardEvents(events, entity, visible);
-  const order = (a: ForkStoryGuideEvent, b: ForkStoryGuideEvent) => compareAnchors(a.through, b.through) || a.id - b.id;
+  const storyOrder = (a: ForkStoryGuideEvent, b: ForkStoryGuideEvent) => compareAnchors(a.at ?? a.through, b.at ?? b.through) || a.id - b.id;
+  const order = (a: ForkStoryGuideEvent, b: ForkStoryGuideEvent) => compareAnchors(a.through, b.through) || storyOrder(a, b);
   const timeline = (a: ForkStoryGuideEvent, b: ForkStoryGuideEvent) =>
     Number(isEarlier(b)) - Number(isEarlier(a)) ||
     (isEarlier(a) && isEarlier(b) ? (ranks.get(a.strand ?? '') ?? Infinity) - (ranks.get(b.strand ?? '') ?? Infinity) : 0) ||
-    a.id - b.id;
+    storyOrder(a, b);
   if (person) {
     const latest = appearances.slice(-LATELY_STALE_UNITS);
     const recent = matching
@@ -64,8 +72,7 @@ function cardEvents(
           latest.some((anchor) => compareAnchors(event.through, anchor) === 0),
       )
       .sort(order)
-      .slice(-3)
-      .reverse();
+      .slice(-3);
     const major = matching.filter((event) => event.weight === 3 && !recent.includes(event)).sort(timeline);
     const key = [...new Set([...major.slice(0, PERSON_KEY_EVENTS_PER_END), ...major.slice(-PERSON_KEY_EVENTS_PER_END)])];
     return { recent, key, hidden: major.length - key.length };
@@ -78,13 +85,14 @@ function cardEvents(
 
 function tieDescription(
   tie: ForkStoryGuideTie,
+  earlier: boolean,
   other: string,
   outgoing: boolean,
   chapter: (s: number) => string,
   visible: (anchor: StoryGuideAnchor) => boolean,
 ): string {
   const text = outgoing ? `${tie.label} ${other}` : `${other} ${tie.label} this entry`;
-  const time = [tie.earlier ? 'earlier' : '', tie.until && visible(tie.until) ? `until ${chapter(tie.until.s)}` : ''].filter(Boolean);
+  const time = [earlier ? 'earlier' : '', tie.until && visible(tie.until) ? `until ${chapter(tie.until.s)}` : ''].filter(Boolean);
   return time.length ? `${text} (${time.join(', ')})` : text;
 }
 
@@ -97,6 +105,7 @@ export function renderCardDescription(
   entities: readonly Entity[] = [],
   ties: readonly ForkStoryGuideTie[] = [],
   chapter: (s: number) => string = (s) => `Chapter ${s + 1}`,
+  chronicle?: StoryGuideChronicle,
 ): string {
   const sections: string[] = [];
   const textAt = (section: ForkStoryGuideCard['sections'][number] | undefined) => {
@@ -104,8 +113,12 @@ export function renderCardDescription(
     return version && (!version.until || !visible(version.until)) ? version.text : undefined;
   };
   const guise = entity.guise && visible(entity.guise.from) ? entity.guise : undefined;
-  const nameAt = (entry: Pick<Entity, 'name' | 'names'>) =>
-    entry.names.find(({ at, text }) => text === entry.name && visible(at))?.text ?? entry.names.find(({ at }) => visible(at))?.text;
+  const nameAt = (entry: Pick<Entity, 'name' | 'names'> & Partial<Pick<Entity, 'joins'>>) => {
+    const names = [...entry.names, ...(entry.joins ?? []).filter(({ at }) => visible(at)).flatMap(({ names }) => names)]
+      .filter(({ at }) => visible(at))
+      .sort((a, b) => compareAnchors(a.at, b.at));
+    return names.find(({ text }) => text === entry.name)?.text ?? names[0]?.text;
+  };
   const lineAt = (entry: Entity) => entry.lines.findLast(({ through }) => visible(through))?.text;
   const behind =
     guise?.of.flatMap(({ key, from }) => {
@@ -133,15 +146,26 @@ export function renderCardDescription(
         ...entry.joins.filter(({ at }) => visible(at)).map(({ key }) => [key, entry] as const),
       ]),
     );
+    const strandEarlier = (id: string) =>
+      strands.find((strand) => strand.id === id)?.earlier.some(({ from, until }) => visible(from) && (!until || !visible(until))) ?? false;
+    const tieEarlier = (tie: ForkStoryGuideTie) => (tie.strands?.length ? tie.strands.every(strandEarlier) : Boolean(tie.earlier));
     const lines = ties.flatMap((tie) => {
       if (!visible(tie.at)) return [];
       const outgoing = own.has(tie.a);
       if (!outgoing && !own.has(tie.b)) return [];
       const entry = entries.get(outgoing ? tie.b : tie.a);
       const name = entry && nameAt(entry);
-      return name ? [tieDescription(tie, name, outgoing, chapter, visible)] : [];
+      return name ? [tieDescription(tie, tieEarlier(tie), name, outgoing, chapter, visible)] : [];
     });
     if (lines.length) sections.push('Ties', ...lines.map((line) => `- ${line}`));
+  };
+  const writeTimeline = () => {
+    const own = [entity.key, ...entity.joins.filter(({ at }) => visible(at)).map(({ key }) => key)];
+    const notes = own
+      .flatMap((key) => chronicle?.entities[key]?.timeline ?? [])
+      .filter(({ note, at, through }) => note && visible(at) && visible(through))
+      .sort((a, b) => compareAnchors(a.through, b.through) || compareAnchors(a.at, b.at));
+    if (notes.length) sections.push('Timeline', ...notes.map(({ note }) => `- ${note}`));
   };
   const writeIdentities = () =>
     write(
@@ -170,6 +194,7 @@ export function renderCardDescription(
     if (guise?.type === 'persona' && behind.length) sections.push(`Identity of ${behind.join(', ')}`);
     else write('', lineAt(entity));
     writeIdentities();
+    writeTimeline();
     writeTies();
     return sections.join('\n');
   }
@@ -260,15 +285,17 @@ export function renderCardDescription(
       write(label, section.id === 'looks' ? present.join('; ') : plain);
     }
   };
-  if (portrait && !earlierOnly && guise?.type !== 'persona') {
-    const lately = card.sections.find(({ id }) => id === 'lately');
+  let nowDue = portrait && !earlierOnly && guise?.type !== 'persona';
+  const writeNow = (lately?: ForkStoryGuideCard['sections'][number]) => {
+    nowDue = false;
     const beforeNow = sections.length;
     if (lately) writeSection(lately);
     if (recent.length && sections.length === beforeNow) sections.push('Now');
     sections.push(...recent.map(bullet));
-  }
+  };
   let personasWritten = false;
   for (const section of card.sections) {
+    if (portrait && section.id === 'lately' && nowDue) writeNow(section);
     if (portrait && (section.id === 'intro' || section.id === 'lately')) continue;
     writeSection(section);
     if (section.id === 'bonds') {
@@ -277,6 +304,7 @@ export function renderCardDescription(
     }
   }
   if (!personasWritten) writeIdentities();
+  if (nowDue) writeNow();
   if (invented.length && !card.sections.some(({ id }) => id === 'story')) write('Cover story', invented.map(nameAt).filter(Boolean).join('; '));
   const wearerKeys = new Set([entity.key, ...entity.joins.filter(({ at }) => visible(at)).map(({ key }) => key)]);
   const identityEvents = identities.flatMap((entry) => {
@@ -300,6 +328,7 @@ export function renderCardDescription(
     for (const { name, items } of identityEvents) sections.push(`As ${name}`, ...items.map(bullet));
     if (hidden) sections.push(`${hidden} more in the timeline`);
   }
+  writeTimeline();
   writeTies();
   return sections.join('\n');
 }

@@ -24,12 +24,24 @@ import { StoryGuidePlusSettingsService } from '../plus/plus-settings.service';
 import { storyGuidePlusConfig } from '../plus/plus.config';
 import { createBkStoryGuidePipeline } from './bk-story-guide-pipeline';
 import { BkStoryGuideRunner } from './bk-story-guide-runner.service';
+import { StoryGuideBuildStatsSchemaBootstrapService } from '../build-stats/story-guide-build-stats-schema-bootstrap.service';
+import { StoryGuideBuildStatsRepository } from '../build-stats/story-guide-build-stats.repository';
+import { StoryGuideBuildStatsService } from '../build-stats/story-guide-build-stats.service';
+
+export function savedModeReader(jobs: Pick<AiJobsService, 'readArtifact'>) {
+  return async (key: string) => {
+    const artifact = await jobs.readArtifact(STORY_GUIDE_FEATURE, key, [1]);
+    if (artifact.kind !== 'found' || !artifact.body || typeof artifact.body !== 'object') return null;
+    const { pipeline } = artifact.body as { pipeline?: unknown };
+    return typeof pipeline === 'string' && /^x\d+\.bk\d+\.as\d+$/.test(pipeline) ? parseModeAnswer(artifact.body) : null;
+  };
+}
 
 @Module({
   imports: [AiModule, BookKnowledgeModule, AppSettingsModule, ConfigModule.forFeature(storyGuidePlusConfig)],
   controllers: [StoryGuidePlusSettingsController],
-  providers: [BkStoryGuideRunner, StoryGuidePlusSettingsService],
-  exports: [BkStoryGuideRunner, StoryGuidePlusSettingsService, ConfigModule],
+  providers: [BkStoryGuideRunner, StoryGuidePlusSettingsService, StoryGuideBuildStatsRepository, StoryGuideBuildStatsSchemaBootstrapService],
+  exports: [BkStoryGuideRunner, StoryGuidePlusSettingsService, StoryGuideBuildStatsRepository, ConfigModule],
 })
 export class BkPipelineModule {}
 
@@ -38,6 +50,7 @@ export class BkPipelineModule {}
  * estimator that prices the `bk` step and a feature that refuses jobs BK cannot build (the later provider of a token wins).
  */
 export const bkStoryGuidePipelineProviders = [
+  StoryGuideBuildStatsService,
   {
     provide: StoryGuideEstimator,
     useFactory: (
@@ -48,7 +61,7 @@ export const bkStoryGuidePipelineProviders = [
       runner: BkStoryGuideRunner,
       jobs: AiJobsService,
       config: ConfigType<typeof storyGuidePlusConfig>,
-    ) => new BkStoryGuideEstimator([settings, connections, rates], texts, runner, jobs, config.throughSection),
+    ) => new BkStoryGuideEstimator([settings, connections, rates], texts, runner, jobs, config.throughSection, savedModeReader(jobs)),
     inject: [AiSettingsService, AiConnectionService, AiStepRates, StoryTextService, BkStoryGuideRunner, AiJobsService, storyGuidePlusConfig.KEY],
   },
   {
@@ -65,10 +78,7 @@ export const bkStoryGuidePipelineProviders = [
         texts,
         settings,
         config.throughSection,
-        async (key) => {
-          const artifact = await jobs.readArtifact(STORY_GUIDE_FEATURE, key, [1]);
-          return artifact.kind === 'found' ? parseModeAnswer(artifact.body) : null;
-        },
+        savedModeReader(jobs),
         config.benchFocus,
       ),
     inject: [BkStoryGuideRunner, StoryTextService, StoryGuidePlusSettingsService, storyGuidePlusConfig.KEY, AiJobsService],
@@ -83,7 +93,17 @@ export const bkStoryGuidePipelineProviders = [
       estimator: StoryGuideEstimator,
       pipeline: SelectedStoryGuidePipeline,
       runner: BkStoryGuideRunner,
-    ) => new SelectedStoryGuideFeature([texts, repository, settings, books, estimator, pipeline], runner, pipeline),
-    inject: [StoryTextService, StoryGuidesRepository, AiSettingsService, BookService, StoryGuideEstimator, STORY_GUIDE_PIPELINE, BkStoryGuideRunner],
+      stats: StoryGuideBuildStatsService,
+    ) => new SelectedStoryGuideFeature([texts, repository, settings, books, estimator, pipeline], runner, pipeline, stats),
+    inject: [
+      StoryTextService,
+      StoryGuidesRepository,
+      AiSettingsService,
+      BookService,
+      StoryGuideEstimator,
+      STORY_GUIDE_PIPELINE,
+      BkStoryGuideRunner,
+      StoryGuideBuildStatsService,
+    ],
   },
 ];

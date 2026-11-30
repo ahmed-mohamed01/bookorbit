@@ -90,6 +90,20 @@ it('finds connected name families, related standalone entries, and only accepts 
   expect(guiseVerdicts(new Map([['book', await step.run(wrong, { id: 'book' })]]))).toEqual([]);
   const failed = fakeStepContext(results, () => new AiUnitSkipped('refused'));
   await expect(step.run(failed, { id: 'book' })).rejects.toMatchObject({ reason: 'refused' });
+  const down = new AiError('provider-down', 'Provider unavailable');
+  await expect(
+    step.run(
+      fakeStepContext(results, () => down),
+      { id: 'book' },
+    ),
+  ).rejects.toBe(down);
+  const badRequest = new AiError('bad-request', 'Invalid request');
+  await expect(
+    step.run(
+      fakeStepContext(results, () => badRequest),
+      { id: 'book' },
+    ),
+  ).rejects.toMatchObject({ reason: 'invalid-json' });
   expect(step.units(fakeStepContext({ ...results, text: { book: { ...text, mode: 'nonfiction' } } }))).toEqual([]);
   expect(step.units(fakeStepContext({ ...results, names: {} }))).toEqual([]);
 });
@@ -387,9 +401,7 @@ it('expands old and new pipeline names for update estimates', () => {
   const pipeline = createPlusStoryGuidePipeline(source);
   const expanded = expandPlusVersionPrefix(pipeline.name);
   expect(pipeline.name.length).toBeLessThanOrEqual(40);
-  expect(expanded.split('.')).toEqual(
-    expect.arrayContaining(pipeline.steps.filter(({ id }) => id !== 'keep-terms').map(({ id, version }) => `${id.slice(0, 2)}${version}`)),
-  );
+  expect(expanded.split('.')).toEqual(expect.arrayContaining(pipeline.steps.map(({ id, version }) => `${id.slice(0, 2)}${version}`)));
   const old = 'x1te3na6me4.st1.re5.li2.pr15.su1.ca11.p7';
   const changes = changedSteps(pipeline.steps, expandPlusVersionPrefix(old), pipeline.name);
   expect(changes).toContain('guises');
@@ -398,11 +410,21 @@ it('expands old and new pipeline names for update estimates', () => {
   expect(changes).not.toContain('text');
   const previous = expandPlusVersionPrefix('x1te3na7gu1me5.st2.re7li2pr20su1.ca13.p9');
   expect(previous).toBe('x1.te3.na7.gu1.me5.st2.re7.li2.pr20.su1.ca13.p9');
-  expect(
-    pipeline.steps
-      .filter(({ id, version }) => id !== 'keep-terms' && !previous.split('.').includes(`${id.slice(0, 2)}${version}`))
-      .map(({ id }) => id),
-  ).toEqual(['names', 'guises', 'strands', 'review', 'profiles', 'cards']);
+  expect(pipeline.steps.filter(({ id, version }) => !previous.split('.').includes(`${id.slice(0, 2)}${version}`)).map(({ id }) => id)).toEqual([
+    'names',
+    'guises',
+    'merge',
+    'review',
+    'pov-naming',
+    'identity',
+    'strands',
+    'keep-terms',
+    'nf-links',
+    'lines',
+    'profiles',
+    'summaries',
+    'cards',
+  ]);
   expect(changedSteps(pipeline.steps, previous, pipeline.name)).not.toContain('text');
 });
 

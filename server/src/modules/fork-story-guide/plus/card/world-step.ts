@@ -7,10 +7,20 @@ import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-gui
 import { cardFocus } from './bench-focus';
 import type { PlusReviewResult } from '../plus-review';
 import type { CardEra } from './card-fields';
-import { guardCards, readCardRows, type CardRow, type CardUnitResult, type DropCounts } from './card-state';
-import { askCardJson, awaitCardAnswers, cardContext, cardRowPrompt, guardFingerprint, priorCards, runCardUnit } from './card-step';
+import { countDrop, guardCards, readCardRows, type CardRow, type DropCounts } from './card-state';
+import {
+  askCardJson,
+  awaitCardAnswers,
+  cardContext,
+  cardRowPrompt,
+  cardSkipReason,
+  chunkRows,
+  guardFingerprint,
+  priorCards,
+  runCardUnit,
+} from './card-step';
 import { ideaWorldEvidence, WORLD_NOTES_PER_ROW, worldEvidence } from './world-evidence';
-import { WORLD_FAMILIES, worldPrompt } from './world-prompts';
+import { WORLD_FAMILIES, WORLD_ROWS_PER_REQUEST, worldPrompt } from './world-prompts';
 
 export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<StoryGuideSubject>, 'units' | 'fingerprint' | 'run'> {
   const book = cardContext();
@@ -160,24 +170,40 @@ export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<S
     return indexed;
   }
 
+  const prepared = new WeakMap<object, ReturnType<typeof build>>();
   function prepare(ctx: Parameters<AiStep<StoryGuideSubject>['units']>[0], id: string) {
+    const { timeline, index } = book(ctx);
+    const { unit } = unitsWithRows(ctx).get(id)!;
+    const prior = priorCards(ctx, 'cards', unit, timeline, index);
+    let value = prepared.get(prior);
+    if (!value) prepared.set(prior, (value = build(ctx, id, prior.cards)));
+    return value;
+  }
+
+  function build(ctx: Parameters<AiStep<StoryGuideSubject>['units']>[0], id: string, cards: ReturnType<typeof priorCards>['cards']) {
     const { timeline, namesAt, merge, review, index } = book(ctx);
     const { rows: scheduled, unit } = unitsWithRows(ctx).get(id)!;
-    const profiles = ctx.results('profiles').get(id) as CardUnitResult | undefined;
-    const era: CardEra = profiles?.era ?? (timeline?.[unit].earlier.includes(timeline[unit].strand) ? 'earlier' : 'present');
-    const { cards } = priorCards(ctx, 'cards', unit, timeline);
+    const era: CardEra = timeline?.[unit].earlier.includes(timeline[unit].strand) ? 'earlier' : 'present';
     const rows = scheduled.map((row) =>
       row.timelineRoleKey && cards.get(row.id)?.texts.role && cards.get(row.id)?.timelineRoleKey !== row.timelineRoleKey
         ? { ...row, reviseTimelineRole: true }
         : row,
     );
+    const narration = index.narration.unit(unit);
     const batches = WORLD_FAMILIES.flatMap((family) => {
-      const batch = rows.filter(
+      const eligible = rows.filter(
         (row) => (row.appeared !== false || (row.reviseTimelineRole && cards.has(row.id))) && family.some((kind) => row.kind === kind),
       );
-      if (!batch.length) return [];
-      const user = batch.map((row) => cardRowPrompt({ ...row, notes: [`kind: ${row.kind}`, ...row.notes!] }, cards, era === 'earlier')).join('\n\n');
-      return [{ batch, key: `world:${family.join(',')}`, request: worldPrompt(family, user, era === 'earlier') }];
+      return chunkRows(eligible, WORLD_ROWS_PER_REQUEST).map((batch, part) => {
+        const user = batch
+          .map((row) => cardRowPrompt({ ...row, notes: [`kind: ${row.kind}`, ...row.notes!] }, cards, era === 'earlier'))
+          .join('\n\n');
+        return {
+          batch,
+          key: `world:${family.join(',')}${part ? `:${part + 1}` : ''}`,
+          request: worldPrompt(family, narration ? `${narration}\n\n${user}` : user, era === 'earlier'),
+        };
+      });
     });
     return { namesAt, rows, unit, era, cards, batches, selection: focus(merge, review, index) };
   }
@@ -198,21 +224,28 @@ export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<S
     async run(ctx, { id }) {
       const { namesAt, rows, unit, era, cards, batches } = prepare(ctx, id);
       return runCardUnit(ctx, 'cards', id, batches.length, benchFocus, async (complete, raw, rawKeys) => {
+        const dropped: DropCounts = {};
         const answers = await awaitCardAnswers(
           batches.map(async ({ batch, key, request }) => {
             const replies: string[] = [];
-            const answer = await askCardJson(
-              (prompt) => complete(key, prompt),
-              request,
-              replies,
-              (object) => readCardRows(object, 'cards'),
-            );
-            return { batch, answer, replies };
+            try {
+              const answer = await askCardJson(
+                (prompt) => complete(key, prompt),
+                request,
+                replies,
+                (object) => readCardRows(object, 'cards'),
+              );
+              return { batch, answer, replies };
+            } catch (error) {
+              const reason = cardSkipReason(error);
+              if (!reason) throw error;
+              countDrop(dropped, `world-${reason}`);
+              return { batch, answer: [] as unknown[], replies };
+            }
           }),
         );
         raw.push(...answers.map(({ replies }) => replies));
         rawKeys.push(...batches.map(({ key }) => key));
-        const dropped: DropCounts = {};
         const names = namesAt(unit, storyLexicon(ctx.subject.text.language));
         const changes = answers.flatMap(({ batch, answer }) => guardCards(batch, answer, cards, era, names, new Set(), dropped));
         changes.push(
