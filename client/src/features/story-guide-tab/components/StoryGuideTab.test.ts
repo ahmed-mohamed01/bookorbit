@@ -763,3 +763,42 @@ describe('StoryGuideTab without a supported file', () => {
     expect(fetchStoryRecap).not.toHaveBeenCalled()
   })
 })
+
+describe('StoryGuideTab build stats footer', () => {
+  const footer = (tab: VueWrapper) => tab.find('[data-testid=story-guide-build-stats]')
+
+  it('shows managers the model time and cost under the built line', async () => {
+    status.value = { ...built, guide: { ...built.guide, build: { seconds: 2640, estimated: false, cost: 0.1 } } }
+    const tab = await openTab()
+    expect(footer(tab).find('[data-testid=story-guide-build-time]').text()).toContain('44 min')
+    expect(footer(tab).find('[data-testid=story-guide-build-time]').attributes('title')).toBeUndefined()
+    expect(footer(tab).find('[data-testid=story-guide-build-cost]').text()).toContain('$0.10')
+  })
+
+  it('shows readers the time only', async () => {
+    access.mayBuild = false
+    vi.mocked(getStoryGuideStatus).mockResolvedValue({
+      kind: 'fresh',
+      status: { ...built, canManage: false, guide: { ...built.guide, build: { seconds: 2640, estimated: false } } },
+      etag: null,
+    })
+    const tab = await openTab()
+    expect(footer(tab).text()).toContain('44 min')
+    expect(footer(tab).find('[data-testid=story-guide-build-cost]').exists()).toBe(false)
+  })
+
+  it('marks a partly estimated time with ~ and explains it, never the cost', async () => {
+    status.value = { ...built, guide: { ...built.guide, build: { seconds: 2580, estimated: true, cost: 0.1 } } }
+    const tab = await openTab()
+    const time = footer(tab).find('[data-testid=story-guide-build-time]')
+    expect(time.text()).toContain('~43 min')
+    expect(time.attributes('title')).toBe('Some steps were reused from an earlier build, so part of this time is estimated.')
+    expect(footer(tab).find('[data-testid=story-guide-build-cost]').text()).not.toContain('~')
+  })
+
+  it('shows only the built line and AI note for a guide without stats', async () => {
+    const tab = await openTab()
+    expect(footer(tab).exists()).toBe(false)
+    expect(tab.text()).toContain('Characters, places and ties are found by AI and can be wrong.')
+  })
+})

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch, type ComponentPublicInstance } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronDown, ChevronRight, Search, X } from '@lucide/vue'
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Search, X } from '@lucide/vue'
 import {
   DialogClose,
   DialogContent,
@@ -18,6 +18,7 @@ import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import StoryGuideHereMark from './StoryGuideHereMark.vue'
+import StoryGuideProfileCard from './StoryGuideProfileCard.vue'
 import { entityKindColor, entityKindIcon } from '../lib/entity-kind-icon'
 import { inStoryRows } from '../lib/in-story-rows'
 import type { EntityView, StoryGuideView } from '../lib/story-guide-view'
@@ -29,13 +30,20 @@ const details = computed(() => props.entity && props.view.details(props.entity.k
 const newestFirst = ref(false)
 const all = ref(false)
 const tab = ref<'timeline' | 'ties'>('timeline')
-const showEarlierDescriptions = ref(false)
 const searching = ref(false)
 const query = ref('')
 const searchInput = ref<{ $el: HTMLInputElement } | null>(null)
 const person = computed(() => props.entity?.kind === 'character' || props.entity?.kind === 'group')
-const description = computed(() => props.entity?.profiles[0])
-const earlierDescriptions = computed(() => [...(props.entity?.profiles.slice(1) ?? [])].reverse())
+const profileCard = computed(() => props.entity?.card)
+const description = computed(() => {
+  const card = profileCard.value
+  return card?.hasIntro ? card.intro : (card?.intro ?? props.entity?.profiles[0])
+})
+const hasProfile = computed(() => {
+  const card = profileCard.value
+  return !!card && (card.sections.length > 0 || card.texts.length > 0)
+})
+const now = computed(() => (props.entity?.lastSeen ? null : profileCard.value?.now))
 const inStory = computed(() =>
   inStoryRows(details.value?.notes ?? [], {
     query: query.value,
@@ -57,6 +65,7 @@ const DISPLAY_ALL_ROOM = 72
 const FIT_SLACK = 96
 const scroller = ref<HTMLElement | null>(null)
 const card = ref<HTMLElement | null>(null)
+const profileBox = ref<ComponentPublicInstance | null>(null)
 const clip = ref<HTMLElement | null>(null)
 const list = ref<HTMLElement | null>(null)
 const listHeight = ref(MIN_LIST_HEIGHT)
@@ -73,15 +82,14 @@ function measure() {
   listHeight.value = Math.max(MIN_LIST_HEIGHT, Math.floor(box.clientHeight - top - DISPLAY_ALL_ROOM))
   overflowing.value = (list.value?.offsetHeight ?? 0) > listHeight.value + FIT_SLACK
 }
-useResizeObserver([scroller, card, list], measure)
-watch([clip, () => props.entity?.key, query, newestFirst, all, showEarlierDescriptions], measure, { flush: 'post' })
+useResizeObserver([scroller, card, profileBox, list], measure)
+watch([clip, () => props.entity?.key, query, newestFirst, all], measure, { flush: 'post' })
 watch(
   () => props.entity?.key,
   () => {
     newestFirst.value = false
     all.value = false
     tab.value = hasTimeline.value ? 'timeline' : 'ties'
-    showEarlierDescriptions.value = false
     searching.value = false
     query.value = ''
   },
@@ -109,8 +117,8 @@ function handleTabChange(value: string | number) {
   tab.value = value === 'ties' ? 'ties' : 'timeline'
 }
 
-function toggleEarlierDescriptions() {
-  showEarlierDescriptions.value = !showEarlierDescriptions.value
+function openEntry(key: string) {
+  emit('open', key)
 }
 
 async function toggleSearch() {
@@ -183,26 +191,21 @@ async function toggleSearch() {
             <p class="mt-1.5 text-[14px]/[1.55]" :class="{ 'text-muted-foreground': !description }">
               {{ description?.text ?? t('book.detail.storyGuideTab.noProfile') }}
             </p>
-            <template v-if="earlierDescriptions.length">
-              <button
-                type="button"
-                class="mt-2.5 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                :aria-expanded="showEarlierDescriptions"
-                data-testid="story-guide-earlier-descriptions"
-                @click="toggleEarlierDescriptions"
-              >
-                <ChevronDown v-if="showEarlierDescriptions" class="size-3.5" aria-hidden="true" />
-                <ChevronRight v-else class="size-3.5" aria-hidden="true" />
-                {{ t('book.detail.storyGuideTab.earlierDescriptions', { count: earlierDescriptions.length }) }}
-              </button>
-              <ul v-if="showEarlierDescriptions" class="mt-1.5 space-y-2.5 border-s border-border ps-3">
-                <li v-for="profile in earlierDescriptions" :key="`${profile.s}:${profile.text}`" class="text-muted-foreground">
-                  <span class="block text-xs">{{ t('book.detail.storyGuideTab.asOf', { chapter: view.chapterTitle(profile.s) }) }}</span>
-                  {{ profile.text }}
-                </li>
+            <p v-if="profileCard?.role" class="mt-1.5 text-xs text-muted-foreground" data-testid="story-guide-role">{{ profileCard.role }}</p>
+            <div v-if="now" class="mt-3 rounded-e-md border-s-2 border-primary bg-primary/10 px-3 py-2" data-testid="story-guide-profile-now">
+              <p class="text-[11px] font-semibold text-primary">
+                {{ t('book.detail.storyGuideTab.profile.now', { chapter: view.chapterTitle(now.s) }) }}
+              </p>
+              <p v-if="now.text" class="mt-0.5 text-[13.5px]/[1.5]">{{ now.text }}</p>
+              <ul v-if="now.events.length" class="mt-1 list-disc space-y-0.5 ps-4 text-xs text-muted-foreground">
+                <li v-for="event in now.events" :key="event.id">{{ event.text }}</li>
               </ul>
-            </template>
+              <p v-if="now.more" class="mt-1 text-xs text-muted-foreground">
+                {{ t('book.detail.storyGuideTab.profile.moreInTimeline', { count: now.more }) }}
+              </p>
+            </div>
           </section>
+          <StoryGuideProfileCard v-if="profileCard && hasProfile" ref="profileBox" :card="profileCard" :view="view" @open="openEntry" />
           <TabsRoot v-if="hasTimeline || hasTies" :model-value="tab" @update:model-value="handleTabChange">
             <div class="mb-3 flex min-h-9 items-end gap-1 border-b border-border">
               <TabsList class="me-auto flex gap-5" :aria-label="t('book.detail.storyGuideTab.entryTabs')">

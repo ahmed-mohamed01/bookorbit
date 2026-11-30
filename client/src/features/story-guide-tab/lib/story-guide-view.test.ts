@@ -292,6 +292,15 @@ describe('story guide extras', () => {
     expect(buildStoryGuideView(early, beforePair, 'Opening').ties.find(({ key }) => key === 'meeting')?.note).toBeNull()
     expect(JSON.stringify(visible.ties)).not.toContain('Future pair note')
   })
+
+  it('drops a tie once the reader reaches the tie that supersedes it', () => {
+    const superseded = {
+      ...guideFixture,
+      ties: guideFixture.ties.map((tie) => (tie.key === 'meeting' ? { ...tie, until: quote(1, 'gate closes', 40) } : tie)),
+    }
+    expect(buildStoryGuideView(superseded, { s: 1, placedQuotes: ['gate opens'] }, 'Opening').ties.map(({ key }) => key)).toContain('meeting')
+    expect(buildStoryGuideView(superseded, { s: 2, placedQuotes: [] }, 'Opening').ties.map(({ key }) => key)).not.toContain('meeting')
+  })
 })
 
 describe('story guide last seen', () => {
@@ -352,5 +361,40 @@ describe('story guide last seen', () => {
   it('keeps Now when the current chapter is unknown or nothing is visible', () => {
     expect(lastSeen(guideWith([appearance(10, 10, 'Ch 6')], { titles: false }), 30)).toBeNull()
     expect(lastSeen(guideWith([appearance(30)]), 30)).toBeNull()
+  })
+})
+
+describe('story guide per-character notes', () => {
+  const anaAt = quote(1, 'Ana followed the path', 12)
+  const benAt = quote(1, 'Ben held the lamp', 30)
+  const plusGuide = (ats: [StoryGuideChronicleTimelineEntry['at'], StoryGuideChronicleTimelineEntry['at']]) => ({
+    ...guideFixture,
+    chronicle: {
+      version: 1 as const,
+      basis: guideFixture.builtAt,
+      entities: {
+        ana: { about: [], timeline: [{ note: 'Ana reaches the gate first.', at: ats[0], through: end(1), chapter: null }] },
+        ben: { about: [], timeline: [{ note: 'Ben lights the way for Ana.', at: ats[1], through: end(1), chapter: null }] },
+      },
+    },
+  })
+  const passed = { s: 2, placedQuotes: [] }
+
+  it('keeps two characters with different notes in one unit apart when each note opens on its own first mention', () => {
+    const view = buildStoryGuideView(plusGuide([anaAt, benAt]), passed, 'Opening')
+    expect(view.timeline.map(({ text, entities }) => [text, [...entities].map(({ key }) => key)])).toEqual([
+      ['Ana reaches the gate first.', ['ana']],
+      ['Ben lights the way for Ana.', ['ben']],
+    ])
+    expect(view.details('ana').notes.map(({ text }) => text)).toEqual(['Ana reaches the gate first.'])
+    expect(view.details('ben').notes.map(({ text }) => text)).toEqual(['Ben lights the way for Ana.'])
+  })
+
+  it('hides a note until the reader passes the end of its unit, even with its opening quote placed', () => {
+    const inUnit = { s: 1, placedQuotes: [anaAt, benAt].map((at) => ('q' in at ? at.q : '')) }
+    const hidden = buildStoryGuideView(plusGuide([anaAt, benAt]), inUnit, 'Opening')
+    expect(hidden.timeline).toEqual([])
+    expect(hidden.details('ana').notes).toEqual([])
+    expect(buildStoryGuideView(plusGuide([anaAt, benAt]), passed, 'Opening').timeline).toHaveLength(2)
   })
 })

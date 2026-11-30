@@ -10024,6 +10024,16 @@
         "updateAvailable": "An improved story guide is available.",
         "updateExplanation": "Updating keeps fixes people have made.",
         "aiNote": "Characters, places and ties are found by AI and can be wrong.",
+        "buildStats": {
+          "underMinute": "<1 min",
+          "minutes": "{minutes} min",
+          "hours": "{hours} h",
+          "hoursMinutes": "{hours} h {minutes} min",
+          "estimated": "~{time}",
+          "estimatedNote": "Some steps were reused from an earlier build, so part of this time is estimated.",
+          "timeLabel": "Model time",
+          "costLabel": "Cost"
+        },
         "recapAside": "Recap up to {percent}",
         "refresh": "Refresh",
         "whereStopped": "Where you stopped, {chapter}",
@@ -10107,7 +10117,13 @@
         "lastSeen": "Last seen in {chapter}",
         "whatItIs": "What it is",
         "asOf": "As of {chapter}",
-        "earlierDescriptions": "{count, plural, one {One earlier description} other {# earlier descriptions}}",
+        "profile": {
+          "now": "Now · {chapter}",
+          "moreInTimeline": "{count, plural, one {One more in the timeline} other {# more in the timeline}}",
+          "showAll": "Show all {count}",
+          "showFewer": "Show fewer",
+          "namedFact": "{name}: {detail}"
+        },
         "entryTabs": "Entry sections",
         "searchStory": "Search the story",
         "showOldestFirst": "Show oldest first",

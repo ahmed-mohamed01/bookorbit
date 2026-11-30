@@ -9,17 +9,12 @@ import {
   type StoryGuideEntityKind,
   type StoryGuideJoin,
 } from '@bookorbit/types'
+import { compareAnchors, profileCard, type ProfileCard, type ProfileCardSource } from './story-guide-card'
 
 export function anchorVisibility(cut: ForkStoryGuideCut | null) {
   const quotes = new Set(cut?.placedQuotes)
   return (anchor: StoryGuideAnchor) =>
     cut !== null && Number.isInteger(anchor.s) && anchor.s >= 0 && (anchor.s < cut.s || (anchor.s === cut.s && 'q' in anchor && quotes.has(anchor.q)))
-}
-
-function compareAnchors(a: StoryGuideAnchor, b: StoryGuideAnchor): number {
-  if (a.s !== b.s) return a.s - b.s
-  if ('o' in a && 'o' in b) return a.o - b.o
-  return Number('end' in a) - Number('end' in b)
 }
 
 export type EntityGroup = 'people' | 'places' | 'terms'
@@ -42,6 +37,8 @@ export interface EntityView {
   /** Set for a character the reader last met at least LAST_SEEN_CHAPTERS chapters ago: shown in place of Now. */
   lastSeen: string | null
   search: string[]
+  /** A Plus card cut at the reader's spot: the entity's own, else a merged join's. */
+  card?: ProfileCard
 }
 
 type Entry = Pick<StoryGuideJoin, 'key' | 'name' | 'names' | 'lines' | 'profiles'>
@@ -90,9 +87,19 @@ function entityView(entry: Entry, merged: StoryGuideJoin[], kind: StoryGuideEnti
   }
 }
 
+type CardEntry = Pick<StoryGuideJoin, 'key' | 'lines'> & { card?: ProfileCardSource['card'] }
+
 function visibleEntities(guide: ForkStoryGuidePayload, visible: Visible) {
   const byKey = new Map<string, CutEntity>()
   const resolved = new Map<string, EntityView>()
+  const cards = new Map<CutEntity, ProfileCardSource>()
+  const addCard = (view: CutEntity, sources: CardEntry[]) => {
+    const source = sources.find(({ card }) => card)
+    if (source?.card) {
+      const joinLine = view.kind === 'character' && guide.mode !== 'nonfiction'
+      cards.set(view, { keys: sources.map(({ key }) => key), card: source.card, lines: source.lines, joinLine })
+    }
+  }
   for (const entity of guide.entities) {
     const first = firstName(entity)
     const shown = first && visible(first.at)
@@ -106,6 +113,7 @@ function visibleEntities(guide: ForkStoryGuidePayload, visible: Visible) {
         if (view) {
           byKey.set(view.key, view)
           resolved.set(view.key, view)
+          addCard(view, [join])
         }
       }
     }
@@ -114,9 +122,28 @@ function visibleEntities(guide: ForkStoryGuidePayload, visible: Visible) {
       byKey.set(view.key, view)
       resolved.set(view.key, view)
       for (const join of merged) resolved.set(join.key, view)
+      addCard(view, [entity, ...merged])
     }
   }
-  return { byKey, resolved }
+  return { byKey, resolved, cards }
+}
+
+function cutCards(guide: ForkStoryGuidePayload, cards: Map<CutEntity, ProfileCardSource>, entities: EntityView[], visible: Visible) {
+  if (!cards.size) return
+  const byName = new Map<string, string>()
+  for (const entity of entities) {
+    for (const name of [entity.name, ...entity.aliases.map(({ name }) => name)]) {
+      const folded = name.toLocaleLowerCase()
+      if (!byName.has(folded)) byName.set(folded, entity.key)
+    }
+  }
+  for (const [entity, source] of cards) {
+    const linkOf = (name: string) => {
+      const key = byName.get(name.toLocaleLowerCase())
+      return key && key !== entity.key ? key : null
+    }
+    entity.card = profileCard(source, guide.events ?? [], visible, linkOf) ?? undefined
+  }
 }
 
 function addToIndex<K, T>(map: Map<K, T[]>, key: K, item: T) {
@@ -271,7 +298,7 @@ function visibleConnections(guide: ForkStoryGuidePayload, resolved: Map<string, 
   const ties = guide.ties.flatMap((tie) => {
     const a = resolved.get(tie.a)
     const b = resolved.get(tie.b)
-    if (!a || !b || a === b || !visible(tie.at)) return []
+    if (!a || !b || a === b || !visible(tie.at) || (tie.until && visible(tie.until))) return []
     const quotes = tie.quotes.filter(visible)
     if (!quotes.length) return []
     const note = pairNote(guide, tie.a, tie.b, visible)
@@ -369,7 +396,7 @@ function groupChapters(guide: ForkStoryGuidePayload, cut: ForkStoryGuideCut | nu
 
 export function buildStoryGuideView(guide: ForkStoryGuidePayload, cut: ForkStoryGuideCut | null, openingTitle: string) {
   const visible = anchorVisibility(cut)
-  const { byKey, resolved } = visibleEntities(guide, visible)
+  const { byKey, resolved, cards } = visibleEntities(guide, visible)
   const { ties, links, tiesByKey, linksByKey } = visibleConnections(guide, resolved, visible)
   const timeline = visibleTimeline(guide, resolved, visible)
   const { chapters, chapterBySpine, currentChapter } = groupChapters(guide, cut, openingTitle)
@@ -388,6 +415,7 @@ export function buildStoryGuideView(guide: ForkStoryGuidePayload, cut: ForkStory
   const entriesByEntity = visibleEntries(guide.chronicle, resolved, visible)
   markLastSeen(guide, cut, entriesByEntity, visible)
   const entities = rankEntities(entriesByEntity, [...byKey.values()], (key) => tiesByKey.get(key)?.length ?? 0)
+  cutCards(guide, cards, entities, visible)
   const groups = { people: [], places: [], terms: [] } as Record<EntityGroup, EntityView[]>
   for (const entity of entities) groups[entityGroup(entity.kind)].push(entity)
 

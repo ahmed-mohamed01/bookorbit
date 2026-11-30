@@ -35,6 +35,7 @@ import { ENTITY_GROUPS, matchesName, MIN_STORY_SEARCH, searchStory } from '../li
 import { previouslyByChapter, type EntityGroup } from '../lib/story-guide-view'
 import { useChapterPages } from '../composables/useChapterPages'
 import StoryGuideChapters from './StoryGuideChapters.vue'
+import StoryGuideBuildStats from './StoryGuideBuildStats.vue'
 import StoryGuideCharacters from './StoryGuideCharacters.vue'
 import StoryGuideConstellation from './StoryGuideConstellation.vue'
 import StoryGuideEntitySheet from './StoryGuideEntitySheet.vue'
@@ -151,6 +152,7 @@ const timelineHere = computed(() => {
 })
 const noGuide = computed(() => !!status.value && !status.value.guide)
 const built = computed(() => (presentation.value.builtNote ? storyGuideBuiltText(presentation.value.builtNote) : null))
+const buildStats = computed(() => status.value?.guide?.build ?? null)
 const confirmation = ref<StoryGuideConfirmation | null>(null)
 const busyChoice = ref<string | null>(null)
 
@@ -363,7 +365,9 @@ async function chooseAction(choice: StoryGuideConfirmationChoice) {
             >
           </button>
           <p class="mt-3 hidden border-t border-border px-2 pt-3 text-xs leading-relaxed text-muted-foreground @[47.5rem]/book-detail:block">
-            <template v-if="built">{{ built }}<br /></template>{{ t('book.detail.storyGuideTab.aiNote') }}
+            <template v-if="built">{{ built }}<br /></template>
+            <StoryGuideBuildStats v-if="buildStats" :build="buildStats" class="mb-1" />
+            {{ t('book.detail.storyGuideTab.aiNote') }}
           </p>
         </nav>
 

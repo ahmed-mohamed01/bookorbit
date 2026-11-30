@@ -1741,7 +1741,23 @@ chapters past the character's latest visible chronicle row, own or merged join, 
 reader's chapter comes from the chronicle unit holding the cut, else the section title at the cut; with
 no chapter number on either side the sheet keeps Now.
 An entry's sheet leads with a card ("Who they are" for characters and groups, "What it is" for the
-rest) holding the newest visible description, with the earlier ones folded under it in reading order.
+rest) holding the newest visible description only; earlier descriptions are not listed.
+A Plus guide's entry carries a dated `card` (its own, else a merged join's). `lib/story-guide-card.ts`
+cuts it at the reader's spot: a version or fact shows once its anchor is visible and leaves the main
+list at its `until`. The card's newest intro (after the newest identity line for full fiction
+characters) replaces the description, and its role follows it; an intro whose `until` has passed gives
+way to the newest earlier open version. With none left the card shows "Nothing written about them
+yet"; only a card with no intro section at all falls back to the entry's newest description. `StoryGuideProfileCard.vue` sits between that card and the tabs: fact sections newest
+first, every section as plain bullets (Abilities inside a bordered box, a named ability's detail shown
+on tap; Bonds and member names open their entries), six shown then "Show all"; earlier-strand facts
+carry their stage label. Ended facts simply drop out. A named fact's "name: detail" comes from the
+`profile.namedFact` string. Opened abilities are keyed by fact text and `from` anchor, so they stay
+open when newer facts arrive; fold, Show all and opened-line state live in
+`composables/useProfileCardState.ts`. Now is the primary highlight at the bottom of "Who they are"
+(`border-s-2 border-primary bg-primary/10`, a `text-primary` "Now · chapter" label) with up to three
+newest events from the card's last four appearance units, then "N more in the timeline"; Last seen
+hides it. The sheet re-measures the Timeline when the profile card changes size. Every section folds from its header, and the folded set is kept in local storage
+(`bookorbit:story-guide-folded-sections`). Brief cards show only the intro and role.
 Below it, Timeline and Ties are tabs (Ties also holds "Often with"). The Timeline is a node list of
 the entry's chronicle notes from the first one to the reader's chapter. Collapsed, it fills the sheet
 from where it starts to the bottom of the screen (at least 240px), renders at most 40 notes, and ends
@@ -1749,6 +1765,10 @@ in one "Display all" node that shows every note; there is no second expand or co
 within 96px of fitting shows whole. Each chapter's title sits in bold above its notes. A search over
 notes and chapter titles and an order flip cover every note. Rows are built in reading order for both
 orders, so keyboard and screen-reader order match the screen.
+The Ties tab drops a tie once its `until` is visible (`visibleConnections`), so a superseded
+relationship leaves at the passage that replaces it. The payload types follow the Plus server:
+`ForkStoryGuideCard` and the entity and join rows gain `narratorStandIn`, `ForkStoryGuideTie` gains an
+open `type`, `reverseLabel` and `strands`, and a guise's `of[]` rows gain `strand`.
 
 The recap uses the current user's EPUB CFI on the guide's own source file (progress on another file of
 the book does not move the cut) and returns the spine index and original quotes whose

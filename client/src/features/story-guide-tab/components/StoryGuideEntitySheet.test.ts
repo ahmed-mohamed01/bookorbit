@@ -1,6 +1,6 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
-import type { ForkStoryGuidePayload } from '@bookorbit/types'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ForkStoryGuideCard, ForkStoryGuidePayload } from '@bookorbit/types'
 import { end, guideFixture, quote } from '../lib/story-guide.test-fixture'
 import { buildStoryGuideView } from '../lib/story-guide-view'
 import StoryGuideEntitySheet from './StoryGuideEntitySheet.vue'
@@ -10,6 +10,8 @@ let wrapper: VueWrapper | undefined
 afterEach(() => {
   wrapper?.unmount()
   wrapper = undefined
+  localStorage.clear()
+  vi.unstubAllGlobals()
 })
 
 const sections = Array.from({ length: 8 }, (_, s) => ({ s, title: `Chapter ${s + 1}: Part`, chars: 100, h: 'h' }))
@@ -34,6 +36,82 @@ async function openSheet(key = 'ana') {
   await flushPromises()
 }
 
+const plusCard: ForkStoryGuideCard = {
+  v: 1,
+  tier: 'full',
+  appearanceUnits: [end(5)],
+  sections: [
+    { id: 'intro', label: '', type: 'text', versions: [{ through: end(1), text: 'A captain of the gate.' }] },
+    { id: 'role', label: '', type: 'text', versions: [{ through: end(1), text: 'keeps the gate' }] },
+    {
+      id: 'looks',
+      label: 'Appearance',
+      type: 'facts',
+      facts: [
+        ...Array.from({ length: 8 }, (_, index) => ({ from: end(index % 6), text: `Look ${index + 1}` })),
+        { from: end(0), text: 'Old scar', until: end(2) },
+      ],
+    },
+    { id: 'lately', label: 'Now', type: 'text', versions: [{ through: end(5), text: 'Guarding the gate' }] },
+    { id: 'bonds', label: 'Bonds', type: 'facts', facts: [{ from: end(1), text: 'Ben: trusted friend' }] },
+    {
+      id: 'skills',
+      label: 'Abilities',
+      type: 'facts',
+      facts: [
+        { from: end(1), text: 'Sword: +5 parry', until: end(3) },
+        { from: end(3), text: 'Sword: +20 parry' },
+      ],
+    },
+  ],
+}
+
+function cardView(card: ForkStoryGuideCard, s = 7, extra: Partial<ForkStoryGuidePayload> = {}) {
+  const [ana, ben] = guide.entities
+  return buildStoryGuideView(
+    {
+      ...guide,
+      entities: [{ ...ana!, card }, ben!],
+      events: [{ id: 1, through: end(5), text: 'Ana holds the line.', who: ['ana'], weight: 3 }],
+      ...extra,
+    },
+    { s, placedQuotes: [] },
+    'Opening',
+  )
+}
+
+async function openCardSheet(card = plusCard, s = 7, extra: Partial<ForkStoryGuidePayload> = {}) {
+  const view = cardView(card, s, extra)
+  wrapper = mount(StoryGuideEntitySheet, { props: { entity: view.byKey.get('ana'), view }, attachTo: document.body })
+  await flushPromises()
+}
+
+class FakeResizeObserver {
+  static all: FakeResizeObserver[] = []
+  targets = new Set<Element>()
+  constructor(private readonly callback: ResizeObserverCallback) {
+    FakeResizeObserver.all.push(this)
+  }
+  observe(target: Element) {
+    this.targets.add(target)
+  }
+  unobserve(target: Element) {
+    this.targets.delete(target)
+  }
+  disconnect() {
+    this.targets.clear()
+  }
+  static resize(target: Element) {
+    for (const observer of FakeResizeObserver.all) {
+      if (observer.targets.has(target)) observer.callback([], observer as unknown as ResizeObserver)
+    }
+  }
+}
+
+function layout(element: HTMLElement, values: Partial<Record<'offsetTop' | 'offsetHeight' | 'clientHeight', number>>) {
+  for (const [name, value] of Object.entries(values)) Object.defineProperty(element, name, { configurable: true, value })
+}
+
 const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!
 const rows = () =>
   [...dialog().querySelectorAll('[data-testid=story-guide-in-story-list] > div')].map((row) =>
@@ -45,17 +123,136 @@ const click = async (testid: string) => {
 }
 
 describe('StoryGuideEntitySheet', () => {
-  it('shows the newest description in the card and the earlier ones folded in reading order', async () => {
+  it('shows only the newest description in the card', async () => {
     await openSheet()
     const card = dialog().querySelector<HTMLElement>('[data-testid=story-guide-what]')!
     expect(card.textContent).toContain('Who they are')
     expect(card.textContent).toContain('As of Chapter 2: Part')
     expect(card.textContent).toContain('Future profile')
-    expect(card.textContent).toContain('2 earlier descriptions')
     expect(card.textContent).not.toContain('A traveler')
-    await click('story-guide-earlier-descriptions')
-    const earlier = [...card.querySelectorAll('li')].map((entry) => entry.textContent!.replace(/\s+/g, ' ').trim())
-    expect(earlier).toEqual(['As of Chapter 1: Part A traveler', 'As of Chapter 2: Part A visitor'])
+    expect(card.textContent).not.toContain('earlier description')
+    expect(dialog().querySelector('[data-testid=story-guide-profile]')).toBeNull()
+  })
+
+  it('shows a Plus card intro, role and profile sections, with Now inside the Who box', async () => {
+    await openCardSheet()
+    const card = dialog().querySelector<HTMLElement>('[data-testid=story-guide-what]')!
+    expect(card.textContent).toContain('A captain of the gate.')
+    expect(card.textContent).not.toContain('Future profile')
+    expect(dialog().querySelector('[data-testid=story-guide-role]')!.textContent).toContain('keeps the gate')
+    const profile = dialog().querySelector<HTMLElement>('[data-testid=story-guide-profile]')!
+    const order = [...profile.querySelectorAll(':scope > section')].map((section) => section.getAttribute('data-testid'))
+    expect(order).toEqual(['story-guide-profile-looks', 'story-guide-profile-bonds', 'story-guide-profile-skills'])
+    expect(card.querySelector('[data-testid=story-guide-profile-now]')!.textContent).toContain('Guarding the gate')
+    expect(profile.querySelectorAll('[data-testid=story-guide-profile-looks] li')).toHaveLength(6)
+    await click('story-guide-profile-all-looks')
+    expect(profile.querySelectorAll('[data-testid=story-guide-profile-looks] li')).toHaveLength(8)
+    expect(profile.textContent).not.toContain('Old scar')
+    expect(profile.textContent).not.toContain('No longer true')
+    expect(profile.querySelectorAll('[data-testid=story-guide-profile-bonds] ul.list-disc > li')).toHaveLength(1)
+    expect(profile.querySelector('[data-testid=story-guide-profile-bonds] li')!.textContent!.trim()).toBe('Ben: trusted friend')
+    const ben = [...profile.querySelectorAll<HTMLButtonElement>('[data-testid=story-guide-profile-bonds] button')].find(
+      (button) => button.textContent === 'Ben',
+    )!
+    ben.click()
+    expect(wrapper!.emitted('open')).toEqual([['ben']])
+    const skill = profile.querySelector<HTMLButtonElement>('[data-testid=story-guide-profile-skills] li button')!
+    expect(skill.getAttribute('aria-expanded')).toBe('false')
+    skill.click()
+    await flushPromises()
+    expect(profile.querySelector('[data-testid=story-guide-profile-detail]')!.textContent).toBe('+20 parry')
+    expect(profile.textContent).not.toContain('+5')
+    expect(profile.querySelector('[data-testid=story-guide-profile-fold-skills]')!.textContent!.trim()).toBe('Abilities')
+  })
+
+  it('falls back to the newest description when the card has no intro', async () => {
+    const [, , looks] = plusCard.sections
+    await openCardSheet({ ...plusCard, sections: [looks!] }, 7, { mode: 'nonfiction' })
+    const card = dialog().querySelector<HTMLElement>('[data-testid=story-guide-what]')!
+    expect(card.textContent).toContain('Future profile')
+    expect(card.textContent).not.toContain('Nothing written about them yet')
+  })
+
+  it('shows no description once the only intro has ended, rather than an older profile', async () => {
+    const [, , looks] = plusCard.sections
+    const intro = {
+      id: 'intro' as const,
+      label: '',
+      type: 'text' as const,
+      versions: [{ through: end(1), text: 'A captain of the gate.', until: end(3) }],
+    }
+    await openCardSheet({ ...plusCard, sections: [intro, looks!] }, 7, { mode: 'nonfiction' })
+    const card = dialog().querySelector<HTMLElement>('[data-testid=story-guide-what]')!
+    expect(card.textContent).toContain('Nothing written about them yet')
+    expect(card.textContent).not.toContain('Future profile')
+    expect(card.textContent).not.toContain('A captain of the gate.')
+  })
+
+  it('keeps an opened ability open on its own fact when a newer one arrives above it', async () => {
+    const card: ForkStoryGuideCard = {
+      v: 1,
+      tier: 'full',
+      sections: [
+        {
+          id: 'skills',
+          label: 'Abilities',
+          type: 'facts',
+          facts: [
+            { from: end(1), text: 'Sword: parry' },
+            { from: end(5), text: 'Shield: block' },
+          ],
+        },
+      ],
+    }
+    await openCardSheet(card, 4)
+    const skill = (name: string) =>
+      [...dialog().querySelectorAll<HTMLButtonElement>('[data-testid=story-guide-profile-skills] li button')].find(
+        (button) => button.textContent!.trim() === name,
+      )!
+    skill('Sword').click()
+    await flushPromises()
+    const later = cardView(card, 7)
+    await wrapper!.setProps({ entity: later.byKey.get('ana'), view: later })
+    await flushPromises()
+    expect(skill('Shield').getAttribute('aria-expanded')).toBe('false')
+    expect(skill('Sword').getAttribute('aria-expanded')).toBe('true')
+    const details = [...dialog().querySelectorAll('[data-testid=story-guide-profile-detail]')].map((detail) => detail.textContent)
+    expect(details).toEqual(['parry'])
+  })
+
+  it('re-measures the Timeline when the profile card changes size', async () => {
+    FakeResizeObserver.all = []
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const many = Array.from({ length: 50 }, (_, s) => ({ note: `Event ${s + 1}.`, at: quote(s % 6, `q${s}`), through: end(s % 6), chapter: null }))
+    await openCardSheet(plusCard, 7, { chronicle: { ...guide.chronicle!, entities: { ana: { about: [], timeline: many } } } })
+    const list = dialog().querySelector<HTMLElement>('[data-testid=story-guide-in-story-list]')!
+    const clip = list.parentElement!
+    const scroller = dialog().querySelector<HTMLElement>('[data-testid=story-guide-what]')!.parentElement!
+    layout(scroller, { offsetTop: 0, clientHeight: 1000 })
+    layout(clip, { offsetTop: 300 })
+    layout(list, { offsetHeight: 2000 })
+    FakeResizeObserver.resize(scroller)
+    await flushPromises()
+    expect(clip.style.maxHeight).toBe('628px')
+    await click('story-guide-profile-fold-looks')
+    layout(clip, { offsetTop: 200 })
+    FakeResizeObserver.resize(dialog().querySelector('[data-testid=story-guide-profile]')!)
+    await flushPromises()
+    expect(clip.style.maxHeight).toBe('728px')
+  })
+
+  it('remembers a folded section across entries', async () => {
+    await openCardSheet()
+    const fold = () => dialog().querySelector<HTMLButtonElement>('[data-testid=story-guide-profile-fold-skills]')!
+    expect(fold().getAttribute('aria-expanded')).toBe('true')
+    await click('story-guide-profile-fold-skills')
+    expect(fold().getAttribute('aria-expanded')).toBe('false')
+    expect(dialog().querySelector('#story-guide-profile-body-skills')).toBeNull()
+    wrapper!.unmount()
+    await openCardSheet()
+    expect(fold().getAttribute('aria-expanded')).toBe('false')
+    await click('story-guide-profile-fold-skills')
+    expect(dialog().querySelector('#story-guide-profile-body-skills')).not.toBeNull()
   })
 
   it('runs the Timeline from the first note to the reader', async () => {
