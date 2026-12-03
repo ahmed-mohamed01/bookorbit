@@ -5,6 +5,7 @@ import type { ForkStoryGuideCard, ForkStoryGuideEvent, ForkStoryGuideGuise, Fork
 
 export * from "./fork-story-guide-card";
 export * from "./fork-story-guide-build";
+export * from "./fork-story-guide-series";
 
 export type ForkStoryGuidePayload = Omit<StoryGuidePayloadV1, "entities" | "ties"> & {
   entities: (Omit<StoryGuideEntity, "joins"> &

@@ -1,3 +1,4 @@
+import { SERIES_ROW_RULES } from '../series/series-prompts';
 import type { AiStepRequest } from '../../../ai-jobs/ai-feature';
 import { BRIEF_INTRO_WORDS, CARD_FIELDS } from './card-fields';
 
@@ -39,13 +40,31 @@ export const WORLD_FAMILIES = [['place'], ['group'], ['object', 'idea', 'event']
 export const WORLD_ROWS_PER_REQUEST = 30;
 type WorldKind = (typeof WORLD_FAMILIES)[number][number];
 
-export function worldPrompt(family: readonly WorldKind[], user: string, earlier: boolean): AiStepRequest {
+function worldSchema(family: readonly WorldKind[]) {
+  const string = { type: 'string' };
+  const strings = { type: 'array', items: string };
+  const properties = Object.fromEntries(
+    family.flatMap((kind) => [...CARD_FIELDS[kind].texts.map(({ id }) => [id, string]), ...CARD_FIELDS[kind].lists.map(({ id }) => [id, strings])]),
+  );
+  const row = {
+    type: 'object',
+    properties: { id: { type: 'integer' }, ...properties, gone: strings, reinforces: strings },
+    required: ['id'],
+    additionalProperties: false,
+  };
+  return { type: 'object', properties: { cards: { type: 'array', items: row } }, required: ['cards'], additionalProperties: false };
+}
+
+export function worldPrompt(family: readonly WorldKind[], user: string, earlier: boolean, series = false): AiStepRequest {
   const fields = family.map((kind) => {
     const { texts, lists } = CARD_FIELDS[kind];
     const rules = [
       `- line: what the entry is, at most ${texts[0].words} words.`,
       `- intro: ${purpose[kind]}, at most ${texts[1].words} words.`,
-      ...lists.map(({ id, words, cap }) => `- ${id}: ${facts[id]}. At most ${cap} facts of ${words} words each.`),
+      ...lists.map(
+        ({ id, words, cap, rule }) =>
+          `- ${id}: ${facts[id]}. At most ${rule === 'keyed' ? `At most ${words} words per fact.` : `At most ${cap} facts of ${words} words each.`}`,
+      ),
       ...texts
         .slice(2)
         .map(({ id, words, label }) =>
@@ -61,6 +80,9 @@ export function worldPrompt(family: readonly WorldKind[], user: string, earlier:
       `You keep reference cards for entries in a novel. A reader who has read this chapter part opens a card to recall what an entry is. Each row gives its ID, kind, size, current card and evidence. A line starting "note:" is another reader's one-line gloss of a mention and can be wrong. A block starting "text:" is the book's own words around the mention. Trust the text over the note. When a sentence can be read in more than one way, write only what holds under every reading.
 Send only what these sentences add or change. Most entries need nothing. An intro is one or two sentences.`,
       ...fields,
+      series && SERIES_ROW_RULES,
+      series &&
+        'A carried line or intro records what this entry is across the series. Keep its lasting identity. Send a new line or intro only to add a lasting fact, when this book shows a permanent change, or to correct a fact the evidence shows was never true. Keep the parts that are still true.',
       family.includes('place') &&
         'Give each new place a line, and an intro when the row has a full or brief card and the evidence supports it. Every place line and intro must stand alone, including for brief and line-only cards. A line is a noun phrase that says what kind of place it is (harbour, inn, island, mill); it never starts with an action such as arriving or leaving. Identify what and where the place is, naming people involved when the evidence names them. Before answering, reread each place line and intro as an isolated search result. Resolve any reference that needs surrounding text by naming the place, people or destination it refers to. Use every element the evidence supports.',
       "A line and intro say what this entry is. They may name other entries to place it (where it lies, who rules it, who its people are), but they never say what another entry is or does: that belongs on the other entry's card. When the evidence gives only the entry's link to something else, state that link in its plainest true form and stop.",
@@ -84,6 +106,7 @@ Leave out visits, scenes and momentary detail. A character’s claim is not a fa
       .filter(Boolean)
       .join('\n\n'),
     user,
+    ...(series && { schema: worldSchema(family) }),
     maxOutputTokens: 6000,
     effort: 'medium',
   };

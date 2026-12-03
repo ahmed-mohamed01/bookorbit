@@ -1,3 +1,4 @@
+import { SERIES_CAUSE_RULE, SERIES_NEW_CAUSE_RULE, SERIES_ROW_RULES } from '../series/series-prompts';
 import { TIME_LABEL_WORDS } from '../strands';
 import type { AiStepRequest } from '../../../ai-jobs/ai-feature';
 import {
@@ -12,14 +13,17 @@ import {
   TIMELINE_NOTE_WORDS,
 } from './card-fields';
 
-const [looks, nature, bonds, skills] = CARD_FIELDS.character.lists;
+const [identity, looks, nature, bonds, skills] = CARD_FIELDS.character.lists;
 
-const PEOPLE = `You keep reference cards for people in a novel. A reader who has read to the end of this chapter part opens a card to recall who someone is. After the chapter come the people who appear in it, with IDs, names seen so far, size (full or brief), and their current fields.
+const peopleInstructions = (
+  series: boolean,
+) => `You keep reference cards for people in a novel. A reader who has read to the end of this chapter part opens a card to recall who someone is. After the chapter come the people who appear in it, with IDs, names seen so far, size (full or brief), and their current fields.
 
-- line: introduce the person the way a reader would to a friend: what they are (trade, rank, calling), the group or house they belong to, and the family member or partner that defines them, when the text states that tie between the two of them. It names a lasting identity, not a situation. Age or life stage belongs here when it is who they are in the main story (a precocious child, an old soldier), but never as a contrast with another time of the book (grown, now an adult, no longer a boy). Leave out recent events and current plight or whereabouts (newly freed, dismissed, leaving, wounded): those go in lately or a key event. It changes only when their standing changes for good. For full cards, write one sentence of at most ${PERSON_LINE_WORDS} words. For brief cards, use at most ${LINE_WORDS} words.
+- line: introduce the person the way a reader would to a friend: what they are (trade, rank, calling), the group or house they belong to, and the family member or partner that defines them, when the text states that tie between the two of them. It names a lasting identity, not a situation. Age or life stage belongs here when it is who they are in the main story (a precocious child, an old soldier), but never as a contrast with another time of the book (grown, now an adult, no longer a boy). Leave out recent events and current plight or whereabouts (newly freed, dismissed, leaving, wounded): those go in lately or a key event. It changes only when their standing changes for good. For full cards, write one sentence of at most ${PERSON_LINE_WORDS} words. For brief cards, use at most ${LINE_WORDS} words. If the card has identity facts, the line still introduces the person and can leave those details to the list.
+- identity: for full character cards, record ${series ? 'new' : `up to ${identity.cap}`} lasting facts of at most ${identity.words} words each. Include their origin or past life, their kind or species when it matters to the story, and defining secrets or status the reader has learned.${series ? ' Identity is what stays true when rank, class or form changes. Keep forms, classes and skills out of identity.' : ''} Put rank changes in line, current whereabouts and plight in lately, and personality, relationships and appearance in their own lists. Check for new identity facts even if the line stays the same. Example from an invented book: the chapter confirms that Tavi Mora is a clay construct once alive as a human navigator. Send {"id":4,"identity":[${series ? '{"text":"Clay construct","because":null},{"text":"Reincarnated from a human navigator","because":null}' : '"Clay construct","Reincarnated from a human navigator"'}]}.
 - looks: how to pick this person out of a crowd: build, height, age, colouring (hair, eyes, skin), face, voice, scars, tattoos, a missing limb, a usual way of dressing or something they always carry. Looks describe the person across the story, not one scene. A passing state (feverish, wounded, soaked, sunburnt after a voyage) belongs in lately, never in looks; in a main-story chapter, if looks already hold such a state, retire it with gone even though the chapter does not show it ending. A disguise belongs to the identity's row, not the wearer's looks. When someone alters a natural feature as a habit, record both, for example "naturally white-blond hair, kept dyed black".
 - nature: lasting traits shown by the text, such as temper, habits, values, or how they treat people.
-- bonds: named people with lasting ties shown in this chapter part, such as family, an oath, love, rivalry, a mentor or a partner. An encounter alone does not establish a bond. Write "Name: relation" with at most ${bonds.words} words per item and keep up to ${bonds.cap} live bonds. One entry per person across known aliases and guises. A family term needs a sentence that states blood, marriage or adoption between these two people. When the text calls a whole group family, brothers or sisters (a colony, a crew, an order, a household), that is membership, not kinship: name the group in line and write no family bond and no family term from it. Affectionate or figurative family words do not establish kinship. Use "father figure" or "mother figure" only if the text treats the person that way. Otherwise give their actual role, such as master, leader or patron.
+- bonds: named people with lasting ties shown in this chapter part, such as family, an oath, love, rivalry, a mentor or a partner. An encounter alone does not establish a bond. Write "Name: relation" with at most ${bonds.words} words per item and use the visible bonds to check for repeats. One entry per person across known aliases and guises. A family term needs a sentence that states blood, marriage or adoption between these two people. When the text calls a whole group family, brothers or sisters (a colony, a crew, an order, a household), that is membership, not kinship: name the group in line and write no family bond and no family term from it. Affectionate or figurative family words do not establish kinship. Use "father figure" or "mother figure" only if the text treats the person that way. Otherwise give their actual role, such as master, leader or patron.
 - skills: trades, training, powers, magic, ranks, levels and their own gear, as "Name: detail" or the name alone.
 - lately: where they are and what they are in the middle of at the end, at most ${CARD_FIELDS.character.texts[2].words} words in the present tense. Write a state.
 - note: one sentence for the timeline of this person's story, aiming under ${TIMELINE_NOTE_WORDS} words: what this person does or what happens to them in this chapter part, in the chapter part's instructed tense and the third person, about this person only. Leave note out when they do nothing here: being mentioned, remembered or talked about, or someone else acting, does not count. Report a claim as something said, never as fact.
@@ -27,7 +31,7 @@ const PEOPLE = `You keep reference cards for people in a novel. A reader who has
 On the first full description of a person with a full card, record every supported field. In any chapter part that describes an appearance detail or ability the card does not yet have, send it in looks or skills even if nothing else changes. Check these fields before sending only lately or leaving a person out.
 - Send the whole line or intro only to add a lasting fact, preserving current facts, or when the chapter makes something untrue. Put recent plot in lately or a key event. The current line, intro and facts were written from earlier chapters and can be wrong. When this chapter shows that one was never true, correct it: send the corrected line or intro, send the bond again with the relation the chapter states, or put the fact's tag in gone.
 - Set died to true only in the chapter part that shows or confirms the death, never for predictions, rumours or something the reader has not seen. When death is confirmed, rewrite their identity line and brief intro in past tense, keeping their lasting identity. Send restate as a list of {tag, text} pairs for live fact tags and their past-tense descriptions for any existing facts phrased in the present. Keep all their facts and use past tense for new descriptions of the deceased. A row marked deceased stays in past tense. In a present chapter part, when someone dies, is imprisoned for good or leaves the story, update their lately to the resulting state if they have a full card, even if the chapter only reports the outcome. For example, "Dead, killed in the siege of Saltmere." If this request includes events, record that change.
-- Send only new looks, nature and skills that the card does not already hold in any field. For bonds, send new ties or changed relations. Keep each looks item to at most ${looks.words} words, each nature item to at most ${nature.words}, and each skill to at most ${skills.words}. Write the fact without its tag. Use tags (L2, N1, B1, S3) only in gone, and only when the chapter shows a fact has stopped being true or was never true. A change of scene, age in a flashback, or lack of mention does not retire an ability or bond. A bond or skill with the same name replaces its detail.
+- Send only new identity, looks, nature and skills that the card does not already hold in any field. For bonds, send new ties or changed relations. Keep each looks item to at most ${looks.words} words, each nature item to at most ${nature.words}, and each skill to at most ${skills.words}. Write the fact without its tag. Put a tag (I1, L2, N1, B1, S3) in gone only when the chapter shows a fact has stopped being true or was never true, or to remove a passing state mistakenly recorded in looks. Keep identity facts when the line changes or the chapter does not mention them. A change of scene, age in a flashback, or lack of mention does not retire an ability or bond. A bond or skill with the same name replaces its detail.
 - Keep one description of each trait or aspect of appearance, including build. Put weapons and other gear in skills only. A different wording of a fact does not make it new.
 - Brief cards get only line and an intro of one or two sentences, at most ${BRIEF_INTRO_WORDS} words. Say who they are and what matters about them. Omit intro for every full card.
 - If a member joins now, send one line keeping the lasting identity of both. For a brief card, also merge the intros.
@@ -36,13 +40,13 @@ On the first full description of a person with a full card, record every support
 - For any full row marked needs main-story nature or bonds, check the resulting card before answering. Supply nature and named bonds shown by this main-story chapter whenever those fields would otherwise still be empty. Use how they act and treat others as evidence of nature. Leave a field empty only if the chapter gives no evidence for it. Do not copy earlier facts into the present.
 - For a row marked revise as earlier only, the reader now knows that the old card describes an earlier strand. Use only its existing fields to restate line and brief intro in past tense, and use restate for existing fact tags if their tense needs changing. Omit all other fields for this row.
 - Each row is one person. Write only facts about that person on their row. When the chapter is mostly about someone who has no row, send nothing for them, and send a listed person nothing beyond what the chapter shows about that person.
-- Leave out any field the chapter gives nothing for.
+- Leave out fields the chapter gives nothing for. A row marked Line required needs a line even if no lasting detail is new. Use established card facts and the chapter to give the reader a grounded identity sentence.
 
 Use only this chapter and these cards. Never use knowledge of the book, series or adaptations. Do not guess, hedge or name anyone the chapter and cards have not named. For a first-person character, begin the identity line with the row name. Describe the character in the third person, using the pronouns the book uses for them. For an unnamed narrator row, use "the narrator" in the language of the chapter and avoid gendered pronouns until the text supplies them. When a row is marked narrator self-name, start the identity line with the self-name shown as the row name. Rewrite the line if it starts with a previous name. When the chapter shows who addresses or refers to the character by a public name, say who uses the public name. Before the self-name is revealed in the row, use the public row name and omit the private name. Do not repeat the row name as its own description. Never mention point of view, who tells the story, or the act of narrating it. Write in the language of the chapter.
 Never write the words strand, earlier strand or later strand in any text; say flashbacks or name the time instead.
 A character's accusation, rumour, prophecy, cover story or mistaken belief is a claim. Keep claims out of line, intro and fact lists. Lately can describe a character's response to a claim.`;
 
-const EVENTS = `Also named lists other entries by ID. Recorded events lists events already written.
+const eventInstructions = (series: boolean) => `Also named lists other entries by ID. Recorded events lists events already written.
 A key event passes this test: after it, something is different for someone, and it stays different.
 It changes their standing (alive or dead, free or held, whole or hurt for good, rank, post, home or side), or a bond (how they stand with someone), or their aim or what they know (a task taken on or dropped, a truth or a claim about themselves or their world that they now carry).
 It is not a scene, a talk, a journey, a plan, one more step in a scheme already recorded, a gift, a mood or a fight that settles nothing.
@@ -52,11 +56,27 @@ For a claim, the event is the saying. Name who says it and set claim to true. Co
 Set past to true for something recounted from before the main story and write that event in past tense. Omit claim, past and replaces when absent. Quote the chapter only in quote.
 
 Example, from an invented book. Maren Voss pilots ships in Saltmere and raised her brother Tobin after their mother drowned. She can read currents by moonlight and has a rope scar on her left palm. Orrin strips Maren's licence after she wrecks the Heron to stop a slaver. A dockhand accuses her of taking silver to do it. Maren spends the evening mending nets with Tobin.
-{"people":[{"id":4,"line":"Maren Voss is a former Saltmere harbour pilot and Tobin’s elder sister.","looks":["rope scar on her left palm"],"bonds":["Tobin: younger brother she raised"],"skills":["Navigation: reads currents by moonlight"],"lately":"Out of work in Saltmere and looking for a way to clear her name.","note":"Maren wrecks the Heron to stop a slaver and loses her pilot's licence."}],"events":[{"text":"Orrin strips Maren Voss of her pilot's licence after she wrecks the Heron.","who":[4,9],"where":21,"quote":"struck the bar with a sound like a door closing","weight":3},{"text":"A dockhand accuses Maren Voss of taking silver to wreck the Heron.","who":[4],"where":21,"quote":"paid in silver, I heard","weight":2,"claim":true}]}
+{"people":[{"id":4,"line":"Maren Voss is a former Saltmere harbour pilot and Tobin’s elder sister.","looks":[${series ? '{"text":"rope scar on her left palm","because":null}' : '"rope scar on her left palm"'}],"bonds":["Tobin: younger brother she raised"],"skills":["Navigation: reads currents by moonlight"],"lately":"Out of work in Saltmere and looking for a way to clear her name.","note":"Maren wrecks the Heron to stop a slaver and loses her pilot's licence."}],"events":[{"text":"Orrin strips Maren Voss of her pilot's licence after she wrecks the Heron.","who":[4,9],"where":21,"quote":"struck the bar with a sound like a door closing","weight":3${series ? ',"follows":null' : ''}},{"text":"A dockhand accuses Maren Voss of taking silver to wreck the Heron.","who":[4],"where":21,"quote":"paid in silver, I heard","weight":2,"claim":true${series ? ',"follows":null' : ''}}]}
 In the next chapter Maren sails to the salt flats to find the slaver’s buyer. Send only the changed state.
-{"people":[{"id":4,"lately":"On the salt flats, hunting the slaver’s buyer.","note":"Maren sails to the salt flats to find the slaver’s buyer."}],"events":[]}`;
+{"people":[{"id":4,"lately":"On the salt flats, hunting the slaver’s buyer.","note":"Maren sails to the salt flats to find the slaver’s buyer."}],"events":[]}${
+  series
+    ? `
 
-const EARLIER_RULES = `Write all facts, events and descriptions from this strand in past tense. For someone seen in the present, update a brief intro only to add a lasting past fact, using past tense and keeping present facts. Nature and skills may gain facts this chapter shows. They are kept as facts of that earlier time. The same rule applies to bonds. Keep existing details for any bond already on the card. Leave out line, looks, gone and lately. People who live only in the earlier strand so far get a normal card for this time, without lately. All events in this chapter are earlier, so leave past out.
+Another example from an invented book.
+Earlier books:
+P1 (earlier book) Nera Vale wins a seat on the Saltmere council.
+P2 (earlier book) Nera Vale swears to keep the harbour lantern lit through the blockade.
+P3 (earlier book) Maren Voss takes command of the Heron.
+
+Now the lantern bursts, leaving a lasting burn scar on Nera's cheek while she fulfils that oath. At home she finds a letter in her missing brother's hand and learns that he is alive.
+{"people":[{"id":6,"looks":[{"text":"Burn scar on her cheek","because":"new 1"}]}],"events":[{"text":"The harbour lantern bursts and leaves Nera Vale scarred while she keeps her oath.","who":[6],"weight":3,"follows":"P2"},{"text":"Nera Vale discovers her missing brother is alive when she reads his letter.","who":[6],"weight":2,"follows":null}]}`
+    : ''
+}`;
+
+const SERIES_EVENT_RULES =
+  'For follows, null is the usual answer. Link only when this event directly continues a listed event (same conflict, object, promise or consequence). Sharing a person or place is not enough. List order means nothing. Use the event number from Recorded events or the exact token from Earlier books. Only current-book event numbers can be used in replaces.';
+
+const EARLIER_RULES = `Write all facts, events and descriptions from this strand in past tense. For someone seen in the present, update a brief intro only to add a lasting past fact, using past tense and keeping present facts. Nature and skills may gain facts this chapter shows. They are kept as facts of that earlier time. The same rule applies to bonds. Keep existing details for any bond already on the card. Leave out line, identity, looks, gone and lately. People who live only in the earlier strand so far get a normal card for this time, without identity or lately. All events in this chapter are earlier, so leave past out.
 For each person you write facts for, you may send then: a heading of at most ${TIME_LABEL_WORDS} words for who they
 are at this time (their age or stage of life, and where), in the language of the chapter. Send it
 once; send it again only if it was wrong.`;
@@ -69,7 +89,7 @@ const GUISES = `A row marked "identity of [id]" is a part that person plays, not
   across to those who meet it, as performed. bonds: named people who deal with it, as "Name: what
   they take it for", or "Name: knows the truth". Leave out lately and note. For a brief identity send only line and part.
 - On the real person's row: only what is true of them underneath. A manner, opinion, past or tie
-  they show only as part of the act never goes in their nature, looks or bonds. Skill at playing
+  they show only as part of the act never goes in their identity, nature, looks or bonds. Skill at playing
   the part is theirs and goes in their skills. Their lately says what they are doing, and may name
   the identity they are using, and their note says what they do under it.
 - A cover story is not a claim to keep out here: it is what the identity's row is for.
@@ -90,20 +110,26 @@ const integer = { type: 'integer' };
 const boolean = { type: 'boolean' };
 const array = (items: Record<string, unknown>) => ({ type: 'array', items });
 const object = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
-const people = (earlier: boolean, guises: boolean) =>
+const fact = (series: boolean) =>
+  series
+    ? object({ text: string, because: { type: ['integer', 'string', 'null'], pattern: '^(P[1-9][0-9]*|new [1-9][0-9]*)$' } }, ['text', 'because'])
+    : string;
+const people = (earlier: boolean, guises: boolean, series: boolean) =>
   array(
     object(
       {
         id: integer,
         line: string,
         intro: string,
-        looks: array(string),
-        nature: array(string),
+        ...(!earlier && { identity: array(fact(series)) }),
+        looks: array(fact(series)),
+        nature: array(fact(series)),
         bonds: array(string),
         skills: array(string),
         lately: string,
         note: string,
         gone: array(string),
+        ...(series && { reinforces: array(string) }),
         died: boolean,
         restate: array(object({ tag: string, text: string }, ['tag', 'text'])),
         ...(earlier && { then: string }),
@@ -112,34 +138,46 @@ const people = (earlier: boolean, guises: boolean) =>
       ['id'],
     ),
   );
-const events = array(
-  object(
-    {
-      text: string,
-      who: array(integer),
-      where: integer,
-      quote: string,
-      weight: { ...integer, enum: [2, 3] },
-      claim: boolean,
-      past: boolean,
-      replaces: integer,
-    },
-    ['text', 'who', 'weight'],
-  ),
-);
+const events = (series: boolean) =>
+  array(
+    object(
+      {
+        text: string,
+        who: array(integer),
+        where: integer,
+        quote: string,
+        weight: { ...integer, enum: [2, 3] },
+        claim: boolean,
+        past: boolean,
+        replaces: integer,
+        ...(series && { follows: { type: ['integer', 'string', 'null'], pattern: '^P[1-9][0-9]*$' } }),
+      },
+      ['text', 'who', 'weight', ...(series ? ['follows'] : [])],
+    ),
+  );
 
-export function peoplePrompt(user: string, timeline: keyof typeof TIMELINE, withEvents: boolean, guises = false): AiStepRequest {
+export function peoplePrompt(user: string, timeline: keyof typeof TIMELINE, withEvents: boolean, guises = false, series = false): AiStepRequest {
   return {
     system: [
-      PEOPLE,
+      peopleInstructions(series),
       TIMELINE[timeline],
       ...(guises ? [GUISES] : []),
-      withEvents ? EVENTS : 'Write only people changes. Do not record events.',
+      ...(series
+        ? [
+            SERIES_ROW_RULES,
+            'A death recorded in an earlier book is history. Follow this book’s evidence about whether the person is alive or deceased.',
+            'A carried line holds who this person is across the series: what they are, their origin, their group and the tie that defines them. Keep that lasting identity across the carried line and identity facts for a full card, or in the line and intro for a brief card. Send a new line or brief intro only to add a lasting fact, when this book shows their standing has changed for good, or to correct a fact this chapter shows was never true. Preserve the carried line at the first appearance. In later chapters the line can change, and the identity facts keep the lasting details.',
+            SERIES_CAUSE_RULE,
+            ...(withEvents ? [SERIES_NEW_CAUSE_RULE] : []),
+          ]
+        : []),
+      withEvents ? eventInstructions(series) : 'Write only people changes. Do not record events.',
+      ...(series && withEvents ? [SERIES_EVENT_RULES] : []),
       withEvents ? 'Answer with JSON only as {"people":[],"events":[]}.' : 'Answer with JSON only as {"people":[]}.',
     ].join('\n\n'),
     user,
-    schema: object({ people: people(timeline === 'earlier', guises), ...(withEvents && { events }) }, ['people']),
-    maxOutputTokens: 8000,
+    schema: object({ people: people(timeline === 'earlier', guises, series), ...(withEvents && { events: events(series) }) }, ['people']),
+    maxOutputTokens: 14000,
     effort: 'medium',
   };
 }

@@ -1,0 +1,86 @@
+import { rekeySeries } from './series-rekey';
+
+import { syntheticNames, syntheticText } from '../../../story-guides/pipeline/step-context.testing';
+import { StoryAnchors } from '../../../story-guides/pipeline/anchors';
+import { addFictionCards, composeFictionCards } from '../card/assemble-cards';
+import { mergePlusNames } from '../plus-merge';
+import { applyPlusReview } from '../plus-review';
+import type { PlusStoryGuidePayload } from '../passage-count';
+import type { CardState } from '../card/card-state';
+
+it('makes a carried scar and line visible at the first appearance with the original chapter', () => {
+  const sentence = 'Tavi Mora arrives by boat.';
+  const text = syntheticText([['The harbor is quiet.'], [sentence]]);
+  for (const chapter of text.chapters)
+    chapter.lines = text.passages.filter(({ s }) => s === chapter.s).map(({ start, text }) => ({ at: start, text }));
+  const merge = mergePlusNames(text.passages, syntheticNames(text, { c2p1: [['Tavi Mora']] }));
+  const review = applyPlusReview([], merge, text);
+  const origin = { book: 2, chapter: 'The Rope', at: { s: 0, end: true as const } };
+  const state: CardState = {
+    tier: 'full',
+    appearances: 3,
+    seenPresent: true,
+    carried: true,
+    texts: { line: { text: 'Tavi Mora is a sailor.', from: -1, origin } },
+    lists: { looks: [{ text: 'Rope scar on left palm', from: -1, era: 'present', origin }] },
+  };
+  const book = composeFictionCards(text, merge, review, [], true, 'en', undefined, [], {
+    seedOpenings: new Map([[1, new Map([[0, state]])]]),
+    position: 3,
+  });
+  const payload = {
+    builtAt: 'fixture',
+    entities: [
+      {
+        key: 'tavi-mora',
+        name: 'Tavi Mora',
+        kind: 'character',
+        names: [],
+        lines: [{ text: 'Tavi Mora is a sailor.', through: { s: 1, end: true } }],
+        joins: [],
+      },
+    ],
+    ties: [],
+  } as unknown as PlusStoryGuidePayload;
+  const anchors = new StoryAnchors(text, new Map(text.passages.map(({ s, text }) => [s, text])));
+  const [entity] = addFictionCards(payload, book, merge, anchors).entities;
+  expect(entity.card?.sections.find(({ id }) => id === 'looks')?.facts).toMatchObject([{ from: { s: 1, end: true }, origin }]);
+  expect(entity.lines[0]).toMatchObject({ through: { s: 1, end: true }, origin });
+});
+
+it('rekeys all structured references to entities and joins without changing prose', () => {
+  const at = { s: 0, end: true };
+  const record = { about: [], timeline: [] };
+  const entity = {
+    key: 'pilot',
+    name: 'Tavi Mora',
+    joins: [{ key: 'sailor', name: 'Tavi' }],
+    guise: { type: 'persona', from: at, of: [{ key: 'sailor', from: at }] },
+    card: { v: 1, tier: 'full', sections: [{ id: 'bonds', type: 'facts', facts: [{ text: 'sailor: an ally', from: at }] }] },
+  };
+  const payload = {
+    entities: [entity],
+    ties: [{ key: 'pilot|protects|sailor', a: 'pilot', b: 'sailor', type: 'protects' }],
+    events: [{ who: ['pilot', 'sailor'], where: 'sailor' }],
+    links: [{ a: 'pilot', b: 'sailor' }],
+    chronicle: { entities: { pilot: record, sailor: record }, joins: { sailor: at }, pairs: { 'pilot|sailor': [] } },
+  } as unknown as PlusStoryGuidePayload;
+  const next = rekeySeries(
+    payload,
+    new Map([
+      ['pilot', { key: 'mora', since: 1 }],
+      ['sailor', { key: 'tavi', since: 2 }],
+    ]),
+  );
+  expect(next.entities[0]).toMatchObject({
+    key: 'mora',
+    since: 1,
+    joins: [{ key: 'tavi', since: 2 }],
+    guise: { of: [{ key: 'tavi' }] },
+    card: entity.card,
+  });
+  expect(next.ties[0]).toMatchObject({ key: 'mora|protects|tavi', a: 'mora', b: 'tavi' });
+  expect(next.events).toEqual([{ who: ['mora', 'tavi'], where: 'tavi' }]);
+  expect(next.links).toEqual([{ a: 'mora', b: 'tavi' }]);
+  expect(next.chronicle).toEqual({ entities: { mora: record, tavi: record }, joins: { tavi: at }, pairs: { 'mora|tavi': [] } });
+});

@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { SHOWN_FACTS, type ProfileCard, type ProfileFact, type ProfileSection } from '../lib/story-guide-card'
 import type { StoryGuideView } from '../lib/story-guide-view'
 import { useProfileCardState } from '../composables/useProfileCardState'
+import StoryGuideFactInfo from './StoryGuideFactInfo.vue'
 
 type RowKind = 'ability' | 'linkedName' | 'link' | 'plain'
 
@@ -88,6 +89,7 @@ function openLink(fact: ProfileFact) {
               </button>
               <template v-else>{{ fullText(fact) }}</template>
               <span v-if="fact.stage" class="ms-1 rounded border border-border px-1 text-[10px] text-muted-foreground">{{ fact.stage }}</span>
+              <StoryGuideFactInfo v-if="fact.info" :info="fact.info" />
             </li>
           </ul>
           <button
@@ -117,7 +119,9 @@ function openLink(fact: ProfileFact) {
         {{ text.label }}
         <span class="ms-auto max-w-[60%] truncate font-normal normal-case tracking-normal">{{ view.chapterTitle(text.s) }}</span>
       </button>
-      <p v-if="!isFolded(text.id)" :id="`story-guide-profile-body-${text.id}`" class="text-[13.5px]/[1.5]">{{ text.text }}</p>
+      <p v-if="!isFolded(text.id)" :id="`story-guide-profile-body-${text.id}`" class="text-[13.5px]/[1.5]">
+        {{ text.text }}<span v-if="text.mark" class="text-xs text-muted-foreground">{{ ' ' + text.mark }}</span>
+      </p>
     </section>
   </div>
 </template>

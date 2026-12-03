@@ -473,7 +473,8 @@ export class AiJobsService {
   }
 
   private async currentModels(feature: AiFeature): Promise<AiJobModels> {
-    return (await this.ports.slots.resolve(feature.id, slotsOf(feature))).models;
+    const { models } = await this.ports.slots.resolve(feature.id, slotsOf(feature));
+    return feature.modelChoices?.(models) ?? models;
   }
 
   private feature(id: string): AiFeature {

@@ -165,6 +165,77 @@ describe('StoryGuideEntitySheet', () => {
     expect(profile.querySelector('[data-testid=story-guide-profile-fold-skills]')!.textContent!.trim()).toBe('Abilities')
   })
 
+  it('shows carried identity first in the same plain list style as Appearance', async () => {
+    const [intro, role, ...sections] = plusCard.sections
+    await openCardSheet({
+      ...plusCard,
+      sections: [
+        intro!,
+        role!,
+        {
+          id: 'identity',
+          type: 'facts',
+          label: 'Identity',
+          facts: [
+            { text: 'Reincarnated from a human navigator', from: end(1), origin: { book: 1, chapter: 'ch. 3', at: end(0) } },
+            { text: 'Ben', from: end(2) },
+          ],
+        },
+        ...sections,
+      ],
+    })
+    const profile = dialog().querySelector('[data-testid=story-guide-profile]')!
+    const identity = profile.querySelector('[data-testid=story-guide-profile-identity]')!
+    expect(profile.firstElementChild).toBe(identity)
+    expect(identity.querySelector('[data-testid=story-guide-profile-fold-identity]')?.textContent?.trim()).toBe('Identity')
+    expect([...identity.querySelectorAll('li')].map((item) => item.textContent?.trim())).toEqual(['Ben', 'Reincarnated from a human navigator'])
+    expect(identity.querySelector('li button:not([data-testid=story-guide-fact-info])')).toBeNull()
+    expect(identity.querySelectorAll('[data-testid=story-guide-fact-info]')).toHaveLength(1)
+  })
+
+  it('marks a carried fact, keeps plain facts unchanged and leaves hidden facts out', async () => {
+    const origin = { book: 2, chapter: 'ch. 3', at: end(0) }
+    const pastEvent = { id: 1, text: 'The gate fell.', origin }
+    const [ana, ben] = guide.entities
+    const card: ForkStoryGuideCard = {
+      ...plusCard,
+      sections: [
+        plusCard.sections[0]!,
+        {
+          id: 'looks',
+          label: 'Appearance',
+          type: 'facts',
+          facts: [
+            { from: end(1), text: 'Rope scar', origin },
+            { from: end(2), text: 'Red cloak' },
+            { from: end(3), text: 'Wears armour', cause: pastEvent },
+            { from: end(5), text: 'Broken sword', origin },
+          ],
+        },
+      ],
+    }
+    await openCardSheet(card, 4, {
+      entities: [{ ...ana!, card, lines: [{ text: 'A veteran.', through: end(0), origin }] }, ben!],
+      events: [
+        { id: 1, through: end(1), text: 'Ana rebuilds the gate.', who: ['ana'], weight: 3, follows: pastEvent },
+        { id: 2, through: end(5), text: 'Future event.', who: ['ana'], weight: 3, follows: pastEvent },
+      ],
+    })
+    const facts = [...dialog().querySelectorAll('[data-testid=story-guide-profile-looks] li')]
+    expect(facts).toHaveLength(3)
+    expect(facts.map((fact) => fact.textContent!.trim())).toEqual(['Wears armour', 'Red cloak', 'Rope scar'])
+    expect(facts.map((fact) => !!fact.querySelector('[data-testid=story-guide-fact-info]'))).toEqual([true, false, true])
+    expect(dialog().textContent).not.toContain('after:')
+    expect(document.querySelector('[data-testid=story-guide-fact-info-box]')).toBeNull()
+    facts[0]!.querySelector<HTMLButtonElement>('[data-testid=story-guide-fact-info]')!.click()
+    await flushPromises()
+    const box = document.querySelector('[data-testid=story-guide-fact-info-box]')!
+    expect([...box.querySelectorAll('p')].map((line) => line.textContent)).toEqual(['Caused by', 'The gate fell.', 'Book 2, chapter 3'])
+    expect(dialog().querySelector('[data-testid=story-guide-what] p')?.textContent?.trim()).toBe('A veteran. (Book 2, ch. 3) A captain of the gate.')
+    expect(rows()).toContain('Ana rebuilds the gate. follows: The gate fell. (Book 2)')
+    expect(dialog().textContent).not.toContain('Future event.')
+  })
+
   it('falls back to the newest description when the card has no intro', async () => {
     const [, , looks] = plusCard.sections
     await openCardSheet({ ...plusCard, sections: [looks!] }, 7, { mode: 'nonfiction' })

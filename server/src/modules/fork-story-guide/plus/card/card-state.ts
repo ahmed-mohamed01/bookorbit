@@ -1,4 +1,4 @@
-import type { AiJobSkipReason, StoryGuideEntityKind } from '@bookorbit/types';
+import type { AiJobSkipReason, ForkStoryGuideEventReference, ForkStoryGuideOrigin, ForkStoryGuideSeen, StoryGuideEntityKind } from '@bookorbit/types';
 import { isPlaceholder, namedLater, type LineNames } from '../../../story-guides/pipeline/lines-step';
 import { escapeRegExp, nameKey, splitWords, WORD_CHAR } from '../../../story-guides/pipeline/name-text';
 import { ENGLISH_STORY_LEXICON } from '../../../story-guides/pipeline/story-lexicon';
@@ -46,6 +46,7 @@ export interface CardRow {
   timelineRoleKey?: string;
   appeared?: false;
   recheck?: true;
+  lineRequired?: true;
   narratorStandIn?: true;
   selfName?: true;
   guise?: { type: GuiseType; of: CardIdentity[]; revealed: boolean; starts: boolean };
@@ -55,6 +56,7 @@ export interface CardRow {
 export interface DatedCardText {
   text: string;
   from: number;
+  origin?: ForkStoryGuideOrigin;
 }
 
 export interface CardFact extends DatedCardText {
@@ -62,6 +64,9 @@ export interface CardFact extends DatedCardText {
   era: CardEra;
   strand?: string;
   birthEra?: CardEra;
+  eraLabel?: string;
+  cause?: ForkStoryGuideEventReference;
+  seen?: { count: number; units: number[]; previous?: ForkStoryGuideSeen };
 }
 
 export interface CardState {
@@ -76,12 +81,16 @@ export interface CardState {
   lineStrand?: string;
   timelineRoleKey?: string;
   rechecked?: true;
+  carried?: true;
+  presentInBook?: true;
+  rejectedPortrait?: string;
 }
 
 export function openingCheckDue(card: CardState | undefined, era: CardEra): boolean {
   return (
     era === 'present' &&
     !!card &&
+    !card.carried &&
     !card.rechecked &&
     card.seenPresent &&
     card.appearances + 1 >= RETENTION_APPEARANCES &&
@@ -104,7 +113,9 @@ export interface CardChange {
   clear?: string[];
   joinedStrands?: string[];
   retire?: { field: string; index: number }[];
+  reinforces?: { field: string; index: number }[];
   note?: string;
+  rejectedPortrait?: string;
 }
 
 export type DropCounts = Record<string, number>;
@@ -126,15 +137,19 @@ export function countDrop(dropped: DropCounts, reason: string) {
   dropped[reason] = (dropped[reason] ?? 0) + 1;
 }
 
+export const CURRENT_SEEN_LIMIT = 20;
+
 export function applyCardChange(state: Map<number, CardState>, change: CardChange, unit: number, era: CardEra, chapter?: ChapterStrand): CardState {
   let card = state.get(change.id);
   if (!card) {
     card = { tier: change.tier, texts: {}, lists: {}, appearances: 0, seenPresent: false };
     state.set(change.id, card);
   }
+  if (card.carried) card.tier = change.tier;
   if (change.appeared) {
     card.appearances++;
     card.seenPresent ||= era === 'present';
+    if (card.carried && era === 'present' && !change.reframeEarlier) card.presentInBook = true;
     if (chapter && !card.seenStrands?.includes(chapter.strand)) (card.seenStrands ??= []).push(chapter.strand);
   }
   if (chapter && change.joinedStrands?.length) {
@@ -143,12 +158,19 @@ export function applyCardChange(state: Map<number, CardState>, change: CardChang
   }
   if (change.timelineRoleKey) card.timelineRoleKey = change.timelineRoleKey;
   if (change.rechecked) card.rechecked = true;
+  if (change.rejectedPortrait) card.rejectedPortrait = change.rejectedPortrait;
+  else if (change.texts?.intro || change.clear?.includes('intro')) delete card.rejectedPortrait;
   if (change.died) card.death = { unit, ...(era === 'earlier' && chapter && { strand: chapter.strand }) };
   const stage = timeLabel(change.then);
   if (stage && era === 'earlier' && chapter) (card.stages ??= {})[chapter.strand] = { text: stage, from: unit };
   for (const field of change.clear ?? []) delete card.texts[field];
   for (const [field, text] of Object.entries(change.texts ?? {})) if (text.trim()) card.texts[field] = { text: text.trim(), from: unit };
   if (change.texts?.line?.trim() && !change.reframeEarlier) card.lineStrand = chapter?.strand;
+  for (const { field, index } of change.reinforces ?? []) {
+    const fact = card.lists[field][index];
+    const seen = fact.seen ?? { count: 0, units: [] };
+    if (seen.units.at(-1) !== unit) fact.seen = { ...seen, count: seen.count + 1, units: [...seen.units, unit].slice(-CURRENT_SEEN_LIMIT) };
+  }
   for (const { field, index } of change.retire ?? []) card.lists[field][index].until = unit;
   for (const { field, strand = chapter?.strand, birthEra, ...fact } of change.add ?? []) {
     (card.lists[field] ??= []).push({ ...fact, text: cleanFact(fact.text), from: unit, ...(strand && { strand, birthEra: birthEra ?? fact.era }) });
@@ -188,6 +210,8 @@ export function rebaseCards(cards: Map<number, CardState>, timeline: readonly Ch
 export interface CardReplayBook {
   kinds: readonly StoryGuideEntityKind[];
   marks: ReadonlyMap<number, { type: GuiseType; from: number }>;
+  seedOpenings?: ReadonlyMap<number, ReadonlyMap<number, CardState>>;
+  seedEvents?: readonly CardEvent[];
 }
 
 const NO_BOOK: CardReplayBook = { kinds: [], marks: new Map() };
@@ -234,6 +258,20 @@ export function openCardUnit(
     }
     marked.push(id);
   }
+  for (const [id, seed] of book.seedOpenings?.get(unit) ?? []) {
+    const carried = structuredClone(seed);
+    const existing = cards.has(id) ? own(id) : undefined;
+    if (!existing) cards.set(id, carried);
+    else {
+      existing.carried = true;
+      delete existing.rechecked;
+      existing.appearances = Math.max(existing.appearances, carried.appearances);
+      existing.seenPresent ||= carried.seenPresent;
+      for (const [field, text] of Object.entries(carried.texts)) existing.texts[field] ??= text;
+      for (const [field, facts] of Object.entries(carried.lists)) (existing.lists[field] ??= []).push(...facts);
+    }
+    changed.add(id);
+  }
   return { changed, closed, marked };
 }
 
@@ -244,7 +282,7 @@ export function replayCards(
   book: CardReplayBook = NO_BOOK,
 ) {
   const cards = new Map<number, CardState>();
-  const events: CardEvent[] = [];
+  const events: CardEvent[] = [...(book.seedEvents ?? [])];
   let next = 0;
   for (const { unit, era, changes, events: added } of [...results].sort((a, b) => a.unit - b.unit)) {
     while (next <= unit) openCardUnit(cards, timeline, next++, book);
@@ -256,7 +294,7 @@ export function replayCards(
     while (next < through) openCardUnit(cards, timeline, next++, book);
     rebased = openCardUnit(cards, timeline, through, book).changed;
   }
-  return { cards, events, rebased };
+  return { cards, events: events.filter((event) => event.n > 0 || event.unit <= (through ?? Infinity)), rebased };
 }
 
 export type CardReplayState = ReturnType<typeof replayCards>;
@@ -290,7 +328,9 @@ export class CardReplay {
   constructor(
     readonly timeline: readonly ChapterStrand[] | undefined,
     readonly book: CardReplayBook = NO_BOOK,
-  ) {}
+  ) {
+    this.reset();
+  }
 
   before(unit: number, results: Iterable<CardUnitResult>): CardReplayState {
     const needed = [...results].filter((result) => result.unit < unit).sort((a, b) => a.unit - b.unit);
@@ -305,7 +345,7 @@ export class CardReplay {
   private reset() {
     this.cards = new Map();
     this.owned = new Set();
-    this.events = [];
+    this.events = [...(this.book.seedEvents ?? [])];
     this.applied = [];
     this.next = 0;
   }
@@ -331,7 +371,7 @@ export class CardReplay {
       const opened = openCardUnit(cards, this.timeline, next, this.book, own);
       if (next === unit) rebased = opened.changed;
     }
-    return { cards, events: [...this.events], rebased };
+    return { cards, events: this.events.filter((event) => event.n > 0 || event.unit <= unit), rebased };
   }
 }
 
@@ -456,6 +496,7 @@ export function guardCards(
   turningPoints: ReadonlySet<number>,
   dropped: DropCounts,
   bondKey: (name: string) => string = nameKey,
+  series?: { cause?: (event: unknown, id: number) => ForkStoryGuideEventReference | undefined },
 ): CardChange[] {
   const allowed = new Set(rows.map(({ id }) => id));
   const standInLive = rows.some((row) => row.narratorStandIn) || undefined;
@@ -486,6 +527,7 @@ export function guardCards(
         dropped,
         personaFacts,
         bondKey,
+        series,
       ),
     );
   };
@@ -519,6 +561,7 @@ function guardRow(
   dropped: DropCounts,
   personaFacts: readonly string[],
   bondKey: (name: string) => string,
+  series?: Parameters<typeof guardCards>[8],
 ): CardChange {
   const card = prior.get(row.id);
   const joined = (row.joined ?? []).flatMap(({ id }) => prior.get(id) ?? []);
@@ -542,13 +585,17 @@ function guardRow(
   const portrait = hasPortrait(row);
   const textFields = fields.texts.filter(({ id }) => !portrait || id !== 'intro');
   const supported = new Set<string>([...textFields, ...fields.lists].map(({ id }) => id));
-  if (fields.lists.length) supported.add('gone');
+  if (fields.lists.length) {
+    supported.add('gone');
+    if (series || card?.carried || Object.values(card?.lists ?? {}).some((facts) => facts.some(({ origin }) => origin))) supported.add('reinforces');
+  }
   const permitted = (field: string) => {
     if (row.reframeEarlier) return field === 'line' || field === 'intro';
     if (field === 'role') return row.timelineRoleRequired === true;
+    if (field === 'identity') return !earlier;
     if (row.reviseTimelineRole && (field === 'line' || field === 'intro')) return true;
     if (addsSelfName && field === 'line') return true;
-    if (field === 'members') return true;
+    if (field === 'members' || field === 'reinforces') return true;
     if (field === 'then') return earlier && !invented && row.kind === 'character';
     if (persona && (field === 'lately' || (field === 'intro' && row.tier === 'brief'))) return false;
     if (persona && (field === 'part' || field === 'story' || (field === 'line' && lineGrace))) return true;
@@ -592,6 +639,8 @@ function guardRow(
     if (id === 'intro' && needsRole && !role) continue;
     const hasName = (text: string | undefined, name: string) => Boolean(text) && wholeName(name).test(text!.replace(/’/gu, "'"));
     const raw = values.get(id);
+    const carriedLine = row.kind === 'character' && id === 'line' && card?.carried && current?.origin;
+    if (carriedLine && !card.presentInBook && !died && !addsSelfName && !row.joined?.length) continue;
     const aliasWords =
       id === 'line' && row.selfName && typeof raw === 'string'
         ? Math.max(0, ...(row.aliases ?? []).filter((alias) => hasName(raw, alias)).map((alias) => splitWords(alias).length))
@@ -612,6 +661,7 @@ function guardRow(
     const keepPrior =
       comparable &&
       !recheck &&
+      !(carriedLine && card.presentInBook && !earlier) &&
       !(id === 'line' ? lineGrace : grace) &&
       (Boolean(card && card.appearances + Number(row.appeared !== false) >= RETENTION_APPEARANCES) || (earlier && seenPresent));
     const problem =
@@ -636,25 +686,41 @@ function guardRow(
 
   const add: NonNullable<CardChange['add']> = [];
   const retire: NonNullable<CardChange['retire']> = [];
-  const live = cardFactTags(row, card);
+  const allLive = cardFactTags(row, card);
+  const windowed = Boolean(series || card?.carried || allLive.some(({ origin }) => origin));
+  const promptWindow = cardFactWindow(row, card, earlier, windowed);
+  const keyedFields = new Set(fields.lists.filter(({ rule }) => rule === 'keyed').map(({ id }) => id));
+  const live = windowed
+    ? promptWindow
+    : [...allLive.filter(({ field }) => !keyedFields.has(field)), ...promptWindow.filter(({ field }) => keyedFields.has(field))];
+  const factId = ({ field, index }: { field: string; index: number }) => `${field}/${index}`;
+  const reinforces: NonNullable<CardChange['reinforces']> = [];
   const tags = new Map(live.map((fact) => [fact.tag, fact]));
   const retired = new Set<string>();
   let confirmed = false;
   const close = (fact: (typeof live)[number]) => {
-    retired.add(fact.tag);
+    retired.add(factId(fact));
     retire.push({ field: fact.field, index: fact.index });
   };
   const gone = values.get('gone');
   if (values.has('gone')) {
     for (const tag of Array.isArray(gone) ? gone : [null]) {
       const fact = typeof tag === 'string' ? tags.get(tag) : undefined;
-      if (!fact || retired.has(fact.tag)) countDrop(dropped, 'invalid-gone');
+      if (!fact || retired.has(factId(fact)) || (fact.origin && row.appeared === false)) countDrop(dropped, 'invalid-gone');
       else close(fact);
     }
   }
 
+  if (Array.isArray(values.get('reinforces'))) {
+    for (const tag of new Set(values.get('reinforces') as unknown[])) {
+      const fact = typeof tag === 'string' ? tags.get(tag) : undefined;
+      if (!fact || retired.has(factId(fact)) || row.appeared === false) countDrop(dropped, 'invalid-reinforces');
+      else reinforces.push({ field: fact.field, index: fact.index });
+    }
+  }
+
   if (grace && row.kind === 'character') {
-    for (const fact of live) if (fact.field === 'looks' && fact.era === 'earlier' && !retired.has(fact.tag)) close(fact);
+    for (const fact of live) if (fact.field === 'looks' && fact.era === 'earlier' && !fact.origin && !retired.has(factId(fact))) close(fact);
   }
 
   if ((died || row.reframeEarlier) && Array.isArray(answer.restate)) {
@@ -663,24 +729,54 @@ function guardRow(
       const { tag, text: raw } = entry;
       const fact = tags.get(tag);
       const field = fields.lists.find(({ id }) => id === fact?.field);
-      if (!fact || !field || retired.has(tag) || fact.era !== (earlier ? 'earlier' : 'present')) continue;
+      if (!fact || !field || retired.has(factId(fact)) || fact.era !== (earlier ? 'earlier' : 'present')) continue;
+      if (fact.origin && field.id !== 'identity') continue;
       const text = checkText(raw, field.words, field.id, true);
       if (!text || text === fact.text || (field.rule === 'keyed' && nameKey(text.split(':', 1)[0]) !== nameKey(fact.text.split(':', 1)[0]))) continue;
       close(fact);
-      add.push({ field: field.id, text, era: fact.era, strand: fact.strand, birthEra: fact.birthEra });
+      add.push({
+        field: field.id,
+        text,
+        era: fact.era,
+        strand: fact.strand,
+        birthEra: fact.birthEra,
+        ...(fact.origin && { origin: fact.origin, eraLabel: fact.eraLabel, seen: fact.seen }),
+        ...(fact.cause && { cause: fact.cause }),
+      });
     }
   }
 
-  const insert = (field: FactField, text: string, factEra: CardEra, inherited?: CardFact) => {
+  const insert = (field: FactField, text: string, factEra: CardEra, inherited?: CardFact, cause?: ForkStoryGuideEventReference) => {
     if (field.id === 'bonds' && !/^[^:]*[\p{L}\p{N}][^:]*:\s*\S/u.test(text)) {
       countDrop(dropped, 'invalid-bond');
       return;
     }
-    const active = live.filter(({ tag }) => !retired.has(tag));
+    const active = allLive.filter((fact) => !retired.has(factId(fact)));
     const existing = [...active, ...add];
     const keyOf = (value: string) => (field.id === 'bonds' ? bondKey : nameKey)(value.split(':', 1)[0]);
     const key = field.rule === 'keyed' ? keyOf(text) : undefined;
     const sameKey = (item: { field: string; text: string }) => key !== undefined && item.field === field.id && keyOf(item.text) === key;
+    const updatesAspect = field.id === 'looks' || field.id === 'nature' || field.id === 'identity';
+    const sameAspect = active.filter(
+      (item) => item.field === field.id && item.era === factEra && updatesAspect && duplicateFact(text, item.text, true),
+    );
+    const restatement =
+      !inherited &&
+      active.find((item) => {
+        if (!(item.era === factEra && (sameKey(item) || sameAspect.includes(item)))) return false;
+        if (nameKey(text) === nameKey(item.text)) return true;
+        const words = [...factWords(text)];
+        return words.length > 0 && words.join(' ') === [...factWords(item.text)].join(' ');
+      });
+    if (restatement) {
+      if (row.appeared !== false && (updatesAspect || windowed)) {
+        if (!reinforces.some((fact) => factId(fact) === factId(restatement))) {
+          reinforces.push({ field: restatement.field, index: restatement.index });
+        }
+      }
+      countDrop(dropped, 'duplicate-fact');
+      return;
+    }
     const priorItem = active.find(sameKey);
     const addedItem = add.findIndex(sameKey);
     const same = priorItem ?? add[addedItem];
@@ -695,14 +791,20 @@ function guardRow(
       !earlier &&
       !inherited &&
       active.find(
-        (item) => item.field === field.id && item.era === 'earlier' && (field.id !== 'bonds' || sameKey(item)) && duplicate(item.text, true),
+        (item) =>
+          item.field === field.id && item.era === 'earlier' && !item.origin && (field.id !== 'bonds' || sameKey(item)) && duplicate(item.text, true),
       );
     if (confirmation) {
       close(confirmation);
-      add.push({ field: field.id, text, era: 'present' });
+      const confirmedCause = cause ?? confirmation.cause;
+      add.push({ field: field.id, text, era: 'present', ...(confirmedCause && { cause: confirmedCause }) });
       confirmed = true;
       return;
     }
+    const superseded = inherited || row.appeared === false ? [] : sameAspect;
+    const retiredByUpdate = new Set(superseded.map(factId));
+    const remaining = [...active.filter((item) => !retiredByUpdate.has(factId(item))), ...add];
+    if (priorItem?.origin && row.appeared === false) return;
     if (same && factEra === 'earlier' && (same.era === 'present' || (earlier && seenPresent && !inherited))) {
       countDrop(dropped, 'era');
       return;
@@ -710,17 +812,36 @@ function guardRow(
     if ((row.kind === 'place' || row.kind === 'group') && conflictingCardCount(field.id, text, existing)) {
       countDrop(dropped, 'numbered-fact');
     } else if (
-      (same && (inherited || (same.era === factEra && nameKey(same.text) === nameKey(text)))) ||
+      (same && (inherited || ((same.era === factEra || same.origin) && nameKey(same.text) === nameKey(text)))) ||
+      remaining.some((item) => 'origin' in item && item.origin && item.field === field.id && !sameKey(item) && duplicate(item.text, true)) ||
       (field.id !== 'bonds' &&
         field.id !== 'members' &&
-        existing.some((item) => item.era === factEra && item.field !== 'bonds' && !sameKey(item) && duplicate(item.text, true))) ||
+        remaining.some((item) => item.era === factEra && item.field !== 'bonds' && !sameKey(item) && duplicate(item.text, true))) ||
       (!portrait && field.id !== 'members' && duplicate(texts.intro ?? card?.texts.intro?.text ?? '', false))
     )
       countDrop(dropped, 'duplicate-fact');
-    else if (!same && existing.filter((item) => item.field === field.id && item.era === factEra).length >= field.cap) countDrop(dropped, 'full');
+    else if (
+      !same &&
+      !superseded.length &&
+      field.rule !== 'keyed' &&
+      !(windowed && field.id === 'identity') &&
+      existing.filter(
+        (item) => item.field === field.id && (field.id === 'identity' || item.era === factEra) && (!windowed || !('origin' in item) || !item.origin),
+      ).length >= field.cap
+    )
+      countDrop(dropped, 'full');
     else {
-      if (priorItem) close(priorItem);
-      const fact = { field: field.id, text, era: factEra, ...(inherited?.strand && { strand: inherited.strand, birthEra: inherited.birthEra }) };
+      for (const fact of superseded) close(fact);
+      if (priorItem && !retired.has(factId(priorItem))) close(priorItem);
+      const shapingEvent = cause ?? inherited?.cause;
+      const fact = {
+        field: field.id,
+        text,
+        era: factEra,
+        ...(shapingEvent && { cause: shapingEvent }),
+        ...(inherited?.origin && { origin: inherited.origin, seen: inherited.seen, eraLabel: inherited.eraLabel }),
+        ...(inherited?.strand && { strand: inherited.strand, birthEra: inherited.birthEra }),
+      };
       if (addedItem < 0) add.push(fact);
       else add[addedItem] = fact;
     }
@@ -733,8 +854,18 @@ function guardRow(
       if (!Array.isArray(items)) countDrop(dropped, 'invalid-list');
       else
         for (const raw of items) {
-          const text = checkText(raw, field.words, field.id, true);
-          if (text) insert(field, text, era);
+          const shaped =
+            series &&
+            raw &&
+            typeof raw === 'object' &&
+            (row.kind !== 'character' || (series.cause && (field.id === 'nature' || field.id === 'looks' || field.id === 'identity')))
+              ? (raw as { text?: unknown; because?: unknown })
+              : undefined;
+          const text = checkText(shaped ? shaped.text : raw, field.words, field.id, true);
+          if (text) {
+            const cause = row.kind === 'character' && shaped ? series?.cause?.(shaped.because, row.id) : undefined;
+            insert(field, text, era, undefined, cause);
+          }
         }
     }
     for (const member of joined) {
@@ -755,7 +886,7 @@ function guardRow(
   if (invented && card) clear.push(...Object.keys(card.texts).filter((id) => id !== 'line' && id !== 'intro'));
   if (invented && card)
     for (const [field, facts] of Object.entries(card.lists)) {
-      for (const [index, fact] of facts.entries()) if (fact.until === undefined) retire.push({ field, index });
+      for (const [index, fact] of facts.entries()) if (fact.until === undefined && !fact.origin) retire.push({ field, index });
     }
   const joinedStrands = joined.flatMap((member) => member.seenStrands ?? []);
   let note: string | undefined;
@@ -776,6 +907,9 @@ function guardRow(
     ...(clear.length > 0 && { clear }),
     ...(add.length > 0 && { add }),
     ...(retire.length > 0 && { retire }),
+    ...(reinforces.length > 0 && {
+      reinforces: reinforces.filter(({ field, index }) => !retire.some((item) => item.field === field && item.index === index)),
+    }),
     ...(confirmed ? { confirmed: true as const } : {}),
     ...(joinedStrands.length > 0 && { joinedStrands }),
     ...(note && { note }),
@@ -788,6 +922,36 @@ export function cardFactTags(row: CardRow, card?: CardState) {
     return (card?.lists[field] ?? []).flatMap((fact, index) =>
       fact.until !== undefined ? [] : [{ ...fact, field, index, tag: `${tag}${++position}` }],
     );
+  });
+}
+
+export function cardFactWindow(row: CardRow, card: CardState | undefined, earlier: boolean, series = false, rotate = true) {
+  const tags = cardFactTags(row, card);
+  const eligible = tags.filter((fact) => fact.era !== 'earlier' || earlier || row.reframeEarlier || fact.origin);
+  const windowed = series || card?.carried || tags.some(({ origin }) => origin);
+  const rank = (fact: CardFact) => Number(Boolean(fact.cause)) * 2 + Number(fact.from >= 0 || Boolean(fact.seen?.units.length));
+  const grouped = new Map<string, typeof tags>();
+  for (const fact of eligible) {
+    const list = grouped.get(fact.field) ?? [];
+    list.push(fact);
+    grouped.set(fact.field, list);
+  }
+  return cardFields(row.kind, row.tier, row.guise?.type).lists.flatMap(({ id, cap, tag, rule }) => {
+    const facts = grouped.get(id) ?? [];
+    if ((!windowed && rule !== 'keyed') || (!windowed && facts.length <= cap)) return facts;
+    const carried = rotate && facts.length > cap ? facts.filter(({ origin }) => origin) : [];
+    const rotating = carried.length ? carried[(card?.appearances ?? 0) % carried.length] : undefined;
+    const ranked = facts.sort(
+      (a, b) =>
+        Number(b === rotating) - Number(a === rotating) ||
+        rank(b) - rank(a) ||
+        (b.seen?.units.at(-1) ?? b.from) - (a.seen?.units.at(-1) ?? a.from) ||
+        (b.origin?.book ?? 0) - (a.origin?.book ?? 0) ||
+        b.index - a.index,
+    );
+    const shown = ranked.slice(0, cap);
+    if (id === 'identity') shown.sort((a, b) => Number(Boolean(b.origin)) - Number(Boolean(a.origin)));
+    return shown.map((fact, index) => ({ ...fact, tag: `${tag}${index + 1}` }));
   });
 }
 
@@ -828,7 +992,7 @@ export function shownCardFacts(
         continue;
       }
       const words = factWords(fact.text);
-      if (id !== 'members' && earlier.some((prior) => wordShare(words, prior) >= SHOWN_FACT_SHARE)) continue;
+      if (!fact.origin && id !== 'members' && earlier.some((prior) => wordShare(words, prior) >= SHOWN_FACT_SHARE)) continue;
       shown.set(fact, id);
       if (id !== 'members') earlier.push(words);
     }
@@ -848,7 +1012,7 @@ export function worldOpening(text: string | undefined, role: string | undefined)
   return `${description}, ${role.replace(/[.!?。！？]$/u, '')}.${text.length > first.length ? ' ' + text.slice(first.length).trimStart() : ''}`;
 }
 
-export function earlierFactGroups<T extends { strand?: string; text: string }>(
+export function earlierFactGroups<T extends { strand?: string; eraLabel?: string; text: string }>(
   facts: readonly T[],
   strands: Iterable<string | undefined>,
   heading: (strand?: string) => string,
@@ -857,10 +1021,12 @@ export function earlierFactGroups<T extends { strand?: string; text: string }>(
   for (const strand of strands) {
     const items = facts.filter((fact) => fact.strand === strand);
     if (!items.length) continue;
-    const label = heading(strand);
-    const lines = groups.get(label) ?? [label];
-    lines.push(...items.map(({ text }) => `- ${text}`));
-    groups.set(label, lines);
+    for (const item of items) {
+      const label = item.eraLabel ?? heading(strand);
+      const lines = groups.get(label) ?? [label];
+      lines.push(`- ${item.text}`);
+      groups.set(label, lines);
+    }
   }
   return [...groups.values()];
 }
@@ -881,6 +1047,7 @@ export function composeCard(
   const opening = person
     ? personOpening(card.texts.line?.text, intro)
     : worldOpening(intro ?? (card.texts.role ? card.texts.line?.text : undefined), card.texts.role?.text);
+  if (person && !opening) return '';
   const openingWords = person ? factWords(opening) : undefined;
   const parts = opening ? [earlierOnly ? `${heading(card.seenStrands?.at(-1))}: ${opening}` : opening] : [];
   const lately = card.texts.lately?.text;
@@ -897,15 +1064,15 @@ export function composeCard(
     const facts = (card.lists[id] ?? []).filter(
       (fact) => shown.has(fact) && (!openingWords || wordShare(factWords(fact.text), openingWords) < PROFILE_FACT_OVERLAP),
     );
-    const hasEarlier = kind === 'character' && card.seenPresent && ['nature', 'bonds', 'skills'].includes(id);
+    const hasEarlier = kind === 'character' && card.seenPresent && ['identity', 'nature', 'bonds', 'skills'].includes(id);
     const present = facts.filter((fact) => !hasEarlier || fact.era !== 'earlier').map(({ text }) => text);
     const earlier = hasEarlier ? facts.filter((fact) => fact.era === 'earlier') : [];
     const strands = new Set([...(chapter?.earlier ?? []), ...earlier.map(({ strand }) => strand)]);
     const pastLines = earlierFactGroups(earlier, strands, heading).map((group) => group.join('\n'));
     const section = () => [present.length ? `${label}: ${present.join('; ')}` : label, ...pastLines].join('\n');
-    while (splitWords([...parts, section()].join(' ')).length >= PROFILE_WORD_LIMIT && (pastLines.length || present.length)) {
-      if (pastLines.length) pastLines.pop();
-      else present.pop();
+    let words = splitWords([...parts, section()].join(' ')).length;
+    while (words >= PROFILE_WORD_LIMIT && (pastLines.length || present.length)) {
+      words -= splitWords(pastLines.pop() ?? present.pop()!).length;
     }
     if (pastLines.length || present.length) parts.push(`${section()}${/[.!?。！？]$/u.test(section()) ? '' : '.'}`);
     if (id === 'bonds' && identities.length) add('Personas', identities.join('; '));

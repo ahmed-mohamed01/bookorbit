@@ -10122,7 +10122,13 @@
           "moreInTimeline": "{count, plural, one {One more in the timeline} other {# more in the timeline}}",
           "showAll": "Show all {count}",
           "showFewer": "Show fewer",
-          "namedFact": "{name}: {detail}"
+          "namedFact": "{name}: {detail}",
+          "factInfo": {
+            "open": "Where this comes from",
+            "cause": "Caused by",
+            "first": "First mentioned",
+            "again": "Mentioned again"
+          }
         },
         "entryTabs": "Entry sections",
         "searchStory": "Search the story",

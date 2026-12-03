@@ -13,6 +13,7 @@ import type { PlusJoin } from './plus-review';
 import { NONFICTION_ENTRY } from './nonfiction-prompts';
 import { plusTextResult } from './plus-mode';
 import { trimProfile } from './profile-length';
+import { cardRequestDump } from './card/card-request-dump';
 import { worldCardStep } from './card/world-step';
 import { WORLD_NOTES_PER_ROW, worldEvidence } from './card/world-evidence';
 import { nonfictionLaterNames } from './text-later-names';
@@ -88,7 +89,7 @@ function nonfictionUpdate(previous: string | undefined, entry: string) {
   return { text };
 }
 
-function nonfictionCardsStep(): AiStep<StoryGuideSubject> {
+function nonfictionCardsStep(benchDumpDir?: string): AiStep<StoryGuideSubject> {
   const cache = new WeakMap<object, ReturnType<typeof cardRows>>();
   const laterNames = nonfictionLaterNames();
   function chapters(ctx: AiRunContext<StoryGuideSubject>) {
@@ -128,6 +129,7 @@ function nonfictionCardsStep(): AiStep<StoryGuideSubject> {
       const { through, index, chapter, rows, state } = prepare(ctx, id);
       const result: CardResult = { through, profiles: [], dropped: [], rewritten: 0 };
       const later = laterNames(index, textResult(ctx), mergeResult(ctx), storyLexicon(ctx.subject.text.language));
+      const dump = benchDumpDir ? cardRequestDump(benchDumpDir, ctx, 'cards', id) : undefined;
       for (let offset = 0; offset < rows.length; offset += ROWS_PER_REQUEST) {
         const batch = rows.slice(offset, offset + ROWS_PER_REQUEST);
         const request: AiStepRequest = {
@@ -139,7 +141,11 @@ function nonfictionCardsStep(): AiStep<StoryGuideSubject> {
           maxOutputTokens: 9000,
           effort: 'medium',
         };
-        const answer = await askForJson(ctx, request, readNonfictionCards);
+        const answer = await askForJson(
+          dump ? { complete: (prompt) => dump(`world:${offset / ROWS_PER_REQUEST}`, prompt, () => ctx.complete(prompt)) } : ctx,
+          request,
+          readNonfictionCards,
+        );
         for (const { entity, name } of batch) {
           const entry = answer.get(entity);
           if (!entry) continue;
@@ -158,13 +164,13 @@ function nonfictionCardsStep(): AiStep<StoryGuideSubject> {
   };
 }
 
-export function nonCharacterCardsStep(benchFocus: readonly string[] = []): AiStep<StoryGuideSubject> {
-  const nonfiction = nonfictionCardsStep();
-  const world = worldCardStep(benchFocus);
+export function nonCharacterCardsStep(benchFocus: readonly string[] = [], benchDumpDir?: string): AiStep<StoryGuideSubject> {
+  const nonfiction = nonfictionCardsStep(benchDumpDir);
+  const world = worldCardStep(benchFocus, benchDumpDir);
   const select = (ctx: AiRunContext<StoryGuideSubject>) => (plusTextResult(ctx).mode === 'nonfiction' ? nonfiction : world);
   return {
     ...nonfiction,
-    version: nonfiction.version + 12,
+    version: nonfiction.version + 17,
     dependsOn: [...nonfiction.dependsOn, 'names', 'strands'],
     units: (ctx) => select(ctx).units(ctx),
     fingerprint: (ctx, unit) => select(ctx).fingerprint(ctx, unit),

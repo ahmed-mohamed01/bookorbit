@@ -54,6 +54,7 @@ function chips(entities: Iterable<{ key: string; name: string; kind: string }>) 
               {{ person.name }}
             </button>
           </span>
+          <p v-if="note.follows" class="text-xs break-words text-muted-foreground">{{ note.follows }}</p>
         </li>
       </ul>
     </div>

@@ -21,6 +21,7 @@ import StoryGuideHereMark from './StoryGuideHereMark.vue'
 import StoryGuideProfileCard from './StoryGuideProfileCard.vue'
 import { entityKindColor, entityKindIcon } from '../lib/entity-kind-icon'
 import { inStoryRows } from '../lib/in-story-rows'
+import type { ProfileCard } from '../lib/story-guide-card'
 import type { EntityView, StoryGuideView } from '../lib/story-guide-view'
 
 const props = defineProps<{ entity: EntityView | undefined; view: StoryGuideView }>()
@@ -35,7 +36,7 @@ const query = ref('')
 const searchInput = ref<{ $el: HTMLInputElement } | null>(null)
 const person = computed(() => props.entity?.kind === 'character' || props.entity?.kind === 'group')
 const profileCard = computed(() => props.entity?.card)
-const description = computed(() => {
+const description = computed<ProfileCard['intro'] | undefined>(() => {
   const card = profileCard.value
   return card?.hasIntro ? card.intro : (card?.intro ?? props.entity?.profiles[0])
 })
@@ -189,16 +190,27 @@ async function toggleSearch() {
               }}</span>
             </div>
             <p class="mt-1.5 text-[14px]/[1.55]" :class="{ 'text-muted-foreground': !description }">
+              <template v-if="description?.lead">
+                {{ description.lead.text }}<span class="text-xs text-muted-foreground">{{ ' ' + description.lead.mark }}</span>
+              </template>
               {{ description?.text ?? t('book.detail.storyGuideTab.noProfile') }}
+              <span v-if="description?.mark" class="text-xs text-muted-foreground">{{ ' ' + description.mark }}</span>
             </p>
-            <p v-if="profileCard?.role" class="mt-1.5 text-xs text-muted-foreground" data-testid="story-guide-role">{{ profileCard.role }}</p>
+            <p v-if="profileCard?.role" class="mt-1.5 text-xs text-muted-foreground" data-testid="story-guide-role">
+              {{ profileCard.role }}<template v-if="profileCard.roleMark">{{ ' ' + profileCard.roleMark }}</template>
+            </p>
             <div v-if="now" class="mt-3 rounded-e-md border-s-2 border-primary bg-primary/10 px-3 py-2" data-testid="story-guide-profile-now">
               <p class="text-[11px] font-semibold text-primary">
                 {{ t('book.detail.storyGuideTab.profile.now', { chapter: view.chapterTitle(now.s) }) }}
               </p>
-              <p v-if="now.text" class="mt-0.5 text-[13.5px]/[1.5]">{{ now.text }}</p>
+              <p v-if="now.text" class="mt-0.5 text-[13.5px]/[1.5]">
+                {{ now.text }}<span v-if="now.mark" class="text-xs text-muted-foreground">{{ ' ' + now.mark }}</span>
+              </p>
               <ul v-if="now.events.length" class="mt-1 list-disc space-y-0.5 ps-4 text-xs text-muted-foreground">
-                <li v-for="event in now.events" :key="event.id">{{ event.text }}</li>
+                <li v-for="event in now.events" :key="event.id">
+                  {{ event.text }}
+                  <p v-if="event.follows" class="break-words">{{ event.follows }}</p>
+                </li>
               </ul>
               <p v-if="now.more" class="mt-1 text-xs text-muted-foreground">
                 {{ t('book.detail.storyGuideTab.profile.moreInTimeline', { count: now.more }) }}
@@ -277,6 +289,7 @@ async function toggleSearch() {
                       />
                       <span v-if="row.chapter" class="block truncate font-semibold">{{ row.chapter }}</span>
                       <span class="block">{{ row.note.text }}</span>
+                      <span v-if="row.note.follows" class="block text-xs break-words text-muted-foreground">{{ row.note.follows }}</span>
                     </div>
                   </template>
                   <p v-if="!inStory.matched" class="text-muted-foreground">{{ t('book.detail.storyGuideTab.noNoteMatch') }}</p>

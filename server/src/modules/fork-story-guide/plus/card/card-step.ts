@@ -13,10 +13,13 @@ import type { TextStepResult } from '../../../story-guides/pipeline/text-step';
 import { strandTimeline } from '../strands';
 import { narrationIndex, type PlusNarratorReview } from '../narrator-ledger';
 import { plusTextResult } from '../plus-mode';
+import { seriesIdentity } from '../series/series-identity';
+import { seedReplay } from '../series/series-replay';
 import type { PlusJoin } from '../plus-review';
 import { guiseRows } from './guise-rows';
+import { cardRequestDump } from './card-request-dump';
 import { cardTier, hasPortrait } from './card-fields';
-import { CardReplay, cardFactTags, type CardNames, type CardReplayBook, type CardRow, type CardState, type CardUnitResult } from './card-state';
+import { CardReplay, cardFactWindow, type CardNames, type CardReplayBook, type CardRow, type CardState, type CardUnitResult } from './card-state';
 
 const logger = new Logger('StoryGuidePlus');
 
@@ -109,7 +112,7 @@ export function cardBookIndex(text: TextStepResult, merge: ReturnType<typeof mer
 }
 
 export function cardContext() {
-  const indexes = new WeakMap<object, ReturnType<typeof cardBookIndex>>();
+  const indexes = new WeakMap<object, ReturnType<typeof cardBookIndex> & Pick<CardReplayBook, 'seedOpenings' | 'seedEvents'>>();
   const strands = strandTimeline();
   const nameCheckers = new WeakMap<object, ReturnType<typeof cardNameChecker>>();
   const timelines = new WeakMap<object, { index: object; timeline: ReturnType<typeof cardTimeline> }>();
@@ -118,7 +121,22 @@ export function cardContext() {
     const merge = mergeResult(ctx);
     const review = reviewResult(ctx);
     let index = indexes.get(review);
-    if (!index) indexes.set(review, (index = cardBookIndex(text, merge, review)));
+    if (!index) {
+      const base = cardBookIndex(text, merge, review);
+      const seed = seedReplay(
+        ctx.subject.seed,
+        seriesIdentity(ctx),
+        review.cast.map(({ id }) => id),
+      );
+      const priority = { line: 0, brief: 1, full: 2 };
+      for (const opening of seed.seedOpenings?.values() ?? []) {
+        for (const [id, card] of opening) {
+          if (priority[card.tier] > priority[base.tiers[id]]) base.tiers[id] = card.tier;
+          else card.tier = base.tiers[id];
+        }
+      }
+      indexes.set(review, (index = { ...base, ...seed }));
+    }
     let namesAt = nameCheckers.get(review);
     if (!namesAt) nameCheckers.set(review, (namesAt = cardNameChecker(index)));
     const chapters = strands(ctx);
@@ -188,7 +206,7 @@ export function chunkRows<T>(rows: readonly T[], size: number): T[][] {
   return chunks;
 }
 
-export function cardRowPrompt(row: CardRow, state: ReadonlyMap<number, CardState>, earlier: boolean, strand?: string): string {
+export function cardRowPrompt(row: CardRow, state: ReadonlyMap<number, CardState>, earlier: boolean, strand?: string, series = false): string {
   const card = state.get(row.id);
   const of = row.guise?.of.map(({ id, name }) => `[${id}] ${name}`).join(', ');
   const guise =
@@ -221,23 +239,26 @@ export function cardRowPrompt(row: CardRow, state: ReadonlyMap<number, CardState
         (row.guise?.type !== 'persona' || key !== 'lately') &&
         !(row.recheck && (key === 'line' || key === 'intro')),
     )
-    .map(([key, { text }]) => `${key}: ${text}`);
+    .map(([key, { text, origin }]) =>
+      series && origin && (key === 'line' || key === 'intro') ? `${key} [carried from Book ${origin.book}]: ${text}` : `${key}: ${text}`,
+    );
   const fields = new Map<string, string[]>();
-  for (const { field, tag, text, era } of cardFactTags(row, card)) {
-    // Showing past facts in a present chapter made the model copy them back as present facts.
-    if (era === 'earlier' && !earlier && !row.reframeEarlier) continue;
+  for (const { field, tag, text, origin } of cardFactWindow(row, card, earlier, series)) {
     const facts = fields.get(field) ?? [];
-    facts.push(`${tag} ${text}`);
+    facts.push(`${tag} ${text}${origin ? ' [carried]' : ''}`);
     fields.set(field, facts);
   }
   const needs =
     !earlier && portrait && row.appeared !== false && !row.guise
       ? ['nature', 'bonds'].filter((field) => !card?.lists[field]?.some(({ era, until }) => era === 'present' && until === undefined))
       : [];
+  const earlierDeath = card?.lists.deathHistory?.at(-1)?.text;
   const deceased = card?.death && (!card.death.strand || (earlier && card.death.strand === strand));
   return [
     `[${row.id}] ${row.name}${aliases} | ${row.tier}${status}${row.reframeEarlier ? ' | revise as earlier only' : ''}${row.recheck ? ' | check opening' : ''}${deceased ? ' | deceased' : ''}${needs.length ? ` | needs main-story ${needs.join(' and ')}` : ''}${joined.join('')}${guise}${identities}${narrator}`,
     ...texts,
+    ...(earlierDeath ? [`Earlier-book history: ${earlierDeath}`] : []),
+    ...(row.lineRequired ? ['Line required: return an identity sentence using the chapter and established card facts'] : []),
     ...(row.reviseTimelineRole ? ['Timeline role changed'] : []),
     ...(row.timelineRoleRequired && (row.reviseTimelineRole || !card?.texts.role) ? ['Role required: return a role clause'] : []),
     ...(row.reviseTimelineRole && !row.timelineRoleRequired && row.kind === 'group' ? ['Group spans several times: omit role'] : []),
@@ -261,6 +282,7 @@ export async function runCardUnit(
   unit: string,
   requests: number,
   focus: readonly string[],
+  benchDumpDir: string | undefined,
   run: (
     complete: (key: string, request: AiStepRequest) => ReturnType<AiStepContext['complete']>,
     raw: string[][],
@@ -269,6 +291,8 @@ export async function runCardUnit(
 ): Promise<CardUnitResult> {
   const started = Date.now();
   const ids = `jobId=${ctx.job.id} bookId=${ctx.subject.bookId} step=${step} unit=${unit}`;
+  const dump = benchDumpDir ? cardRequestDump(benchDumpDir, ctx, step, unit) : undefined;
+  const complete = (key: string, request: AiStepRequest) => (ctx.completeCard ? ctx.completeCard(key, request) : ctx.complete(request));
   let inputTokens = 0;
   let outputTokens = 0;
   const raw: string[][] = [];
@@ -299,7 +323,7 @@ export async function runCardUnit(
           }
         };
         try {
-          const reply = await (ctx.completeCard ? ctx.completeCard(key, request) : ctx.complete(request));
+          const reply = await (dump ? dump(key, request, () => complete(key, request)) : complete(key, request));
           addUsage(reply.usage.input, reply.usage.output);
           return reply;
         } catch (error) {

@@ -1,4 +1,4 @@
-import type { StoryGuideEntityKind } from '@bookorbit/types';
+import type { ForkStoryGuideEventReference, ForkStoryGuideOrigin, StoryGuideEntityKind } from '@bookorbit/types';
 import { splitWords } from '../../../story-guides/pipeline/name-text';
 import type { PassageSpan } from '../../../story-guides/pipeline/story-guide.types';
 import type { StoryPassage } from '../../../story-guides/pipeline/text-step';
@@ -26,13 +26,99 @@ export interface CardEvent {
   claim?: true;
   era: CardEra;
   replaces?: number;
+  follows?: number;
+  followed?: ForkStoryGuideEventReference;
+  origin?: ForkStoryGuideOrigin;
+  originalId?: number;
+  promptId?: string;
 }
 
-export function recordedEvents(events: readonly CardEvent[], ids: ReadonlySet<number>): CardEvent[] {
+export function eventReference(event: CardEvent): ForkStoryGuideEventReference {
+  return {
+    id: event.originalId ?? event.n,
+    text: event.text,
+    ...(event.origin && { book: event.origin.book, origin: event.origin }),
+  };
+}
+
+const RECORDED_EARLIER_EVENTS_LIMIT = 5;
+const RECORDED_EARLIER_MAJOR_EVENTS_LIMIT = 2;
+
+export function recordedEvents(
+  events: readonly CardEvent[],
+  ids: ReadonlySet<number>,
+  causes?: ReadonlySet<string>,
+  route: (id: number) => number = (id) => id,
+): CardEvent[] {
   const replaced = new Set(events.map(({ replaces }) => replaces));
-  const focal = events.filter(({ n, who, where }) => !replaced.has(n) && (who.some((id) => ids.has(id)) || (where !== null && ids.has(where))));
-  const major = focal.filter(({ weight }) => weight === 3).slice(-RECORDED_MAJOR_EVENTS_LIMIT);
-  return [...major, ...focal.filter(({ weight }) => weight === 2).slice(-(RECORDED_EVENTS_LIMIT - major.length))].sort((a, b) => a.n - b.n);
+  const inRequest = (id: number) => ids.has(route(id));
+  const focal = events.filter(({ n, who, where }) => !replaced.has(n) && (who.some(inRequest) || (where !== null && inRequest(where))));
+  if (!causes) {
+    const major = focal.filter(({ weight }) => weight === 3).slice(-RECORDED_MAJOR_EVENTS_LIMIT);
+    return [...major, ...focal.filter(({ weight }) => weight === 2).slice(-(RECORDED_EVENTS_LIMIT - major.length))].sort((a, b) => a.n - b.n);
+  }
+
+  const followed = new Set(
+    events.flatMap((event) => {
+      const ref = replaced.has(event.n) ? undefined : event.followed;
+      return ref ? [eventReferenceKey(ref)] : [];
+    }),
+  );
+  const priority = (event: CardEvent) => {
+    const key = eventReferenceKey(eventReference(event));
+    if (causes.has(key)) return 3;
+    return event.followed && !followed.has(key) ? 2 : 0;
+  };
+  const earlier = focal
+    .filter(({ n }) => n < 0)
+    .map((event) => ({
+      event,
+      priority: priority(event),
+      overlap: new Set([...event.who, ...(event.where === null ? [] : [event.where])].map(route).filter((id) => ids.has(id))).size,
+    }))
+    .sort((a, b) => b.overlap - a.overlap || b.priority - a.priority || b.event.n - a.event.n);
+  const chosen: CardEvent[] = [];
+  let majors = 0;
+  const take = (event: CardEvent, limit: number, majorLimit: number) => {
+    if (chosen.length >= limit || (event.weight === 3 && majors >= majorLimit)) return;
+    chosen.push(event);
+    if (event.weight === 3) majors++;
+  };
+  for (const { event } of earlier) {
+    if (chosen.length >= RECORDED_EARLIER_EVENTS_LIMIT) break;
+    take(event, RECORDED_EARLIER_EVENTS_LIMIT, RECORDED_EARLIER_MAJOR_EVENTS_LIMIT);
+  }
+
+  const current = focal
+    .filter(({ n }) => n >= 0)
+    .map((event) => ({ event, priority: priority(event) || Number(event.weight === 3) }))
+    .sort((a, b) => b.priority - a.priority || b.event.n - a.event.n);
+  for (const { event } of current) {
+    if (chosen.length >= RECORDED_EVENTS_LIMIT) break;
+    take(event, RECORDED_EVENTS_LIMIT, RECORDED_MAJOR_EVENTS_LIMIT);
+  }
+  return chosen;
+}
+
+export function eventReferenceKey(ref: ForkStoryGuideEventReference): string {
+  return `${ref.book ?? ''}/${ref.id}`;
+}
+
+export function shownEvent(
+  value: unknown,
+  recorded: readonly CardEvent[],
+  participants: ReadonlySet<number>,
+  route: (id: number) => number,
+  newEvents?: ReadonlyMap<string, CardEvent>,
+): CardEvent | undefined {
+  const involvesParticipant = (event: CardEvent) => event.who.some((id) => participants.has(route(id)));
+  const event =
+    typeof value === 'number'
+      ? recorded.find((event) => event.n > 0 && event.n === value)
+      : typeof value === 'string'
+        ? (newEvents?.get(value) ?? recorded.find((event) => event.n < 0 && event.promptId === value))
+        : undefined;
+  return event && involvesParticipant(event) ? event : undefined;
 }
 
 export function guardEvents(
@@ -47,18 +133,23 @@ export function guardEvents(
   dropped: DropCounts,
   route: (id: number) => number = (id) => id,
   invented: ReadonlySet<number> = new Set(),
+  series = history.some(({ n }) => n < 0),
+  newEvents?: Map<string, CardEvent>,
 ): CardEvent[] {
   const accepted: CardEvent[] = [];
+  const followedInUnit = new Set(
+    series ? history.flatMap((event) => (event.unit === unit && event.followed ? [eventReferenceKey(event.followed)] : [])) : [],
+  );
   const replacesAllowed = new Map(recorded.map((event) => [event.n, event]));
-  const candidates: Record<string, unknown>[] = [];
+  const candidates: { entry: Record<string, unknown>; index: number }[] = [];
   const textChecks = { ...names, later: [] };
-  for (const entry of raw) {
+  for (const [index, entry] of raw.entries()) {
     if (!entry || typeof entry !== 'object') countDrop(dropped, 'invalid-event');
-    else candidates.push(entry as Record<string, unknown>);
+    else candidates.push({ entry: entry as Record<string, unknown>, index });
   }
-  candidates.sort((a, b) => Number(b.weight === 3) - Number(a.weight === 3));
+  candidates.sort((a, b) => Number(b.entry.weight === 3) - Number(a.entry.weight === 3));
 
-  for (const entry of candidates) {
+  for (const { entry, index } of candidates) {
     const { weight, where, replaces, claim, past } = entry;
     const who = Array.isArray(entry.who) ? entry.who.filter((id) => typeof id !== 'number' || !invented.has(route(id))) : entry.who;
     const participant = (id: unknown): id is number => typeof id === 'number' && ['character', 'group', 'object'].includes(allowed.get(id) ?? '');
@@ -77,7 +168,10 @@ export function guardEvents(
     }
     if (
       replaces !== undefined &&
-      (typeof replaces !== 'number' || !replacesAllowed.has(replaces) || Boolean(claim) !== Boolean(replacesAllowed.get(replaces)?.claim))
+      (typeof replaces !== 'number' ||
+        replaces < 0 ||
+        !replacesAllowed.has(replaces) ||
+        Boolean(claim) !== Boolean(replacesAllowed.get(replaces)?.claim))
     ) {
       countDrop(dropped, 'invalid-replaces');
       continue;
@@ -101,10 +195,17 @@ export function guardEvents(
     const people = [...new Set<number>(who)];
     const words = contentWords(text);
     const routed = new Set(people.map(route));
+    if (series && replaces !== undefined && !shownEvent(replaces, recorded, routed, route)) {
+      countDrop(dropped, 'invalid-replaces');
+      continue;
+    }
+    const followed = series ? shownEvent(entry.follows, recorded, routed, route) : undefined;
+    if (series && entry.follows !== undefined && entry.follows !== null && !followed) countDrop(dropped, 'invalid-follows');
     if (
       replaces === undefined &&
       [...history, ...accepted].some(
         (event) =>
+          event.n > 0 &&
           Boolean(event.claim) === Boolean(claim) &&
           event.who.some((id) => routed.has(route(id))) &&
           (event.text === text || wordShare(words, contentWords(event.text)) >= DUPLICATE_EVENT_SHARE),
@@ -117,8 +218,8 @@ export function guardEvents(
       countDrop(dropped, 'names-later-entity');
       continue;
     }
-    accepted.push({
-      n: (history.at(-1)?.n ?? 0) + accepted.length + 1,
+    const event: CardEvent = {
+      n: Math.max(0, history.at(-1)?.n ?? 0) + accepted.length + 1,
       unit,
       text,
       who: people,
@@ -128,7 +229,19 @@ export function guardEvents(
       era: era === 'earlier' || past === true ? 'earlier' : 'present',
       ...(claim === true && { claim }),
       ...(replaces !== undefined && { replaces }),
-    });
+    };
+    if (followed) {
+      const reference = eventReference(followed);
+      const key = eventReferenceKey(reference);
+      if (followedInUnit.has(key)) countDrop(dropped, 'repeat-follows');
+      else {
+        followedInUnit.add(key);
+        event.follows = followed.n;
+        event.followed = reference;
+      }
+    }
+    accepted.push(event);
+    newEvents?.set(`new ${index + 1}`, event);
     if (replaces !== undefined) replacesAllowed.delete(replaces);
   }
   return accepted;

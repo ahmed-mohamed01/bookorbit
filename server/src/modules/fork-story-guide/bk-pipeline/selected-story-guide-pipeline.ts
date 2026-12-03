@@ -22,6 +22,7 @@ export class SelectedStoryGuidePipeline implements StoryGuidePipeline {
     throughSection?: number,
     private readonly readSavedMode?: ReadBookKnowledgeMode,
     private readonly benchFocus?: readonly string[],
+    private readonly benchDumpDir?: string,
   ) {
     this.bk = { ...bookKnowledge, name: storyGuidePipelineName(bookKnowledge.steps, bookKnowledge.assembleVersion), bookKnowledge: true };
     this.plus = this.createPlus(true, throughSection);
@@ -44,7 +45,13 @@ export class SelectedStoryGuidePipeline implements StoryGuidePipeline {
 
   private createPlus(cards: boolean, throughSection?: number): SelectedPipeline {
     return {
-      ...createPlusStoryGuidePipeline(this.source, { cards, throughSection, readSavedMode: this.readSavedMode, benchFocus: this.benchFocus }),
+      ...createPlusStoryGuidePipeline(this.source, {
+        cards,
+        throughSection,
+        readSavedMode: this.readSavedMode,
+        benchFocus: this.benchFocus,
+        benchDumpDir: this.benchDumpDir,
+      }),
       bookKnowledge: false,
     };
   }

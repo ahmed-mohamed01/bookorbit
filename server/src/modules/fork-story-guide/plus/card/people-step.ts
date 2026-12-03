@@ -1,12 +1,14 @@
+import { seriesIdentity } from '../series/series-identity';
+import { causeGuard, recordedEventText, seriesEventWindow } from '../series/series-prompts';
 import type { AiJobSkipReason } from '@bookorbit/types';
-import type { AiStep, AiStepRequest } from '../../../ai-jobs/ai-feature';
+import type { AiStep } from '../../../ai-jobs/ai-feature';
 import { hashOf } from '../../../ai-jobs/ai-fingerprint';
 import { nameKey } from '../../../story-guides/pipeline/name-text';
 import { profilesRows, unitText } from '../../../story-guides/pipeline/profiles-step';
 import { storyLexicon } from '../../../story-guides/pipeline/story-lexicon';
 import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-guide-subject';
 import { cardFocus } from './bench-focus';
-import { guardEvents, recordedEvents } from './card-events';
+import { guardEvents, recordedEvents, type CardEvent } from './card-events';
 import { hasPortrait, LATELY_STALE_UNITS, PEOPLE_ROWS_PER_REQUEST, type CardEra } from './card-fields';
 import { applyCardChange, contentWords, countDrop, guardCards, openingCheckDue, readCardRows, type CardRow, type DropCounts } from './card-state';
 import {
@@ -23,12 +25,12 @@ import {
 import { dropOtherSubjects } from './other-subject';
 import type { NarratorEntity } from '../narrator-ledger';
 import { peoplePrompt } from './people-prompt';
-import { guardPortrait, portraitRequest, PORTRAIT_SYSTEM, PERSONA_PORTRAIT_SYSTEM } from './portrait';
+import { CARRIED_PORTRAIT_RULE, guardPortrait, portraitRequest, PORTRAIT_SYSTEM, PERSONA_PORTRAIT_SYSTEM } from './portrait';
 
 // Bump when the people guard changes what it keeps, so cached answers are checked again.
-const PEOPLE_GUARD_VERSION = 6;
+const PEOPLE_GUARD_VERSION = 16;
 
-export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<StoryGuideSubject>, 'fingerprint' | 'run'> {
+export function peopleCardStep(benchFocus: readonly string[] = [], benchDumpDir?: string): Pick<AiStep<StoryGuideSubject>, 'fingerprint' | 'run'> {
   const book = cardContext();
   const focus = cardFocus(benchFocus);
   type Context = Parameters<AiStep<StoryGuideSubject>['fingerprint']>[0];
@@ -138,8 +140,10 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
       }
     }
     for (const row of rows) {
-      if (row.appeared !== false && !row.reframeEarlier && !row.identityFromEarlier && !row.guise && openingCheckDue(cards.get(row.id), era))
-        row.recheck = true;
+      const card = cards.get(row.id);
+      if (era === 'present' && row.kind === 'character' && row.tier === 'full' && !row.reframeEarlier && !card?.texts.line?.text.trim())
+        row.lineRequired = true;
+      if (row.appeared !== false && !row.reframeEarlier && !row.identityFromEarlier && !row.guise && openingCheckDue(card, era)) row.recheck = true;
     }
     if (selection && index.links.length) rows.sort((a, b) => Number(Boolean(b.guise || b.identities)) - Number(Boolean(a.guise || a.identities)));
     const rowIds = new Set(rows.map(({ id }) => id));
@@ -158,32 +162,37 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
     const otherRows = other.map((id) => ({ id, ...rowName(id), kind: kinds[id], tier: 'line' as const, ...index.row(id, at) }));
     const eventRows = rows.filter(({ reframeEarlier }) => !reframeEarlier);
     const allowed = new Map([...eventRows.map(({ id }) => id), ...other].map((id) => [id, kinds[id]]));
-    const recorded = recordedEvents(
-      events,
-      new Set([
-        ...allowed.keys(),
-        ...events.flatMap(({ who, where }) => [...who, ...(where === null ? [] : [where])].filter((id) => allowed.has(route(id, at)))),
-      ]),
-    );
+    const series = Boolean(ctx.subject.seed && seriesIdentity(ctx));
+    const routeAt = (id: number) => route(id, at);
+    const standaloneRecorded = series
+      ? []
+      : recordedEvents(
+          events,
+          new Set([
+            ...allowed.keys(),
+            ...events.flatMap(({ who, where }) => [...who, ...(where === null ? [] : [where])].filter((id) => allowed.has(routeAt(id)))),
+          ]),
+        );
     const chapter = rows.some(({ appeared }) => appeared !== false) ? unitText(at, text) : '';
     const batches = chunkRows(rows, PEOPLE_ROWS_PER_REQUEST);
     const otherText = otherRows.map((row) => (row.guise ? cardRowPrompt(row, cards, false) : `${row.id} ${row.name} (${row.kind})`));
     const narration = index.narration.unit(at);
-    const ask = (batch: readonly CardRow[], withEvents: boolean): AiStepRequest => {
+    const ask = (batch: readonly CardRow[], withEvents: boolean) => {
       // Events are asked once per unit, so that request must be able to name people from the other requests.
-      const elsewhere = withEvents ? eventRows.filter((row) => !batch.includes(row)).map((row) => `${row.id} ${row.name} (${row.kind})`) : [];
-      const eventBlock = withEvents
-        ? [`Recorded events:\n${recorded.map(({ n, weight, text }) => `E${n} (${weight}) ${text}`).join('\n') || 'none'}`]
-        : [];
+      const elsewhere = withEvents ? eventRows.filter((row) => !batch.includes(row)) : [];
+      const ids = new Set([...batch.map(({ id }) => id), ...other, ...elsewhere.map(({ id }) => id)]);
+      const recorded = series ? seriesEventWindow(events, ids, batch, cards, era === 'earlier', routeAt) : standaloneRecorded;
+      const eventBlock = withEvents || series ? [recordedEventText(recorded)] : [];
       const user = [
         `<chapter>\n${chapter}\n</chapter>`,
         ...(narration ? [narration] : []),
         ...(timeline?.[at].labels?.[timeline[at].strand] ? [`Strand: ${timeline[at].labels![timeline[at].strand]}`] : []),
-        `People:\n${batch.map((row) => cardRowPrompt(row, cards, era === 'earlier', timeline?.[at].strand)).join('\n')}`,
-        `Also named: ${[...otherText, ...elsewhere].join('; ') || 'none'}`,
+        `People:\n${batch.map((row) => cardRowPrompt(row, cards, era === 'earlier', timeline?.[at].strand, series)).join('\n')}`,
+        `Also named: ${[...otherText, ...elsewhere.map(({ id, name, kind }) => `${id} ${name} (${kind})`)].join('; ') || 'none'}`,
         ...eventBlock,
       ].join('\n\n');
-      return peoplePrompt(user, era, withEvents, batch.some(({ guise }) => guise) || otherRows.some(({ guise }) => guise));
+      const request = peoplePrompt(user, era, withEvents, batch.some(({ guise }) => guise) || otherRows.some(({ guise }) => guise), series);
+      return { request, recorded };
     };
     const requests = batches.map((batch, batchIndex) => ask(batch, batchIndex === 0));
     return {
@@ -194,7 +203,7 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
       namesAt,
       cards,
       events,
-      recorded,
+      series,
       allowed,
       passages: passages[at],
       merge,
@@ -212,12 +221,12 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
   };
   return {
     fingerprint(ctx, { id }) {
-      const { unit, requests, rows, joining, cards, events, era, timeline, rebased, selection, index } = prepare(ctx, id);
+      const { unit, requests, rows, joining, cards, events, era, timeline, rebased, selection, index, series } = prepare(ctx, id);
       return hashOf(
         'profiles',
         PEOPLE_GUARD_VERSION,
         id,
-        requests,
+        requests.map(({ request }) => request),
         joining,
         guardFingerprint([...rows, ...joining], cards),
         events,
@@ -226,6 +235,7 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
         [...rebased].map((id) => [id, cards.get(id)]),
         PORTRAIT_SYSTEM,
         PERSONA_PORTRAIT_SYSTEM,
+        ...(series ? [CARRIED_PORTRAIT_RULE] : []),
         [...index.invented],
         ...(benchFocus.length ? [benchFocus, selection?.ids] : []),
       );
@@ -240,7 +250,7 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
         namesAt,
         cards,
         events,
-        recorded,
+        series,
         allowed,
         passages,
         merge,
@@ -254,10 +264,10 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
         index,
         rowName,
       } = prepared;
-      return runCardUnit(ctx, 'profiles', id, requests.length, benchFocus, async (complete, raw, rawKeys) => {
+      return runCardUnit(ctx, 'profiles', id, requests.length, benchFocus, benchDumpDir, async (complete, raw, rawKeys) => {
         const dropped: DropCounts = {};
         const rawSkips: Record<string, AiJobSkipReason> = {};
-        const askPeople = async (rows: CardRow[], request: AiStepRequest, key: string, withEvents: boolean) => {
+        const askPeople = async (rows: CardRow[], { request, recorded }: ReturnType<typeof ask>, key: string, withEvents: boolean) => {
           const replies: string[] = [];
           const value = await askCardJson(
             (prompt) => complete(key, prompt),
@@ -269,9 +279,9 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
               return { people, events: withEvents && Array.isArray(answer.events) ? (answer.events as unknown[]) : [] };
             },
           );
-          return { rows, key, replies, withEvents, ...value };
+          return { rows, key, replies, withEvents, recorded, ...value };
         };
-        const emptyAnswer = (rows: CardRow[], key: string) => ({ rows, key, replies: [], withEvents: false, people: [], events: [] });
+        const emptyAnswer = (rows: CardRow[], key: string) => ({ rows, key, replies: [], withEvents: false, recorded: [], people: [], events: [] });
         const dropBatch = (rows: CardRow[], key: string, reason: AiJobSkipReason) => {
           countDrop(dropped, `people-${reason}`);
           if (reason !== 'too-long') rawSkips[key] = reason;
@@ -314,11 +324,13 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
 
         const names = namesAt(at, storyLexicon(ctx.subject.text.language));
         // The retention exemption depends on events that survive every event guard.
+        const eventAnswer = answers.find(({ withEvents }) => withEvents);
+        const newEvents = series ? new Map<string, CardEvent>() : undefined;
         const accepted = guardEvents(
-          answers.find(({ withEvents }) => withEvents)?.events ?? [],
+          eventAnswer?.events ?? [],
           allowed,
           events,
-          recorded,
+          eventAnswer?.recorded ?? [],
           passages,
           at,
           era,
@@ -326,10 +338,13 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
           dropped,
           (entity) => route(entity, at),
           index.invented,
+          series,
+          newEvents,
         );
         const turningPoints = new Set(accepted.flatMap((event) => (event.weight === 3 && !event.claim ? event.who : [])));
         const bondKey = index.bondKey(at);
-        const changes = answers.flatMap(({ people, rows: batchRows }) => {
+        const changes = answers.flatMap((answer) => {
+          const { people, rows: batchRows, recorded } = answer;
           return guardCards(
             batchRows,
             dropOtherSubjects(
@@ -346,6 +361,7 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
             turningPoints,
             dropped,
             bondKey,
+            series ? causeGuard(recorded, (id) => route(id, at), answer === eventAnswer ? newEvents : undefined) : undefined,
           );
         });
         changes.push(...guardCards(joining, [], cards, era, names, turningPoints, dropped, bondKey));
@@ -370,17 +386,27 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
             row.identityFromEarlier || (era === 'present' && Boolean(change.appeared && before?.appearances && !before.seenPresent));
           const scratch = new Map(before ? [[row.id, structuredClone(before)]] : []);
           const card = applyCardChange(scratch, change, at, era, timeline?.[at]);
-          const reset =
-            Boolean(row.guise?.revealed || change.died || row.reframeEarlier) || (card.seenPresent && (rebased.has(row.id) || firstPresent));
-          const request = portraitRequest(row, card, reset || Boolean(change.confirmed), timeline?.[at], bondKey);
+          const strandRebased = rebased.has(row.id) && !index.seedOpenings?.get(at)?.has(row.id);
+          const reset = Boolean(row.guise?.revealed || change.died || row.reframeEarlier) || (card.seenPresent && (strandRebased || firstPresent));
+          const request = portraitRequest(
+            row,
+            card,
+            reset || Boolean(change.confirmed) || (series && Boolean(row.recheck)),
+            timeline?.[at],
+            bondKey,
+            series,
+          );
           const previous = card.texts.intro?.text;
           if (reset && previous) (change.clear ??= []).push('intro');
-          return request ? [{ request, change, previous: reset ? undefined : previous }] : [];
+          if (!request) return [];
+          const fingerprint = series ? hashOf(request.system, request.user) : undefined;
+          if (fingerprint && fingerprint === before?.rejectedPortrait) return [];
+          return [{ request, change, previous: reset ? undefined : previous, fingerprint }];
         });
         if (portraitRequests.length) {
           const eventWords = [...events, ...accepted].map(({ text }) => contentWords(text));
           const portraits = await awaitCardAnswers(
-            portraitRequests.map(async ({ request, change, previous }) => {
+            portraitRequests.map(async ({ request, change, previous, fingerprint }) => {
               const replies: string[] = [];
               try {
                 const answer = await askCardJson(
@@ -397,6 +423,7 @@ export function peopleCardStep(benchFocus: readonly string[] = []): Pick<AiStep<
                   dropped,
                 );
                 if (intro) (change.texts ??= {}).intro = intro;
+                else if (fingerprint) change.rejectedPortrait = fingerprint;
               } catch (error) {
                 const reason = cardSkipReason(error);
                 if (!reason) throw error;

@@ -14,11 +14,20 @@ export interface ForkStoryGuideGuise {
   of: { key: string; from: StoryGuideAnchor; strand?: string }[];
 }
 
+export interface ForkStoryGuideCardFact {
+  from: StoryGuideAnchor;
+  until?: StoryGuideAnchor;
+  text: string;
+  earlier?: true;
+  strand?: string;
+}
+
 export interface ForkStoryGuideCardSection {
   id:
     | "intro"
     | "role"
     | "lately"
+    | "identity"
     | "looks"
     | "nature"
     | "bonds"
@@ -41,7 +50,7 @@ export interface ForkStoryGuideCardSection {
   /** A role versions the timeline clause shown immediately after the opening description. */
   versions?: (StoryGuideLine & { until?: StoryGuideAnchor })[];
   /** Earlier character facts use their visible stage or strand label within the section. */
-  facts?: { from: StoryGuideAnchor; until?: StoryGuideAnchor; text: string; earlier?: true; strand?: string }[];
+  facts?: ForkStoryGuideCardFact[];
 }
 
 export interface ForkStoryGuideCard {

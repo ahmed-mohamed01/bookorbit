@@ -1159,6 +1159,22 @@ Batch 2 adds the following line replacements. Counts are relative to the end of 
 | ------------- | -------------------------------------------------------------------------------------------------- | --------- |
 | None          | Plus corrects narrator readings before merge, reuses them for ties and keeps dominant names public | 0 lines   |
 
+### Story Guide Plus narrator, card and request fixes
+
+| Upstream file                                              | Added | Removed | Hook                                                                                                       |
+| ---------------------------------------------------------- | ----: | ------: | ---------------------------------------------------------------------------------------------------------- |
+| None                                                       |     0 |       0 | Split narrator decisions and full-card line recovery live in the Plus overlay.                             |
+| `server/src/modules/ai-jobs/ai-job-runner.service.ts`      |     4 |       2 | Apply the optional feature model choices to recorded and newly resolved slots before execution and timing. |
+| `server/src/modules/ai-jobs/ai-jobs.service.ts`            |     2 |       1 | Apply the same model choices for current slot estimates.                                                   |
+| `server/src/modules/ai-jobs/ai-job-runner.service.test.ts` |    15 |       0 | Verify feature effort replaces both explicit and automatic slot effort.                                    |
+
+### Story Guide Plus main-line series
+
+| Upstream file | Hook                                                                                            | Footprint |
+| ------------- | ----------------------------------------------------------------------------------------------- | --------- |
+| None          | Series replay, cross-book event windows, card guards and carried identity prompts live in Plus. | 0 lines   |
+| None          | Carried people identity facts and their web profile section live in fork files.                 | 0 lines   |
+
 ### Web Story Guide tab
 
 Measured with `git diff -w --numstat upstream/main` on 2026-11-27, the `en.json` and `DetailsTab.vue`
@@ -1193,6 +1209,17 @@ change from earlier fork changes in the same files.
 The `StoryGuideInfo.build` field is a module augmentation in the fork types file
 `packages/types/src/fork-story-guide-build.ts`, re-exported from `fork-story-recap.ts`, so
 `packages/types/src/story-guide.ts` and `index.ts` are unchanged.
+
+### Story guide fact info box
+
+Card facts show only their text. Where a fact has a cause or provenance, a small info button
+(`StoryGuideFactInfo.vue`, upstream's `ui/popover`) opens a box with Caused by, First mentioned and
+Mentioned again, built by `factInfo` in `story-guide-series.ts`. The intro, role, Now and text sections
+keep their inline marks.
+
+| Upstream file                | Feature added / removed | Hook                                         |
+| ---------------------------- | ----------------------: | -------------------------------------------- |
+| `client/src/locales/en.json` |                   6 / 1 | `book.detail.storyGuideTab.profile.factInfo` |
 
 ### Jobs queue action and request drawer hooks
 
@@ -2491,6 +2518,7 @@ serves the BK panel and, like the fork content route, is `@InteractiveOnly()`. T
 pipeline steps and bench tools. `bk-pipeline/selected-story-guide-*.ts` selects the concrete pipeline
 behind the existing fork provider. The replay report lives at `.sgplus/replay/results.md`.
 `STORY_GUIDE_BENCH_FOCUS` limits fiction card and portrait requests to selected entries in bench builds.
+`STORY_GUIDE_BENCH_DUMP_DIR` optionally records each Plus profile, card and portrait request attempt in an absolute local directory.
 
 **Settings.** Administrators with Manage App Settings can read and replace
 `{pipeline, cards}` via GET and PUT `/api/v1/app-settings/story-guide`. The fork stores both in
@@ -2664,6 +2692,84 @@ start; in a discovery plot that another name opens, it stays a dated private nam
 never titles the narrator before its reveal. Other names follow the dated narrator joins above.
 Assembly consumes the identity result.
 
+When first person covers at least 60 percent of passages and the existing resolution threshold
+passes, split narrator readings get one POV naming question. Heads with fewer than three named
+first-person readings (an interlude or letter narrator) are left out; when only one head remains,
+it leads the identity alone and the minor heads keep rival handling. The question gives the four
+most-read heads at most, with their counts and up to three excerpts each, and asks for groups of
+names that are one person, so a partial join is possible. Only the largest named group joins at the
+opening. Unsure, invalid or empty answers keep rival handling. With no naming verdict, the title is
+the name with the most named readings among names known by the naming passage. POV naming is
+version 4 (3 plus the request wrapper) and identity is version 7.
+
+A present full character row without an accepted line asks for one each time it appears in the
+people prompt. The accepted line makes the existing portrait rules eligible. Profiles with no
+opening prose are withheld for full characters, and dated facts stay in the card. People guard
+is version 7 and profiles is version 29 (upstream + 25).
+
+Plus pins both slots' effort to `minimal` through the optional AI feature model choices hook,
+preserving the recorded connection and model. The same choices drive estimates, execution and
+timings. Plus wraps every model step, including reused upstream requests, and adds the larger
+of 4,096 tokens or the answer budget as reasoning headroom. Review reserves that extra room in
+its input batching and people cards declare a 14,000-token answer budget for full batches.
+Every Plus model step gains one version. Assembly is upstream + 20. The pipeline is
+`x1.v030c04070e030608050t030204.ca20.p22` with world cards and
+`x1.v030c04070e030608050t030204.p22` without them.
+
+**Main-line series.** `plus/series/` reads the book's primary series and finds the nearest
+built lower whole-number volume with a matching artifact SHA whose seed lineage excludes the current text.
+Legacy closing rows can seed a build if they have no predecessor. Decimal volumes, chapters, issues
+and unindexed books use the standalone guide. The first built main volume can write closing
+state while retaining the standalone payload. The per-job fork feature attaches the chosen
+state, and the `series` step reconciles exact-name candidates after the narrator identity step.
+The fork review view contributes carried joins and assembly remaps the format 1 keys. Live
+facts and recorded events carry between volumes, with bounded model windows and anchored origins,
+causes, follows links and reinforcement marks. Automatic matches require a name unique on both sides.
+Carried cards enter replay and display once the matching cast member's name and join are visible.
+Carried lines and intros retain their identity and book of origin through the next volume's opening.
+After the first present appearance a carried line can be rewritten. A prior death is a historical
+fact with its origin. This book establishes its own deceased state. A rejected series portrait
+waits for changed portrait inputs before retrying.
+Earlier artifacts and state rows are left as built.
+
+The final `closing` unit saves the live card replay, ledger, events and narrator under the
+book's own text key and records the full seed lineage through the existing `published` hook.
+Resumed jobs attach and publish state through the selected pipeline. Fork bootstrap SQL owns
+`fork_story_guide_series_state`. The 8 MiB uncompressed cap reduces the least recently seen brief
+cards to their lines first. Format 1 type extensions live in the fork's shared types.
+The pipeline is `x1.w3c47e4785C32445.ca25.p27` with world cards and
+`x1.w3c47e4785C32445.p27` without them. `series` is version 4, `closing` version 5,
+profiles version 38, the people guard version 16, world cards version 25, and assembly
+upstream + 25. World cards depend on their own inputs and replay. Legacy names still expand for update estimates. Remove the series providers
+and steps with the Plus overlay to remove the feature. The fork table can be dropped separately.
+
+People requests reserve up to five earlier-book events, including at most two major events,
+inside the 15-event and eight-major caps. The window ranks earlier events by routed chapter IDs
+in participants and places, then visible fact causes, open thread ends and recency. Each new series
+event requires a listed `follows` link or null. New series looks, nature and identity facts
+require `because` with a listed event reference, a same-answer position such as `new 1`, or null.
+Earlier-book events use exact prompt tokens such as `P1` for both links. Current-book references
+remain numeric.
+Series `follows` defaults to null and links only direct continuations. Each target can be followed once per unit; `repeat-follows` drops the duplicate link and keeps the event. The changed prompt invalidates cached people steps through their existing fingerprint.
+Same-answer links become recorded event references if the event passes the guard and involves
+that person. Accepted causes carry into cards and closing state.
+A matched returning narrator carries their card from the opening when the book establishes the
+identity without a discovery. Discovery and guise reveals retain their dated openings.
+
+Standalone full fiction people cards keep up to three twelve-word Identity facts. In a seeded
+series book, the limit applies to the prompt window. Keyed facts are also window-limited in all
+books. Carried facts rotate through a reserved window slot when the list overflows. A changed
+overlapping trait supersedes the old value, and restatements reinforce it. The facts use the
+tagged lists, replay and closing state, so a line rewrite leaves them live. Format 1 emits
+Identity before Appearance.
+
+**Client series display.** The web Story Guide lists Identity first with the same fact styling as
+Appearance and shows origin and reinforcement marks on visible
+facts and lines, shaping events under their facts, and prior-book threads in Now and the timeline
+at the existing event cut. The header summarizes seeding and skipped volumes. The display lives
+in the fork-owned Story Guide tab and uses the optional format 1 fields. Current-volume reinforcement
+marks are dated, limited to the newest 20 per fact, and counted at the reader's cut.
+
 **Snapshot runs.** `STORY_GUIDE_SNAPSHOT_THROUGH_SECTION` configures an inclusive spine cut for
 Plus, with the whole book used when unset. The cut source keeps the full book's key for the
 existing reader and job lookups. The build logs the cut, uses only the retained sections, and
@@ -2679,7 +2785,7 @@ input. Legacy uses composed prose. Card renders visible sections and key events.
 
 **Removal.** Restore the Book Knowledge factory and feature providers in
 `bk-pipeline/bk-story-guide-pipeline.module.ts` and remove its Plus settings controller, config and
-providers. Revert the four AI job line replacements listed in the conflict surface, then delete
+providers. Revert the AI job selection and model-choice hooks listed in the conflict surface, then delete
 the Plus directory and the selection files. Remove `ai.fork.story-guide` from `app_settings` if
 discarding the setting. Existing format 1 Plus artifacts remain readable and appear outdated
 under Book Knowledge.

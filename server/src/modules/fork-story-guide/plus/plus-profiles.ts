@@ -6,18 +6,19 @@ import { mergeResult, reviewResult } from '../../story-guides/pipeline/step-cont
 import { storyLexicon } from '../../story-guides/pipeline/story-lexicon';
 import type { StoryProfilesResult } from '../../story-guides/pipeline/story-guide.types';
 import { plusTextResult } from './plus-mode';
+import { cardRequestDump } from './card/card-request-dump';
 import { peopleCardStep } from './card/people-step';
 import { NONFICTION_PEOPLE } from './nonfiction-prompts';
 import { writePlusProfiles } from './profile-length';
 import { nonfictionLaterNames } from './text-later-names';
 
-export function plusProfilesStep(benchFocus: readonly string[] = []) {
+export function plusProfilesStep(benchFocus: readonly string[] = [], benchDumpDir?: string) {
   const step = profilesAiStep();
-  const people = peopleCardStep(benchFocus);
+  const people = peopleCardStep(benchFocus, benchDumpDir);
   const laterNames = nonfictionLaterNames();
   return {
     ...step,
-    version: step.version + 24,
+    version: step.version + 33,
     dependsOn: [...step.dependsOn, 'names', 'strands'],
     fingerprint(ctx: Parameters<typeof step.fingerprint>[0], unit: Parameters<typeof step.fingerprint>[1]) {
       return plusTextResult(ctx).mode === 'nonfiction' ? hashOf(step.fingerprint(ctx, unit), NONFICTION_PEOPLE) : people.fingerprint(ctx, unit);
@@ -39,7 +40,15 @@ export function plusProfilesStep(benchFocus: readonly string[] = []) {
       const rows = profilesRows(unit.index, text, merge, reviewResult(ctx), state);
       const chapter = rows.length > 0 ? unitText(unit.index, text) : '';
       const later = laterNames(unit.index, text, merge, storyLexicon(ctx.subject.text.language));
-      return writePlusProfiles(ctx, unit.through, chapter, rows, later, true);
+      const dump = benchDumpDir ? cardRequestDump(benchDumpDir, ctx, 'profiles', id) : undefined;
+      return writePlusProfiles(
+        dump ? { complete: (request) => dump('people:0', request, () => ctx.complete(request)) } : ctx,
+        unit.through,
+        chapter,
+        rows,
+        later,
+        true,
+      );
     },
   };
 }

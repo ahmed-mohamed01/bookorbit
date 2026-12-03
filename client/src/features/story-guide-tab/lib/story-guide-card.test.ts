@@ -245,3 +245,29 @@ describe('profile card helpers', () => {
     expect(shownFacts(list.slice(0, SHOWN_FACTS), false)).toHaveLength(SHOWN_FACTS)
   })
 })
+
+it('counts only reinforcement marks visible at the reader’s cut', () => {
+  const mark = (book: number, s: number) => ({ book, chapter: `ch. ${s}`, at: end(s) })
+  const scar = {
+    text: 'Rope scar',
+    from: end(0),
+    origin: mark(1, 0),
+    seen: { first: mark(1, 0), latest: [mark(2, 12)], count: 1, current: [mark(3, 2), mark(3, 7), mark(3, 8)] },
+  }
+  const card = source({ sections: [facts('looks', 'Appearance', [scar])] })
+  const displayed = (cut: number) => profileCard(card, [], at(cut), noLinks)!.sections[0]!.facts[0]!.info
+  expect(displayed(2)).toEqual({ first: 'Book 1, chapter 0', again: ['Book 2, chapter 12'] })
+  expect(displayed(3)?.again).toEqual(['Book 2, chapter 12', 'Book 3, chapter 2'])
+  expect(displayed(8)?.again).toEqual(['Book 2, chapter 12', 'Book 3, chapter 2', 'Book 3, chapter 7'])
+  expect(displayed(9)?.again).toEqual(['Book 2, chapter 12', 'Book 3, chapter 7', 'Book 3, chapter 8', 'and 1 more'])
+})
+
+it('cuts legacy mixed reinforcement summaries without using their unanchored count', () => {
+  const first = { book: 1, chapter: 'ch. 1', at: end(0) }
+  const prior = { book: 2, chapter: 'ch. 1', at: end(12) }
+  const future = { book: 3, chapter: 'ch. 8', at: end(7) }
+  const scar = { text: 'Rope scar', from: end(0), origin: first, seen: { first, latest: [prior, future], count: 5 } }
+  const card = source({ sections: [facts('looks', 'Appearance', [scar])] })
+  const displayed = JSON.stringify(profileCard(card, [], at(2), noLinks, 3))
+  expect(displayed).toContain('"first":"Book 1, chapter 1","again":["Book 2, chapter 1"]')
+})

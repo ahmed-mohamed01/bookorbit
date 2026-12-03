@@ -31,6 +31,7 @@ import { progressPercentLabel } from '@/features/book/lib/progress-percent'
 import { useStoryGuideTab, type GuideSection } from '../composables/useStoryGuideTab'
 import { useStoryGuideTabStatus } from '../composables/useStoryGuideTabStatus'
 import { storyGuideMenuActions } from '../lib/story-guide-tab-state'
+import { seriesLine } from '../lib/story-guide-series'
 import { ENTITY_GROUPS, matchesName, MIN_STORY_SEARCH, searchStory } from '../lib/story-guide-search'
 import { previouslyByChapter, type EntityGroup } from '../lib/story-guide-view'
 import { useChapterPages } from '../composables/useChapterPages'
@@ -51,10 +52,11 @@ const { coverUrl } = useCoverVersions()
 const { status, presentation, pending, perform, mayBuild, readerLoading, readerError, retryReaderStatus } = useStoryGuideTabStatus(
   () => props.book.id,
 )
-const { section, recap, stopAt, view, error, loadingCut, refreshing, refreshRecap, reload } = useStoryGuideTab(
+const { section, guide, recap, stopAt, view, error, loadingCut, refreshing, refreshRecap, reload } = useStoryGuideTab(
   () => props.book.id,
   () => status.value,
 )
+const series = computed(() => seriesLine(guide.value?.series))
 const cover = computed(() => (props.book.coverSource ? coverUrl(props.book.id, 'thumbnail', props.book.coverVersion) : null))
 
 const sections = [
@@ -320,6 +322,7 @@ async function chooseAction(choice: StoryGuideConfirmationChoice) {
               :style="{ insetInlineStart: `clamp(0px, calc(${percentage}% - 5px), calc(100% - 10px))` }"
             />
           </div>
+          <p v-if="series" class="mt-2 text-xs text-muted-foreground">{{ series }}</p>
         </div>
       </section>
 

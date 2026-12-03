@@ -9,7 +9,16 @@ import {
   type StoryGuideEntityKind,
   type StoryGuideJoin,
 } from '@bookorbit/types'
-import { compareAnchors, profileCard, type ProfileCard, type ProfileCardSource } from './story-guide-card'
+import {
+  compareAnchors,
+  profileCard,
+  profileLine,
+  visibleCardEvents,
+  type ProfileCard,
+  type ProfileCardSource,
+  type ProfileLine,
+} from './story-guide-card'
+import { followsLine } from './story-guide-series'
 
 export function anchorVisibility(cut: ForkStoryGuideCut | null) {
   const quotes = new Set(cut?.placedQuotes)
@@ -33,7 +42,7 @@ export interface EntityView {
   mentions: number
   firstSeen: number
   aliases: { name: string; s: number }[]
-  profiles: { text: string; s: number }[]
+  profiles: ProfileLine[]
   /** Set for a character the reader last met at least LAST_SEEN_CHAPTERS chapters ago: shown in place of Now. */
   lastSeen: string | null
   search: string[]
@@ -81,7 +90,7 @@ function entityView(entry: Entry, merged: StoryGuideJoin[], kind: StoryGuideEnti
     firstSeen: first.at.s,
     firstAnchor: first.at,
     aliases: Array.from(aliases, ([name, s]) => ({ name, s })),
-    profiles: profiles.map(({ through, text }) => ({ s: through.s, text })),
+    profiles: profiles.map(profileLine),
     lastSeen: null,
     search: [name, ...aliases.keys()].map((name) => name.toLocaleLowerCase()),
   }
@@ -142,7 +151,7 @@ function cutCards(guide: ForkStoryGuidePayload, cards: Map<CutEntity, ProfileCar
       const key = byName.get(name.toLocaleLowerCase())
       return key && key !== entity.key ? key : null
     }
-    entity.card = profileCard(source, guide.events ?? [], visible, linkOf) ?? undefined
+    entity.card = profileCard(source, guide.events ?? [], visible, linkOf, guide.series?.position) ?? undefined
   }
 }
 
@@ -331,7 +340,7 @@ function noteIds(s: number, at: StoryGuideAnchor, text: string): string[] {
 }
 
 function visibleTimeline(guide: ForkStoryGuidePayload, resolved: Map<string, EntityView>, visible: Visible) {
-  const notes: { at: StoryGuideAnchor; s: number; text: string; entities: Set<EntityView> }[] = []
+  const notes: { at: StoryGuideAnchor; s: number; text: string; entities: Set<EntityView>; follows?: string }[] = []
   const byId = new Map<string, (typeof notes)[number]>()
   for (const [key, chapter] of Object.entries(guide.chronicle?.entities ?? {})) {
     const entity = resolved.get(key)
@@ -347,6 +356,26 @@ function visibleTimeline(guide: ForkStoryGuidePayload, resolved: Map<string, Ent
       }
       merged.entities.add(entity)
       for (const id of ids) if (!byId.has(id)) byId.set(id, merged)
+    }
+  }
+  if (guide.events?.some(({ follows }) => follows)) {
+    for (const event of visibleCardEvents(guide.events, visible)) {
+      const follows = followsLine(event.follows)
+      if (!follows) continue
+      const s = event.through.s
+      const text = event.text.trim().replace(/\s+/g, ' ')
+      const id = JSON.stringify(['text', s, text])
+      let note = byId.get(id)
+      if (!note) {
+        note = { at: event.at ?? event.through, s, text, entities: new Set() }
+        notes.push(note)
+        byId.set(id, note)
+      }
+      note.follows = follows
+      for (const key of event.where ? [...event.who, event.where] : event.who) {
+        const entity = resolved.get(key)
+        if (entity) note.entities.add(entity)
+      }
     }
   }
   return notes.sort((a, b) => a.s - b.s || compareAnchors(a.at, b.at))

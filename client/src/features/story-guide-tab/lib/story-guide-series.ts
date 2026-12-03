@@ -1,0 +1,84 @@
+import type {
+  ForkStoryGuideCardFact,
+  ForkStoryGuideEventReference,
+  ForkStoryGuideOrigin,
+  ForkStoryGuideSeen,
+  ForkStoryGuideSeries,
+  StoryGuideAnchor,
+} from '@bookorbit/types'
+
+function originLocation({ book, chapter }: ForkStoryGuideOrigin): string {
+  const number = /^(?:chapter\s+)?(\d+)$/i.exec(chapter)?.[1]
+  return `Book ${book}, ${number ? `ch. ${number}` : chapter}`
+}
+
+export function originMark(origin?: ForkStoryGuideOrigin): string | undefined {
+  return origin && `(${originLocation(origin)})`
+}
+
+/** Where something was read, spelled out for the fact info box: "Book 2, chapter 3". */
+export function originPlace({ book, chapter }: ForkStoryGuideOrigin): string {
+  const number = /^(?:ch(?:apter)?\.?\s*)?(\d+)$/i.exec(chapter.trim())?.[1]
+  return `Book ${book}, ${number ? `chapter ${number}` : chapter}`
+}
+
+export interface FactCause {
+  text: string
+  where?: string
+}
+
+/** What the info box beside a fact explains: the event behind it, where it was first read and where again. */
+export interface FactInfo {
+  cause?: FactCause
+  first?: string
+  again?: string[]
+}
+
+function againPlaces(seen: ForkStoryGuideSeen, visible?: (anchor: StoryGuideAnchor) => boolean, position?: number): string[] {
+  const current = (seen.current ?? []).filter(({ at }) => !visible || visible(at))
+  const legacyCut = seen.current === undefined && visible && position !== undefined
+  const latest = legacyCut ? seen.latest.filter(({ book, at }) => book < position || (book === position && visible(at))) : seen.latest
+  const marks = [...latest, ...current.slice(-2)]
+  const places = [...new Set(marks.map(originPlace))]
+  const more = (legacyCut ? latest.length : seen.count) + current.length - places.length
+  if (more <= 0) return places
+  if (!places.length) return [`${more} time${more === 1 ? '' : 's'}`]
+  return [...places, `and ${more} more`]
+}
+
+export function causeInfo(cause?: ForkStoryGuideEventReference): FactCause | undefined {
+  if (!cause) return
+  const where = cause.origin ? originPlace(cause.origin) : cause.book === undefined ? undefined : `Book ${cause.book}`
+  return { text: cause.text, ...(where && { where }) }
+}
+
+export function factInfo(
+  { origin, seen, cause }: Pick<ForkStoryGuideCardFact, 'origin' | 'seen' | 'cause'>,
+  visible?: (anchor: StoryGuideAnchor) => boolean,
+  position?: number,
+): FactInfo | undefined {
+  const first = seen ? seen.first : origin
+  const again = seen ? againPlaces(seen, visible, position) : []
+  const shaped = causeInfo(cause)
+  if (!first && !shaped) return
+  return { ...(shaped && { cause: shaped }), ...(first && { first: originPlace(first) }), ...(again.length && { again }) }
+}
+
+function bookMark(book?: number): string {
+  return book === undefined ? '' : ` (Book ${book})`
+}
+
+export function followsLine(follows?: ForkStoryGuideEventReference): string | undefined {
+  if (!follows) return
+  return `follows: ${follows.text}${bookMark(follows.book ?? follows.origin?.book)}`
+}
+
+export function seriesLine(series?: ForkStoryGuideSeries): string | undefined {
+  if (!series) return
+  const { position, prev, gaps, gapThrough } = series
+  const title = `Book ${position} of a series${prev ? ', seeded from the previous built book' : ''}`
+  const first = gaps?.[0] ?? gapThrough
+  const last = gapThrough ?? gaps?.at(-1)
+  if (first === undefined || last === undefined) return title
+  return first === last ? `${title}; book ${first} not built` : `${title}; books ${first} to ${last} not built`
+}

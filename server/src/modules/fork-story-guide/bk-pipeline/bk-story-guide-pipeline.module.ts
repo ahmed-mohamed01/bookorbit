@@ -1,3 +1,5 @@
+import { SeriesStateRepository } from '../plus/series/series-state.repository';
+import { SeriesStateService } from '../plus/series/series-state.service';
 import { STORY_GUIDE_FEATURE } from '@bookorbit/types';
 import { Module } from '@nestjs/common';
 import { ConfigModule, type ConfigType } from '@nestjs/config';
@@ -40,8 +42,15 @@ export function savedModeReader(jobs: Pick<AiJobsService, 'readArtifact'>) {
 @Module({
   imports: [AiModule, BookKnowledgeModule, AppSettingsModule, ConfigModule.forFeature(storyGuidePlusConfig)],
   controllers: [StoryGuidePlusSettingsController],
-  providers: [BkStoryGuideRunner, StoryGuidePlusSettingsService, StoryGuideBuildStatsRepository, StoryGuideBuildStatsSchemaBootstrapService],
-  exports: [BkStoryGuideRunner, StoryGuidePlusSettingsService, StoryGuideBuildStatsRepository, ConfigModule],
+  providers: [
+    BkStoryGuideRunner,
+    StoryGuidePlusSettingsService,
+    StoryGuideBuildStatsRepository,
+    StoryGuideBuildStatsSchemaBootstrapService,
+    SeriesStateRepository,
+    SeriesStateService,
+  ],
+  exports: [BkStoryGuideRunner, StoryGuidePlusSettingsService, StoryGuideBuildStatsRepository, SeriesStateService, ConfigModule],
 })
 export class BkPipelineModule {}
 
@@ -80,6 +89,7 @@ export const bkStoryGuidePipelineProviders = [
         config.throughSection,
         savedModeReader(jobs),
         config.benchFocus,
+        config.benchDumpDir,
       ),
     inject: [BkStoryGuideRunner, StoryTextService, StoryGuidePlusSettingsService, storyGuidePlusConfig.KEY, AiJobsService],
   },
@@ -94,7 +104,8 @@ export const bkStoryGuidePipelineProviders = [
       pipeline: SelectedStoryGuidePipeline,
       runner: BkStoryGuideRunner,
       stats: StoryGuideBuildStatsService,
-    ) => new SelectedStoryGuideFeature([texts, repository, settings, books, estimator, pipeline], runner, pipeline, stats),
+      series: SeriesStateService,
+    ) => new SelectedStoryGuideFeature([texts, repository, settings, books, estimator, pipeline], runner, pipeline, stats, series),
     inject: [
       StoryTextService,
       StoryGuidesRepository,
@@ -104,6 +115,7 @@ export const bkStoryGuidePipelineProviders = [
       STORY_GUIDE_PIPELINE,
       BkStoryGuideRunner,
       StoryGuideBuildStatsService,
+      SeriesStateService,
     ],
   },
 ];

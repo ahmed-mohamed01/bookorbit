@@ -1,4 +1,5 @@
 import type { ForkStoryGuideCard, ForkStoryGuideCardSection, ForkStoryGuideEvent, StoryGuideAnchor, StoryGuideLine } from '@bookorbit/types'
+import { factInfo, followsLine, originMark, type FactInfo } from './story-guide-series'
 
 type Visible = (anchor: StoryGuideAnchor) => boolean
 
@@ -10,6 +11,7 @@ export interface ProfileFact {
   detail: string
   stage: string | null
   link: string | null
+  info?: FactInfo
 }
 
 export type ProfileSectionStyle = 'list' | 'rows' | 'status'
@@ -21,26 +23,32 @@ export interface ProfileSection {
   facts: ProfileFact[]
 }
 
-export interface ProfileText {
+export interface ProfileText extends ProfileLine {
   id: ForkStoryGuideCardSection['id']
   label: string
+}
+
+export interface ProfileLine {
   text: string
   s: number
+  mark?: string
 }
 
 export interface ProfileNow {
   text: string | null
   s: number
-  events: { id: number; text: string }[]
+  mark?: string
+  events: { id: number; text: string; follows?: string }[]
   /** Matching recent events left for the timeline. */
   more: number
 }
 
 export interface ProfileCard {
-  intro: { text: string; s: number } | null
+  intro: (ProfileLine & { lead?: { text: string; mark: string } }) | null
   /** With an intro section, an ended intro leaves no description rather than the entry's older profile. */
   hasIntro: boolean
   role: string | null
+  roleMark?: string
   sections: ProfileSection[]
   now: ProfileNow | null
   texts: ProfileText[]
@@ -60,7 +68,7 @@ const NOW_UNITS = 4
 const NOW_EVENTS = 3
 /** A colon this far in ends the name of a named fact; later colons sit inside the sentence. */
 const NAME_LIMIT = 60
-const LIST_SECTIONS = new Set<string>(['looks', 'nature'])
+const LIST_SECTIONS = new Set<string>(['identity', 'looks', 'nature'])
 
 export function compareAnchors(a: StoryGuideAnchor, b: StoryGuideAnchor): number {
   if (a.s !== b.s) return a.s - b.s
@@ -89,12 +97,16 @@ function newest<T extends { through: StoryGuideAnchor }>(items: T[] | undefined,
   return found
 }
 
+export function profileLine({ text, through, origin }: StoryGuideLine): ProfileLine {
+  return { text, s: through.s, ...(origin && { mark: originMark(origin) }) }
+}
+
 /** With fallBack, an ended version gives way to the newest earlier one still open. */
 function newestText(versions: ForkStoryGuideCardSection['versions'], visible: Visible, fallBack = false) {
   const open = (version: NonNullable<typeof versions>[number]) => !version.until || !visible(version.until)
   const version = newest(fallBack ? versions?.filter(open) : versions, visible)
   if (!version || !open(version)) return null
-  return { text: version.text, s: version.through.s }
+  return profileLine(version)
 }
 
 function sectionStyle(section: ForkStoryGuideCardSection): ProfileSectionStyle {
@@ -108,7 +120,13 @@ function stageLabel(card: ForkStoryGuideCard, strand: string | undefined, visibl
   return newest(stages, visible)?.text ?? null
 }
 
-function factsOf(section: ForkStoryGuideCardSection, card: ForkStoryGuideCard, visible: Visible, linkOf: (name: string) => string | null) {
+function factsOf(
+  section: ForkStoryGuideCardSection,
+  card: ForkStoryGuideCard,
+  visible: Visible,
+  linkOf: (name: string) => string | null,
+  position?: number,
+) {
   const style = sectionStyle(section)
   return (section.facts ?? [])
     .filter((fact) => visible(fact.from) && !(fact.until && visible(fact.until)))
@@ -122,24 +140,30 @@ function factsOf(section: ForkStoryGuideCardSection, card: ForkStoryGuideCard, v
         detail,
         stage: fact.earlier ? stageLabel(card, fact.strand, visible) : null,
         link: linkName ? linkOf(linkName) : null,
+        info: factInfo(fact, visible, position),
       }
     })
+}
+
+export function visibleCardEvents(events: ForkStoryGuideEvent[], visible: Visible) {
+  const shown = events.filter((event) => visible(event.through))
+  const replaced = new Set(shown.flatMap((event) => (event.replaces === undefined ? [] : [event.replaces])))
+  return shown.filter((event) => !replaced.has(event.id))
 }
 
 function nowEvents(source: ProfileCardSource, events: ForkStoryGuideEvent[], visible: Visible) {
   const units = (source.card.appearanceUnits ?? []).filter(visible).sort(compareAnchors).slice(-NOW_UNITS)
   if (!units.length) return { events: [], more: 0, s: null }
   const keys = new Set(source.keys)
-  const shown = events.filter((event) => visible(event.through))
-  const replaced = new Set(shown.flatMap((event) => (event.replaces === undefined ? [] : [event.replaces])))
-  const matches = shown
-    .filter(
-      (event) =>
-        !replaced.has(event.id) && !event.earlier && event.who.some((key) => keys.has(key)) && units.some((unit) => sameAnchor(unit, event.through)),
-    )
+  const matches = visibleCardEvents(events, visible)
+    .filter((event) => !event.earlier && event.who.some((key) => keys.has(key)) && units.some((unit) => sameAnchor(unit, event.through)))
     .sort((a, b) => compareAnchors(b.through, a.through) || b.id - a.id)
   const picked = matches.slice(0, NOW_EVENTS).sort((a, b) => compareAnchors(a.through, b.through) || a.id - b.id)
-  return { events: picked.map(({ id, text }) => ({ id, text })), more: matches.length - picked.length, s: picked.at(-1)?.through.s ?? null }
+  return {
+    events: picked.map(({ id, text, follows }) => ({ id, text, ...(follows && { follows: followsLine(follows) }) })),
+    more: matches.length - picked.length,
+    s: picked.at(-1)?.through.s ?? null,
+  }
 }
 
 /** The card cut at the reader's spot: the opening and role, the fact sections, Now, then any other texts. */
@@ -148,21 +172,22 @@ export function profileCard(
   events: ForkStoryGuideEvent[],
   visible: Visible,
   linkOf: (name: string) => string | null,
+  position?: number,
 ): ProfileCard | null {
   const { card } = source
   const brief = card.tier === 'brief'
   const hasIntro = card.sections.some((section) => section.id === 'intro')
   let intro: ProfileCard['intro'] = null
-  let role: string | null = null
-  let nowText: { text: string; s: number } | null = null
+  let role: ProfileLine | null = null
+  let nowText: ProfileLine | null = null
   const sections: ProfileSection[] = []
   const texts: ProfileText[] = []
   for (const section of card.sections) {
     if (section.id === 'intro') intro = newestText(section.versions, visible, true)
-    else if (section.id === 'role') role = newestText(section.versions, visible)?.text ?? null
+    else if (section.id === 'role') role = newestText(section.versions, visible)
     else if (brief) continue
     else if (section.type === 'facts') {
-      const facts = factsOf(section, card, visible, linkOf)
+      const facts = factsOf(section, card, visible, linkOf, position)
       if (facts.length) sections.push({ id: section.id, label: section.label, style: sectionStyle(section), facts })
     } else if (section.id === 'lately') nowText = newestText(section.versions, visible)
     else {
@@ -171,15 +196,23 @@ export function profileCard(
     }
   }
   if (source.joinLine && !brief) {
-    const line = newest(source.lines, visible)
-    if (line) intro = intro ? { text: `${line.text} ${intro.text}`, s: Math.max(intro.s, line.through.s) } : { text: line.text, s: line.through.s }
+    const version = newest(source.lines, visible)
+    if (version) {
+      const line = profileLine(version)
+      if (intro) {
+        const s = Math.max(intro.s, line.s)
+        intro = line.mark ? { ...intro, s, lead: { text: line.text, mark: line.mark } } : { ...intro, text: `${line.text} ${intro.text}`, s }
+      } else {
+        intro = line
+      }
+    }
   }
   let now: ProfileNow | null = null
   if (!brief) {
     const { events: shown, more, s } = nowEvents(source, events, visible)
     const at = nowText?.s ?? s
-    if (at !== null) now = { text: nowText?.text ?? null, s: at, events: shown, more }
+    if (at !== null) now = { text: nowText?.text ?? null, s: at, events: shown, more, ...(nowText?.mark && { mark: nowText.mark }) }
   }
-  if (!hasIntro && !intro && !role && !sections.length && !now && !texts.length) return null
-  return { intro, hasIntro, role, sections, now, texts }
+  if (!hasIntro && !intro && !role?.text && !sections.length && !now && !texts.length) return null
+  return { intro, hasIntro, role: role?.text ?? null, sections, now, texts, ...(role?.mark && { roleMark: role.mark }) }
 }

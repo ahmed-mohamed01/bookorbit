@@ -1,4 +1,8 @@
 import { Logger } from '@nestjs/common';
+import { seriesIdentity, seriesIdentityStep, seriesView } from './series/series-identity';
+import { seriesClosingStep } from './series/series-closing';
+import { rekeySeries, seriesKeys } from './series/series-rekey';
+import { seedReplay } from './series/series-replay';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { hashOf } from '../../ai-jobs/ai-fingerprint';
 import type { StoryGuidePayloadV1 } from '@bookorbit/types';
@@ -33,6 +37,7 @@ import { oftenTogether } from './often-together';
 import { storyLexicon } from '../../story-guides/pipeline/story-lexicon';
 import { identityStep, narratedView, narratorStep } from './narrator-step';
 import { plusSummariesStep } from './plus-summaries';
+import { withPlusModelRequests } from './plus-model-requests';
 import { plusReviewStep, type PlusJoin } from './plus-review';
 
 // Pipeline names fit the job and artifact columns, which hold 40 characters.
@@ -41,9 +46,18 @@ const PLUS_VERSION_PREFIX = /^(x\d+)\.?(te\d+)\.?(na\d+)(?:\.?(gu\d+))?\.?(me\d+
 const PLUS_VERSION_CARD_STEPS = /(\.st\d+)\.?(re\d+)\.?(li\d+)\.?(pr\d+)\.?(su\d+)\./;
 // Keep new slots at the end so earlier packed names still expand.
 const PACKED_STEPS = ['te', 'na', 'gu', 'me', 're', 'po', 'id', 'st', 'li', 'pr', 'su', 'nf', 'ke'] as const;
+const SERIES_PACKED_STEPS = [...PACKED_STEPS, 'se', 'cl'] as const;
+const SERIES_VERSION_DIGITS = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const LEGACY_CARD_STEPS = /\.(re\d+)\.?(li\d+)\.?(pr\d+)\.?(su\d+)\./;
 
 export function expandPlusVersionPrefix(name: string): string {
+  const compact = /^(x\d+)\.w([a-zA-Z0-9]{15})(\.ca\d+)?(\.p\d+)$/.exec(name);
+  if (compact) {
+    const [, extraction, versions, cards = '', assembly] = compact;
+    return (
+      [extraction, ...SERIES_PACKED_STEPS.map((key, index) => key + SERIES_VERSION_DIGITS.indexOf(versions[index]))].join('.') + cards + assembly
+    );
+  }
   const packed = /^(x\d+)\.v([a-z0-9]{22}(?:[a-z0-9]{2}){0,2})(\.ca\d+)?(\.p\d+)$/.exec(name);
   if (packed) {
     const [, extraction, versions, cards = '', assembly] = packed;
@@ -103,7 +117,15 @@ export function createPlusStoryGuidePipeline(
     throughSection,
     readSavedMode,
     benchFocus = [],
-  }: { fixes?: boolean; cards?: boolean; throughSection?: number; readSavedMode?: ReadBookKnowledgeMode; benchFocus?: readonly string[] } = {},
+    benchDumpDir,
+  }: {
+    fixes?: boolean;
+    cards?: boolean;
+    throughSection?: number;
+    readSavedMode?: ReadBookKnowledgeMode;
+    benchFocus?: readonly string[];
+    benchDumpDir?: string;
+  } = {},
 ): PlusPipeline {
   const snapshot = throughSection === undefined ? source : snapshotStoryTextSource(source, throughSection, { preserveKey: true });
   const upstream = createStoryGuidePipeline(snapshot);
@@ -119,13 +141,24 @@ export function createPlusStoryGuidePipeline(
   });
   const keep = keepNonfictionTermsStep();
   const narrated = narratedView();
+  const narratedSeries = <T extends AiRunContext<StoryGuideSubject>>(ctx: T): T => narrated(ctx, seriesIdentity(ctx)?.returningNarrator);
   const withNarration = (step: AiStep<StoryGuideSubject>): AiStep<StoryGuideSubject> => ({
     ...step,
-    dependsOn: [...new Set([...step.dependsOn, 'review', 'identity'])],
-    units: (ctx) => step.units(narrated(ctx)),
-    fingerprint: (ctx, unit) => step.fingerprint(narrated(ctx), unit),
-    run: (ctx, unit) => step.run(narrated(ctx), unit),
+    dependsOn: [...new Set([...step.dependsOn, 'review', 'identity', 'series'])],
+    units: (ctx) => step.units(narratedSeries(ctx)),
+    fingerprint: (ctx, unit) => step.fingerprint(narratedSeries(ctx), unit),
+    run: (ctx, unit) => step.run(narratedSeries(ctx), unit),
   });
+  const series = seriesView();
+  const withSeries = (step: AiStep<StoryGuideSubject>): AiStep<StoryGuideSubject> => ({
+    ...step,
+    dependsOn: [...new Set([...step.dependsOn, 'series'])],
+    units: (ctx) => step.units(series(ctx)),
+    fingerprint: (ctx, unit) => step.fingerprint(series(ctx), unit),
+    run: (ctx, unit) => step.run(series(ctx), unit),
+  });
+  const seriesEligible = throughSection === undefined && benchFocus.length === 0;
+  const seriesStep = seriesIdentityStep(narrated);
   const strands = strandTimeline();
   const replacements = [
     plusTextStep(upstream.steps[0], readSavedMode),
@@ -133,7 +166,7 @@ export function createPlusStoryGuidePipeline(
     plusMergeStep(),
     plusReviewStep(),
     plusLinesStep(),
-    plusProfilesStep(benchFocus),
+    plusProfilesStep(benchFocus, benchDumpDir),
     plusSummariesStep(),
   ];
   const steps = upstream.steps
@@ -141,10 +174,22 @@ export function createPlusStoryGuidePipeline(
     .flatMap((step) => {
       const plus = replacements.find(({ id }) => id === step.id) ?? step;
       if (step.id === 'merge') return [guisesStep(), plus];
-      if (step.id === 'review') return [plus, narratorStep(), identityStep(), withNarration(strandsStep()), keep, useRetained(nonfictionLinksStep())];
-      return [['lines', 'profiles', 'summaries'].includes(step.id) ? withNarration(useRetained(plus)) : plus];
+      if (step.id === 'review') {
+        return [
+          plus,
+          narratorStep(),
+          identityStep(),
+          { ...seriesStep, units: (ctx) => (seriesEligible ? seriesStep.units(ctx) : []) },
+          withNarration(strandsStep()),
+          keep,
+          useRetained(nonfictionLinksStep()),
+        ];
+      }
+      if (step.id === 'profiles') return [withNarration(withSeries(useRetained(plus)))];
+      return [['lines', 'summaries'].includes(step.id) ? withNarration(useRetained(plus)) : plus];
     });
-  if (cards) steps.push(withNarration(useRetained(nonCharacterCardsStep(benchFocus))));
+  if (cards) steps.push(withNarration(withSeries(useRetained(nonCharacterCardsStep(benchFocus, benchDumpDir)))));
+  steps.push(withNarration(withSeries(seriesClosingStep(snapshot, cards, benchFocus))));
   if (throughSection !== undefined) {
     const text = steps[0];
     steps[0] = {
@@ -156,15 +201,21 @@ export function createPlusStoryGuidePipeline(
       },
     };
   }
-  const assembleVersion = upstream.assembleVersion + 19;
+  const assembleVersion = upstream.assembleVersion + 25;
   const extraction = storyGuidePipelineName([], assembleVersion).split('.')[0];
-  const versions = new Map(steps.map(({ id, version }) => [id.slice(0, 2), version]));
-  const packed = PACKED_STEPS.map((key) => versions.get(key)!.toString(36).padStart(2, '0')).join('');
-  const baseName = `${extraction}.v${packed}${cards ? `.ca${versions.get('ca')}` : ''}.p${assembleVersion}`;
+  const versionedSteps = steps.map(withPlusModelRequests);
+  const versions = new Map(versionedSteps.map(({ id, version }) => [id.slice(0, 2), version]));
+  const packed = SERIES_PACKED_STEPS.map((key) => {
+    const version = versions.get(key)!;
+    if (!Number.isInteger(version) || version < 0 || version >= SERIES_VERSION_DIGITS.length)
+      throw new RangeError(`Cannot pack Plus step ${key} version ${version}`);
+    return SERIES_VERSION_DIGITS[version];
+  }).join('');
+  const baseName = `${extraction}.w${packed}${cards ? `.ca${versions.get('ca')}` : ''}.p${assembleVersion}`;
   const pipeline = throughSection === undefined ? baseName : `cut${throughSection.toString(36)}.${Number(cards)}.${hashOf(baseName).slice(0, 12)}`;
   return {
     ...upstream,
-    steps,
+    steps: versionedSteps,
     assembleVersion,
     name: pipeline,
     async assemble(build): Promise<PlusStoryGuidePayload> {
@@ -182,11 +233,20 @@ export function createPlusStoryGuidePipeline(
             },
           )
         : build;
-      const ctx = narrated(retainedBuild);
+      const ctx = series(narratedSeries(retainedBuild));
       const text = textResult(ctx);
       const merge = mergeResult(ctx);
       const review = reviewResult(ctx);
       const world = cards ? ctx.results('cards') : new Map<string, unknown>();
+      const mapping = seriesIdentity(ctx);
+      const volume = seriesEligible && mapping && ctx.subject.seed && ctx.subject.volume?.role === 'main' ? ctx.subject.volume : undefined;
+      const mapped =
+        volume &&
+        seedReplay(
+          ctx.subject.seed,
+          mapping,
+          review.cast.map(({ id }) => id),
+        );
       const fiction = nonfiction
         ? null
         : composeFictionCards(
@@ -198,6 +258,7 @@ export function createPlusStoryGuidePipeline(
             ctx.subject.text.language,
             strands(ctx),
             benchFocus,
+            mapped && volume ? { ...mapped, position: volume.position } : undefined,
           );
       const lines = new Map(fiction?.lines ?? ctx.results('lines'));
       const profiles = new Map(fiction?.profiles ?? ctx.results('profiles'));
@@ -244,7 +305,8 @@ export function createPlusStoryGuidePipeline(
           return input;
         },
       });
-      if (fiction) outputs.set('merge', new Map([['book', narratorAnchors(merge, review as PlusNarratorReview, text)]]));
+      const assemblyMerge = fiction ? narratorAnchors(merge, review as PlusNarratorReview, text) : merge;
+      if (fiction) outputs.set('merge', new Map([['book', assemblyMerge]]));
       const payload = (await assembler.assemble({
         ...ctx,
         subject,
@@ -293,12 +355,22 @@ export function createPlusStoryGuidePipeline(
         return addNonfictionCards({ ...dated, ties: [...dated.ties, ...links], links: together.links });
       }
       const extra = shipPlusTies(placePlusTies(plusTies, placeOn), fictionPlusTieType, dated, anchors);
-      return addFictionCards(
+      const assembled = addFictionCards(
         { ...dated, ties: resolveFictionTies([...dated.ties, ...extra]), links: together.links },
         fiction,
         merge,
         anchors,
         checked.values(),
+      );
+      if (!volume || !mapping) return assembled;
+      const rekeys = seriesKeys(dated, assemblyMerge, review, mapping, anchors, volume.position);
+      const { position, index, role, prev, gaps, gapThrough } = volume;
+      return rekeySeries(
+        {
+          ...assembled,
+          series: { v: 1, position, index, role, prev, ...(gaps && { gaps }), ...(gapThrough !== undefined && { gapThrough }) },
+        },
+        rekeys,
       );
     },
   };

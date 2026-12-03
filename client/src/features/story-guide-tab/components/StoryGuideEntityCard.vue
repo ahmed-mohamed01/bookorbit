@@ -40,6 +40,7 @@ function open() {
     /></span>
     <span class="line-clamp-3 text-sm break-words" :class="{ 'text-muted-foreground': !entity.profiles.length }">
       {{ entity.profiles[0]?.text ?? t('book.detail.storyGuideTab.noProfile') }}
+      <span v-if="entity.profiles[0]?.mark" class="text-xs text-muted-foreground">{{ ' ' + entity.profiles[0].mark }}</span>
     </span>
     <span class="mt-auto pt-1 text-xs tabular-nums text-muted-foreground">{{ t('book.detail.storyGuideTab.since', { chapter: since }) }}</span>
   </button>

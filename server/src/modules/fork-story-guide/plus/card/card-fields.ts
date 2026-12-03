@@ -13,6 +13,8 @@ export const LINE_WORDS = 12;
 export const PLACE_LINE_WORDS = 22;
 export const BRIEF_INTRO_WORDS = 40;
 export const PERSON_LINE_WORDS = 25;
+const IDENTITY_FACT_CAP = 3;
+const IDENTITY_FACT_WORDS = 12;
 export const PORTRAIT_WORDS = 50;
 export const PROFILE_WORD_LIMIT = 110;
 export const PROFILE_FACT_OVERLAP = 0.6;
@@ -67,6 +69,7 @@ export const CARD_FIELDS: Record<StoryGuideEntityKind, { texts: TextField[]; lis
   character: {
     texts: [{ ...line, words: PERSON_LINE_WORDS }, intro(PORTRAIT_WORDS), { id: 'lately', label: 'Now', words: 25, rule: 'churn' }],
     lists: [
+      fact('identity', 'Identity', IDENTITY_FACT_CAP, IDENTITY_FACT_WORDS, 'I'),
       fact('looks', 'Appearance', 5, 10, 'L'),
       fact('nature', 'Personality', 5, 10, 'N'),
       fact('bonds', 'Bonds', 6, 12, 'B', 'keyed'),

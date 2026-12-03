@@ -97,12 +97,15 @@ export interface NarratorVerdict {
   selfName: string | null;
   selfNameShared?: boolean;
   otherNames: string[];
+  sameHeads?: number[];
 }
+
+const MIN_NARRATOR_READINGS = 3;
 
 export function narratorVotes(raw: RawNarration, merge: StoryMergeResult, review: Pick<StoryReviewResult, 'cast'>) {
   const heads = new Map(review.cast.flatMap(({ id, members }) => members.map((member) => [member, id])));
   const named = new Map<string, { member: number; head: number }>();
-  const narrators = new Set<number>();
+  const narrators = new Map<number, { head: number; count: number; name: string; readings: { passage: string; offset: number }[] }>();
   let first: RawPassage | undefined;
   let count = 0;
   let unresolved = 0;
@@ -118,12 +121,23 @@ export function narratorVotes(raw: RawNarration, merge: StoryMergeResult, review
       continue;
     }
     named.set(reading.passage, { member, head });
-    narrators.add(head);
+    const at = { passage: reading.passage, offset: reading.at?.offset ?? 0 };
+    const candidate = narrators.get(head);
+    if (candidate) {
+      candidate.count++;
+      candidate.readings.push(at);
+    } else narrators.set(head, { head, count: 1, name: reading.name, readings: [at] });
   }
+  const dominant = unresolved * 5 <= unresolved + named.size && count / raw.passages.length >= 0.6;
+  const ranked = [...narrators.values()].sort((a, b) => b.count - a.count);
+  const major = ranked.filter(({ count }) => count >= MIN_NARRATOR_READINGS);
+  const voices = major.length ? major : ranked;
   return {
     first,
     named,
-    single: unresolved * 5 <= unresolved + named.size && count / raw.passages.length >= 0.6 && narrators.size === 1 ? [...narrators][0] : undefined,
+    single: dominant && narrators.size === 1 ? ranked[0].head : undefined,
+    lead: dominant && voices.length === 1 ? voices[0].head : undefined,
+    split: dominant && voices.length > 1 ? voices.slice(0, 4) : [],
   };
 }
 
@@ -147,6 +161,7 @@ export interface NarrationLedger {
     opening: PassageSpan;
     naming: PassageSpan;
     standIn?: { name: string; at: PassageSpan };
+    sameHeads?: number[];
   };
   selfNames?: { entity: number; name: string; at: PassageSpan; shared?: true }[];
   discovery?: true;
@@ -171,13 +186,19 @@ export function resolveNarration(
 ): NarrationLedger {
   const raw = merge.rawNarration;
   if (!raw) return { decisions: [] };
-  const { first, named, single } = narratorVotes(raw, merge, review);
+  const { first, named, lead: single, split } = narratorVotes(raw, merge, review);
+  const splitHeads = new Set(split.map(({ head }) => head));
+  const sameHeads = new Set(verdict?.sameHeads);
+  const confirmedSplit = sameHeads.size > 1 && [...sameHeads].every((head) => splitHeads.has(head));
+  const identityHeads = confirmedSplit ? sameHeads : new Set(single === undefined ? [] : [single]);
+  const identityVotes = new Map([...named].filter(([, { head }]) => identityHeads.has(head)));
   const positions = passageOrder(text);
   const source = (id: string) => text.passages[positions.get(id)!];
-  const firstNamed = raw.passages.find(({ passage }) => named.has(passage));
+  const firstNamed = raw.passages.find(({ passage }) => identityVotes.has(passage));
+  const identityHead = single ?? (confirmedSplit && firstNamed ? identityVotes.get(firstNamed.passage)?.head : undefined);
   const backward = verdict?.knownFromStart === true && !verdict.discovery;
   const beforeNaming = firstNamed ? raw.passages.slice(0, positions.get(firstNamed.passage)) : [];
-  const hasStandIn = single !== undefined && !backward && beforeNaming.filter(({ firstPerson }) => firstPerson).length >= 2;
+  const hasStandIn = identityHead !== undefined && !backward && beforeNaming.filter(({ firstPerson }) => firstPerson).length >= 2;
   const joins = new Map(review.joins.map((join) => [join.member, join]));
   const selfKeys = new Set(raw.candidates.filter(({ privateAt }) => privateAt).map(({ name }) => nameKey(name)));
   const verdictKey = verdict?.selfName ? nameKey(verdict.selfName) : undefined;
@@ -188,27 +209,38 @@ export function resolveNarration(
   const privateKeys = new Set(selfKeys);
   if (verdictKey && verdict?.selfNameShared) privateKeys.delete(verdictKey);
   let identity: NarrationLedger['identity'];
-  if (single !== undefined && first && firstNamed?.at) {
-    const votes = new Set([...named.values()].map(({ member }) => member));
+  if (identityHead !== undefined && first && firstNamed?.at) {
+    const votes = new Set([...identityVotes.values()].map(({ member }) => member));
     const worldNames = (verdict?.otherNames ?? []).map(nameKey);
     const candidates = raw.candidates.filter(({ name }) => !selfKeys.has(nameKey(name)));
     const namingIndex = positions.get(firstNamed.passage)!;
-    const preferred = candidates.find(
-      ({ name, at }) => (publicSelfName ?? worldNames[0]) === nameKey(name) && (backward || positions.get(at.passage)! <= namingIndex),
+    const visible = candidates.filter(({ at }) => backward || positions.get(at.passage)! <= namingIndex);
+    const readings = new Map<string, number>();
+    for (const { passage, name } of raw.passages) {
+      if (name && identityVotes.has(passage)) readings.set(nameKey(name), (readings.get(nameKey(name)) ?? 0) + 1);
+    }
+    const readCount = (name: string) => readings.get(nameKey(name)) ?? 0;
+    const mostRead = visible.reduce<(typeof visible)[number] | undefined>(
+      (best, item) => (!best || readCount(item.name) > readCount(best.name) ? item : best),
+      undefined,
     );
+    const preferred =
+      visible.find(({ name }) => (publicSelfName ?? worldNames[0]) === nameKey(name)) ??
+      (mostRead && firstNamed.name && readCount(mostRead.name) > readCount(firstNamed.name) ? mostRead : undefined);
     const publicHead = (id: number) => votes.has(id) && !selfKeys.has(nameKey(merge.entities[id].name));
     const preferredHead = preferred && [...votes].find((id) => nameKey(merge.entities[id].name) === nameKey(preferred.name));
     const fallbackTitle = standInNames[language?.split('-')[0] ?? 'en'] ?? standInNames.en;
-    const firstMember = named.get(firstNamed.passage)!.member;
+    const firstMember = identityVotes.get(firstNamed.passage)!.member;
     const head =
       preferredHead ??
-      (backward && publicHead(single) ? single : ((publicHead(firstMember) ? firstMember : [...votes].find(publicHead)) ?? firstMember));
+      (backward && publicHead(identityHead) ? identityHead : ((publicHead(firstMember) ? firstMember : [...votes].find(publicHead)) ?? firstMember));
     const title =
       preferred?.name ??
       (!backward && firstNamed.name && !selfKeys.has(nameKey(firstNamed.name)) ? firstNamed.name : undefined) ??
       (publicHead(head) ? merge.entities[head].name : candidates[0]?.name) ??
       fallbackTitle;
-    const firstNarrated = openingSpan(source(first.passage));
+    const openingPassage = confirmedSplit && named.has(first.passage) && !identityVotes.has(first.passage) ? firstNamed.passage : first.passage;
+    const firstNarrated = openingSpan(source(openingPassage));
     const standIn = hasStandIn ? { name: fallbackTitle, at: firstNarrated } : undefined;
     identity = {
       head,
@@ -219,6 +251,7 @@ export function resolveNarration(
       opening: backward ? firstNarrated : firstNamed.at,
       naming: firstNamed.at,
       ...(standIn && { standIn }),
+      ...(confirmedSplit && { sameHeads: [...sameHeads] }),
     };
   }
   const memberAt = (head: number, index: number) => {
@@ -247,6 +280,7 @@ export function resolveNarration(
       }),
     );
     const runHead = heads.size === 1 ? [...heads][0] : undefined;
+    const rivalRun = [...heads].some((head) => !identityHeads.has(head));
     // A dated member remains the reader's name for the run until its join is visible.
     const runMember = raw.passages
       .slice(start, end)
@@ -257,9 +291,10 @@ export function resolveNarration(
       const { passage } = raw.passages[at];
       const vote = named.get(passage);
       const record = (reason: Reason, entity?: number) => decisions.push({ passage, run: start, reason, ...(entity !== undefined && { entity }) });
-      if (identity) {
+      if (identity && (vote ? identityVotes.has(passage) : !rivalRun)) {
         if (vote) record('named-here', identity.head);
-        else if (at >= positions.get(identity.naming.passage)!) record(runHead === single ? 'run-fill' : 'forward-fill', identity.head);
+        else if (at >= positions.get(identity.naming.passage)!)
+          record(runHead === single || (confirmedSplit && heads.size > 0) ? 'run-fill' : 'forward-fill', identity.head);
         else if (backward) record('known-from-start', identity.head);
         else if (identity.standIn) record('stand-in', merge.entities.length);
         else record('none');
@@ -277,7 +312,7 @@ export function resolveNarration(
     const key = nameKey(name);
     if (!selfKeys.has(key)) return [];
     const local = named.get(at.passage);
-    const entity = identity?.head ?? (local && memberAt(local.head, positions.get(at.passage)!));
+    const entity = identity && (!local || identityHeads.has(local.head)) ? identity.head : local && memberAt(local.head, positions.get(at.passage)!);
     if (entity === undefined) return [];
     return [{ entity, name, at, ...(!privateKeys.has(key) && { shared: true as const }) }];
   });
@@ -286,6 +321,22 @@ export function resolveNarration(
     ...(identity && { identity }),
     ...(selfNames.length && { selfNames }),
     ...(verdict?.discovery && { discovery: true as const }),
+  };
+}
+
+export function returningNarration(ledger: NarrationLedger): NarrationLedger {
+  const identity = ledger.identity;
+  if (!identity || identity.backward || ledger.discovery) return ledger;
+  const naming = ledger.decisions.findIndex(({ passage }) => passage === identity.naming.passage);
+  const first = ledger.decisions.findIndex(({ passage }) => passage === identity.firstNarrated.passage);
+  return {
+    ...ledger,
+    identity: { ...identity, opening: identity.firstNarrated, backward: true, standIn: undefined },
+    decisions: ledger.decisions.map((decision, index) =>
+      index >= first && index < naming && decision.run !== undefined && (decision.reason === 'stand-in' || decision.reason === 'none')
+        ? { ...decision, reason: 'known-from-start', entity: identity.head }
+        : decision,
+    ),
   };
 }
 
@@ -299,24 +350,27 @@ export function applyNarration(merge: PlusMergeResult, review: PlusReviewResult,
     const { head, title, members, backward, firstNarrated, opening, naming, standIn } = identity;
     const votes = new Set(members);
     const original = cast.find((entry) => entry.members.includes(head))!;
+    const joinedHeads = new Set(identity.sameHeads ?? [original.id]);
     const oldJoins = new Map(joins.map((join) => [join.member, join]));
     const oldHeadLink = oldJoins.get(head);
     const order = passageOrder(text);
     const chapterOf = new Map(text.passages.map(({ id, chapter }) => [id, chapter]));
-    const joined = new Set(original.members);
+    const joined = new Set(cast.flatMap(({ id, members }) => (joinedHeads.has(id) ? members : [])));
     joins = joins.filter(({ member }) => !joined.has(member));
     const dated = { into: head, at: firstNarrated, chapter: chapterOf.get(firstNarrated.passage)!, reveal: false };
     for (const member of joined) {
       if (member === head) continue;
       const link = oldJoins.get(member);
       const inherited = link && (!oldHeadLink || compareSpans(order, link.at, oldHeadLink.at) >= 0) ? link : oldHeadLink;
-      joins.push({ ...(backward && votes.has(member) ? dated : (inherited ?? dated)), member, into: head });
+      const atOpening = (backward || identity.sameHeads) && (votes.has(member) || joinedHeads.has(member));
+      joins.push({ ...(atOpening ? dated : (inherited ?? dated)), member, into: head });
     }
     for (const id of votes) {
       const entity = entities[id];
       entities[id] = { ...entity, passages: entity.passages.filter((id) => order.get(id)! >= order.get(opening.passage)!) };
     }
-    if (head !== original.id) guiseLinks = guiseLinks?.map((link) => (link.of === original.id ? { ...link, of: head } : link));
+    if (joinedHeads.size > 1 || head !== original.id)
+      guiseLinks = guiseLinks?.map((link) => (joinedHeads.has(link.of) ? { ...link, of: head } : link));
     entities[head] = { ...entities[head], name: title, narratorOpening: opening };
     if (standIn) {
       const member = entities.length;
@@ -334,11 +388,13 @@ export function applyNarration(merge: PlusMergeResult, review: PlusReviewResult,
       joined.add(member);
       joins.push({ member, into: head, chapter: chapterOf.get(naming.passage)!, at: naming, reveal: true });
     }
-    cast = cast.map((entry) =>
-      entry === original
-        ? { ...entry, id: head, name: title, kind: 'character', members: [head, ...[...joined].filter((id) => id !== head)] }
-        : entry,
-    );
+    cast = cast
+      .filter((entry) => entry === original || !joinedHeads.has(entry.id))
+      .map((entry) =>
+        entry === original
+          ? { ...entry, id: head, name: title, kind: 'character', members: [head, ...[...joined].filter((id) => id !== head)] }
+          : entry,
+      );
   }
   const appearances = new Map<number, string[]>();
   for (const { passage, entity } of ledger.decisions) {

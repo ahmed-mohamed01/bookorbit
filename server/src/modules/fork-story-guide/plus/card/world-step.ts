@@ -1,3 +1,4 @@
+import { seriesIdentity } from '../series/series-identity';
 import type { AiStep } from '../../../ai-jobs/ai-feature';
 import { hashOf } from '../../../ai-jobs/ai-fingerprint';
 import { nameKey } from '../../../story-guides/pipeline/name-text';
@@ -22,7 +23,10 @@ import {
 import { ideaWorldEvidence, WORLD_NOTES_PER_ROW, WORLD_RECHECK_NOTES, worldEvidence } from './world-evidence';
 import { WORLD_FAMILIES, WORLD_ROWS_PER_REQUEST, worldPrompt } from './world-prompts';
 
-export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<StoryGuideSubject>, 'units' | 'fingerprint' | 'run'> {
+export function worldCardStep(
+  benchFocus: readonly string[] = [],
+  benchDumpDir?: string,
+): Pick<AiStep<StoryGuideSubject>, 'units' | 'fingerprint' | 'run'> {
   const book = cardContext();
   const focus = cardFocus(benchFocus);
   const cache = new WeakMap<
@@ -208,22 +212,40 @@ export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<S
       return { ...next, recheck: true as const, notes: [...next.notes!, ...(earlier.length ? ['Earlier mentions:', ...earlier] : [])] };
     });
     const narration = index.narration.unit(unit);
+    const series = Boolean(ctx.subject.seed && seriesIdentity(ctx));
     const batches = WORLD_FAMILIES.flatMap((family) => {
       const eligible = rows.filter(
         (row) => (row.appeared !== false || (row.reviseTimelineRole && cards.has(row.id))) && family.some((kind) => row.kind === kind),
       );
       return chunkRows(eligible, WORLD_ROWS_PER_REQUEST).map((batch, part) => {
         const user = batch
-          .map((row) => cardRowPrompt({ ...row, notes: [`kind: ${row.kind}`, ...row.notes!] }, cards, era === 'earlier'))
+          .map((row) =>
+            cardRowPrompt(
+              { ...row, notes: [`kind: ${row.kind}`, ...row.notes!] },
+              cards,
+              era === 'earlier',
+              series ? timeline?.[unit].strand : undefined,
+              series,
+            ),
+          )
           .join('\n\n');
         return {
           batch,
           key: `world:${family.join(',')}${part ? `:${part + 1}` : ''}`,
-          request: worldPrompt(family, narration ? `${narration}\n\n${user}` : user, era === 'earlier'),
+          request: worldPrompt(family, [narration, user].filter(Boolean).join('\n\n'), era === 'earlier', series),
         };
       });
     });
-    return { namesAt, rows, unit, era, cards, batches, selection: focus(merge, review, index) };
+    return {
+      namesAt,
+      rows,
+      unit,
+      era,
+      cards,
+      batches,
+      series,
+      selection: focus(merge, review, index),
+    };
   }
 
   return {
@@ -240,8 +262,8 @@ export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<S
       );
     },
     async run(ctx, { id }) {
-      const { namesAt, rows, unit, era, cards, batches } = prepare(ctx, id);
-      return runCardUnit(ctx, 'cards', id, batches.length, benchFocus, async (complete, raw, rawKeys) => {
+      const { namesAt, rows, unit, era, cards, batches, series } = prepare(ctx, id);
+      return runCardUnit(ctx, 'cards', id, batches.length, benchFocus, benchDumpDir, async (complete, raw, rawKeys) => {
         const dropped: DropCounts = {};
         const answers = await awaitCardAnswers(
           batches.map(async ({ batch, key, request }) => {
@@ -265,7 +287,9 @@ export function worldCardStep(benchFocus: readonly string[] = []): Pick<AiStep<S
         raw.push(...answers.map(({ replies }) => replies));
         rawKeys.push(...batches.map(({ key }) => key));
         const names = namesAt(unit, storyLexicon(ctx.subject.text.language));
-        const changes = answers.flatMap(({ batch, answer }) => guardCards(batch, answer, cards, era, names, new Set(), dropped));
+        const changes = answers.flatMap(({ batch, answer }) =>
+          guardCards(batch, answer, cards, era, names, new Set(), dropped, undefined, series ? {} : undefined),
+        );
         changes.push(
           ...guardCards(
             rows.filter(({ appeared, reviseTimelineRole, id }) => appeared === false && !(reviseTimelineRole && cards.has(id))),

@@ -1,3 +1,7 @@
+import { Logger } from '@nestjs/common';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { AiUnitSkipped, type AiStepRequest } from '../../../ai-jobs/ai-feature';
 import { AiError } from '../../../ai-jobs/ai-jobs.ports';
 import { locateName } from '../../../story-guides/pipeline/name-text';
@@ -5,7 +9,10 @@ import { fakeStepContext, syntheticNames, syntheticText, type SyntheticEntry } f
 import type { ChapterStrand } from '../strands';
 import { mergePlusNames } from '../plus-merge';
 import { applyPlusReview } from '../plus-review';
+import { createPlusStoryGuidePipeline } from '../create-plus-pipeline';
+import { storyGuidePlusConfig } from '../plus.config';
 import { CardReplay, namePattern, openCardUnit, replayCards, type CardReplayBook, type CardUnitResult } from './card-state';
+import { composeFictionCards } from './assemble-cards';
 import { priorCards } from './card-step';
 import { nameLocator } from './card-timeline';
 import { spellingPatterns } from './other-subject';
@@ -42,7 +49,181 @@ const rowIds = (request: AiStepRequest) => [...request.user.matchAll(/^\[(\d+)\]
 const peopleReply = (request: AiStepRequest, events: unknown[] = []) =>
   JSON.stringify({ people: rowIds(request).map((id) => ({ id, line: 'A sailor of the fleet.' })), events });
 
+const dumpedRequest = ({ system, user, schema }: AiStepRequest) =>
+  expect.objectContaining({ system, user, ...(schema && { schema }), maxOutputTokens: expect.any(Number) });
+
+it('reads an absolute bench dump directory and rejects a relative directory', () => {
+  const dir = join(tmpdir(), 'sg-plus-dump');
+  try {
+    vi.stubEnv('STORY_GUIDE_BENCH_DUMP_DIR', dir);
+    expect.soft(storyGuidePlusConfig()).toHaveProperty('benchDumpDir', dir);
+    vi.stubEnv('STORY_GUIDE_BENCH_DUMP_DIR', './dumps');
+    expect(() => storyGuidePlusConfig()).toThrow('STORY_GUIDE_BENCH_DUMP_DIR must be an absolute path');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('dumps every card attempt, including retries, portraits and errors, without changing pipeline results', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sg-plus-dump-'));
+  try {
+    const { results, cast, id } = scene(1, 1);
+    const source = { read: vi.fn() };
+    const unit = { id: 'c1' };
+    const people = JSON.stringify({
+      people: [{ id: id(cast[0]), line: 'A sailor', looks: ['green cap'], nature: ['patient'], skills: ['reads tides'] }],
+    });
+    const portrait = '{"summary":"She values patience. She wears a green cap."}';
+    const filtered = new AiUnitSkipped('filtered');
+    const run = async (benchDumpDir?: string) => {
+      const pipeline = createPlusStoryGuidePipeline(source, { benchDumpDir });
+      const profiles = pipeline.steps.find(({ id }) => id === 'profiles')!;
+      const cards = pipeline.steps.find(({ id }) => id === 'cards')!;
+      const profileCtx = fakeStepContext(results, (request, index) => {
+        if (index === 0) return 'retry me';
+        return request.system === PORTRAIT_SYSTEM ? portrait : people;
+      });
+      const cardCtx = fakeStepContext(results, () => filtered);
+      const fingerprints = [profiles.fingerprint(profileCtx, unit), cards.fingerprint(cardCtx, unit)];
+      const output = [await profiles.run(profileCtx, unit), await cards.run(cardCtx, unit)];
+      return { name: pipeline.name, fingerprints, output, profiles: profileCtx.requests, cards: cardCtx.requests };
+    };
+    vi.stubEnv('STORY_GUIDE_BENCH_DUMP_DIR', undefined);
+    const disabled = await run(storyGuidePlusConfig().benchDumpDir);
+    expect(disabled).toEqual(await run());
+    expect(await readdir(dir)).toEqual([]);
+    expect(await run(dir)).toEqual(disabled);
+
+    const steps = await readdir(dir);
+    expect(steps.sort()).toEqual(['cards', 'profiles']);
+    const entries = async (step: string) => {
+      const files = (await readdir(join(dir, step))).sort();
+      const records = await Promise.all(files.map(async (file) => JSON.parse(await readFile(join(dir, step, file), 'utf8'))));
+      return { files, records };
+    };
+    const profiles = await entries('profiles');
+    const portraitKey = `portrait:${id(cast[0])}`;
+    expect(profiles.files).toEqual(['c1-people:0-1.json', 'c1-people:0-2.json', `c1-${portraitKey}-1.json`]);
+    expect(disabled.profiles[0].schema).toBeDefined();
+    expect(profiles.records).toEqual(
+      ['retry me', people, portrait].map((reply, index) => ({
+        step: 'profiles',
+        unit: 'c1',
+        key: index === 2 ? portraitKey : 'people:0',
+        request: dumpedRequest(disabled.profiles[index]),
+        reply,
+      })),
+    );
+    const cards = await entries('cards');
+    expect(cards.files).toEqual(['c1-world:place-1.json']);
+    expect(cards.records).toEqual([
+      { step: 'cards', unit: 'c1', key: 'world:place', request: dumpedRequest(disabled.cards[0]), errorClass: filtered.name },
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('logs dump write failures and returns the same card result', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sg-plus-dump-'));
+  const warn = vi.spyOn(Logger.prototype, 'warn');
+  try {
+    const blocked = join(dir, 'blocked');
+    await writeFile(blocked, '');
+    const { results } = scene(0, 1);
+    const unit = { id: 'c1' };
+    const context = () => fakeStepContext(results, () => '{"cards":[]}', { bookId: 1 });
+    const expected = await worldCardStep().run(context(), unit);
+    expect(await worldCardStep([], blocked).run(context(), unit)).toEqual(expected);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/\[story_guide\.bench_dump\] \[fail\] jobId=job bookId=1 step=cards unit=c1 .* error=".*"/),
+    );
+  } finally {
+    warn.mockRestore();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('dumps nonfiction profile and card requests through the same bench switch', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sg-plus-dump-'));
+  try {
+    const { results } = scene(1, 1);
+    const data = {
+      ...results,
+      text: { book: { ...results.text.book, mode: 'nonfiction' } },
+      'keep-terms': { book: results.review.cast.cast.map(({ id }) => id) },
+    };
+    const pipeline = createPlusStoryGuidePipeline({ read: vi.fn() }, { benchDumpDir: dir });
+    for (const [step, key, reply] of [
+      ['profiles', 'people:0', '{"profiles":[]}'],
+      ['cards', 'world:0', '{"cards":[]}'],
+    ]) {
+      const ctx = fakeStepContext(data, () => reply);
+      await pipeline.steps.find(({ id }) => id === step)!.run(ctx, { id: 'c1' });
+      expect(ctx.requests).toHaveLength(1);
+      expect(await readdir(join(dir, step))).toEqual([`c1-${key}-1.json`]);
+      const file = await readFile(join(dir, step, `c1-${key}-1.json`), 'utf8');
+      expect(JSON.parse(file)).toEqual({ step, unit: 'c1', key, request: dumpedRequest(ctx.requests[0]), reply });
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('keeps a world fact but ignores a supplied cause even if the event involved that entry', async () => {
+  const { results, ports, id } = scene(0, 1);
+  const place = id(ports[0]);
+  const step = worldCardStep();
+  const origin = { book: 1, chapter: 'ch. 7', at: { s: 0, end: true as const } };
+  const ctx = fakeStepContext(
+    {
+      ...results,
+      series: { book: { keys: { [place]: 'harbour' }, carryFrom: { [place]: 0 }, joins: [] } },
+    },
+    () => JSON.stringify({ cards: [{ id: place, looks: [{ text: 'Walls of green stone', because: -10 }] }] }),
+    {
+      seed: {
+        v: 1,
+        lineage: [],
+        volume: { seriesId: 1, index: '1', position: 1, role: 'main', prev: null },
+        ledger: [],
+        cards: { harbour: { tier: 'full', appearances: 3, seenPresent: true, texts: {}, lists: {} } },
+        events: [{ id: 1, who: ['harbour'], text: 'The harbour walls changed.', weight: 3, era: 'present', origin }],
+      },
+    },
+  );
+  const result = await step.run(ctx, { id: 'c1' });
+  expect.soft(ctx.requests[0].user).not.toContain('The harbour walls changed.');
+  expect(result.changes[0].add).toEqual([{ field: 'looks', text: 'Walls of green stone', era: 'present' }]);
+});
+
 describe('card opening checks', () => {
+  it('requires a missing full-card line until accepted, then requests the portrait', async () => {
+    const { results, cast, id } = scene(1, 0, 0, Array<string>(4).fill('gathered.'));
+    const person = id(cast[0]);
+    const step = peopleCardStep();
+    const profiles: Record<string, CardUnitResult> = {};
+    const line = 'A sailor of the fleet.';
+    const portrait = 'She is stubborn. Her hands are scarred.';
+    const context = (chapter: string) =>
+      fakeStepContext({ ...results, profiles }, (request) => {
+        if (request.system === PORTRAIT_SYSTEM) return JSON.stringify({ summary: portrait });
+        const fields = { looks: ['green cap', 'scarred hands'], nature: ['stubborn'], lately: 'Waiting by the quay.' };
+        return JSON.stringify({ people: [{ id: person, ...(chapter === 'c1' ? fields : chapter === 'c3' ? { line } : {}) }] });
+      });
+    for (const chapter of ['c1', 'c2', 'c3', 'c4']) {
+      const ctx = context(chapter);
+      profiles[chapter] = await step.run(ctx, { id: chapter });
+      expect.soft(ctx.requests[0].user.includes('Line required')).toBe(chapter !== 'c4');
+      expect.soft(ctx.requests.some(({ system }) => system === PORTRAIT_SYSTEM)).toBe(chapter === 'c3');
+    }
+    const book = composeFictionCards(results.text.book, results.merge.book, results.review.cast, Object.values(profiles), false, 'en');
+    expect.soft(book.profiles.has('c1')).toBe(false);
+    expect.soft(book.profiles.has('c2')).toBe(false);
+    expect(book.profiles.get('c3')?.profiles[0].text).toContain(line + ' ' + portrait);
+  });
+
   it('checks a person once and requests a new portrait when the line changes', async () => {
     const { results, cast, id } = scene(1, 0, 0, Array<string>(4).fill('gathered.'));
     const [person] = cast;
@@ -173,7 +354,7 @@ describe('card step failures stay inside their batch', () => {
     expect(result.rawSkips).toEqual({ 'people:0': reason });
   });
 
-  it('asks a cut-short people batch again in two halves under an 8000-token cap', async () => {
+  it('asks a cut-short people batch again in two halves with the same answer budget', async () => {
     const { results, cast, id } = scene(6, 0);
     let first = true;
     const ctx = fakeStepContext(results, (request) => {
@@ -187,7 +368,7 @@ describe('card step failures stay inside their batch', () => {
     const result = await peopleCardStep().run(ctx, { id: 'c1' });
     const people = ctx.requests.filter((request) => request.schema?.properties?.people);
     expect(people.map(rowIds).map((ids) => ids.length)).toEqual([6, 3, 3]);
-    expect(people.every(({ maxOutputTokens }) => maxOutputTokens === 8000)).toBe(true);
+    expect(people.every(({ maxOutputTokens }) => maxOutputTokens === 14000)).toBe(true);
     expect(people[1].system).toContain('"events"');
     expect(people[2].system).not.toContain('"events"');
     expect(result.dropped).not.toHaveProperty('people-too-long');

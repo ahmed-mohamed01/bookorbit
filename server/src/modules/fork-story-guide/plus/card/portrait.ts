@@ -2,7 +2,8 @@ import type { ChapterStrand } from '../strands';
 import type { AiStepRequest } from '../../../ai-jobs/ai-feature';
 import { hasPortrait, PORTRAIT_WORDS, SIMILAR_TEXT_SHARE } from './card-fields';
 import {
-  cardFactTags,
+  cardFactWindow,
+  earlierFactGroups,
   distinctBonds,
   contentWords,
   countDrop,
@@ -36,22 +37,31 @@ actions or events. Use only the given facts, in their language. If there is too 
 empty summary.
 Return only JSON as {"summary":"..."}.`;
 
+export const CARRIED_PORTRAIT_RULE = `Rewrite within ${PORTRAIT_WORDS} words and two or three sentences. Use previousIntro as context. Choose the most telling details that remain true and incorporate what the given facts have changed. You may shorten or omit details from the old portrait to make room.`;
+
 export function portraitRequest(
   row: CardRow,
   card: CardState,
   force = false,
   chapter?: ChapterStrand,
   bondKey?: (name: string) => string,
+  series = false,
 ): AiStepRequest | undefined {
   const line = card.texts.line;
   if (!hasPortrait(row) || !line) return undefined;
-  const all = distinctBonds(cardFactTags(row, card), bondKey);
+  const all = distinctBonds(cardFactWindow(row, card, true, series, false), bondKey);
   const facts = all.filter(({ era }) => !card.seenPresent || era === 'present');
   const earlier = all.filter(({ era }) => card.seenPresent && era === 'earlier');
-  const past = [...(chapter?.earlier ?? []), ''].flatMap((strand) => {
-    const items = earlier.filter((fact) => (fact.strand ?? '') === strand).map(({ text }) => text);
-    return items.length ? [{ when: card.stages?.[strand]?.text ?? chapter?.labels?.[strand] ?? 'Earlier', facts: items }] : [];
-  });
+  const past = series
+    ? earlierFactGroups(
+        earlier,
+        new Set(earlier.map(({ strand }) => strand)),
+        (strand) => (strand && (card.stages?.[strand]?.text ?? chapter?.labels?.[strand])) || 'Earlier',
+      ).map(([when, ...lines]) => ({ when, facts: lines.map((line) => line.slice(2)) }))
+    : [...(chapter?.earlier ?? []), ''].flatMap((strand) => {
+        const items = earlier.filter((fact) => (fact.strand ?? '') === strand).map(({ text }) => text);
+        return items.length ? [{ when: card.stages?.[strand]?.text ?? chapter?.labels?.[strand] ?? 'Earlier', facts: items }] : [];
+      });
   const summary = card.texts.intro;
   if (!force && !row.joined?.length) {
     if (!summary && all.length < REFRESH_FACT_COUNT) return undefined;
@@ -63,13 +73,18 @@ export function portraitRequest(
     }
   }
   const texts = (field: string) => facts.filter((fact) => fact.field === field).map(({ text }) => text);
+  const identity = texts('identity');
   const persona = row.guise?.type === 'persona';
+  const previousIntro = series && summary?.origin ? summary.text : undefined;
+  const system = persona ? PERSONA_PORTRAIT_SYSTEM : PORTRAIT_SYSTEM;
   return {
-    system: persona ? PERSONA_PORTRAIT_SYSTEM : PORTRAIT_SYSTEM,
+    system: previousIntro ? `${system}\n\n${CARRIED_PORTRAIT_RULE}` : system,
     user: JSON.stringify({
       name: row.name,
       line: line.text,
+      ...(previousIntro && { previousIntro }),
       time: card.death && (!card.death.strand || !card.seenPresent) ? 'deceased' : card.seenPresent ? 'main story' : 'earlier',
+      ...(identity.length && { identity }),
       looks: texts('looks'),
       nature: texts('nature'),
       bonds: texts('bonds'),

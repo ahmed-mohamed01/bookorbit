@@ -317,8 +317,12 @@ describe('Story Guide Plus family joins', () => {
 describe('Story Guide Plus pipeline names', () => {
   it('parses old packed names and fits the links step in 40 characters', () => {
     const pipeline = createPlusStoryGuidePipeline({ read: vi.fn() });
-    expect(pipeline.name).toBe('x1.v030b03070d020507040s020103.ca19.p21');
-    expect(createPlusStoryGuidePipeline({ read: vi.fn() }, { cards: false }).name).toBe('x1.v030b03070d020507040s020103.p21');
+    expect.soft(pipeline.name).toBe('x1.w3c47e4785C32445.ca25.p27');
+    expect.soft(createPlusStoryGuidePipeline({ read: vi.fn() }, { cards: false }).name).toBe('x1.w3c47e4785C32445.p27');
+    expect(expandPlusVersionPrefix(pipeline.name)).toBe('x1.te3.na12.gu4.me7.re14.po4.id7.st8.li5.pr38.su3.nf2.ke4.se4.cl5.ca25.p27');
+    expect(expandPlusVersionPrefix('x1.w3c47e4785u32421.ca21.p23')).toBe(
+      'x1.te3.na12.gu4.me7.re14.po4.id7.st8.li5.pr30.su3.nf2.ke4.se2.cl1.ca21.p23',
+    );
     expect(expandPlusVersionPrefix('x1.v030b03070d020306040r020103.ca18.p20')).toBe(
       'x1.te3.na11.gu3.me7.re13.po2.id3.st6.li4.pr27.su2.nf1.ke3.ca18.p20',
     );

@@ -1,3 +1,7 @@
+import type { AiJobRow } from '../../../db/schema';
+import type { ClosingState } from '../plus/series/series-state';
+import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
+import { SeriesStateService } from '../plus/series/series-state.service';
 import { Test } from '@nestjs/testing';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -41,6 +45,7 @@ describe('bkStoryGuidePipelineProviders', () => {
         stub(AiJobsService),
         stub(StoryGuidesRepository),
         stub(StoryGuideBuildStatsRepository),
+        { provide: SeriesStateService, useValue: { resolve: vi.fn(), record: vi.fn() } },
         stub(BookService),
         StoryGuideEstimator,
         { provide: STORY_GUIDE_PIPELINE, useValue: { steps: [{ id: 'names' }], assembleVersion: 1 } },
@@ -71,11 +76,17 @@ describe('bkStoryGuidePipelineProviders', () => {
     expect(feature.pipeline).toBe(pipeline.select().name);
     expect(feature.steps.map(({ id }) => id)).toContain('cards');
     expect(feature.steps.map(({ id }) => id)).not.toContain('ties');
-    expect(feature.pipeline).toMatch(/\.v[a-z0-9]{26}\.ca\d+\.p21$/);
+    expect(feature.pipeline).toMatch(/\.w[a-zA-Z0-9]{15}\.ca\d+\.p27$/);
     expect(feature.pipeline.length).toBeLessThanOrEqual(40);
     expect(feature.forPipeline(queuedBk.pipeline).steps.map(({ id }) => id)).toEqual(['bk']);
     expect(queuedBk.steps.map(({ id }) => id)).toEqual(['bk']);
     const queuedPlus = feature.forPipeline();
+    const models = { fast: { connectionId: 1, model: 'm', effort: 'high' as const }, careful: { connectionId: 2, model: 'n' } };
+    expect(queuedBk.modelChoices).toBeUndefined();
+    expect(queuedPlus.modelChoices?.(models)).toEqual({
+      fast: { ...models.fast, effort: 'minimal' },
+      careful: { ...models.careful, effort: 'minimal' },
+    });
     await settings.update({ pipeline: 'plus', cards: false });
     expect(feature.pipeline).not.toBe(queuedPlus.pipeline);
     expect(feature.steps.map(({ id }) => id)).not.toContain('cards');
@@ -88,13 +99,15 @@ describe('bkStoryGuidePipelineProviders', () => {
     expect(feature.forPipeline(beforeStrands).steps.map(({ id }) => id)).toContain('cards');
     await settings.update({ pipeline: 'book-knowledge', cards: false });
     expect(feature.pipeline).toBe(queuedBk.pipeline);
+    expect(feature.modelChoices(models)).toBe(models);
+    expect(feature.forPipeline(queuedPlus.pipeline).modelChoices?.(models)).toEqual(queuedPlus.modelChoices?.(models));
     expect(feature.forPipeline(queuedPlus.pipeline).steps.map(({ id }) => id)).toContain('cards');
     await module.close();
   });
 
   it.each([
     ['x1.bk1.as1', 'nonfiction'],
-    ['x1.v030b03070d020507040s020103.ca19.p21', null],
+    ['x1.v030c04070e040708050t030204.ca20.p22', null],
     ['cut0.1.abcdefgh1234', null],
   ] as const)('only reuses the saved mode from Book Knowledge (%s)', async (pipeline, expected) => {
     const readArtifact = vi.fn<AiJobsService['readArtifact']>().mockResolvedValue({
@@ -123,5 +136,48 @@ describe('bkStoryGuidePipelineProviders', () => {
     await recovered.init();
     expect(recovered.get(StoryGuidePlusSettingsService).get()).toEqual({ pipeline: 'book-knowledge', cards: true });
     await recovered.close();
+  });
+});
+
+describe('resuming a legacy Plus job', () => {
+  const legacy = 'x1.v030c04070e030608050t030204.ca20.p22';
+  const makeFeature = () => {
+    const pipeline = new SelectedStoryGuidePipeline(
+      { steps: [], assembleVersion: 1 } as never,
+      { read: vi.fn() },
+      { get: () => ({ pipeline: 'book-knowledge', cards: true }) },
+    );
+    const shared = [{}, {}, {}, {}, {}, pipeline] as ConstructorParameters<typeof BkStoryGuideFeature>[0];
+    const repo = { publish: vi.fn().mockResolvedValue(true) };
+    const series = new SeriesStateService(repo as never);
+    const volume = { seriesId: 7, index: '2', position: 2, role: 'main', prev: 'first' } as const;
+    const seed: ClosingState = {
+      v: 1,
+      lineage: ['first'],
+      volume: { ...volume, position: 1, index: '1', prev: null },
+      ledger: [],
+      cards: {},
+      events: [],
+    };
+    vi.spyOn(series, 'resolve').mockResolvedValue({ volume, seed });
+    const feature = new SelectedStoryGuideFeature(shared, {} as never, pipeline, { record: vi.fn(), forArtifact: vi.fn() }, series);
+    return { feature, repo, volume, seed };
+  };
+
+  it('attaches the seed through the selected Plus pipeline', async () => {
+    const { feature, volume, seed } = makeFeature();
+    const subject = { bookId: 2, key: 'second' } as StoryGuideSubject;
+    const resolve = vi.spyOn(BkStoryGuideFeature.prototype, 'resolveSubject').mockResolvedValue(subject);
+    try {
+      await expect(feature.forPipeline(legacy).resolveSubject({ bookId: 2, fileId: 2 })).resolves.toMatchObject({ volume, seed });
+    } finally {
+      resolve.mockRestore();
+    }
+  });
+
+  it('publishes closing state through the selected Plus pipeline', async () => {
+    const { feature, repo } = makeFeature();
+    await feature.published({ id: 'legacy-job', feature: 'story-guides', pipeline: legacy, status: 'completed' } as AiJobRow);
+    expect(repo.publish).toHaveBeenCalledWith('story-guides', 'legacy-job');
   });
 });

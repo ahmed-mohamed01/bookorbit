@@ -85,7 +85,7 @@ describe('Story Guide Plus batch 5', () => {
     ]);
   });
 
-  it('caps bonds, replaces matching names, and protects present bonds in earlier units', () => {
+  it('caps the bond window, replaces matching names, and protects present bonds in earlier units', () => {
     const cards = replayCards([]).cards;
     const initial = [
       'Tobin Voss: younger brother she raised',
@@ -113,18 +113,22 @@ describe('Story Guide Plus batch 5', () => {
         ],
         cards,
       ).dropped,
-    ).toEqual({ 'names-later-entity': 1, 'invalid-bond': 2, 'too-long': 1, full: 1 });
-    expect(cards.get(0)?.lists.bonds.map(({ text }) => text)).toEqual(initial);
+    ).toEqual({ 'names-later-entity': 1, 'invalid-bond': 2, 'too-long': 1 });
+    expect(cards.get(0)?.lists.bonds.map(({ text }) => text)).toEqual([...initial, 'Rell: uncle']);
 
     const replacement = 'Tobin Voss: estranged younger brother';
     expect(apply(1, [{ id: 0, bonds: [replacement] }], cards).changes[0]).toMatchObject({
       add: [{ field: 'bonds', text: replacement }],
       retire: [{ field: 'bonds', index: 0 }],
     });
-    expect(cardRowPrompt(maren, cards, false)).toContain('B1 Orrin Voss: younger brother she raised');
-    expect(apply(2, [{ id: 0, gone: ['B1'], bonds: [initial[0]] }], cards, 'earlier').dropped).toEqual({ era: 2 });
-    const earlier = apply(3, [{ id: 0, gone: ['B1'] }], cards);
-    expect(earlier.changes[0].retire).toEqual([{ field: 'bonds', index: 1 }]);
+    const prompt = cardRowPrompt(maren, cards, false);
+    expect(prompt).toContain('Tobin Voss: estranged younger brother');
+    expect(prompt).toContain('Rell: uncle');
+    expect(prompt.match(/\bB\d+ /g)).toHaveLength(6);
+    const rell = prompt.match(/(B\d+) Rell: uncle/)![1];
+    expect(apply(2, [{ id: 0, gone: [rell], bonds: [initial[0]] }], cards, 'earlier').dropped).toEqual({ era: 2 });
+    const ended = apply(3, [{ id: 0, gone: [rell] }], cards);
+    expect(ended.changes[0].retire).toEqual([{ field: 'bonds', index: 6 }]);
     expect(apply(4, [{ id: 0, bonds: ['Tev Mire: devoted childhood friend'] }], cards, 'earlier').changes[0].add).toEqual([
       { field: 'bonds', text: 'Tev Mire: devoted childhood friend', era: 'earlier' },
     ]);
@@ -789,7 +793,7 @@ describe('Story Guide Plus batch 5', () => {
     const payload = await createPlusStoryGuidePipeline({ read }).assemble({ ...build, coverage: 1, format: 1 });
     const entity = payload.entities[0];
     expect(payload).toMatchObject({ mode: 'fiction' });
-    expect(payload.pipeline).toMatch(/\.p21$/u);
+    expect(payload.pipeline).toMatch(/\.p27$/u);
     expect(entity.card?.appearanceUnits).toEqual([0, 1, 6, 7].map((s) => ({ s, end: true })));
     expect(entity.card?.sections.find(({ id }) => id === 'lately')?.versions).toEqual([
       { through: { s: 0, end: true }, text: lately, until: { s: 5, end: true } },

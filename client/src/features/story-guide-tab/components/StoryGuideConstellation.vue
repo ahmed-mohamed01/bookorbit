@@ -329,7 +329,10 @@ function handleKeydown(event: KeyboardEvent) {
             </p>
             <h3 class="text-base font-semibold break-words">{{ selected.entity.name }}</h3>
           </div>
-          <p class="max-w-prose">{{ selected.entity.profiles[0]?.text ?? t('book.detail.storyGuideTab.noProfile') }}</p>
+          <p class="max-w-prose">
+            {{ selected.entity.profiles[0]?.text ?? t('book.detail.storyGuideTab.noProfile') }}
+            <span v-if="selected.entity.profiles[0]?.mark" class="text-xs text-muted-foreground">{{ ' ' + selected.entity.profiles[0].mark }}</span>
+          </p>
           <p class="text-xs text-muted-foreground">
             {{ t('book.detail.storyGuideTab.connections', { ties: selectedTies.length, links: selectedLinks.length }) }}
           </p>

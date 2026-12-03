@@ -101,6 +101,109 @@ async function decide(fixture: ReturnType<typeof book>, verdict: NarratorVerdict
   return ctx;
 }
 
+function voices(names: string[], groups: StoryReviewGroup[] = []) {
+  const chapters = names.map((name) => [`I answered to ${name}. I took my lantern.`]);
+  const entries = Object.fromEntries(names.map((name, i) => [`c${i + 1}p1`, [[name]] as SyntheticEntry[]]));
+  const narrators = Object.fromEntries(names.map((name, i) => [`c${i + 1}p1`, name]));
+  return book(chapters, entries, narrators, groups);
+}
+
+const splitNarrator = () => voices(['Rook', 'Rook', 'Tavin', 'Tavin', 'Rook', 'Tavin', 'Tavin']);
+
+it('asks once which split narrator names are one person and joins them at the opening', async () => {
+  const fixture = splitNarrator();
+  expect(fixture.review.cast).toHaveLength(2);
+  const ctx = await decide(fixture, '{"same":[["Rook","Tavin"]]}');
+  expect(ctx.requests).toHaveLength(1);
+  expect(ctx.requests[0].system).not.toContain('selfName');
+  expect(JSON.parse(ctx.requests[0].user)).toEqual({
+    names: [
+      { name: 'Tavin', readings: 4, excerpts: ['I answered to Tavin.', 'I answered to Tavin.', 'I answered to Tavin.'] },
+      { name: 'Rook', readings: 3, excerpts: ['I answered to Rook.', 'I answered to Rook.', 'I answered to Rook.'] },
+    ],
+  });
+  const view = narratedView()(ctx);
+  expect(view.results('review').get('cast')).toMatchObject({
+    cast: [{ id: 0, members: [0, 1] }],
+    joins: [{ member: 1, into: 0, reveal: false, at: { passage: 'c1p1', offset: 0 } }],
+    narration: { decisions: Array.from({ length: 7 }, () => expect.objectContaining({ entity: 0 })) },
+  });
+  const ledger = ctx.results('identity').get('book') as ReturnType<typeof resolveNarration>;
+  expect(ledger.identity?.title).toBe('Rook');
+});
+
+it.each(['{"same":[]}', '{"same":[["Rook"]]}', '{"identity":"same"}', '{}', ''])(
+  'preserves rival readings when the split answer is %j',
+  async (answer) => {
+    const fixture = splitNarrator();
+    const ctx = await decide(fixture, answer);
+    expect(ctx.requests).toHaveLength(1);
+    expect(ctx.results('identity').get('book')).toEqual(resolveNarration(fixture.text, fixture.merge, fixture.review, undefined, 'en'));
+  },
+);
+
+it('joins only the group the answer names and keeps the other narrator separate', async () => {
+  const fixture = voices(['Rook', 'Tavin', 'Vossa', 'Rook', 'Tavin', 'Vossa', 'Rook', 'Tavin', 'Vossa']);
+  const ctx = await decide(fixture, '{"same":[["Rook","Tavin"]]}');
+  expect(narratedView()(ctx).results('review').get('cast')).toMatchObject({
+    cast: [
+      { name: 'Rook', members: [0, 1] },
+      { name: 'Vossa', members: [2] },
+    ],
+    narration: { decisions: [0, 0, 2, 0, 0, 2, 0, 0, 2].map((entity) => expect.objectContaining({ entity })) },
+  });
+});
+
+it('caps the split question at four heads and keeps an unassessed speaker separate', async () => {
+  const speakers = ['Rook', 'Tavin', 'Vossa', 'Merith', 'Belven'];
+  const fixture = voices([...speakers, ...speakers, ...speakers]);
+  const ctx = await decide(fixture, JSON.stringify({ same: [speakers] }));
+  expect(JSON.parse(ctx.requests[0].user).names.map(({ name }: { name: string }) => name)).toEqual(speakers.slice(0, 4));
+  expect(narratedView()(ctx).results('review').get('cast')).toMatchObject({
+    cast: [
+      { name: 'Rook', members: [0, 1, 2, 3] },
+      { name: 'Belven', members: [4] },
+    ],
+  });
+});
+
+it('leaves a narrator of two interlude chapters out of the question and out of the main identity', () => {
+  const fixture = voices(['Rook', 'Rook', 'Tolly', 'Rook', 'Tolly', 'Rook']);
+  expect(fixture.step('pov-naming').units(fixture.context())).toEqual([]);
+  const ledger = resolveNarration(fixture.text, fixture.merge, fixture.review, undefined, 'en');
+  expect(ledger.identity).toMatchObject({ head: 0, title: 'Rook', members: [0] });
+  expect(ledger.decisions.map(({ entity }) => entity)).toEqual([0, 0, 1, 0, 1, 0]);
+});
+
+it('titles the narrator with the most-read name already known at the naming', () => {
+  const fixture = book(
+    [
+      ['I was Senior to the colony, though the elders called me Eldest. I took my lantern.'],
+      ['I answered to Eldest. I took my lantern.'],
+      ['I answered to Eldest. I held my gate.'],
+      ['I answered to Eldest. I tied my boat.'],
+    ],
+    {
+      c1p1: [['Senior', ['Eldest']]],
+      c2p1: [['Eldest']],
+      c3p1: [['Eldest']],
+      c4p1: [['Eldest']],
+    },
+    { c1p1: 'Senior', c2p1: 'Eldest', c3p1: 'Eldest', c4p1: 'Eldest' },
+  );
+  const ledger = resolveNarration(fixture.text, fixture.merge, fixture.review, undefined, 'en');
+  expect(ledger.identity).toMatchObject({ title: 'Eldest' });
+});
+
+it('does not ask about split first-person readings in a predominantly third-person book', () => {
+  const fixture = book(
+    [['I answered to Rook. I took my lantern.', 'I am Tavin. I tied my boat.', ...Array<string>(3).fill('The vessel pulled out of the harbour.')]],
+    { c1p1: [['Rook']], c1p2: [['Tavin']] },
+    { c1p1: 'Rook', c1p2: 'Tavin' },
+  );
+  expect(fixture.step('pov-naming').units(fixture.context())).toEqual([]);
+});
+
 function sharedNarrator() {
   return book(
     [
@@ -506,7 +609,7 @@ it('keeps an amnesiac stand-in until the grounded naming line and exempts only t
   });
 });
 
-it('uses only run fill for a third-person frame with embedded tales and for alternating narrators', () => {
+it('uses only run fill for a third-person frame with embedded tales and for alternating narrators', async () => {
   const fixture = book(
     [
       [
@@ -529,9 +632,10 @@ it('uses only run fill for a third-person frame with embedded tales and for alte
     },
     { c1p3: 'Kelvara', c1p6: 'Torveth', c3p1: 'Torveth', c4p2: 'Kelvara' },
   );
-  const ledger = resolveNarration(fixture.text, fixture.merge, fixture.review, known);
+  const ctx = await decide(fixture, '{"same":[]}');
+  expect(ctx.requests).toHaveLength(1);
+  const ledger = ctx.results('identity').get('book') as ReturnType<typeof resolveNarration>;
   expect(ledger.identity).toBeUndefined();
-  expect(fixture.step('pov-naming').units(fixture.context())).toEqual([]);
   expect(ledger.decisions.map(({ entity }) => entity)).toEqual([undefined, 0, 0, undefined, 1, 1, undefined, 1, 1, 0, 0]);
   const { merge, review } = applyNarration(fixture.merge, fixture.review, ledger, fixture.text);
   const index = narrationIndex(fixture.text, merge, review);

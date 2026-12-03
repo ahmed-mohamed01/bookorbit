@@ -417,6 +417,7 @@ it('expands old and new pipeline names for update estimates', () => {
     'review',
     'pov-naming',
     'identity',
+    'series',
     'strands',
     'keep-terms',
     'nf-links',
@@ -424,6 +425,7 @@ it('expands old and new pipeline names for update estimates', () => {
     'profiles',
     'summaries',
     'cards',
+    'closing',
   ]);
   expect(changedSteps(pipeline.steps, previous, pipeline.name)).not.toContain('text');
 });

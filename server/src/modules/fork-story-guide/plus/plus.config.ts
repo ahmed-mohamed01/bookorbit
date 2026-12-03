@@ -1,4 +1,5 @@
 import { registerAs } from '@nestjs/config';
+import { isAbsolute } from 'node:path';
 
 export const storyGuidePlusConfig = registerAs('storyGuidePlus', () => {
   const value = process.env.STORY_GUIDE_SNAPSHOT_THROUGH_SECTION?.trim();
@@ -10,11 +11,15 @@ export const storyGuidePlusConfig = registerAs('storyGuidePlus', () => {
         .filter(Boolean),
     ),
   ].sort();
-  const focus = benchFocus.length ? { benchFocus } : {};
-  if (!value) return { throughSection: undefined, ...focus };
+  const benchDumpDir = process.env.STORY_GUIDE_BENCH_DUMP_DIR?.trim();
+  if (benchDumpDir && (!isAbsolute(benchDumpDir) || benchDumpDir.includes('\0'))) {
+    throw new RangeError('STORY_GUIDE_BENCH_DUMP_DIR must be an absolute path');
+  }
+  const bench = { ...(benchFocus.length && { benchFocus }), ...(benchDumpDir && { benchDumpDir }) };
+  if (!value) return { throughSection: undefined, ...bench };
   const throughSection = Number(value);
   if (!/^\d+$/.test(value) || !Number.isSafeInteger(throughSection)) {
     throw new RangeError('STORY_GUIDE_SNAPSHOT_THROUGH_SECTION must be a non-negative spine index');
   }
-  return { throughSection, ...focus };
+  return { throughSection, ...bench };
 });

@@ -192,6 +192,22 @@ describe('Story Guide Plus batch 3', () => {
     });
   });
 
+  it('pins requests from reused fiction steps and keeps upstream request defaults', async () => {
+    const { text, results } = fixture('fiction');
+    const subject = fakeStepContext(results).subject;
+    const names = namesRequest(subject, text.passages[0].text);
+    const read = vi.fn();
+    for (const fixes of [true, false]) {
+      const ctx = fakeStepContext(results, () => '{"found":[],"entries":[],"relations":[]}');
+      ctx.job.models.fast = { connectionId: 1, model: 'test-model', effort: 'high' };
+      const step = createPlusStoryGuidePipeline({ read }, { fixes }).steps.find(({ id }) => id === 'names')!;
+      await step.run(ctx, { id: text.passages[0].id });
+      expect.soft(ctx.requests[0].effort).toBe(fixes ? 'minimal' : 'medium');
+      if (fixes) expect.soft(ctx.requests[0].maxOutputTokens).toBeGreaterThan(names.maxOutputTokens + TIES_MAX_OUTPUT_TOKENS);
+      else expect(ctx.requests[0].maxOutputTokens).toBe(names.maxOutputTokens);
+    }
+  });
+
   it('keeps the fiction names and review rules and skips the lines pass', async () => {
     const { text, merge, results, review } = fixture('fiction');
     const passage = text.passages[1];
@@ -237,7 +253,8 @@ describe('Story Guide Plus batch 3', () => {
           FICTION_RELATION_RULES +
           '\nFor a and b use the names or aliases from your own entries, exactly as written there. Use the name when the text identifies the narrator as a person. Prefer the name used by people in the story for the narrator entry. Return narratorQuote, the first verbatim sentence that identifies I by the narrator name in this passage, or null. Return narratorSelfName only for a private name the narrator gives themself, grounded as a name or alias in the narrator entry, otherwise null.',
         user: oldNames.user + '\nAdd "relations": [{"a":"...", "type":"...", "b":"...", "quote":"..."}] to that same JSON object.',
-        maxOutputTokens: oldNames.maxOutputTokens + TIES_MAX_OUTPUT_TOKENS,
+        maxOutputTokens: 18096,
+        effort: 'minimal',
       }),
     );
     expect(reviewRequest.system).toContain('first and latest descriptions');
@@ -251,7 +268,7 @@ describe('Story Guide Plus batch 3', () => {
           .replace('first and latest descriptions', 'what it is where it first appears'),
         user: reviewRequest.user.replace(' / Latest: Could change institutions', ''),
       }),
-    ).toBe(JSON.stringify(reviewRequests(merge, text)[0]));
+    ).toBe(JSON.stringify({ ...reviewRequests(merge, text)[0], maxOutputTokens: 20096, effort: 'minimal' }));
     expect(card.schema).toBeUndefined();
     expect(card.user).toContain('note: Advanced cognition\ntext: Superintelligence refers to advanced cognition.');
     expect(card.user).toContain('note: Exceeds human ability\ntext: Ada Vale studied Superintelligence.');
