@@ -1,3 +1,4 @@
+import type { AiJobQuotaWait } from "./ai-jobs";
 import { Permission } from "./permissions";
 
 /**
@@ -28,6 +29,7 @@ export const JOB_TYPES = [
   "cover-thumbnail-backfill",
   "audiobookshelf-sync",
   "whisper-alignment",
+  "story-guide-import",
 ] as const;
 export type JobType = (typeof JOB_TYPES)[number];
 
@@ -51,7 +53,19 @@ export type JobScope = (typeof JOB_SCOPES)[number];
  * everyone's. `continue` resumes interrupted work where it stopped.
  * `move-up` and `move-down` swap neighbours; `start` starts the waiting work now.
  */
-export const JOB_ACTIONS = ["cancel", "pause", "resume", "retry", "continue", "dismiss", "move-to-top", "prioritize", "move-up", "move-down", "start"] as const;
+export const JOB_ACTIONS = [
+  "cancel",
+  "pause",
+  "resume",
+  "retry",
+  "continue",
+  "dismiss",
+  "move-to-top",
+  "prioritize",
+  "move-up",
+  "move-down",
+  "start",
+] as const;
 export type JobActionKind = (typeof JOB_ACTIONS)[number];
 
 /** `job`: one piece of work. `queue`: a summary row standing for a type's whole queue. */
@@ -96,13 +110,17 @@ export interface JobSubject {
   image: string | null;
 }
 
-/** Numbers a type shows beside its row. */
+/** What a type shows beside its row. */
 export interface JobExtra {
   failed?: number;
   review?: number;
   rateLimited?: number;
   /** When the row's result stops being available. */
   expiresAt?: string;
+  /** A failed AI job's provider refusal in the provider's own words, for viewers who manage AI. */
+  providerMessage?: string;
+  /** An AI job paused or failed on a used-up quota; `until` is when a paused one tries again. */
+  quota?: Partial<AiJobQuotaWait>;
 }
 
 export interface JobListItem {

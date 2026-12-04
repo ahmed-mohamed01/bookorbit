@@ -25,6 +25,7 @@ import {
   type QueueMove,
 } from '../../common/utils/fork-queue-reorder.utils';
 import { applySchemaStatements, findMissingTables } from '../../common/utils/schema-bootstrap.utils';
+import { BookChangesService } from '../../common/book-changes/book-changes.service';
 import { DB } from '../../db';
 import { deleteBookFilesWithHashInvalidation, recordBookFileHashHistory } from '../../db/book-file-hash-history';
 import * as schema from '../../db/schema';
@@ -112,7 +113,10 @@ export interface ConvertibleScope {
 
 @Injectable()
 export class AudioConvertRepository {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    private readonly bookChanges: BookChangesService,
+  ) {}
 
   findMissingTables(tableNames: readonly string[]): Promise<string[]> {
     return findMissingTables(this.db, tableNames);
@@ -735,6 +739,7 @@ export class AudioConvertRepository {
         .set({ workPaths: { ...input.workPaths, phase: 'committed' }, backupPath: input.backupPath })
         .where(eq(audioConvertJobs.id, input.jobId));
     });
+    this.bookChanges.notify({ bookIds: [input.bookId] });
   }
 
   private async moveProgress(tx: Tx, input: SwapInput): Promise<void> {

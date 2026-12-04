@@ -1,6 +1,3 @@
-import { filterDependsOnUserState } from './filter-depends-on-user-state';
-import { createHash } from 'node:crypto';
-import { StatsCache } from '../../common/cache/stats-cache';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { and, type SQL } from 'drizzle-orm';
 
@@ -49,7 +46,6 @@ const SCOPE_COUNT_CONCURRENCY = 4;
  */
 @Injectable()
 export class SmartScopeService {
-  private readonly countCache = new StatsCache({ ttlMs: 60_000, maxEntries: 2000 });
   private readonly logger = new Logger(SmartScopeService.name);
 
   constructor(
@@ -109,12 +105,12 @@ export class SmartScopeService {
 
   private async toCountedResponse(smartScope: SmartScope, user: RequestUser, koboSyncEnabled: boolean, accessibleLibraryIds?: number[]) {
     const response = this.toResponse(smartScope, user, koboSyncEnabled);
-    if (!smartScope.filter) return { ...response, bookCount: 0 };
+    if (!smartScope.filter) return { ...response, bookCount: 0, workCount: 0 };
 
     const startedAt = Date.now();
     try {
       const filter = validateGroupRule(smartScope.filter);
-      if (!filter) return { ...response, bookCount: 0 };
+      if (!filter) return { ...response, bookCount: 0, workCount: 0 };
       const libraryIds = accessibleLibraryIds ?? (await this.libraryService.findAccessibleLibraryIds(user));
       const timeZone = resolveTimeZone((user.settings as { timezone?: unknown } | undefined)?.timezone, 'UTC');
       const where = this.queryBuilder.buildWhere(filter, {
@@ -123,13 +119,7 @@ export class SmartScopeService {
         timeZone,
         contentFilters: user.isSuperuser ? undefined : user.contentFilters,
       });
-      const key = createHash('sha256')
-        .update(JSON.stringify({ filter, libraryIds, timeZone, contentFilters: user.isSuperuser ? null : user.contentFilters }))
-        .digest('hex');
-      const bookCount = filterDependsOnUserState(filter)
-        ? await this.bookReadService.countWhere(where)
-        : await this.countCache.get(String(user.id), `${smartScope.id}:${key}`, () => this.bookReadService.countWhere(where));
-      return { ...response, bookCount };
+      return { ...response, ...(await this.bookReadService.countBooksAndWorks(where)) };
     } catch (err) {
       if (!(err instanceof BadRequestException)) throw err;
       const errorClass = err.constructor.name;
@@ -137,7 +127,7 @@ export class SmartScopeService {
       this.logger.error(
         `[smart_scope.count] [fail] scopeId=${smartScope.id} userId=${user.id} durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${error}" - smart scope filter is invalid`,
       );
-      return { ...response, bookCount: null };
+      return { ...response, bookCount: null, workCount: null };
     }
   }
 
@@ -192,7 +182,6 @@ export class SmartScopeService {
       syncToKobo: dto.syncToKobo ?? false,
       coverAspectRatio: dto.coverAspectRatio,
     });
-    this.countCache.clearForScope(String(user.id));
     return this.toCountedResponse(smartScope, user, smartScope.syncToKobo);
   }
 
@@ -215,8 +204,6 @@ export class SmartScopeService {
       syncToKobo: dto.syncToKobo,
       coverAspectRatio: dto.coverAspectRatio,
     });
-    this.countCache.clearForScope(String(user.id));
-    this.countCache.clearForScope(String(smartScope.userId));
     return this.toCountedResponse(updated, user, await this.resolveKoboSyncEnabled(updated, user));
   }
 
@@ -224,8 +211,6 @@ export class SmartScopeService {
     const smartScope = await this.getSmartScopeOrThrow(id);
     this.assertWriteAccess(smartScope, user, 'delete');
     await this.smartScopeRepo.delete(id, smartScope.userId);
-    this.countCache.clearForScope(String(user.id));
-    this.countCache.clearForScope(String(smartScope.userId));
   }
 
   async reorder(dto: ReorderSmartScopesDto, user: RequestUser) {

@@ -118,7 +118,7 @@ function httpError(error: unknown, signal?: AbortSignal): HttpException {
   if (isAiError(error)) {
     if (error.code === 'budget') return new BookKnowledgeReaderLimitException('budget');
     if (
-      ['off', 'slot-empty', 'provider-down'].includes(error.code) ||
+      ['off', 'slot-empty', 'provider-down', 'quota'].includes(error.code) ||
       ['rate-limited', 'timeout'].includes(error.details.failure ?? '') ||
       (error.code === 'cancelled' && signal?.reason instanceof DOMException && signal.reason.name === 'TimeoutError')
     ) {

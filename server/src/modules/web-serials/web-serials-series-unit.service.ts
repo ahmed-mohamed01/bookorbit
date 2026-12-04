@@ -1,6 +1,7 @@
 import { Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { BookChangesService } from '../../common/book-changes/book-changes.service';
 import { SeriesIdentityService } from '../../common/services/series-identity.service';
 import { SeriesMembershipService, type SeriesMembershipRef } from '../../common/services/series-membership.service';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
@@ -34,6 +35,7 @@ export class WebSerialsSeriesUnitService implements OnApplicationBootstrap, OnMo
     private readonly bootstrap: WebSerialsSchemaBootstrapService,
     private readonly memberships: SeriesMembershipService,
     private readonly identity: SeriesIdentityService,
+    private readonly bookChanges: BookChangesService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -136,12 +138,14 @@ export class WebSerialsSeriesUnitService implements OnApplicationBootstrap, OnMo
     }
   }
 
-  private updateChapter(bookId: number, matches: (membership: SeriesMembershipRef) => boolean): Promise<boolean> {
-    return this.repo.transaction(async (tx) => {
+  private async updateChapter(bookId: number, matches: (membership: SeriesMembershipRef) => boolean): Promise<boolean> {
+    const changed = await this.repo.transaction(async (tx) => {
       await this.repo.lockChapterMetadata(bookId, tx);
       const current = await this.memberships.findByBookId(bookId, tx);
       return this.writeChapter(bookId, current, current.find(matches), tx);
     });
+    if (changed) this.bookChanges.notify({ bookIds: [bookId] });
+    return changed;
   }
 
   /** Re-sends every membership the book has, so marking one series never drops the others. */

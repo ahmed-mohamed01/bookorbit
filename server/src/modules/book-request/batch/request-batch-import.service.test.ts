@@ -69,7 +69,7 @@ async function makeHarness(options: { useHardlinks?: boolean; stagesLocally?: bo
   };
   const gateway = { emitProgress: vi.fn(), emitChanged: vi.fn() };
   const fulfillment = { failDownload: vi.fn().mockResolvedValue(undefined), holdForReview: vi.fn().mockResolvedValue(undefined) };
-  const dockIngest = { ingestFromWatchedFolder: vi.fn().mockResolvedValue(null) };
+  const dockIngest = { queuePlacedFile: vi.fn().mockResolvedValue(null) };
   const audit = { record: vi.fn().mockResolvedValue(undefined) };
   const removal = {
     cleanupStagedDirectDownload: vi.fn().mockResolvedValue(undefined),
@@ -79,9 +79,13 @@ async function makeHarness(options: { useHardlinks?: boolean; stagesLocally?: bo
   };
   // The real containment check over a stubbed mapping, so these tests exercise the boundary the
   // importer actually applies rather than a mock that always agrees with it.
-  const pathMappings = new PathMappingService({
-    findPathMappings: vi.fn().mockResolvedValue([{ remotePath: downloadsPath, localPath: downloadsPath }]),
-  } as never);
+  const paths = { beginFileWrites: vi.fn().mockImplementation(() => Promise.resolve(new DisposableStack())) };
+  const pathMappings = new PathMappingService(
+    {
+      findPathMappings: vi.fn().mockResolvedValue([{ remotePath: downloadsPath, localPath: downloadsPath }]),
+    } as never,
+    paths as never,
+  );
   vi.spyOn(pathMappings, 'assertWithinRoot');
 
   const batches = {
@@ -92,7 +96,6 @@ async function makeHarness(options: { useHardlinks?: boolean; stagesLocally?: bo
   };
 
   const events = { emit: vi.fn() };
-  const paths = { beginFileWrites: vi.fn().mockImplementation(() => Promise.resolve(new DisposableStack())) };
   const importHook = new RequestBatchImportService(
     { getOrThrow: () => bookDockPath } as never,
     downloads as never,
@@ -260,7 +263,7 @@ describe('RequestBatchImportService through RequestImportService.importDownload'
       await expect(harness.service.importDownload(download(folder))).resolves.toBe(true);
 
       expect(harness.dockRepo.createUnit).toHaveBeenCalledTimes(3);
-      expect(harness.dockIngest.ingestFromWatchedFolder).toHaveBeenCalledTimes(3);
+      expect(harness.dockIngest.queuePlacedFile).toHaveBeenCalledTimes(3);
       const inDock = harness.batches.updateUnit.mock.calls.filter(([, data]) => data.status === 'in_dock');
       expect(inDock).toEqual([
         [500, { status: 'in_dock', bookDockFileId: 100 }],
@@ -563,7 +566,7 @@ describe('RequestBatchImportService through RequestImportService.importDownload'
 
       expect(harness.dockRepo.createUnit).not.toHaveBeenCalled();
       expect(harness.dockRepo.deleteById).not.toHaveBeenCalled();
-      expect(harness.dockIngest.ingestFromWatchedFolder).toHaveBeenCalledWith(landed);
+      expect(harness.dockIngest.queuePlacedFile).toHaveBeenCalledWith(landed);
       expect(harness.batches.updateUnit).toHaveBeenCalledWith(500, { status: 'in_dock', bookDockFileId: 90 });
       expect(harness.requests.updateIf).toHaveBeenCalledWith(7, ['importing'], { status: 'available' });
     });
@@ -588,7 +591,7 @@ describe('RequestBatchImportService through RequestImportService.importDownload'
 
       expect(harness.batches.updateUnit).toHaveBeenCalledExactlyOnceWith(500, { status: 'placing', errorMessage: null });
       expect(harness.dockRepo.createUnit).not.toHaveBeenCalled();
-      expect(harness.dockIngest.ingestFromWatchedFolder).not.toHaveBeenCalled();
+      expect(harness.dockIngest.queuePlacedFile).not.toHaveBeenCalled();
       expect(harness.requests.updateIf).toHaveBeenCalledWith(7, ['importing'], {
         status: 'cancelled',
         statusReason: 'Every volume was discarded in the Library Dock.',
@@ -661,7 +664,7 @@ describe('RequestBatchImportService through RequestImportService.importDownload'
 
         expect(harness.dockRepo.deleteById).not.toHaveBeenCalled();
         expect(harness.dockRepo.createUnit).not.toHaveBeenCalled();
-        expect(harness.dockIngest.ingestFromWatchedFolder).toHaveBeenCalledWith(first);
+        expect(harness.dockIngest.queuePlacedFile).toHaveBeenCalledWith(first);
         expect(harness.batches.updateUnit).toHaveBeenCalledWith(500, { status: 'in_dock', bookDockFileId: 90 });
       });
     });
@@ -706,7 +709,7 @@ describe('RequestBatchImportService through RequestImportService.importDownload'
         expect(placeUnit).toHaveBeenCalledTimes(1);
         expect(harness.dockRepo.deleteById).toHaveBeenCalledWith(101);
         expect(harness.batches.updateUnit).toHaveBeenLastCalledWith(500, { bookDockFileId: null });
-        expect(harness.dockIngest.ingestFromWatchedFolder).not.toHaveBeenCalled();
+        expect(harness.dockIngest.queuePlacedFile).not.toHaveBeenCalled();
         expect(harness.requests.updateIf).toHaveBeenCalledTimes(1);
         expect(harness.downloads.updateIf).toHaveBeenCalledExactlyOnceWith(11, UNSETTLED_BOOK_REQUEST_DOWNLOAD_STATUSES, {
           status: 'failed',

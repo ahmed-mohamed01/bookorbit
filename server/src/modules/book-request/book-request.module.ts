@@ -74,6 +74,7 @@ import { PluginInstallService } from './indexers/plugins/plugin-install.service'
 import { PluginUpdateService } from './indexers/plugins/plugin-update.service';
 import { IndexerRepository } from './indexers/indexer.repository';
 import { IndexerSearchService } from './indexers/indexer-search.service';
+import { ReleaseCoverService } from './indexers/release-cover.service';
 import { TorznabAdapter } from './indexers/adapters/torznab.adapter';
 import { NewznabAdapter } from './indexers/adapters/newznab.adapter';
 import { ShelfmarkIndexerAdapter } from './indexers/adapters/shelfmark.adapter';
@@ -201,6 +202,7 @@ import { ShelfmarkSchemaBootstrapService } from './shelfmark/shelfmark-schema-bo
     PluginLoaderService,
     IndexerCredentialStore,
     IndexerSearchService,
+    ReleaseCoverService,
     IndexerKeepaliveService,
     IndexerOperationLock,
     TorznabAdapter,

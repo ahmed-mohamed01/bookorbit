@@ -272,6 +272,7 @@ export class IndexerSearchService {
           compareByTier(a.item.tier, b.item.tier) ||
           b.item.score - a.item.score ||
           (b.item.seeders ?? -1) - (a.item.seeders ?? -1) ||
+          (b.item.grabs ?? -1) - (a.item.grabs ?? -1) ||
           (a.managerPriority ?? Number.MAX_SAFE_INTEGER) - (b.managerPriority ?? Number.MAX_SAFE_INTEGER),
       );
       return items.slice(0, MAX_MERGED_RELEASES).map(({ item }) => item);

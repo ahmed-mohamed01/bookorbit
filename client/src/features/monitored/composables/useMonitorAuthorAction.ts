@@ -1,3 +1,5 @@
+import { entityCount } from '@/lib/entity-count'
+
 import { onActivated, onDeactivated, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
@@ -91,7 +93,7 @@ export function useMonitorAuthorAction() {
         name: author.name,
         providerIds: {},
         localAuthorId: author.id,
-        bookCount: author.workCount ?? author.bookCount,
+        bookCount: entityCount(author),
         imageUrl: null,
         coverBookId: null,
         genres: [],

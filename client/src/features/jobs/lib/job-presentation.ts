@@ -7,6 +7,7 @@ import {
   Download,
   EyeOff,
   FolderSearch,
+  Import,
   Layers,
   ListOrdered,
   ListStart,
@@ -27,7 +28,17 @@ import type { JobMove } from './job-reorder'
 type JobButtonAction = Exclude<JobActionKind, JobMove>
 
 /** The order actions are offered in: the step forward first, the way out last. */
-export const JOB_ACTION_ORDER: readonly JobButtonAction[] = ['start', 'continue', 'retry', 'resume', 'pause', 'move-to-top', 'prioritize', 'dismiss', 'cancel']
+export const JOB_ACTION_ORDER: readonly JobButtonAction[] = [
+  'start',
+  'continue',
+  'retry',
+  'resume',
+  'pause',
+  'move-to-top',
+  'prioritize',
+  'dismiss',
+  'cancel',
+]
 
 export const JOB_MENU_ONLY_ACTIONS: ReadonlySet<JobActionKind> = new Set(['move-to-top', 'prioritize'])
 
@@ -55,6 +66,7 @@ const TYPE_ICONS: Partial<Record<JobType, Component>> = {
   'metadata-fetch': BookSearch,
   'author-enrichment': UserSearch,
   'bulk-run': Layers,
+  'story-guide-import': Import,
 }
 
 /** A type this page does not know yet still gets an icon. */

@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Ellipsis, Search, X } from '@lucide/vue'
+import { Search, X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { storyGuideActionLabel } from '@/features/story-guide/lib/story-guide-copy'
 import type { StoryGuideAction } from '@/features/story-guide/lib/story-guide-presentation'
 import type { ChapterOrder, ChapterPageSize } from '../lib/chapter-page'
 import { entityKindColor, entityKindIcon } from '../lib/entity-kind-icon'
 import { ENTITY_GROUPS } from '../lib/story-guide-search'
 import type { EntityGroup } from '../lib/story-guide-view'
 import StoryGuidePageControls from './StoryGuidePageControls.vue'
+import StoryGuideTabMenu from './StoryGuideTabMenu.vue'
 
 const KIND_ICON: Record<EntityGroup, string> = { people: 'character', places: 'place', terms: 'object' }
 
@@ -78,21 +77,7 @@ function pressed(kind: EntityGroup) {
         <X class="size-3.5" aria-hidden="true" />
       </button>
     </div>
-    <DropdownMenu v-if="actions.length">
-      <DropdownMenuTrigger as-child>
-        <button
-          type="button"
-          class="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-input bg-background hover:bg-muted @[47.5rem]/book-detail:order-last"
-          :aria-label="t('book.detail.storyGuide.menu')"
-          :disabled="pending"
-        >
-          <Ellipsis class="size-4" aria-hidden="true" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem v-for="action in actions" :key="action" @select="request(action)">{{ storyGuideActionLabel(action) }}</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <StoryGuideTabMenu :actions="actions" :pending="pending" @request="request" />
     <span class="basis-full @[47.5rem]/book-detail:hidden" aria-hidden="true" />
     <div
       class="flex rounded-lg border border-border bg-background p-0.5"

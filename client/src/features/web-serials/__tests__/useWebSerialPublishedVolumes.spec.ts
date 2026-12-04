@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref } from 'vue'
 import type { BookRequestItem, BookRequestStatus, MetadataCandidate, ReleaseCandidateItem } from '@bookorbit/types'
+import { releaseCandidateFixture } from '@/features/book-requests/__tests__/releaseCandidateFixture'
 import type { VolumeCandidatePick } from '../lib/publishedVolumeMatch'
 import type { PublishedSeries } from '../lib/publishedVolumes'
 
@@ -56,7 +57,7 @@ function matchedItem(id: number, seriesIndex: number, status: BookRequestStatus 
 }
 
 function release(guid: string): ReleaseCandidateItem {
-  return { indexerId: 2, indexerName: 'Tracker', guid, title: `Release ${guid}`, sizeBytes: 1024, seeders: 3 } as ReleaseCandidateItem
+  return releaseCandidateFixture({ indexerId: 2, guid, title: `Release ${guid}`, sizeBytes: 1024, seeders: 3 })
 }
 
 function series(overrides: Partial<PublishedSeries> = {}): PublishedSeries {

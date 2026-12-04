@@ -4,7 +4,21 @@ import type { ReleaseCandidateItem, ReleaseInspectionRanking } from '@bookorbit/
 import { sweepUnknownReleases, InspectionRefusal, inspectionRefusal } from './release-inspection-sweep';
 
 const release = (i: number, extra = {}) =>
-  ({ indexerId: 9, guid: String(i), score: 90, seeders: 10, tier: null, inspectionWanted: true, ...extra }) as ReleaseCandidateItem;
+  ({
+    indexerId: 9,
+    guid: String(i),
+    score: 90,
+    seeders: 10,
+    tier: null,
+    inspectionWanted: true,
+    narrators: [],
+    series: [],
+    abridged: null,
+    dramatized: false,
+    grabs: null,
+    hasCover: false,
+    ...extra,
+  }) as ReleaseCandidateItem;
 const promotion: ReleaseInspectionRanking = {
   score: 95,
   tier: 0,

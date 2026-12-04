@@ -12,7 +12,7 @@ function setup(ids: string[]) {
     .mockResolvedValueOnce({ rows: [] })
     .mockResolvedValueOnce({ rows: ids.map((id) => ({ id })) });
   const transaction = vi.fn((work: (tx: { execute: typeof execute }) => Promise<unknown>) => work({ execute }));
-  return { repo: new AudioConvertRepository({ transaction } as never), execute };
+  return { repo: new AudioConvertRepository({ transaction } as never, { notify: vi.fn() } as never), execute };
 }
 
 describe('AudioConvertRepository queue order', () => {
@@ -49,7 +49,7 @@ describe('AudioConvertRepository queue order', () => {
       .mockResolvedValueOnce({ rows: [{ id: JOB_ID, allowed: true, queued: true }, target] })
       .mockResolvedValueOnce({ rows: [{ id: JOB_ID }, { id: 'other' }] });
     const transaction = vi.fn((work: (tx: { execute: typeof execute }) => Promise<unknown>) => work({ execute }));
-    const repo = new AudioConvertRepository({ transaction } as never);
+    const repo = new AudioConvertRepository({ transaction } as never, { notify: vi.fn() } as never);
     await expect(repo.reorderTo(JOB_ID, 'other', 'before', 5, [5, 8])).resolves.toBe(outcome);
     const scope = dialect.sqlToQuery(execute.mock.calls[1]![0]);
     expect(scope.sql).toContain('q.library_id = ANY');

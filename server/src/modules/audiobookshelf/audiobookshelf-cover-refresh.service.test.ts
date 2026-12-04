@@ -15,7 +15,6 @@ function build() {
   const bookReadService = { findPrimaryFilesByBookIds: vi.fn().mockResolvedValue([]) };
   const repository = { findSidecarCoverCandidatesByBookIds: vi.fn().mockResolvedValue([]) };
   const metadataService = {
-    applyCoverFromSources: vi.fn().mockResolvedValue(true),
     applyCoverSource: vi.fn().mockResolvedValue('saved'),
     refreshCoverForBook: vi.fn().mockResolvedValue(false),
   };
@@ -30,6 +29,7 @@ function build() {
     repository as never,
     metadataService as never,
     lockService as never,
+    { notify: vi.fn() } as never,
     coverReconciler as never,
   );
   return { service, bookService, bookReadService, repository, metadataService, lockService, coverReconciler };
@@ -48,7 +48,7 @@ describe('AudiobookshelfCoverRefreshService', () => {
     await expect(service.bulkReExtractCover([7], user)).rejects.toBeInstanceOf(ForbiddenException);
     expect(repository.findSidecarCoverCandidatesByBookIds).not.toHaveBeenCalled();
     expect(bookService.bulkReExtractCover).not.toHaveBeenCalled();
-    expect(metadataService.applyCoverFromSources).not.toHaveBeenCalled();
+    expect(metadataService.applyCoverSource).not.toHaveBeenCalled();
   });
 
   it('applies sidecar-first books separately and sums the result counts', async () => {
@@ -65,10 +65,8 @@ describe('AudiobookshelfCoverRefreshService', () => {
     bookReadService.findPrimaryFilesByBookIds.mockResolvedValue([{ bookId: 7, absolutePath: '/books/seven/book.epub', format: 'epub' }]);
     await expect(service.bulkReExtractCover([7, 8], user)).resolves.toEqual({ processed: 2, updated: 2 });
     expect(bookService.bulkReExtractCover).toHaveBeenCalledWith([8], user, undefined, undefined);
-    expect(metadataService.applyCoverFromSources).toHaveBeenCalledWith(7, [
-      { kind: 'sidecar', absolutePath: '/books/seven/cover.jpg' },
-      { kind: 'embedded', absolutePath: '/books/seven/book.epub', format: 'epub' },
-    ]);
+    expect(metadataService.applyCoverSource).toHaveBeenCalledWith(7, { kind: 'sidecar', absolutePath: '/books/seven/cover.jpg' });
+    expect(metadataService.refreshCoverForBook).not.toHaveBeenCalled();
   });
 
   describe('prepareBulkRun', () => {

@@ -1,8 +1,8 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { shallowRef } from 'vue'
-import type { BookDetail, ForkStoryRecap, StoryGuideFixesChoice, StoryGuideStatus } from '@bookorbit/types'
-import type { StoryGuideAction } from '@/features/story-guide/lib/story-guide-presentation'
+import type { BookDetail, ForkStoryRecap, StoryGuideCopiesChoice, StoryGuideFixesChoice, StoryGuideStatus } from '@bookorbit/types'
+import type { StoryGuideServerAction } from '@/features/story-guide/lib/story-guide-presentation'
 import { getStoryGuideStatus } from '@/features/story-guide/api/story-guide.api'
 import { fetchStoryGuide, fetchStoryRecap } from '../api/story-guide-content.api'
 import { fixtureCut, guideFixture } from '../lib/story-guide.test-fixture'
@@ -23,6 +23,7 @@ const access = vi.hoisted(() => ({ mayBuild: true }))
 vi.mock('@/features/auth/composables/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: () => access.mayBuild }),
 }))
+vi.mock('@/features/story-guide/composables/useStoryGuideImport', () => ({ useStoryGuideImport: () => ({ open: shallowRef(false) }) }))
 vi.mock('@/features/story-guide/api/story-guide.api', () => ({ getStoryGuideStatus: vi.fn<typeof getStoryGuideStatus>() }))
 
 vi.mock('@/features/story-guide/composables/useStoryGuideStatus', async () => {
@@ -35,6 +36,7 @@ vi.mock('@/features/story-guide/composables/useStoryGuideStatus', async () => {
       pending: shallowRef(null),
       perform,
       reload,
+      refresh: reload,
     }),
   }
 })
@@ -48,7 +50,7 @@ const built = {
   guide: { builtAt: guideFixture.builtAt, coverage: 1, format: 1, outdated: false, modelsChanged: false },
 } satisfies StoryGuideStatus
 const status = shallowRef<StoryGuideStatus | null>(built)
-const perform = vi.fn<(action: StoryGuideAction, fixes?: StoryGuideFixesChoice) => Promise<void>>()
+const perform = vi.fn<(action: StoryGuideServerAction, fixes?: StoryGuideFixesChoice, copies?: StoryGuideCopiesChoice) => Promise<void>>()
 const reload = vi.fn<() => Promise<void>>()
 const FUTURE = ['Captain Ana', 'Future profile', 'Future tie', 'Future summary', 'Future ending', 'Future note', 'Future name', 'Future pair note']
 const position = { chapterIndex: 1, percentage: 48, cfi: 'saved-cfi', chapterTitle: 'At the gate' }
@@ -68,7 +70,7 @@ async function openTab(files: Array<{ format: string; role: string }> = [{ forma
   wrapper = mount(StoryGuideTab, {
     props: { book: { id: 6, coverSource: null, files } as BookDetail },
     attachTo: document.body,
-    global: { stubs: { RouterLink: true } },
+    global: { stubs: { RouterLink: true, StoryGuideImportDialog: true } },
   })
   await flushPromises()
   return wrapper
@@ -222,7 +224,7 @@ describe('StoryGuideTab', () => {
     expect(perform).not.toHaveBeenCalled()
     document.body.querySelector<HTMLButtonElement>('[data-choice="build"]')?.click()
     await flushPromises()
-    expect(perform).toHaveBeenCalledWith('build', undefined)
+    expect(perform).toHaveBeenCalledWith('build', undefined, undefined)
   })
 
   it('shows a first build as a building panel with real progress and Cancel', async () => {
@@ -242,7 +244,7 @@ describe('StoryGuideTab', () => {
     expect(perform).not.toHaveBeenCalled()
     document.body.querySelector<HTMLButtonElement>('[data-choice="cancel-build"]')?.click()
     await flushPromises()
-    expect(perform).toHaveBeenCalledWith('cancelBuild', undefined)
+    expect(perform).toHaveBeenCalledWith('cancelBuild', undefined, undefined)
   })
 
   it('shows an update in progress as a bar above the guide', async () => {

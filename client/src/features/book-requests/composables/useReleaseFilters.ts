@@ -2,13 +2,13 @@ import { computed, ref, watch, type Ref } from 'vue'
 import { releaseFileLayout, compareByTier } from '@bookorbit/types'
 import type { ReleaseCandidateItem, ReleaseFileLayout, ReleaseInspectionRanking } from '@bookorbit/types'
 
-import { facetsOf, formatKeys, languageKey } from '../releaseFacets'
+import { facetsOf, formatKeys, languageKey, seriesKeys } from '../releaseFacets'
 
-export const RELEASE_SORT_KEYS = ['score', 'seeders', 'size', 'bitrate', 'added'] as const
+export const RELEASE_SORT_KEYS = ['score', 'seeders', 'grabs', 'size', 'bitrate', 'added'] as const
 export type ReleaseSortKey = (typeof RELEASE_SORT_KEYS)[number]
 
 /** Which filter a facet count must ignore so a chip never hides its own options. */
-export type ReleaseFilterKey = 'language' | 'format' | 'audio' | 'files' | 'flags' | 'source'
+export type ReleaseFilterKey = 'language' | 'format' | 'narrator' | 'series' | 'audio' | 'files' | 'flags' | 'source'
 
 /** The rungs an audiobook encode actually lands on; anything between them separates nothing. */
 const BITRATE_STEPS = [64, 96, 128] as const
@@ -28,12 +28,16 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
   const sortKey = ref<ReleaseSortKey>('score')
   const language = ref<string | null>(null)
   const format = ref<string | null>(null)
+  const narrator = ref<string | null>(null)
+  const series = ref<string | null>(null)
   const channels = ref<number | null>(null)
   const fileLayout = ref<ReleaseFileLayout | null>(null)
   /** A floor rather than a band: an approver wants "this good or better", never "exactly this". */
   const minBitrate = ref(0)
   const freeleechOnly = ref(false)
   const hideVipOnly = ref(false)
+  const hideAbridged = ref(false)
+  const hideDramatized = ref(false)
   const source = ref<number | null>(null)
 
   function passesLanguage(release: ReleaseCandidateItem): boolean {
@@ -42,6 +46,16 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
 
   function passesFormat(release: ReleaseCandidateItem): boolean {
     return format.value === null || formatKeys(release).includes(format.value)
+  }
+
+  /** A release that names no reader is not by the one asked for, so it fails any choice. */
+  function passesNarrator(release: ReleaseCandidateItem): boolean {
+    return narrator.value === null || release.narrators.includes(narrator.value)
+  }
+
+  /** A pack names its series with a range, so "Love at Stake #3" and "Love at Stake 1-16" are two choices. */
+  function passesSeries(release: ReleaseCandidateItem): boolean {
+    return series.value === null || seriesKeys(release).includes(series.value)
   }
 
   function passesChannels(release: ReleaseCandidateItem): boolean {
@@ -60,6 +74,8 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
 
   function passesFlags(release: ReleaseCandidateItem): boolean {
     if (freeleechOnly.value && !release.freeleech) return false
+    if (hideAbridged.value && release.abridged === true) return false
+    if (hideDramatized.value && release.dramatized) return false
     return !(hideVipOnly.value && release.vipOnly)
   }
 
@@ -75,6 +91,8 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
   function passesAllExcept(release: ReleaseCandidateItem, except?: ReleaseFilterKey): boolean {
     if (except !== 'language' && !passesLanguage(release)) return false
     if (except !== 'format' && !passesFormat(release)) return false
+    if (except !== 'narrator' && !passesNarrator(release)) return false
+    if (except !== 'series' && !passesSeries(release)) return false
     if (except !== 'audio' && !passesChannels(release)) return false
     if (except !== 'audio' && !passesBitrate(release)) return false
     if (except !== 'files' && !passesFiles(release)) return false
@@ -88,6 +106,8 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
     switch (sortKey.value) {
       case 'seeders':
         return release.seeders ?? -1
+      case 'grabs':
+        return release.grabs ?? -1
       case 'size':
         return release.sizeBytes ?? -1
       case 'bitrate':
@@ -107,7 +127,14 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
       // they said they wanted, not to be shown a release the profile ranked below it. Score keeps
       // the server's tie-break on seeders, and the others fall back to score so equal sizes or dates
       // do not reorder themselves between renders.
-      .sort((a, b) => compareByTier(a.tier, b.tier) || orderOf(b) - orderOf(a) || b.score - a.score || (b.seeders ?? -1) - (a.seeders ?? -1))
+      .sort(
+        (a, b) =>
+          compareByTier(a.tier, b.tier) ||
+          orderOf(b) - orderOf(a) ||
+          b.score - a.score ||
+          (b.seeders ?? -1) - (a.seeders ?? -1) ||
+          (b.grabs ?? -1) - (a.grabs ?? -1),
+      )
       .map(applyRanking)
       .filter((release) => passesAllExcept(release)),
   )
@@ -116,11 +143,15 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
     () =>
       language.value !== null ||
       format.value !== null ||
+      narrator.value !== null ||
+      series.value !== null ||
       channels.value !== null ||
       fileLayout.value !== null ||
       minBitrate.value > 0 ||
       freeleechOnly.value ||
       hideVipOnly.value ||
+      hideAbridged.value ||
+      hideDramatized.value ||
       source.value !== null,
   )
   const showFacets = computed(() => releases.value.length > 1)
@@ -154,6 +185,8 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
       switch (key) {
         case 'seeders':
           return anySeeders.value
+        case 'grabs':
+          return releases.value.some((release) => release.grabs !== null)
         case 'size':
           return releases.value.some((release) => release.sizeBytes !== null)
         case 'bitrate':
@@ -177,6 +210,9 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
 
   const languageFacets = computed(() => facetsOf(candidatesFor('language'), (release) => languageKey(release.language)))
   const formatFacets = computed(() => facetsOf(candidatesFor('format'), formatKeys))
+  /** A pack that names two readers counts under both, as a release in three formats counts under each. */
+  const narratorFacets = computed(() => facetsOf(candidatesFor('narrator'), (release) => release.narrators))
+  const seriesFacets = computed(() => facetsOf(candidatesFor('series'), seriesKeys))
   const channelFacets = computed(() =>
     facetsOf(candidatesFor('audio'), (release) => (release.audio?.channels ? String(release.audio.channels) : null)).map((facet) => ({
       ...facet,
@@ -202,6 +238,10 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
   })
   const freeleechCount = computed(() => candidatesFor('flags').filter((release) => release.freeleech).length)
   const vipOnlyCount = computed(() => candidatesFor('flags').filter((release) => release.vipOnly).length)
+  const abridgedCount = computed(() => candidatesFor('flags').filter((release) => release.abridged === true).length)
+  const dramatizedCount = computed(() => candidatesFor('flags').filter((release) => release.dramatized).length)
+  const allAbridged = computed(() => releases.value.length > 0 && releases.value.every((release) => release.abridged === true))
+  const allDramatized = computed(() => releases.value.length > 0 && releases.value.every((release) => release.dramatized))
   const sourceFacets = computed(() =>
     facetsOf(candidatesFor('source'), (release) => String(release.indexerId)).map((facet) => ({
       ...facet,
@@ -220,6 +260,14 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
 
   function selectFormat(value: string) {
     format.value = format.value === value ? null : value
+  }
+
+  function selectNarrator(value: string) {
+    narrator.value = narrator.value === value ? null : value
+  }
+
+  function selectSeries(value: string) {
+    series.value = series.value === value ? null : value
   }
 
   function selectChannels(value: number) {
@@ -246,14 +294,26 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
     hideVipOnly.value = !hideVipOnly.value
   }
 
+  function toggleHideAbridged() {
+    hideAbridged.value = !hideAbridged.value
+  }
+
+  function toggleHideDramatized() {
+    hideDramatized.value = !hideDramatized.value
+  }
+
   function clearFilters() {
     language.value = null
     format.value = null
+    narrator.value = null
+    series.value = null
     channels.value = null
     fileLayout.value = null
     minBitrate.value = 0
     freeleechOnly.value = false
     hideVipOnly.value = false
+    hideAbridged.value = false
+    hideDramatized.value = false
     source.value = null
   }
 
@@ -267,11 +327,15 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
     sortKey,
     language,
     format,
+    narrator,
+    series,
     channels,
     fileLayout,
     minBitrate,
     freeleechOnly,
     hideVipOnly,
+    hideAbridged,
+    hideDramatized,
     source,
     visibleReleases,
     hasFilter,
@@ -282,21 +346,31 @@ export function useReleaseFilters(releases: Ref<ReleaseCandidateItem[]>, ranking
     availableSortKeys,
     languageFacets,
     formatFacets,
+    narratorFacets,
+    seriesFacets,
     channelFacets,
     fileFacets,
     bitrateFacets,
     freeleechCount,
     vipOnlyCount,
+    abridgedCount,
+    dramatizedCount,
+    allAbridged,
+    allDramatized,
     sourceFacets,
     selectSort,
     selectLanguage,
     selectFormat,
+    selectNarrator,
+    selectSeries,
     selectChannels,
     selectFileLayout,
     selectMinBitrate,
     selectSource,
     toggleFreeleech,
     toggleHideVipOnly,
+    toggleHideAbridged,
+    toggleHideDramatized,
     clearFilters,
     resetFilters,
   }

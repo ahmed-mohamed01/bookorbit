@@ -2,6 +2,7 @@ import { BadRequestException, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeAttemptHistory } from '../../../test/helpers/audiobookshelf-reading-attempt.fake';
+import { BookChangesService } from '../../common/book-changes/book-changes.service';
 import { AchievementEventsService, ACHIEVEMENT_EVENT_BOOK_STATUS_CHANGED } from '../achievement/achievement-events.service';
 import { AudiobookshelfReadingAttemptService } from './audiobookshelf-reading-attempt.service';
 import { ReadingAttemptEventsService } from './reading-attempt-events.service';
@@ -28,6 +29,7 @@ describe('AudiobookshelfReadingAttemptService', () => {
   let service: AudiobookshelfReadingAttemptService;
   let readingAttempts: ReadingAttemptService;
   const emit = vi.fn();
+  const notify = vi.fn();
   const projectKoboStatus = vi.fn();
 
   afterEach(() => {
@@ -38,12 +40,14 @@ describe('AudiobookshelfReadingAttemptService', () => {
   beforeEach(async () => {
     fake = makeFakeAttemptHistory();
     emit.mockReset();
+    notify.mockReset();
     projectKoboStatus.mockReset();
     const module = await Test.createTestingModule({
       providers: [
         AudiobookshelfReadingAttemptService,
         ReadingAttemptService,
         ReadingAttemptEventsService,
+        { provide: BookChangesService, useValue: { notify } },
         { provide: ReadingAttemptRepository, useValue: fake.repo },
         { provide: AchievementEventsService, useValue: { emit } },
         UserBookStatusService,
@@ -63,12 +67,14 @@ describe('AudiobookshelfReadingAttemptService', () => {
 
       expect(fake.rows).toHaveLength(1);
       expect(active).toMatchObject({ startedOn: '2026-01-01', origin: 'kobo', outcome: null });
+      expect(notify).not.toHaveBeenCalled();
     });
 
     it('opens a new active attempt with no external identity when none exists', async () => {
       await service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: '2026-01-05', endedOn: null });
 
       expect(fake.rows).toHaveLength(1);
+      expect(notify).toHaveBeenCalledExactlyOnceWith({ userId: 1 });
       expect(fake.rows[0]).toMatchObject({
         startedOn: '2026-01-05',
         endedOn: null,

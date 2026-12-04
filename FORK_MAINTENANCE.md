@@ -228,6 +228,59 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
 
 ### Merge log
 
+- **2026-12-04, upstream `1b6847ee4..9f59146e3`, 54 commits.** 34 conflicts.
+  Upstream migrations came in unchanged. The Story Guide tab now shows copy offers and pending
+  imports above the content, and Restore, Export and Import in its own actions menu. It uses
+  upstream presentation, permissions and dialogs. Copies, exports and imports carry V1 content.
+  BK X-Ray returns its usual 404 without links. Plain content and current-book Peek continue to
+  work, and a missing series lineage returns unresolved anchors.
+
+  | Row | Commit                                             | Overlap                       | Verdict              | Reason                                                                                                                                         |
+  | --- | -------------------------------------------------- | ----------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+  | T1  | `709cd0a3f`, `9f59146e3`                           | Story guide sharing           | Keep                 | Re-seat the fork pipeline, estimator and feature overrides. Read build stats on the basis artifact. The web tab uses upstream sharing actions. |
+  | T2  | `42f85086f`, `d76495c90`                           | AI quota                      | Wrap                 | Keep runner grouping, model choices and coverage. Book Knowledge maps quota to HTTP 503.                                                       |
+  | T3  | `3c798fa2f`                                        | App info                      | Replace              | Use upstream app info and its update-check state in both workspaces.                                                                           |
+  | T4  | `1666c87ed`                                        | Book changes                  | Replace              | Delete the fork smart-scope count cache. Announce fork writes outside upstream relays.                                                         |
+  | T5  | `2a9e736b3`                                        | Work counts                   | Keep                 | Watchlist author monitoring reads the count through upstream entityCount. The palette retains fork rows.                                       |
+  | T6  | `1d52fb655`                                        | Metadata relations            | Wrap                 | Use upstream replaceBookRelations with tags and keep the fork membership write.                                                                |
+  | T7  | `47b69a99f`, `90edc80cd`                           | Volume tokens and specials    | Outside fork surface | Migration 0175 puts unplaced books last. Fork-owned SQL contains no copy of the old ordering expression.                                       |
+  | T8  | `1d5ada3b6`, `44370f5c9`, `b84f716c3`              | Request import                | Adopt the method     | Pass the download into claimDestination at both placements. Await queuePlacedFile before settling the batch unit.                              |
+  | T9  | `ea4e4e0ff`, `6ad6f9922`, `001f6dcc8`              | Release picker                | Wrap                 | Keep streamed and inspection-adjusted rankings, show the narrator and series chips, and add completed grabs as a tie-break.                    |
+  | T10 | `e3c35d6ff`                                        | Book delete access            | Replace              | Use canDeleteBook in Details and cover menus, with the fork conversion action still available.                                                 |
+  | T11 | `016c28cfc`                                        | Personal reviews              | Keep                 | Take the upstream personal review toggle in Details.                                                                                           |
+  | T12 | `f44e009b5`, `7f9fda54f`, `69ed75aa7`, `083e9179d` | Cover cards                   | Keep                 | Keep the fork lazy overlay mount and keyboard focus classes. Take scroll pointer-event gating and menu pinning.                                |
+  | T13 |                                                    | Reader and shell              | Keep both            | Retain narration and Peek, add the bookmark marker and build dialog, and clear all bottom controls with the toaster offsets.                   |
+  | T14 |                                                    | Achievements and annotations  | Keep both            | Apply upstream achievement cutoffs to the ABS source and keep upstream annotation changes.                                                     |
+  | T15 | `2dbb5979d`                                        | Lost library mount            | Wrap                 | Explain missing source errors using the request already prepared by the fork worker hook.                                                      |
+  | T16 |                                                    | Dependencies and worker image | Keep                 | Regenerate the upstream lockfile with fork patches and tokenizers. Upstream now inventories the reading-history delete route.                  |
+  | T17 | `17ffd73ef`                                        | epub.js                       | Keep                 | Take the upstream EPUB reader update.                                                                                                          |
+  | T18 | `078bf6a2f`                                        | Write-back tags               | Keep                 | Take upstream metadata write-back tag handling.                                                                                                |
+  | T19 |                                                    | Other upstream changes        | Outside fork surface | Take the upstream changes.                                                                                                                     |
+  | T20 | `a2326b844`                                        | Hardcover half stars          | Outside fork surface | Accept half-star ratings on Hardcover via migration 0174.                                                                                      |
+  | T21 |                                                    | Translations                  | Keep                 | Keep keys from both sides and drop revived readAloudSync keys the fork removed.                                                                |
+
+  The audit of all 25 catalogs found 10 obsolete read-aloud sync messages in Swedish only.
+  Six release fixtures in Requests, Watchlist and Web Serials now use a typed factory for the
+  merged candidate shape, including narrator, series, edition, grab count and cover metadata.
+  The fork's Story Guide tab sharing test now declares the signatures of its four mocks.
+  With builds off, the tab's empty panel shows upstream's import hint, settings link and an Import
+  button. The Story Guide Plus routes `GET` and `PUT /app-settings/story-guide` and
+  `POST /story-guide-content/files/:fileId/peek` joined `uncovered-routes.fork.json` (174 routes).
+
+  Audio conversion announces the committed file swap. Web Serials announces successful chapter
+  marking and backfill after each write commits. ABS announces changes to imported attempts that
+  do not reopen an attempt, and successful sidecar cover writes from the fork cover refresher.
+  Upstream already relays ABS reopen and manual status changes through reading-attempt events,
+  playback through progress events, and sidecar metadata extraction through metadata scoring.
+
+  - **Follow-ups.** Carry Plus/BK extras and series state through copies, exports and imports.
+    Re-measure smart-scope count speed on arda and add a fork cache only if slow. Build the worker
+    image once to confirm tar 8 with the align patch. Watch Trivy with Mesa drivers.
+  - **Live checks.** Open an obfuscated-font EPUB and play index narration after the epub.js update.
+    Confirm that saving EPUB metadata still takes edition sync's metadata-only path. Check Watchlist
+    auto-grab with abridged releases (-25) and series position mismatches, which now lower scores.
+    The audit of fork counts against linked editions remains open.
+
 - **2026-11-29, upstream `1b6847ee4`, 16 commits after v3.10.0.** Eight conflicts:
   `CommandPalette.vue`, `useCommandPaletteResults.ts` and its spec, `LibraryRowActions.vue`,
   `ai-client.service.ts`, `book-dock-finalize.service.ts`, `book-request.module.ts` and
@@ -253,7 +306,7 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
   | `03ab26860` | Smart-scope reading progress, ABS and alignment                         | Keep                 | Upstream queries stored playback for audio-only books. ABS populates that playback state, and mixed-format books still depend on the fork's position projection.                                                                                                                                                         |
   | `17aba9e99` | KOReader authentication and fork progress hooks                         | Keep                 | Use upstream's header guard and throttling. The fork's KOReader changes handle reading activity after authentication.                                                                                                                                                                                                    |
   | `b7bbbfd4d` | Shell and theme                                                         | Keep                 | Take upstream's glow anchor and card spill. The fork's shell differences are independent of the glow controls.                                                                                                                                                                                                           |
-  | `2596bebef` | Half-star ratings and Hardcover                                         | Outside fork surface | Hardcover sync is upstream's module; it keeps upstream's whole-star value.                                                                                                                                                                                                                                               |
+  | `2596bebef` | Half-star ratings and Hardcover                                         | Outside fork surface | Hardcover sync now accepts half stars via migration 0174.                                                                                                                                                                                                                                                                |
   | `8095c7db5` | Annotation export                                                       | Outside fork surface | Upstream adds author names to its export contract.                                                                                                                                                                                                                                                                       |
   | `22d6ca8ac` | Mobile series filter                                                    | Outside fork surface | Upstream restores the mobile library filter independently of the fork's Watchlist and Web Serials series logic.                                                                                                                                                                                                          |
   | `b77477751` | OpenCode and Book Knowledge AI connections                              | Wrap                 | Build requests using upstream's `run.target` to preserve provider and session headers across retries. Preserve per-request temperature for the fork.                                                                                                                                                                     |
@@ -262,9 +315,6 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
   The palette component's test double now exposes Dock state. The permission catalog test
   already counts through `grantingPermissions()`, and the Watchlist release fixture still
   satisfies `ReleaseCandidateItem`. Both specs pass.
-  Upstream's `dcb084d29` adds `DELETE /reading-history/:attemptId` without an inventory row or an
-  `uncovered-routes.json` entry, so the route-coverage case fails on upstream too. The fork lists it in
-  `uncovered-routes.fork.json`; drop that row once upstream inventories the route.
 
   - **Follow-ups.** List the parent directory in request import only when the download is a folder
     (`root === localPath`). Treat only `ENOENT` as absent in index cleanup.
@@ -476,9 +526,8 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
     The bulk cover re-extract runs as upstream's bulk run; `BULK_COVER_REFRESHER` gained an optional
     `prepareBulkRun` hook that `BookReExtractCoverBulkHandler` calls (8 lines added, 6 removed in
     `book-bulk-run-handlers.ts`), and the ABS service answers with upstream's `locked` / `no-source`
-    outcomes and enqueues the cover reconciler. `useAppInfo.ts` is upstream's plus one line
-    (`loaded` stays false while the update check is unresolved, because the fork answers before the
-    check finishes).
+    outcomes and enqueues the cover reconciler. The fork's early app-info response was replaced by
+    upstream's update-check state in the 2026-12-04 merge.
   - **Adopt the method.** The "never grab a batch" rule is one condition in upstream's
     `actionReaches('pick')` (`requestSelection.ts`), with `kind` on `BookRequestSelectionEntry` filled by
     `selectMatching` from `batches.findKinds`, replacing three scattered checks. `findPortraitCandidates`
@@ -968,6 +1017,24 @@ book-move and scanner paths the slot and flag cascade together.
 
 ## Current conflict surface (semantic, `-w`)
 
+### 2026-12-04 upstream merge hooks
+
+Measured with `git diff -w --numstat upstream/main`. Before is HEAD against its merge base.
+
+| File                                                                   |            Before |      After | Hook                                                                                                  |
+| ---------------------------------------------------------------------- | ----------------: | ---------: | ----------------------------------------------------------------------------------------------------- |
+| `client/src/App.vue`                                                   |              15/9 |      23/10 | Keep the fork shell and clear both chapter saving and the narration dock.                             |
+| `client/src/features/book/components/BookCoverCard.vue`                |             29/14 |      29/17 | Keep lazy mount and keyboard focus classes alongside upstream scroll behavior.                        |
+| `client/src/features/book/components/detail/tabs/DetailsTab.vue`       |           158/153 |    149/152 | Hide the upstream card when the fork tab is available. Keep the edition sync and conversion controls. |
+| `client/src/locales/sv.json`                                           |               0/0 |       0/10 | Drop obsolete read-aloud sync messages revived by translation sync.                                   |
+| `client/src/features/book-requests/__tests__/useReleasePicker.spec.ts` |            237/21 |     244/26 | Use the fork-owned typed release fixture.                                                             |
+| `client/src/features/settings/composables/useAppInfo.ts` and its test  | fork update check |        0/0 | Use upstream app info.                                                                                |
+| `server/src/modules/app-info/app-info.service.ts` and its test         |              22/5 |        0/0 | Use upstream app info.                                                                                |
+| `server/src/modules/smart-scope/smart-scope.service.ts`                |              15/1 |        0/0 | Upstream counts books and works. The fork cache and filter helper are gone.                           |
+| `server/src/modules/story-guides/story-guides.module.ts`               |               3/1 |        3/0 | Import the selection module and apply its providers after upstream's.                                 |
+| `server/src/modules/story-guides/story-guides.service.ts`              |               1/0 |        1/0 | Attach build stats from the basis artifact.                                                           |
+| `client/src/features/story-guide-tab/`                                 |        fork-owned | fork-owned | Offer and import notices and sharing actions stay in the tab.                                         |
+
 ### 2026-11-29 upstream merge hooks
 
 Measured with `git diff -w --numstat upstream/main`. Before is HEAD against its merge base.
@@ -1080,16 +1147,16 @@ Measured against the same merge tree and upstream baseline.
 
 ### Story guide pipeline switch
 
-Measured with `git diff -w --numstat 1b6847ee4` on 2026-12-04. The table covers the switch hooks.
-The Plus-specific hooks are tracked in their own rows below.
+Measured on 2026-12-04 after the merge of upstream 9f59146e3. Counts are per hook, not whole-file:
+`git diff -w --numstat MERGE_HEAD` of a file shared with other hooks also counts the Plus-specific hooks tracked in their own rows below.
 
-| Upstream file                                              | Added | Removed | Hook                                                                                                                                                          |
-| ---------------------------------------------------------- | ----: | ------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server/src/modules/story-guides/story-guides.module.ts`   |     3 |       1 | Import `StoryGuideSelectionModule` and `storyGuideSelectionProviders`, add the module as `Selection` to imports, and list the providers after upstream's own. |
-| `server/src/modules/ai-jobs/ai-feature.ts`                 |     2 |       0 | Optional `coverageOf(artifact)` on `AiFeature`.                                                                                                               |
-| `server/src/modules/ai-jobs/ai-job-runner.service.ts`      |     1 |       1 | Assembly stores `Math.min(coverage, run.feature.coverageOf?.(artifact) ?? 1)`.                                                                                |
-| `server/src/modules/ai-jobs/ai-job-runner.service.test.ts` |    11 |       0 | Check the combined coverage with a lower, higher or absent feature value.                                                                                     |
-| `client/src/locales/en.json`                               |     8 |       0 | English labels and feedback for the pipeline settings card.                                                                                                   |
+| Upstream file                                              | Added | Removed | Hook                                                                                                                                                                  |
+| ---------------------------------------------------------- | ----: | ------: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/story-guides/story-guides.module.ts`   |     3 |       0 | Import `StoryGuideSelectionModule` and `storyGuideSelectionProviders`, add the module as `Selection` to imports, and list the providers after the ones they override. |
+| `server/src/modules/ai-jobs/ai-feature.ts`                 |     2 |       0 | Optional `coverageOf(artifact)` on `AiFeature`.                                                                                                                       |
+| `server/src/modules/ai-jobs/ai-job-runner.service.ts`      |     1 |       1 | Assembly stores `Math.min(coverage, run.feature.coverageOf?.(artifact) ?? 1)`.                                                                                        |
+| `server/src/modules/ai-jobs/ai-job-runner.service.test.ts` |    11 |       0 | Check the combined coverage with a lower, higher or absent feature value.                                                                                             |
+| `client/src/locales/en.json`                               |     8 |       0 | English labels and feedback for the pipeline settings card.                                                                                                           |
 
 The Book Knowledge file-selection hooks in `book.repository.ts` and `book-read.service.ts` are gone. The query is
 `BookKnowledgeRepository.knowledgeFileCandidates`.
@@ -1296,6 +1363,9 @@ reuse a fresh picker result for the same request, overrides, indexer mode and so
 its own result is missing or expired. The fallback derives the picker key from the existing
 cache key by changing its final `interactive` field. This avoids sending another search to private trackers.
 
+The fork-owned `client/src/features/book-requests/__tests__/releaseCandidateFixture.ts` builds full
+`ReleaseCandidateItem` fixtures for Requests, Watchlist and Web Serials composable tests.
+
 ### 2026-11-14 surface shrink after the v3.8.0 merge
 
 Measured on the v3.8.0 merge tree (`70c6a7cb0`, upstream `c77966cc5`) with
@@ -1484,6 +1554,9 @@ EPUBs with a media overlay, and `ReadingAlignmentPairService` reports no pair fo
 one (`hasReadAlong`), so nothing builds, resolves or projects whisper there, because upstream's read-aloud sync already joins a read-along to the audio and to
 the plain EPUB exactly through its SMIL playlist. Upstream has no analogue for a book without a
 read-along, so this is maintained here indefinitely under the same rules as ABS.
+
+The Position sync UI still uses the read-aloud status and error messages in English. After a
+translation sync, remove any revived `book.detail.details.readAloudSync` keys absent from English.
 
 **Owned (fork-only) modules - never conflict:** `server/src/modules/reading-alignment/`,
 `packages/types/src/reading-alignment.ts` (including the `CrossFormatResume` response),
@@ -1752,8 +1825,9 @@ titled section at or before it.
 ## Web Story Guide tab overlay
 
 The book detail page offers Story Guide after Chapters whenever the server offers story guides
-(`story-guides` supported and served or building), whatever the book's files; with the feature off the
-tab stays hidden and a `?tab=story-guide` link falls back to Details. A book without an EPUB, KEPUB,
+(`story-guides` supported and served or building), whatever the book's files. Managers who can import
+see it on servers advertising guide files even when builds are off and no guides exist. When the
+tab is hidden a `?tab=story-guide` link falls back to Details. A book without an EPUB, KEPUB,
 MOBI, AZW3 or AZW content file gets `StoryGuideTabUnavailable.vue` instead of the guide: the not-built
 panel's look without buttons, and no status, guide or recap request. `storyGuideUnavailable` picks the
 first reason that applies: audio only, any comic archive, other formats (named in the text), or no
@@ -1764,7 +1838,11 @@ status read instead of the card's polling). The tab no longer renders upstream's
 `StoryGuideTabState.vue` draws not built, building, queued, paused and failed jobs itself (a centered
 panel without a guide, a slim bar above it with one) from the same `useStoryGuideStatus` presentation,
 `perform` and `StoryGuideConfirmDialog` confirmations, and the tab's menu keeps the guide's own
-actions while job controls sit on the bar. The Timeline merges chronicle notes that repeat one
+actions while job controls sit on the bar. Copy offers and pending imports use the upstream
+presentation at the top of the tab. Restore, Export and Import use the existing tab menu and
+upstream file dialogs. Build stats follow the basis artifact when the displayed guide is a copy.
+The fork-owned `StoryGuideTabActions.spec.ts` covers the sharing actions with typed mocks.
+The Timeline merges chronicle notes that repeat one
 event per entity (same quote anchor, or the same text after whitespace collapse, within a chapter)
 into one item carrying every entity's chip. It loads format 1 from the existing
 fork content route and asks the recap route for a quote cut with `stop=0` before requesting a

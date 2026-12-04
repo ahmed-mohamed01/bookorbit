@@ -121,7 +121,7 @@ describe('BookKnowledgeModelService', () => {
   it.each(AI_ERROR_CODES)('maps the %s AI error to its HTTP status', async (code) => {
     const { service, ai } = setup();
     ai.complete.mockRejectedValueOnce(new AiError(code, 'failed'));
-    const status = code === 'budget' ? 429 : ['off', 'slot-empty', 'provider-down'].includes(code) ? 503 : 502;
+    const status = code === 'budget' ? 429 : ['off', 'slot-empty', 'provider-down', 'quota'].includes(code) ? 503 : 502;
     await expect(service.generate('p', {}, choice, call)).rejects.toMatchObject({
       status,
       ...(code === 'budget' ? { response: { errorCode: 'budget' } } : {}),

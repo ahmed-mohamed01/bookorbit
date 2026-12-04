@@ -1,0 +1,36 @@
+import type { ReleaseCandidateItem } from '@bookorbit/types'
+
+export function releaseCandidateFixture(overrides: Partial<ReleaseCandidateItem> = {}): ReleaseCandidateItem {
+  return {
+    indexerId: 1,
+    indexerName: 'Tracker',
+    guid: 'release-1',
+    title: 'Release',
+    infoUrl: null,
+    sizeBytes: null,
+    seeders: null,
+    leechers: null,
+    format: null,
+    formats: [],
+    language: null,
+    narrators: [],
+    series: [],
+    abridged: null,
+    dramatized: false,
+    grabs: null,
+    hasCover: false,
+    fileCount: null,
+    freeleech: false,
+    vipOnly: false,
+    alreadyGrabbed: false,
+    publishedAt: null,
+    audio: null,
+    score: 0,
+    tier: null,
+    inspectionWanted: false,
+    tierName: null,
+    profileMismatch: null,
+    reasons: [],
+    ...overrides,
+  }
+}

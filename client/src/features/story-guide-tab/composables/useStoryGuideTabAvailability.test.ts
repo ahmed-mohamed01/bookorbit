@@ -4,13 +4,18 @@ import { mount } from '@vue/test-utils'
 import type { BookDetail } from '@bookorbit/types'
 import { STORY_GUIDE_TAB_AVAILABLE, useStoryGuideCardOnDetails, useStoryGuideTabAvailability } from './useStoryGuideTabAvailability'
 
-const app = vi.hoisted(() => ({ feature: true }))
+const app = vi.hoisted(() => ({ feature: true, files: false }))
+const isDemoRestrictedAccount = ref(false)
 const storyGuides = ref<{ building: boolean; served: boolean } | null>(null)
 const hasPermission = vi.fn<(name: string) => boolean>(() => false)
 
-vi.mock('@/features/auth/composables/usePermissions', () => ({ usePermissions: () => ({ hasPermission }) }))
+vi.mock('@/features/auth/composables/usePermissions', () => ({ usePermissions: () => ({ hasPermission, isDemoRestrictedAccount }) }))
 vi.mock('@/features/settings/composables/useAppInfo', () => ({
-  useAppInfo: () => ({ ensureAppInfo: vi.fn<() => Promise<void>>(), supportsFeature: () => app.feature, storyGuides }),
+  useAppInfo: () => ({
+    ensureAppInfo: vi.fn<() => Promise<void>>(),
+    supportsFeature: (feature: string) => (feature === 'story-guide-files' ? app.files : app.feature),
+    storyGuides,
+  }),
 }))
 
 function book(format: string, role = 'primary') {
@@ -48,6 +53,22 @@ describe('useStoryGuideTabAvailability', () => {
     expect(useStoryGuideTabAvailability(() => book('epub')).value).toBe(true)
     storyGuides.value = { building: true, served: false }
     expect(useStoryGuideTabAvailability(() => book('m4b')).value).toBe(true)
+  })
+  it('shows the tab for eligible importers when there are no builds or guides', () => {
+    storyGuides.value = { building: false, served: false }
+    app.files = true
+    try {
+      const available = useStoryGuideTabAvailability(() => book('epub'))
+      expect(available.value).toBe(false)
+      hasPermission.mockReturnValue(true)
+      expect(useStoryGuideTabAvailability(() => book('epub')).value).toBe(true)
+      isDemoRestrictedAccount.value = true
+      expect(useStoryGuideTabAvailability(() => book('epub')).value).toBe(false)
+    } finally {
+      isDemoRestrictedAccount.value = false
+      hasPermission.mockReturnValue(false)
+      app.files = false
+    }
   })
 })
 

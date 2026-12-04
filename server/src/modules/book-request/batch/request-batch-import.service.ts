@@ -312,7 +312,7 @@ export class RequestBatchImportService implements RequestImportHook, OnApplicati
     containmentRoot: string,
     unitRowId: number,
   ): Promise<number | null> {
-    let { placement, dockRow, suffix } = await importer.claimDestination(request, root, unit);
+    let { placement, dockRow, suffix } = await importer.claimDestination(request, download, root, unit);
     await this.batches.updateUnit(unitRowId, { status: 'placing', bookDockFileId: dockRow.id });
     for (;;) {
       try {
@@ -324,7 +324,7 @@ export class RequestBatchImportService implements RequestImportHook, OnApplicati
           await this.batches.updateUnit(unitRowId, { bookDockFileId: null }).catch(() => {});
           throw error;
         }
-        ({ placement, dockRow, suffix } = await importer.claimDestination(request, root, unit, suffix + 1));
+        ({ placement, dockRow, suffix } = await importer.claimDestination(request, download, root, unit, suffix + 1));
         if ((await this.requests.findById(request.id))?.request.status !== 'importing') {
           await this.dockRepo.deleteById(dockRow.id).catch(() => {});
           await this.batches.updateUnit(unitRowId, { bookDockFileId: null });
@@ -393,7 +393,7 @@ export class RequestBatchImportService implements RequestImportHook, OnApplicati
   }
 
   private async queueBatchDockRow(requestId: number, dockFileId: number, primaryDestPath: string): Promise<void> {
-    await this.dockIngest.ingestFromWatchedFolder(primaryDestPath).catch((err: unknown) => {
+    await this.dockIngest.queuePlacedFile(primaryDestPath).catch((err: unknown) => {
       this.logger.warn(
         `[book_request.batch_import] [fail] requestId=${requestId} dockFileId=${dockFileId} error="${sanitizeLogValue(err instanceof Error ? err.message : String(err))}" - could not queue the dock row, leaving it to the watcher`,
       );

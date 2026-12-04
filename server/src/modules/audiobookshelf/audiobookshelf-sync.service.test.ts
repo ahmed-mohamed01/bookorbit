@@ -614,7 +614,9 @@ describe('AudiobookshelfSyncService.sync', () => {
     it.each(['reading', 'rereading'] as const)('notifies status and Kobo when ABS reopens as %s', async (status) => {
       const kobo = { isEnabled: vi.fn().mockResolvedValue(true), project: vi.fn().mockResolvedValue([10]) };
       const statusService = new UserBookStatusService({} as never, mockAchievementEvents as never, kobo as never);
-      const attempts = new AudiobookshelfReadingAttemptService({} as never, {} as never, {} as never, mockAchievementEvents as never, statusService);
+      const attempts = new AudiobookshelfReadingAttemptService({} as never, {} as never, {} as never, mockAchievementEvents as never, statusService, {
+        notify: vi.fn(),
+      } as never);
       mockAttempts.notifyAutoStatusChanged.mockImplementation(attempts.notifyAutoStatusChanged.bind(attempts));
       const bounced = makeMp({ isFinished: false, progress: 0.4, currentTime: 400, duration: 1000 });
       mockClient.getMe.mockResolvedValue({ mediaProgress: [bounced] });

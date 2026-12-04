@@ -1,7 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
-import type { ReleaseCandidateItem } from '@bookorbit/types'
 import { useBackgroundInspection } from '../composables/useBackgroundInspection'
+import { releaseCandidateFixture } from './releaseCandidateFixture'
 
 it('inspects wanted intersecting rows once with at most two requests and swallows failures', async () => {
   let notify: IntersectionObserverCallback
@@ -27,7 +27,7 @@ it('inspects wanted intersecting rows once with at most two requests and swallow
     },
   })
   const elements = Array.from({ length: 4 }, () => document.createElement('li'))
-  elements.forEach((el, i) => background.observe(el, { indexerId: 1, guid: String(i), inspectionWanted: i !== 3 } as ReleaseCandidateItem))
+  elements.forEach((el, i) => background.observe(el, releaseCandidateFixture({ guid: String(i), inspectionWanted: i !== 3 })))
   const entries = elements.map((target) => ({ target, isIntersecting: true }) as unknown as IntersectionObserverEntry)
   notify!(entries, {} as IntersectionObserver)
   notify!(entries, {} as IntersectionObserver)
@@ -77,7 +77,7 @@ it('ignores rows outside the viewport and unobserved rows, and stops queued work
   const removed = document.createElement('li')
   const queued = document.createElement('li')
   for (const [i, el] of [first, removed, queued].entries())
-    background!.observe(el, { indexerId: 1, guid: String(i), inspectionWanted: true } as ReleaseCandidateItem)
+    background!.observe(el, releaseCandidateFixture({ guid: String(i), inspectionWanted: true }))
   notify!([{ target: first, isIntersecting: false } as unknown as IntersectionObserverEntry], {} as IntersectionObserver)
   await flushPromises()
   expect(inspect).not.toHaveBeenCalled()
@@ -120,7 +120,7 @@ it('drops queued rows leaving the viewport and re-observes mounted rows on reset
     },
   })
   const rows = [document.createElement('li'), document.createElement('li')]
-  rows.forEach((el, i) => background.observe(el, { indexerId: 1, guid: String(i), inspectionWanted: true } as ReleaseCandidateItem))
+  rows.forEach((el, i) => background.observe(el, releaseCandidateFixture({ guid: String(i), inspectionWanted: true })))
   const notifyRows = (elements: Element[], isIntersecting: boolean) =>
     notify(
       elements.map((target) => ({ target, isIntersecting }) as unknown as IntersectionObserverEntry),

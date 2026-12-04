@@ -11,6 +11,7 @@ import { RequestFulfillmentService } from './fulfillment/request-fulfillment.ser
 import { RequestImportService } from './fulfillment/request-import.service';
 import { RequestSeedService } from './fulfillment/request-seed.service';
 import { RequestUploadService } from './fulfillment/request-upload.service';
+import { ReleaseCoverService } from './indexers/release-cover.service';
 import { RequestVerificationService } from './fulfillment/request-verification.service';
 
 const result = { releases: [], indexers: [], cached: false } as unknown as ReleaseSearchResult;
@@ -40,6 +41,7 @@ describe('BookRequestAdminForkController', () => {
           RequestSeedService,
           RequestVerificationService,
           RequestUploadService,
+          ReleaseCoverService,
         ].map((provide) => ({
           provide,
           useValue: {},

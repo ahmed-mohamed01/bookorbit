@@ -7,9 +7,9 @@ import type {
   IndexerSearchStatus,
   MonitoredFormat,
   MonitoredWorkReleasesResponse,
-  ReleaseCandidateItem,
   ReleaseSearchProgress,
 } from '@bookorbit/types'
+import { releaseCandidateFixture } from '@/features/book-requests/__tests__/releaseCandidateFixture'
 import { grabWorkRelease, streamWorkReleases } from '../api/monitored'
 import { useMonitoredReleases } from './useMonitoredReleases'
 
@@ -28,7 +28,7 @@ vi.mock('../api/monitored', () => ({
 
 const grabMock = vi.mocked(grabWorkRelease)
 const searchMock = vi.mocked(streamWorkReleases)
-const release = { guid: 'release-1', indexerId: 7, seeders: null } as ReleaseCandidateItem
+const release = releaseCandidateFixture({ indexerId: 7 })
 
 function request(id: number): BookRequestItem {
   return { id } as BookRequestItem
@@ -210,7 +210,7 @@ describe('useMonitoredReleases delivery', () => {
     await composable.search()
 
     expect(composable.deliveryFor(release)).toBe('file')
-    expect(composable.deliveryFor({ ...release, seeders: 3 } as ReleaseCandidateItem)).toBe('torrent')
+    expect(composable.deliveryFor({ ...release, seeders: 3 })).toBe('torrent')
     wrapper.unmount()
   })
 

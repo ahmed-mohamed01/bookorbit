@@ -16,7 +16,18 @@ import { useReleaseGrab, type ReleaseGrabOutcome } from '../composables/useRelea
 const request = { id: 7, status: 'approved' } as BookRequestItem
 
 function release(overrides: Partial<ReleaseCandidateItem> = {}): ReleaseCandidateItem {
-  return { indexerId: 9, guid: 'g1', vipOnly: false, ...overrides } as ReleaseCandidateItem
+  return {
+    indexerId: 9,
+    guid: 'g1',
+    vipOnly: false,
+    narrators: [],
+    series: [],
+    abridged: null,
+    dramatized: false,
+    grabs: null,
+    hasCover: false,
+    ...overrides,
+  } as ReleaseCandidateItem
 }
 
 const inspection = { status: 'ready' } as ReleaseFileInspection

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReleaseCandidateItem, ReleaseFileInspection, ReleaseInspectionRanking } from '@bookorbit/types'
+import { releaseCandidateFixture } from './releaseCandidateFixture'
 
 const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn<(url: string, init?: RequestInit) => Promise<Response>>() }))
 vi.mock('@/lib/api', () => ({ api: apiMock }))
@@ -71,7 +72,7 @@ function handFedStream() {
   }
 }
 
-const release = { indexerId: 9, guid: 'release-guid' } as ReleaseCandidateItem
+const release = releaseCandidateFixture({ indexerId: 9, guid: 'release-guid' })
 
 function searchResult(
   overrides: {
@@ -413,13 +414,13 @@ describe('useReleasePicker out-of-order searches', () => {
   it('does not let an older search overwrite the results of a newer one', async () => {
     const picker = useReleasePicker(() => true)
     const older = deferred()
-    const newest = [{ indexerId: 1, guid: 'newest' } as ReleaseCandidateItem]
+    const newest = [{ ...release, indexerId: 1, guid: 'newest' }]
     apiMock.mockImplementationOnce(() => older.pending)
     apiMock.mockResolvedValueOnce(sse(searchResult({ releases: newest })))
 
     const stale = picker.fetchReleases(7)
     await picker.fetchReleases(7, { refresh: true })
-    older.release(searchResult({ releases: [{ indexerId: 2, guid: 'stale' } as ReleaseCandidateItem] }))
+    older.release(searchResult({ releases: [{ ...release, indexerId: 2, guid: 'stale' }] }))
 
     await expect(stale).resolves.toBe(false)
     expect(picker.releases.value).toEqual(newest)
@@ -434,7 +435,7 @@ describe('useReleasePicker out-of-order searches', () => {
 
     const stale = picker.fetchReleases(7)
     picker.reset()
-    older.release(searchResult({ releases: [{ indexerId: 2, guid: 'stale' } as ReleaseCandidateItem] }))
+    older.release(searchResult({ releases: [{ ...release, indexerId: 2, guid: 'stale' }] }))
     await stale
 
     expect(picker.releases.value).toEqual([])
@@ -480,7 +481,7 @@ describe('useReleasePicker out-of-order searches', () => {
       apiMock.mockResolvedValueOnce(sse(searchResult({ releases: [release] })))
       const first = useReleasePicker(() => true)
       await first.fetchReleases(11)
-      const narrowed = [{ indexerId: 3, guid: 'narrowed' } as ReleaseCandidateItem]
+      const narrowed = [{ ...release, indexerId: 3, guid: 'narrowed' }]
       apiMock.mockResolvedValueOnce(sse(searchResult({ activeIsbn: '9781250301697', releases: narrowed })))
       await first.fetchReleases(11, { overrides: { isbn: '9781250301697' } })
 
@@ -590,6 +591,7 @@ describe('useReleasePicker streamed search', () => {
   it('ignores a snapshot and a result from a search a newer one replaced', async () => {
     const stale = handFedStream()
     const fresh = handFedStream()
+    const freshRelease = releaseCandidateFixture({ indexerId: 2, guid: 'fresh' })
     apiMock.mockImplementationOnce(() => Promise.resolve(stale.response)).mockImplementationOnce(() => Promise.resolve(fresh.response))
     const picker = useReleasePicker(() => true)
 
@@ -600,10 +602,10 @@ describe('useReleasePicker streamed search', () => {
 
     stale.sendProgress(progressOf(searchResult({ releases: [release] }), [{ indexerId: 3, indexerName: 'Slow', color: null }]))
     stale.sendResult(searchResult({ releases: [release] }))
-    fresh.sendResult(searchResult({ releases: [{ indexerId: 2, guid: 'fresh' } as ReleaseCandidateItem] }))
+    fresh.sendResult(searchResult({ releases: [freshRelease] }))
     await Promise.all([first, second])
 
-    expect(picker.releases.value).toEqual([{ indexerId: 2, guid: 'fresh' }])
+    expect(picker.releases.value).toEqual([freshRelease])
     expect(picker.pendingIndexers.value).toEqual([])
     expect(picker.loading.value).toBe(false)
   })

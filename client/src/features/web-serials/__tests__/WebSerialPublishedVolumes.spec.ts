@@ -121,6 +121,12 @@ function release(overrides: Partial<ReleaseCandidateItem> = {}): ReleaseCandidat
     title: 'Spice and Wolf v02 (2009)',
     sizeBytes: 2048,
     seeders: 5,
+    narrators: [],
+    series: [],
+    abridged: null,
+    dramatized: false,
+    grabs: null,
+    hasCover: false,
     ...overrides,
   } as ReleaseCandidateItem
 }

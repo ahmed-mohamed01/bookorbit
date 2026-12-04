@@ -1,5 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 
+import { BookChangesService } from '../../common/book-changes/book-changes.service';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import type { RequestUser } from '../../common/types/request-user';
 import { BookMetadataLockService } from '../book-metadata-lock/book-metadata-lock.service';
@@ -30,6 +31,7 @@ export class AudiobookshelfCoverRefreshService implements BulkCoverRefresher {
     private readonly repository: AudiobookshelfRepository,
     private readonly metadataService: MetadataService,
     private readonly lockService: BookMetadataLockService,
+    private readonly bookChanges: BookChangesService,
     @Optional() private readonly coverReconciler?: CoverSlotReconciler,
   ) {}
 
@@ -132,7 +134,10 @@ export class AudiobookshelfCoverRefreshService implements BulkCoverRefresher {
         continue;
       }
       const outcome = await this.metadataService.applyCoverSource(bookId, source);
-      if (outcome === 'saved') return { status: 'attempted', updated: true };
+      if (outcome === 'saved') {
+        this.bookChanges.notify({ bookIds: [bookId] });
+        return { status: 'attempted', updated: true };
+      }
       if (outcome === 'locked') return { status: 'attempted', updated: false };
     }
     return readable ? { status: 'attempted', updated: false } : { status: 'no-source' };
@@ -192,17 +197,13 @@ export class AudiobookshelfCoverRefreshService implements BulkCoverRefresher {
     return { processed, updated };
   }
 
-  private applySidecarFirstCover(
+  private async applySidecarFirstCover(
     bookId: number,
     sidecarCoverPath: string,
     file: { absolutePath: string; format: string | null } | undefined,
   ): Promise<boolean> {
-    const readOrder = resolveCoverReadOrder({
-      precedence: ['sidecar', 'embedded'],
-      primaryFile: file ? { absolutePath: file.absolutePath, format: file.format } : null,
-      sidecarCoverPath,
-    });
-    return this.metadataService.applyCoverFromSources(bookId, readOrder);
+    const result = await this.reExtractSidecarFirstItem(bookId, sidecarCoverPath, file);
+    return result.status === 'attempted' && result.updated;
   }
 
   private logSidecarFailure(bookId: number, error: unknown): void {

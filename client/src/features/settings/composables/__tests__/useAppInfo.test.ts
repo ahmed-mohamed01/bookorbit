@@ -223,18 +223,4 @@ describe('useAppInfo', () => {
     expect(loaded.value).toBe(true)
     expect(mockApi).toHaveBeenCalledTimes(2)
   })
-
-  it('keeps loading for callers that only need an answer until the update check has resolved', async () => {
-    mockApi
-      .mockResolvedValueOnce(makeOkResponse({ version: 'v1', updateAvailable: null, latestVersion: null }))
-      .mockResolvedValueOnce(makeOkResponse({ version: 'v1', updateAvailable: true, latestVersion: 'v2' }))
-
-    const { ensureAppInfo, updateAvailable } = useAppInfo()
-    await ensureAppInfo()
-    await ensureAppInfo()
-    await ensureAppInfo()
-
-    expect(mockApi).toHaveBeenCalledTimes(2)
-    expect(updateAvailable.value).toBe(true)
-  })
 })

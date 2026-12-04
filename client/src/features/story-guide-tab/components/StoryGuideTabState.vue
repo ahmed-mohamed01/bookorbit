@@ -25,11 +25,12 @@ const emit = defineEmits<{ request: [action: StoryGuideAction] }>()
 const { t } = useI18n()
 const headingId = useId()
 
-const row = computed(() => props.presentation.rows[0])
+const row = computed(() => props.presentation.rows.find(({ kind }) => kind !== 'pendingImport'))
 const progress = computed(() => (row.value?.kind === 'progress' ? row.value : null))
 const waiting = computed(() => (row.value?.kind === 'waiting' ? row.value : null))
 const notice = computed(() => (row.value?.kind === 'notice' ? row.value : null))
 const buildCard = computed(() => (row.value?.kind === 'buildCard' ? row.value : null))
+const importCard = computed(() => (row.value?.kind === 'importCard' ? row.value : null))
 const checking = computed(() => row.value?.kind === 'checking')
 const running = computed(() => !!(progress.value || waiting.value))
 const busy = computed(() => props.pending !== null)
@@ -175,6 +176,18 @@ function handleAction(action: StoryGuideAction) {
         class="text-[11.5px] underline decoration-border underline-offset-2 hover:decoration-foreground"
       >
         {{ t('book.detail.storyGuide.settingsHint') }}
+      </RouterLink>
+    </template>
+    <template v-else-if="importCard">
+      <p class="mt-2 max-w-[46ch] text-[13px] text-muted-foreground" data-testid="story-guide-tab-import-hint">
+        {{ t('book.detail.storyGuide.import.cardHint') }}
+      </p>
+      <RouterLink
+        v-if="importCard.settingsHint"
+        :to="{ name: 'settings-admin-ai' }"
+        class="text-[11.5px] underline decoration-border underline-offset-2 hover:decoration-foreground"
+      >
+        {{ t('book.detail.storyGuide.import.settingsHint') }}
       </RouterLink>
     </template>
     <p v-else-if="checking" class="mt-2 flex items-center gap-2 text-[13px] text-muted-foreground" role="status">

@@ -58,7 +58,6 @@ describe('SeriesService', () => {
   };
 
   const libraryService = {
-    findAll: vi.fn(),
     findAccessibleLibraryIds: vi.fn(),
   };
 
@@ -70,7 +69,6 @@ describe('SeriesService', () => {
     coverStore.enrichCardFaces.mockResolvedValue(undefined);
     coverStore.facesFor.mockResolvedValue(new Map());
     service = new SeriesService(seriesRepo as any, bookReadService as any, libraryService as any, coverStore as any);
-    libraryService.findAll.mockResolvedValue([{ id: 1 }, { id: 2 }]);
     libraryService.findAccessibleLibraryIds.mockResolvedValue([1, 2]);
   });
 
@@ -88,7 +86,7 @@ describe('SeriesService', () => {
     it('returns empty for no names without querying', async () => {
       await expect(service.findOwnedVolumes(reqUser(), ['  '], 3)).resolves.toEqual(new Map());
       expect(seriesRepo.findOwnedVolumes).not.toHaveBeenCalled();
-      expect(libraryService.findAll).not.toHaveBeenCalled();
+      expect(libraryService.findAccessibleLibraryIds).not.toHaveBeenCalled();
     });
 
     it('returns empty when no libraries are accessible', async () => {
@@ -155,10 +153,10 @@ describe('SeriesService', () => {
             coverBookIds: [1, 2, 3, 4],
             lastAddedAt: '2024-01-01 00:00:00',
             members: [
-              { bookId: 1, seriesIndex: '1', title: 'Stone', status: 'read' },
-              { bookId: 2, seriesIndex: '2', title: 'Chamber', status: 'read' },
-              { bookId: 3, seriesIndex: '3', title: 'Azkaban', status: 'read' },
-              { bookId: 4, seriesIndex: '5', title: 'Phoenix', status: 'reading' },
+              { bookId: 1, seriesIndex: '1', unit: null, title: 'Stone', status: 'read' },
+              { bookId: 2, seriesIndex: '2', unit: null, title: 'Chamber', status: 'read' },
+              { bookId: 3, seriesIndex: '3', unit: null, title: 'Azkaban', status: 'read' },
+              { bookId: 4, seriesIndex: '5', unit: null, title: 'Phoenix', status: 'reading' },
             ],
           }),
         ],
@@ -194,9 +192,9 @@ describe('SeriesService', () => {
             bookCount: 3,
             readCount: 2,
             members: [
-              { bookId: 11, seriesIndex: '1', title: 'One', status: 'read' },
-              { bookId: 12, seriesIndex: '2', title: 'Two', status: 'read' },
-              { bookId: 13, seriesIndex: '5', title: 'Five', status: null },
+              { bookId: 11, seriesIndex: '1', unit: null, title: 'One', status: 'read' },
+              { bookId: 12, seriesIndex: '2', unit: null, title: 'Two', status: 'read' },
+              { bookId: 13, seriesIndex: '5', unit: null, title: 'Five', status: null },
             ],
           }),
         ],
@@ -224,10 +222,10 @@ describe('SeriesService', () => {
             bookCount: 4,
             readCount: 1,
             members: [
-              { bookId: 21, seriesIndex: '1', title: 'One ebook', status: null },
-              { bookId: 22, seriesIndex: '1', title: 'One audio', status: 'read' },
-              { bookId: 23, seriesIndex: '2', title: 'Two ebook', status: 'reading' },
-              { bookId: 24, seriesIndex: '2', title: 'Two audio', status: null },
+              { bookId: 21, seriesIndex: '1', unit: null, title: 'One ebook', status: null },
+              { bookId: 22, seriesIndex: '1', unit: null, title: 'One audio', status: 'read' },
+              { bookId: 23, seriesIndex: '2', unit: null, title: 'Two ebook', status: 'reading' },
+              { bookId: 24, seriesIndex: '2', unit: null, title: 'Two audio', status: null },
             ],
           }),
         ],
@@ -253,7 +251,7 @@ describe('SeriesService', () => {
             bookCount: 900,
             readCount: 0,
             membersTruncated: true,
-            members: [{ bookId: 31, seriesIndex: '1', title: 'One', status: null }],
+            members: [{ bookId: 31, seriesIndex: '1', unit: null, title: 'One', status: null }],
           }),
         ],
         total: 1,
@@ -282,6 +280,7 @@ describe('SeriesService', () => {
             members: Array.from({ length: 300 }, (_, i) => ({
               bookId: 100 + i,
               seriesIndex: String(i + 1),
+              unit: null,
               title: `Issue ${i + 1}`,
               status: i < 60 ? 'read' : null,
             })),

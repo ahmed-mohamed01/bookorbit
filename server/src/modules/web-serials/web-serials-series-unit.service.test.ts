@@ -36,7 +36,13 @@ function setup() {
     replaceForBook: vi.fn().mockResolvedValue([]),
   };
   const identity = { normalizeName: vi.fn((name: string) => name.trim().toLowerCase() || null) };
-  const service = new WebSerialsSeriesUnitService(repo as never, bootstrap as never, memberships as never, identity as never);
+  const service = new WebSerialsSeriesUnitService(
+    repo as never,
+    bootstrap as never,
+    memberships as never,
+    identity as never,
+    { notify: vi.fn() } as never,
+  );
   return { service, repo, bootstrap, memberships, tx };
 }
 

@@ -93,7 +93,11 @@ describe('story guide status build stats', () => {
     };
     const service = new StoryGuidesService(
       feature as never,
-      { status: vi.fn().mockResolvedValue({ job: null, ahead: null, artifact }), models: vi.fn().mockResolvedValue({}) } as never,
+      {
+        status: vi.fn().mockResolvedValue({ job: null, ahead: null, artifact }),
+        artifactInfo: vi.fn().mockResolvedValue(artifact),
+        models: vi.fn().mockResolvedValue({}),
+      } as never,
       { cached: vi.fn().mockResolvedValue(text), file: vi.fn().mockResolvedValue({ id: 11, bookId: 3, format: 'epub' }) } as never,
       {
         findBook: vi.fn().mockResolvedValue({ id: 3, primaryFileId: null, formatPriority: null }),
@@ -103,6 +107,10 @@ describe('story guide status build stats', () => {
       { features: vi.fn().mockResolvedValue({ 'story-guides': { enabled: true, limits: {} } }) } as never,
       { orphanCount: vi.fn().mockResolvedValue(0) } as never,
       { estimate: vi.fn().mockResolvedValue({ words: 1, minutes: null, cost: null }) } as never,
+      {} as never,
+      {} as never,
+      { countCopies: vi.fn().mockResolvedValue(0) } as never,
+      { pending: vi.fn().mockResolvedValue(null), previousInfo: vi.fn().mockResolvedValue(null) } as never,
     );
     return service.status(3, undefined, user).then(({ status }) => status.guide);
   }

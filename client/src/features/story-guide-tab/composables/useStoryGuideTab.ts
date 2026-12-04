@@ -126,7 +126,11 @@ export function useStoryGuideTab(bookId: () => number, status: () => StoryGuideS
     applyRecap({ ...result, stop: kept ?? { state: 'skipped' } })
   }
 
-  watch([bookId, fileId, () => status()?.textKey, () => status()?.guide?.builtAt], reload, { immediate: true })
+  watch(
+    [bookId, fileId, () => status()?.textKey, () => status()?.guide?.builtAt, () => status()?.guide?.origin, () => status()?.guide?.importedAt],
+    reload,
+    { immediate: true },
+  )
   watch(section, (next) => {
     if (next === 'recap' && recap.value?.stop.state === 'skipped') void refreshRecap()
   })

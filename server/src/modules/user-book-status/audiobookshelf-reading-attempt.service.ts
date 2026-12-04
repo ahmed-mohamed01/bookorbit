@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { ReadStatus } from '@bookorbit/types';
+import { BookChangesService } from '../../common/book-changes/book-changes.service';
 import { AchievementEventsService, ACHIEVEMENT_EVENT_BOOK_STATUS_CHANGED } from '../achievement/achievement-events.service';
 import { ReadingAttemptEventsService } from './reading-attempt-events.service';
 import * as history from './reading-attempt-history.queries';
@@ -16,6 +17,7 @@ export class AudiobookshelfReadingAttemptService {
     private readonly attempts: ReadingAttemptService,
     private readonly achievementEvents: AchievementEventsService,
     private readonly statusService: UserBookStatusService,
+    private readonly bookChanges: BookChangesService,
   ) {}
 
   /**
@@ -31,6 +33,7 @@ export class AudiobookshelfReadingAttemptService {
     input: { origin: 'audiobookshelf'; startedOn: string | null; endedOn: string | null; occurredOn?: string; timeZone?: string },
   ): Promise<'imported' | 'repeat' | 'reopened'> {
     this.attempts.validateDates(input.startedOn, input.endedOn);
+    let changed = false;
     const result = await this.repo.bookTransaction(userId, bookId, async (tx): Promise<'imported' | 'repeat' | 'reopened'> => {
       if (input.endedOn === null) {
         const active = await this.repo.findActive(tx, userId, bookId);
@@ -51,6 +54,7 @@ export class AudiobookshelfReadingAttemptService {
           });
           return 'reopened';
         }
+        changed = true;
         await this.repo.createActive(tx, {
           userId,
           bookId,
@@ -64,6 +68,7 @@ export class AudiobookshelfReadingAttemptService {
       if (existing) {
         if (existing.deletedAt) return 'imported';
         if (existing.startedOn === null && input.startedOn !== null) {
+          changed = true;
           await this.repo.update(tx, userId, bookId, existing.id, { startedOn: input.startedOn });
         }
         return 'imported';
@@ -74,6 +79,7 @@ export class AudiobookshelfReadingAttemptService {
       // date, which used to violate reading_attempts_end_after_start_chk.
       const active = await this.repo.findActive(tx, userId, bookId);
       if (active && (active.startedOn === null || active.startedOn <= input.endedOn)) {
+        changed = true;
         await this.repo.update(tx, userId, bookId, active.id, {
           ...(active.startedOn === null && input.startedOn !== null ? { startedOn: input.startedOn } : {}),
           endedOn: input.endedOn,
@@ -84,6 +90,7 @@ export class AudiobookshelfReadingAttemptService {
 
       if (await repeatsLatestFinish(history, tx, userId, bookId, input.endedOn, true)) return 'repeat';
 
+      changed = true;
       await this.repo.create(tx, {
         userId,
         bookId,
@@ -95,6 +102,7 @@ export class AudiobookshelfReadingAttemptService {
       return 'imported';
     });
     if (result === 'reopened') this.events.notifyChanged(userId);
+    else if (changed) this.bookChanges.notify({ userId });
     return result;
   }
 
