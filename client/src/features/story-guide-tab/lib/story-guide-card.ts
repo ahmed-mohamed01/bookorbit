@@ -1,4 +1,5 @@
 import type { ForkStoryGuideCard, ForkStoryGuideCardSection, ForkStoryGuideEvent, StoryGuideAnchor, StoryGuideLine } from '@bookorbit/types'
+import { asSentence } from './as-sentence'
 import { factInfo, followsLine, originMark, type FactInfo } from './story-guide-series'
 
 type Visible = (anchor: StoryGuideAnchor) => boolean
@@ -98,7 +99,7 @@ function newest<T extends { through: StoryGuideAnchor }>(items: T[] | undefined,
 }
 
 export function profileLine({ text, through, origin }: StoryGuideLine): ProfileLine {
-  return { text, s: through.s, ...(origin && { mark: originMark(origin) }) }
+  return { text: asSentence(text), s: through.s, ...(origin && { mark: originMark(origin) }) }
 }
 
 /** With fallBack, an ended version gives way to the newest earlier one still open. */

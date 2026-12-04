@@ -24,8 +24,8 @@ describe('story guide cut', () => {
     expect(view.byKey.get('ana')).toMatchObject({
       aliases: [{ name: 'Annie', s: 1 }],
       profiles: [
-        { text: 'A visitor', s: 1 },
-        { text: 'A traveler', s: 0 },
+        { text: 'A visitor.', s: 1 },
+        { text: 'A traveler.', s: 0 },
       ],
     })
     expect(view.ties.map(({ key, quotes }) => [key, quotes.length])).toEqual([

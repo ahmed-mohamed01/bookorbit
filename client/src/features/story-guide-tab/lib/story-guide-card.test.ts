@@ -53,10 +53,10 @@ describe('profileCard', () => {
         ]),
       ],
     })
-    expect(profileCard(card, [], at(1), noLinks)?.intro).toEqual({ text: 'First intro', s: 0 })
-    expect(profileCard(card, [], at(3), noLinks)?.intro).toEqual({ text: 'Second intro', s: 2 })
-    expect(profileCard(card, [], at(5), noLinks)?.intro).toEqual({ text: 'First intro', s: 0 })
-    expect(profileCard(card, [], at(6), noLinks)?.intro).toEqual({ text: 'Future intro', s: 5 })
+    expect(profileCard(card, [], at(1), noLinks)?.intro).toEqual({ text: 'First intro.', s: 0 })
+    expect(profileCard(card, [], at(3), noLinks)?.intro).toEqual({ text: 'Second intro.', s: 2 })
+    expect(profileCard(card, [], at(5), noLinks)?.intro).toEqual({ text: 'First intro.', s: 0 })
+    expect(profileCard(card, [], at(6), noLinks)?.intro).toEqual({ text: 'Future intro.', s: 5 })
   })
 
   it('drops a role once its until is reached', () => {
@@ -68,7 +68,7 @@ describe('profileCard', () => {
         ]),
       ],
     })
-    expect(profileCard(card, [], at(2), noLinks)?.role).toBe('Second role')
+    expect(profileCard(card, [], at(2), noLinks)?.role).toBe('Second role.')
     expect(profileCard(card, [], at(3), noLinks)).toBeNull()
   })
 
@@ -185,9 +185,9 @@ describe('profileCard', () => {
       ],
     })
     expect(profileCard(card, [event(1, 0)], at(1), noLinks)).toEqual({
-      intro: { text: 'Brief intro', s: 0 },
+      intro: { text: 'Brief intro.', s: 0 },
       hasIntro: true,
-      role: 'guards the gate',
+      role: 'Guards the gate.',
       sections: [],
       now: null,
       texts: [],
@@ -211,7 +211,7 @@ describe('profileCard', () => {
       event(9, 6),
     ]
     const now = profileCard(card, events, at(6), noLinks)!.now!
-    expect(now.text).toBe('Resting')
+    expect(now.text).toBe('Resting.')
     expect(now.s).toBe(5)
     expect(now.events.map(({ id }) => id)).toEqual([8, 4, 5])
     expect(now.more).toBe(1)
@@ -227,7 +227,7 @@ describe('profileCard', () => {
 
   it('keeps other text sections after Now', () => {
     const card = source({ sections: [text('inStory', 'In the story', [{ through: end(0), text: 'Shows up' }])] })
-    expect(profileCard(card, [], at(1), noLinks)!.texts).toEqual([{ id: 'inStory', label: 'In the story', text: 'Shows up', s: 0 }])
+    expect(profileCard(card, [], at(1), noLinks)!.texts).toEqual([{ id: 'inStory', label: 'In the story', text: 'Shows up.', s: 0 }])
   })
 })
 

@@ -139,7 +139,7 @@ describe('StoryGuideEntitySheet', () => {
     const card = dialog().querySelector<HTMLElement>('[data-testid=story-guide-what]')!
     expect(card.textContent).toContain('A captain of the gate.')
     expect(card.textContent).not.toContain('Future profile')
-    expect(dialog().querySelector('[data-testid=story-guide-role]')!.textContent).toContain('keeps the gate')
+    expect(dialog().querySelector('[data-testid=story-guide-role]')!.textContent).toContain('Keeps the gate.')
     const profile = dialog().querySelector<HTMLElement>('[data-testid=story-guide-profile]')!
     const order = [...profile.querySelectorAll(':scope > section')].map((section) => section.getAttribute('data-testid'))
     expect(order).toEqual(['story-guide-profile-looks', 'story-guide-profile-bonds', 'story-guide-profile-skills'])

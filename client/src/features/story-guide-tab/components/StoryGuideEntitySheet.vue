@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input'
 import StoryGuideHereMark from './StoryGuideHereMark.vue'
 import StoryGuideProfileCard from './StoryGuideProfileCard.vue'
 import { entityKindColor, entityKindIcon } from '../lib/entity-kind-icon'
+import { asSentence } from '../lib/as-sentence'
 import { inStoryRows } from '../lib/in-story-rows'
 import type { ProfileCard } from '../lib/story-guide-card'
 import type { EntityView, StoryGuideView } from '../lib/story-guide-view'
@@ -208,7 +209,7 @@ async function toggleSearch() {
               </p>
               <ul v-if="now.events.length" class="mt-1 list-disc space-y-0.5 ps-4 text-xs text-muted-foreground">
                 <li v-for="event in now.events" :key="event.id">
-                  {{ event.text }}
+                  {{ asSentence(event.text) }}
                   <p v-if="event.follows" class="break-words">{{ event.follows }}</p>
                 </li>
               </ul>
@@ -333,8 +334,10 @@ async function toggleSearch() {
                         :class="entityKindColor(tie.b.kind)"
                         aria-hidden="true"
                       /><strong>{{ tie.b.name }}</strong>
-                      <span v-if="tie.note" class="block text-xs text-muted-foreground">{{ tie.note }}</span>
-                      <span v-else-if="tie.quotes[0] && 'q' in tie.quotes[0]" class="block text-xs text-muted-foreground">{{ tie.quotes[0].q }}</span>
+                      <span v-if="tie.note" class="block text-xs text-muted-foreground">{{ asSentence(tie.note) }}</span>
+                      <span v-else-if="tie.quotes[0] && 'q' in tie.quotes[0]" class="block text-xs text-muted-foreground">{{
+                        asSentence(tie.quotes[0].q)
+                      }}</span>
                     </span>
                     <span class="text-xs tabular-nums text-muted-foreground">{{ tie.quotes.length }}×</span>
                   </button>
