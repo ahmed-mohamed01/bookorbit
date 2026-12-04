@@ -3,7 +3,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { fakeStepContext, syntheticNames, syntheticText } from '../../../story-guides/pipeline/step-context.testing';
 import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-guide-subject';
 import { StoryGuideFeature } from '../../../story-guides/story-guide.feature';
-import { SelectedStoryGuideFeature } from '../../bk-pipeline/selected-story-guide-feature';
+import { SelectedStoryGuideFeature } from '../../selection/selected-story-guide-feature';
 import { mergePlusNames } from '../plus-merge';
 import { applyPlusReview } from '../plus-review';
 import { seriesClosingStep } from './series-closing';
@@ -40,13 +40,14 @@ it.each([Buffer.from('invalid gzip'), gzipSync('invalid JSON')])(
 it('retries a series resolution after the cached promise rejects', async () => {
   vi.spyOn(StoryGuideFeature.prototype, 'resolveSubject').mockResolvedValue(subject as StoryGuideSubject);
   const resolve = vi.fn().mockRejectedValueOnce(new Error('temporary failure')).mockResolvedValue({ volume: second });
-  const pipeline = { name: 'x1.w', bookKnowledge: false, steps: [], assembleVersion: 1 };
+  const pipeline = { name: 'x1.w', kind: 'plus', steps: [], assembleVersion: 1 };
   const feature = new SelectedStoryGuideFeature(
     [null, null, null, null, null, pipeline] as never,
     {} as never,
     { select: () => pipeline } as never,
     {} as never,
     { resolve, record: vi.fn() },
+    { artifactInfo: vi.fn() },
   ).forPipeline();
   const ref = { type: 'book-file', bookId: 2, fileId: 2 } as const;
   await expect(feature.resolveSubject(ref)).rejects.toThrow('temporary failure');

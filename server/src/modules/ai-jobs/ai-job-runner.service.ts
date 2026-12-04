@@ -227,7 +227,6 @@ export class AiJobRunner {
       step: step.id,
       model,
       complete: (request) => this.request(run, step, request, usage),
-      progress: (phase, done, total) => this.jobs.setProgress(run.row.id, run.owner, { phase, done, total }),
     };
     let value: CachedUnit;
     try {

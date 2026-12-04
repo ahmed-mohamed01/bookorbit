@@ -4,7 +4,7 @@ it('second acquire waits for release', async () => {
   const slot = new XraySlot();
   const first = await slot.acquire();
   expect(slot.busy()).toBe(true);
-  const entered = vi.fn();
+  const entered = vi.fn<() => void>();
   const second = slot.acquire().then((release) => {
     entered();
     return release;
@@ -20,21 +20,15 @@ it('second acquire waits for release', async () => {
   expect(slot.busy()).toBe(false);
 });
 
-it('aborted waiter is removed and the next one runs', async () => {
+it('admits waiters in acquisition order', async () => {
   const slot = new XraySlot();
   const first = await slot.acquire();
-  const controller = new AbortController();
-  const aborted = slot.acquire(controller.signal);
   const second = slot.acquire();
-  const entered = vi.fn();
+  const entered = vi.fn<() => void>();
   const third = slot.acquire().then((release) => {
     entered();
     return release;
   });
-  const reason = 'job cancelled';
-  controller.abort(reason);
-  await expect(aborted).rejects.toBe(reason);
-  await expect(slot.acquire(controller.signal)).rejects.toBe(reason);
   first();
   const release = await second;
   expect(entered).not.toHaveBeenCalled();

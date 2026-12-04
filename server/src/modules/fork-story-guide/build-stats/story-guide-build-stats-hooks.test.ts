@@ -10,7 +10,7 @@ import { AiJobWorker } from '../../ai-jobs/ai-job-worker.service';
 import { createRunnerHarness } from '../../ai-jobs/testing/in-memory-ai-jobs';
 import { StoryGuidesService } from '../../story-guides/story-guides.service';
 import { STORY_TEXT_EXTRACTION_VERSION } from '../../story-guides/text/extraction-version';
-import '../bk-pipeline/selected-story-guide-feature';
+import '../selection/selected-story-guide-feature';
 import { STORY_GUIDE_BUILD_STATS_SCHEMA_SQL } from './story-guide-build-stats-schema';
 import { StoryGuideBuildStatsSchemaBootstrapService } from './story-guide-build-stats-schema-bootstrap.service';
 import { StoryGuideBuildStatsService } from './story-guide-build-stats.service';

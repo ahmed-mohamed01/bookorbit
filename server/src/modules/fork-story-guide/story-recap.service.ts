@@ -7,7 +7,7 @@ import { BookService } from '../book/book.service';
 import { EpubDomService } from '../position-converter/epub-dom.service';
 import { ReadingHelpService } from '../reading-help/reading-help.service';
 import { StoryGuidesService } from '../story-guides/story-guides.service';
-import { bkGuideContent } from './bk-pipeline/rewrite-bk-extras';
+import { bkGuideContent } from './rewrite-bk-extras';
 import { buildStoryGuideCut, pickStretch, placeCfi, visibleSummaries } from './story-recap.core';
 
 type RecapMetrics = { chapterIndex: number | null; stretchChars: number };

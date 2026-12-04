@@ -2,14 +2,13 @@ import { BadRequestException, ConflictException, Logger, NotFoundException } fro
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { BookKnowledgeXrayRun, BookKnowledgeXrayStep } from '@bookorbit/types';
+import type { BookKnowledgeXrayRun } from '@bookorbit/types';
 import { AiError, type AiResult, type AiSlotChoice } from '../ai/ai-client.types';
-import { AiJobFailure, AiJobPause } from '../ai-jobs/ai-feature';
 import type { BookReadService } from '../book/book-read.service';
 import { readBookText } from '../story-guides/text/book-text-reader';
 import type { BookKnowledgeModelService, BookKnowledgeAiCall } from './book-knowledge-model.service';
 import type { BookKnowledgeService } from './book-knowledge.service';
-import { BK_COVERAGE_MIN_UNITS, BookKnowledgeXrayService, storyGuideCoverage, type XrayCompleter } from './book-knowledge-xray.service';
+import { BookKnowledgeXrayService } from './book-knowledge-xray.service';
 import { readEpubMetadata } from './core/epub-metadata';
 import { wordRarity } from './core/common-words';
 import { KIND_REVIEW_SYSTEM, planKindReview, reviewCheckpoint, type KindAnswer } from './core/kind-review';
@@ -73,19 +72,8 @@ const isRolePrompt = (system?: string) => system === EVERYDAY_OBJECT_REVIEW_SYST
 const blank = ({ system, user }: { system?: string; user: string }): AiResult =>
   reply(isRolePrompt(system) ? JSON.stringify(Object.fromEntries([...user.matchAll(/^id (e\d+) \|/gm)].map(([, id]) => [id, 'keep']))) : '{}');
 const answerBlank = (call: { system?: string; user: string }) => Promise.resolve(blank(call));
-/** A readable answer to every prompt, so no unit is skipped: every kind a person, every role candidate kept. */
-const answerAll = ({ system, user }: { system?: string; user: string }): Promise<AiResult> => {
-  if (isRolePrompt(system)) return answerBlank({ system, user });
-  if (system === KIND_REVIEW_SYSTEM) {
-    const items = JSON.parse(user.split('\nEntries:\n')[1]) as { id: string }[];
-    return Promise.resolve(reply(JSON.stringify(Object.fromEntries(items.map(({ id }) => [id, 'person'])))));
-  }
-  return Promise.resolve(reply('{"notes": {}, "summary": "Nerith walks.", "identity": [], "relations": []}'));
-};
 const user = { id: 1 } as never;
 const use: AiSlotChoice = { slot: 'fast', connectionId: 1, model: 'm', prices: null, jsonMode: 'none', maxOutputTokens: 4000 };
-const jobInput = (complete: XrayCompleter, signal = new AbortController().signal) => ({ bookId: 7, fileId: 41, user, use, complete, signal });
-
 describe('BookKnowledgeXrayService', () => {
   let dir: string;
   let artifact: Artifact;
@@ -191,7 +179,7 @@ describe('BookKnowledgeXrayService', () => {
 
   const reviewItems = (user: string) => JSON.parse(user.split('\nEntries:\n')[1]) as { id: string; name: string }[];
   const roleItems = (user: string) => [...user.matchAll(/^id (e\d+) \| (.+) \| \d+ sentences$/gm)].map(([, id, name]) => ({ id, name }));
-  type RoleOutcome = 'keep' | 'minor' | 'junk' | 'omit' | 'refused' | 'down' | 'malformed';
+  type RoleOutcome = 'keep' | 'minor' | 'junk' | 'omit' | 'refused' | 'malformed';
 
   /** Answers the role asks in order: the sled gets each scripted outcome, every other entry "keep". */
   function scriptRoles(kinds: Map<string, KindAnswer>, outcomes: readonly RoleOutcome[]): void {
@@ -203,7 +191,6 @@ describe('BookKnowledgeXrayService', () => {
       if (call.system === EVERYDAY_OBJECT_REVIEW_SYSTEM) {
         const outcome = outcomes[roleCall++] ?? 'keep';
         if (outcome === 'refused') return Promise.reject(new AiError('bad-request', 'The provider refused the request'));
-        if (outcome === 'down') return Promise.reject(new AiError('provider-down', 'provider down'));
         const items = roleItems(call.user);
         if (outcome === 'malformed') return Promise.resolve(reply(`{"${items[0].id}":"junk",}`));
         const answers = items
@@ -301,14 +288,6 @@ describe('BookKnowledgeXrayService', () => {
     const run = await finished(xray, await xray.start(7, user, { mode: 'fiction', fresh: true }));
     expect(run).toMatchObject({ status: 'failed', error: 'The role review answered 33% of its votes' });
     expect(complete.mock.calls.some(([{ user }]) => user.includes('notes: an object keyed by id'))).toBe(false);
-  });
-
-  it('lets a provider outage during the role review reach the job engine', async () => {
-    const kinds = roleFixture();
-    scriptRoles(kinds, ['keep', 'down', 'keep']);
-    const jobComplete = vi.fn<XrayCompleter>().mockImplementation((request) => complete({ ...request, signal: undefined } as never));
-    await expect(service().buildForStoryGuide(jobInput(jobComplete))).rejects.toMatchObject({ code: 'provider-down' });
-    expect(jobComplete.mock.calls.some(([{ user }]) => user.includes('notes: an object keyed by id'))).toBe(false);
   });
 
   it('judges a nonfiction build with the nonfiction prompt', async () => {
@@ -432,25 +411,6 @@ describe('BookKnowledgeXrayService', () => {
       expect(run).toMatchObject({ mode: 'nonfiction', modeSource: 'subjects' });
       expect(run.estimate?.steps.find(({ step }) => step === 'mode')?.calls).toBe(1);
       expect(complete).not.toHaveBeenCalled();
-    });
-
-    it('rethrows a provider outage from the mode call instead of leaving the mode to the subjects', async () => {
-      vi.mocked(readEpubMetadata).mockResolvedValueOnce({ titles: [], authors: [], subjects: ['History'] });
-      const jobComplete = vi
-        .fn<XrayCompleter>()
-        .mockImplementation((call) =>
-          call.system === XRAY_MODE_SYSTEM ? Promise.reject(new AiError('provider-down', 'provider down')) : answerBlank(call),
-        );
-      await expect(service().buildForStoryGuide(jobInput(jobComplete))).rejects.toMatchObject({ code: 'provider-down' });
-      expect(jobComplete.mock.calls.filter(([{ system }]) => system === KIND_REVIEW_SYSTEM)).toHaveLength(0);
-    });
-
-    it('rethrows a pause from the mode call', async () => {
-      const pause = new AiJobPause('over-estimate');
-      const jobComplete = vi
-        .fn<XrayCompleter>()
-        .mockImplementation((call) => (call.system === XRAY_MODE_SYSTEM ? Promise.reject(pause) : answerBlank(call)));
-      await expect(service().buildForStoryGuide(jobInput(jobComplete))).rejects.toBe(pause);
     });
   });
 
@@ -636,268 +596,9 @@ describe('BookKnowledgeXrayService', () => {
     expect(JSON.stringify(payload)).not.toContain(SECRET_TITLE);
   });
 
-  it('buildForStoryGuide sends every ask through the given completer', async () => {
-    const jobComplete = vi.fn<XrayCompleter>().mockImplementation(answerAll);
-    const jobChoice = { ...use, model: 'job-model' };
-    const payload = await service().buildForStoryGuide({ ...jobInput(jobComplete), use: jobChoice });
-    expect(payload).toMatchObject({ textKey: `bk:${FINGERPRINT}`, coverage: 1, models: { fast: jobChoice.model } });
-    expect(complete).not.toHaveBeenCalled();
-    expect(jobComplete).toHaveBeenCalledWith(expect.objectContaining({ use: jobChoice, maxOutputTokens: expect.any(Number) }));
-    expect(jobComplete.mock.calls.every(([request]) => request.use.model === jobChoice.model)).toBe(true);
-    expect(jobComplete.mock.calls.some(([request]) => request.use.maxOutputTokens === request.maxOutputTokens)).toBe(true);
-    expect(await readdir(join(dir, '7', FINGERPRINT)).catch(() => [])).not.toContain('xray-payload.json.gz');
-  });
-
-  it('buildForStoryGuide reports kinds, alias, each dense unit and finish in order', async () => {
-    const stages: [string, number, number][] = [];
-    const withProgress = vi.fn<XrayCompleter>().mockImplementation(answerBlank);
-    await service().buildForStoryGuide({ ...jobInput(withProgress), onProgress: (stage, done, total) => stages.push([stage, done, total]) });
-    const kinds = stages.filter(([stage]) => stage === 'kinds');
-    expect(kinds[0][1]).toBe(0);
-    expect(kinds.map(([, done]) => done)).toEqual(kinds.map((_, index) => index));
-    expect(kinds.at(-1)![1]).toBe(kinds.at(-1)![2]);
-    const dense = stages.filter(([stage]) => stage === 'dense');
-    const units = dense[0][2];
-    expect(units).toBeGreaterThan(0);
-    expect(dense).toEqual(Array.from({ length: units + 1 }, (_, done) => ['dense', done, units]));
-    expect(stages.map(([stage]) => stage).filter((stage, index, all) => stage !== all[index - 1])).toEqual(['kinds', 'alias', 'dense', 'finish']);
-  });
-
-  it.each([
-    ['AiJobPause', new AiJobPause('over-estimate')],
-    ['provider-down AiError', new AiError('provider-down', 'provider down')],
-  ])('buildForStoryGuide rethrows %s from the completer and writes nothing', async (_name, pause) => {
-    const pending = Promise.withResolvers<AiResult>();
-    const pausing = Promise.withResolvers<AiResult>();
-    const queue = [() => Promise.resolve(reply('{}')), () => Promise.resolve(reply('{}')), () => pausing.promise, () => pending.promise];
-    const roleReview = (system: string) => isRolePrompt(system) || system === XRAY_MODE_SYSTEM;
-    const jobComplete = vi
-      .fn<XrayCompleter>()
-      .mockImplementation((call) =>
-        isRolePrompt(call.system)
-          ? answerBlank(call)
-          : call.system === XRAY_MODE_SYSTEM
-            ? Promise.resolve(reply('unreadable'))
-            : (queue.shift() ?? (() => Promise.resolve(reply('{}'))))(),
-      );
-    const xray = service();
-    const build = xray.buildForStoryGuide(jobInput(jobComplete));
-    const settled = vi.fn();
-    void build.catch(settled);
-    await vi.waitFor(() => expect(jobComplete.mock.calls.filter(([{ system }]) => !roleReview(system)).length).toBeGreaterThanOrEqual(4));
-    pausing.reject(pause);
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(settled).not.toHaveBeenCalled();
-    await expect(xray.start(7, user)).rejects.toBeInstanceOf(ConflictException);
-    pending.resolve(reply('{"notes": {}, "summary": "Nerith walks.", "identity": []}'));
-    await expect(build).rejects.toBe(pause);
-    const stored = new XrayUnitStore(unitsPath(), { fingerprint: FINGERPRINT, promptVersion: DENSE_PROMPT_VERSION, model: use.model });
-    expect(await stored.load()).toBe(jobComplete.mock.calls.filter(([call]) => isRolePrompt(call.system)).length);
-  });
-
-  it('buildForStoryGuide waits for a running bench build instead of throwing', async () => {
-    const benchReply = Promise.withResolvers<AiResult>();
-    const jobReply = Promise.withResolvers<AiResult>();
-    complete.mockImplementationOnce(() => benchReply.promise);
-    const jobComplete = vi
-      .fn<XrayCompleter>()
-      .mockImplementationOnce(() => jobReply.promise)
-      .mockImplementation(answerAll);
-    const xray = service();
-    const bench = await xray.start(7, user);
-    const build = xray.buildForStoryGuide(jobInput(jobComplete));
-    await vi.waitFor(() => expect(complete).toHaveBeenCalled());
-    expect(jobComplete).not.toHaveBeenCalled();
-    benchReply.resolve(reply('{}'));
-    await vi.waitFor(() => expect(jobComplete).toHaveBeenCalled());
-    expect(xray.get(bench.runId).status).toBe('done');
-    await expect(xray.start(7, user)).rejects.toBeInstanceOf(ConflictException);
-    jobReply.resolve(reply('{"mode": "fiction"}'));
-    await expect(build).resolves.toMatchObject({ coverage: 1 });
-  });
-
-  it('buildForStoryGuide stops on abort', async () => {
-    const controller = new AbortController();
-    const reason = new DOMException('Job cancelled', 'AbortError');
-    const jobComplete = vi.fn<XrayCompleter>().mockImplementation(() => {
-      controller.abort(reason);
-      return Promise.resolve(reply('{}'));
-    });
-    await expect(service().buildForStoryGuide(jobInput(jobComplete, controller.signal))).rejects.toBe(reason);
-    expect(jobComplete).toHaveBeenCalledTimes(1);
-  });
-
-  it('buildForStoryGuide replays successful unit answers on a later build', async () => {
-    const answered = new Set<string>();
-    const jobComplete = vi.fn<XrayCompleter>().mockImplementation(({ system, user }) => {
-      if (!user.includes('notes: an object keyed by id')) return answerBlank({ system, user });
-      answered.add(user);
-      return Promise.resolve(reply('{"notes": {}, "summary": "Nerith walks."}'));
-    });
-    const xray = service();
-    await xray.buildForStoryGuide(jobInput(jobComplete));
-    expect(answered.size).toBeGreaterThan(0);
-    const store = new XrayUnitStore(unitsPath(), { fingerprint: FINGERPRINT, promptVersion: DENSE_PROMPT_VERSION, model: use.model });
-    expect(await store.load()).toBeGreaterThan(0);
-    const second = vi.fn<XrayCompleter>().mockImplementation(answerBlank);
-    await xray.buildForStoryGuide(jobInput(second));
-    expect(second.mock.calls.some(([request]) => answered.has(request.user))).toBe(false);
-  });
-
-  it('buildForStoryGuide replays within one replay scope and asks again under another', async () => {
-    const notes = ({ user }: { user: string }) => user.includes('notes: an object keyed by id');
-    const answer = vi
-      .fn<XrayCompleter>()
-      .mockImplementation((request) => (notes(request) ? Promise.resolve(reply('{"notes": {}, "summary": "Nerith walks."}')) : answerBlank(request)));
-    const xray = service();
-    await xray.buildForStoryGuide({ ...jobInput(answer), replayScope: '1' });
-    const asked = answer.mock.calls.filter(([request]) => notes(request)).length;
-    expect(asked).toBeGreaterThan(0);
-
-    const same = vi.fn<XrayCompleter>().mockImplementation(answer);
-    await xray.buildForStoryGuide({ ...jobInput(same), replayScope: '1' });
-    expect(same.mock.calls.filter(([request]) => notes(request))).toHaveLength(0);
-
-    const store = () => new XrayUnitStore(unitsPath(), { fingerprint: FINGERPRINT, promptVersion: DENSE_PROMPT_VERSION, model: use.model });
-    const oneGeneration = await store().load();
-
-    const rebuilt = vi.fn<XrayCompleter>().mockImplementation(answer);
-    await xray.buildForStoryGuide({ ...jobInput(rebuilt), replayScope: '2' });
-    expect(rebuilt.mock.calls.filter(([request]) => notes(request))).toHaveLength(asked);
-    // The finished rebuild drops the first generation's answers instead of keeping both.
-    expect(await store().load()).toBe(oneGeneration);
-  });
-
-  it('asks again on another connection or effort that serves the same model name', async () => {
-    const notes = ({ user }: { user: string }) => user.includes('notes: an object keyed by id');
-    const answer = vi
-      .fn<XrayCompleter>()
-      .mockImplementation((request) => (notes(request) ? Promise.resolve(reply('{"notes": {}, "summary": "Nerith walks."}')) : answerBlank(request)));
-    const xray = service();
-    await xray.buildForStoryGuide(jobInput(answer));
-    const asked = answer.mock.calls.filter(([request]) => notes(request)).length;
-    for (const other of [
-      { ...use, connectionId: 2 },
-      { ...use, effort: 'high' as const },
-    ]) {
-      const again = vi.fn<XrayCompleter>().mockImplementation(answer);
-      await xray.buildForStoryGuide({ ...jobInput(again), use: other });
-      expect(again.mock.calls.filter(([request]) => notes(request))).toHaveLength(asked);
-    }
-  });
-
-  it('buildForStoryGuide fails as unreadable without a model call when the main file changed', async () => {
-    knowledge.context.mockResolvedValue({ artifact, fingerprint: FINGERPRINT, file: { id: 99, format: 'epub', absolutePath: '/books/7b.epub' } });
-    const jobComplete = vi.fn<XrayCompleter>().mockImplementation(answerBlank);
-    await expect(service().buildForStoryGuide(jobInput(jobComplete))).rejects.toMatchObject({ reason: 'unreadable' });
-    expect(jobComplete).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ['unreadable', 99],
-    ['error', 41],
-  ])('buildForStoryGuide fails as %s for an unready index on file %s', async (reason, id) => {
-    knowledge.context.mockImplementation((_bookId, _user, _scope, required = true) => {
-      if (required) return Promise.reject(new ConflictException('Book Knowledge is not ready'));
-      return Promise.resolve({ artifact: undefined, fingerprint: FINGERPRINT, file: { id, format: 'epub', absolutePath: '/books/7.epub' } });
-    });
-    const jobComplete = vi.fn<XrayCompleter>().mockImplementation(answerBlank);
-    await expect(service().buildForStoryGuide(jobInput(jobComplete))).rejects.toMatchObject({ reason });
-    expect(knowledge.context).toHaveBeenCalledWith(7, user, 'full', false);
-    expect(jobComplete).not.toHaveBeenCalled();
-  });
-
-  it('reports the source error as unreadable for a job and preserves it for bench builds', async () => {
+  it('preserves the bench source error', async () => {
     const error = new BadRequestException('Book Knowledge cannot read the source file');
     knowledge.context.mockRejectedValue(error);
-    const jobComplete = vi.fn<XrayCompleter>();
-    const xray = service();
-    await expect(xray.buildForStoryGuide(jobInput(jobComplete))).rejects.toMatchObject({ reason: 'unreadable', message: error.message });
-    expect(jobComplete).not.toHaveBeenCalled();
-    await expect(xray.start(7, user)).rejects.toBe(error);
-  });
-
-  it('buildForStoryGuide lowers the payload coverage to the answered share of a counted step', async () => {
-    const xray = service();
-    const real = (xray as never as { steps: (...args: unknown[]) => Promise<unknown> }).steps.bind(xray);
-    vi.spyOn(xray as never as { steps: (...args: unknown[]) => Promise<unknown> }, 'steps').mockImplementation(async (...args) => {
-      const payload = await real(...args);
-      (args[0] as { run: BookKnowledgeXrayRun }).run.steps.push(step('describe', 20, 6));
-      return payload;
-    });
-    const payload = await xray.buildForStoryGuide(jobInput(vi.fn<XrayCompleter>().mockImplementation(answerAll)));
-    expect(payload.coverage).toBe(0.7);
-  });
-
-  it('keeps an error log out of a paused or cancelled story guide build', async () => {
-    const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    const pausing = vi.fn<XrayCompleter>().mockRejectedValue(new AiJobPause('over-estimate'));
-    await expect(service().buildForStoryGuide(jobInput(pausing))).rejects.toBeInstanceOf(AiJobPause);
-    const controller = new AbortController();
-    const cancelling = vi.fn<XrayCompleter>().mockImplementation(() => {
-      controller.abort();
-      return Promise.resolve(reply('{}'));
-    });
-    await expect(service().buildForStoryGuide(jobInput(cancelling, controller.signal))).rejects.toBeDefined();
-    expect(error).not.toHaveBeenCalled();
-  });
-
-  it('buildForStoryGuide preserves AiJobFailure and wraps unexpected errors', async () => {
-    const failure = new AiJobFailure('error', 'job failed');
-    const jobComplete = vi.fn<XrayCompleter>().mockRejectedValueOnce(failure).mockRejectedValue(new Error('file unreadable'));
-    const xray = service();
-    await expect(xray.buildForStoryGuide(jobInput(jobComplete))).rejects.toBe(failure);
-    await expect(xray.buildForStoryGuide(jobInput(jobComplete))).rejects.toMatchObject({ reason: 'error', message: 'file unreadable' });
-  });
-});
-
-function step(id: BookKnowledgeXrayStep['step'], units: number, skipped: number): BookKnowledgeXrayStep {
-  return {
-    step: id,
-    slot: 'fast',
-    units,
-    calls: units,
-    invalid: skipped,
-    skipped,
-    rejected: {},
-    privacy: { calls: 0, sentences: 0, characters: 0, sections: 0 },
-    start: '',
-    end: '',
-  };
-}
-
-describe('storyGuideCoverage', () => {
-  it('is the lowest answered share over the counted steps', () => {
-    expect(storyGuideCoverage([step('notes', 20, 2), step('facts', 40, 8), step('describe', 10, 0)])).toBe(0.8);
-  });
-
-  it('counts a refused or filtered unit, which is skipped after one try, against coverage', () => {
-    expect(storyGuideCoverage([step('notes', 10, 3)])).toBe(0.7);
-  });
-
-  it(`leaves out a step under ${BK_COVERAGE_MIN_UNITS} units`, () => {
-    expect(storyGuideCoverage([step('kinds', BK_COVERAGE_MIN_UNITS - 1, 4)])).toBe(1);
-  });
-
-  it(`counts a step under ${BK_COVERAGE_MIN_UNITS} units when most of it was skipped`, () => {
-    expect(storyGuideCoverage([step('notes', 8, 8)])).toBe(0);
-    expect(storyGuideCoverage([step('notes', 8, 5)])).toBe(3 / 8);
-    expect(storyGuideCoverage([step('notes', 8, 4)])).toBe(1);
-  });
-
-  it('keeps optional role batches out of kind coverage', () => {
-    const kinds = { ...step('kinds', 13, 4), counts: { roleReviewUnits: 3 }, skippedUnits: ['k1', 'r1', 'r2', 'r3'] };
-    expect(storyGuideCoverage([kinds])).toBe(0.9);
-  });
-
-  it('leaves out alias, now and about, whose empty results are normal', () => {
-    expect(storyGuideCoverage(['alias', 'now', 'about'].map((id) => step(id as BookKnowledgeXrayStep['step'], 20, 20)))).toBe(1);
-  });
-
-  it('passes a ties step whose units mostly returned valid empty replies, and fails one with more than 10% skipped', () => {
-    // Empty but valid replies are answered units, so only skipped units count against coverage.
-    expect(storyGuideCoverage([step('ties', 30, 0)])).toBe(1);
-    expect(storyGuideCoverage([step('ties', 30, 3)])).toBeGreaterThanOrEqual(0.9);
-    expect(storyGuideCoverage([step('ties', 30, 4)])).toBeLessThan(0.9);
+    await expect(service().start(7, user)).rejects.toBe(error);
   });
 });

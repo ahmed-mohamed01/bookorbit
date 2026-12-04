@@ -8,7 +8,7 @@ import type { RequestUser } from '../../common/types/request-user';
 import { BookService } from '../book/book.service';
 import { BookKnowledgeService } from '../book-knowledge/book-knowledge.service';
 import { StoryGuidesService } from '../story-guides/story-guides.service';
-import { bkGuideContent } from './bk-pipeline/rewrite-bk-extras';
+import { bkGuideContent } from './rewrite-bk-extras';
 
 @Controller('books/:bookId/knowledge/xray')
 @InteractiveOnly()

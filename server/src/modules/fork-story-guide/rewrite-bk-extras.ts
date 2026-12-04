@@ -1,6 +1,6 @@
 import type { BookKnowledgeXrayPayload, StoryGuideAnchor, StoryGuideLine, StoryGuidePayloadV1 } from '@bookorbit/types';
 
-import type { StoryGuidesService } from '../../story-guides/story-guides.service';
+import type { StoryGuidesService } from '../story-guides/story-guides.service';
 
 function anchorKey(anchor: StoryGuideAnchor): string {
   return `${anchor.s}:${'end' in anchor ? 'end' : anchor.o}`;

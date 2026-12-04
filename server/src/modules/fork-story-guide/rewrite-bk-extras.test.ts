@@ -7,7 +7,7 @@ import type {
   StoryGuidePayloadV1,
 } from '@bookorbit/types';
 
-import { applyStoryGuideFixes, type StoryGuideFixInput } from '../../story-guides/fixes/apply-fixes';
+import { applyStoryGuideFixes, type StoryGuideFixInput } from '../story-guides/fixes/apply-fixes';
 import { rewriteBkExtras } from './rewrite-bk-extras';
 
 const at = { s: 0, o: 2, q: 'First sighting', n: 3 } satisfies BookKnowledgeXrayAnchor;

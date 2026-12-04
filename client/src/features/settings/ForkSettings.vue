@@ -11,6 +11,8 @@ import EditionSyncSettings from '@/features/edition-sync/components/EditionSyncS
 import { provideEditionSyncAdmin } from '@/features/edition-sync/composables/useEditionSyncAdmin'
 import { useEditionSyncSettings } from '@/features/edition-sync/composables/useEditionSyncSettings'
 
+import StoryGuidePipelineSettings from '@/features/story-guide-tab/components/StoryGuidePipelineSettings.vue'
+
 const { t } = useI18n()
 const { hasPermission } = usePermissions()
 const { settings } = useEditionSyncSettings()
@@ -59,5 +61,7 @@ function handleSettingsSaved() {
     <EditionSyncBooksList v-if="showBooks" ref="booksList" :run-active="runActive" />
 
     <CoverThumbnailBackfillSettings v-if="canAdminEditionSync" />
+
+    <StoryGuidePipelineSettings v-if="canAdminEditionSync" />
   </div>
 </template>

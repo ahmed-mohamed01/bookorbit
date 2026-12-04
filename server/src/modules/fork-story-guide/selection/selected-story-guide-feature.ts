@@ -1,14 +1,16 @@
-import type { AiJobModels, AiJobSubjectRef, ForkStoryGuideBuildStats } from '@bookorbit/types';
+import type { AiJobEstimate, AiJobModels, AiJobSubjectRef, ForkStoryGuideBuildStats } from '@bookorbit/types';
 
 import type { AiJobRow } from '../../../db/schema';
 import type { AiArtifactInfo } from '../../ai-jobs/ai-artifact.repository';
-import type { AiFeature, AiSubject } from '../../ai-jobs/ai-feature';
+import type { AiEstimateReuse, AiFeature, AiRefusal, AiSubject } from '../../ai-jobs/ai-feature';
+import type { AiJobsService } from '../../ai-jobs/ai-jobs.service';
 import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
 import type { SeriesStateService } from '../plus/series/series-state.service';
 import type { StoryGuideBuildStatsService } from '../build-stats/story-guide-build-stats.service';
 import { plusModelChoices } from '../plus/plus-model-requests';
-import { BkStoryGuideFeature } from './bk-story-guide-feature';
-import type { BkStoryGuideRunner } from './bk-story-guide-runner.service';
+import type { StoryGuideEstimator } from '../../story-guides/story-guide-estimator.service';
+import { StoryGuideFeature } from '../../story-guides/story-guide.feature';
+import { PlusStoryGuideFeature } from './plus-story-guide-feature';
 import type { SelectedStoryGuidePipeline } from './selected-story-guide-pipeline';
 
 declare module '../../ai-jobs/ai-feature' {
@@ -27,16 +29,15 @@ declare module '../../story-guides/story-guide.feature' {
   }
 }
 
-class PlusSeriesStoryGuideFeature extends BkStoryGuideFeature {
+class PlusSeriesStoryGuideFeature extends PlusStoryGuideFeature {
   private resolved?: { key: string; seed: ReturnType<SeriesStateService['resolve']> };
 
   constructor(
-    deps: ConstructorParameters<typeof BkStoryGuideFeature>[0],
-    runner: ConstructorParameters<typeof BkStoryGuideFeature>[1],
+    deps: ConstructorParameters<typeof StoryGuideFeature>,
     name: string,
     private readonly series: Pick<SeriesStateService, 'resolve'>,
   ) {
-    super(deps, runner, false, name);
+    super(deps, name);
   }
 
   override async resolveSubject(ref: AiJobSubjectRef): Promise<StoryGuideSubject> {
@@ -53,37 +54,57 @@ class PlusSeriesStoryGuideFeature extends BkStoryGuideFeature {
   }
 }
 
-export class SelectedStoryGuideFeature extends BkStoryGuideFeature {
+export class SelectedStoryGuideFeature extends StoryGuideFeature {
   constructor(
-    private readonly shared: ConstructorParameters<typeof BkStoryGuideFeature>[0],
-    private readonly bkRunner: Pick<BkStoryGuideRunner, 'enabled' | 'sourceFileId'>,
+    private readonly shared: ConstructorParameters<typeof StoryGuideFeature>,
+    private readonly upstreamEstimator: StoryGuideEstimator,
     private readonly selection: SelectedStoryGuidePipeline,
     private readonly stats: Pick<StoryGuideBuildStatsService, 'record' | 'forArtifact'>,
     private readonly series: Pick<SeriesStateService, 'resolve' | 'record'>,
+    private readonly jobs: Pick<AiJobsService, 'artifactInfo'>,
   ) {
-    super(shared, bkRunner);
+    super(...shared);
     Object.defineProperties(this, {
       steps: { get: () => selection.steps },
       pipeline: { get: () => selection.select().name },
     });
   }
 
-  forPipeline(name?: string): BkStoryGuideFeature & Pick<AiFeature, 'modelChoices'> {
+  forPipeline(name?: string): StoryGuideFeature & Pick<AiFeature, 'modelChoices' | 'coverageOf'> {
     const pipeline = this.selection.select(name);
     const [texts, repository, settings, books, estimator] = this.shared;
-    const shared: ConstructorParameters<typeof BkStoryGuideFeature>[0] = [texts, repository, settings, books, estimator, pipeline];
-    const feature = pipeline.bookKnowledge
-      ? new BkStoryGuideFeature(shared, this.bkRunner, pipeline.bookKnowledge, pipeline.name)
-      : new PlusSeriesStoryGuideFeature(shared, this.bkRunner, pipeline.name, this.series);
-    return pipeline.bookKnowledge ? feature : Object.assign(feature, { modelChoices: plusModelChoices });
+    if (pipeline.kind === 'upstream') return new StoryGuideFeature(texts, repository, settings, books, this.upstreamEstimator, pipeline);
+    const feature = new PlusSeriesStoryGuideFeature([texts, repository, settings, books, estimator, pipeline], pipeline.name, this.series);
+    return Object.assign(feature, { modelChoices: plusModelChoices });
+  }
+
+  override stepsToRun(reuse: Pick<AiEstimateReuse, 'kind' | 'models' | 'artifact'>): string[] {
+    return this.forPipeline().stepsToRun(reuse);
+  }
+
+  override estimate(subject: StoryGuideSubject, reuse: AiEstimateReuse): Promise<AiJobEstimate> {
+    return this.forPipeline().estimate(subject, reuse);
+  }
+
+  override check(subject: StoryGuideSubject): Promise<AiRefusal | null> {
+    return this.forPipeline().check(subject);
+  }
+
+  coverageOf(artifact: unknown): number {
+    return this.forPipeline().coverageOf?.(artifact) ?? 1;
   }
 
   modelChoices(models: AiJobModels): AiJobModels {
-    return this.selection.select().bookKnowledge ? models : plusModelChoices(models);
+    return this.selection.select().kind === 'upstream' ? models : plusModelChoices(models);
   }
 
   async published(row: AiJobRow): Promise<void> {
-    const feature = this.forPipeline(row.pipeline);
+    let feature = this.forPipeline(row.pipeline);
+    if (feature.pipeline !== row.pipeline) {
+      // Legacy job rows retain their enqueue name even when the worker publishes under a different pipeline.
+      const artifact = await this.jobs.artifactInfo(row.feature, row.subjectKey).catch(() => null);
+      if (artifact?.jobId === row.id) feature = this.forPipeline(artifact.pipeline);
+    }
     await Promise.all([
       this.stats.record(row, () => feature.steps),
       feature instanceof PlusSeriesStoryGuideFeature ? this.series.record(row) : undefined,
@@ -92,9 +113,5 @@ export class SelectedStoryGuideFeature extends BkStoryGuideFeature {
 
   buildStats(artifact: AiArtifactInfo, withCost: boolean) {
     return this.stats.forArtifact(artifact, withCost);
-  }
-
-  override buildable() {
-    return this.forPipeline().buildable();
   }
 }

@@ -59,8 +59,6 @@ export interface AiStepContext<Subject extends AiSubject = AiSubject> extends Ai
   model: string | null;
   /** A request on the step's slot for this job. A refused or filtered reply leaves the unit out. */
   complete(request: AiStepRequest): Promise<AiResult>;
-  /** Fork hook: what a long unit is doing, written as the job's progress until the unit ends. */
-  progress?(phase: string, done: number, total: number): Promise<void>;
 }
 
 export interface AiAssembleContext<Subject extends AiSubject = AiSubject> extends AiRunContext<Subject> {

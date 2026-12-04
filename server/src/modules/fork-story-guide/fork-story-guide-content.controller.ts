@@ -7,7 +7,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { RequestUser } from '../../common/types/request-user';
 import { StoryGuideContentQueryDto } from '../story-guides/dto/story-guide.dto';
 import { StoryGuidesService } from '../story-guides/story-guides.service';
-import { bkGuideContent } from './bk-pipeline/rewrite-bk-extras';
+import { bkGuideContent } from './rewrite-bk-extras';
 
 @Controller('story-guide-content/files/:fileId')
 @InteractiveOnly()

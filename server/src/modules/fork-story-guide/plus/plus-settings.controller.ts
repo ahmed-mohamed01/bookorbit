@@ -1,14 +1,14 @@
 import { Body, Controller, Get, Put } from '@nestjs/common';
-import { AuditAction, AuditResource, Permission } from '@bookorbit/types';
+import { AuditAction, AuditResource, Permission, type ForkStoryGuideSettings } from '@bookorbit/types';
 import { IsBoolean, IsIn } from 'class-validator';
 import { InteractiveOnly } from '../../../common/decorators/api-key-policy.decorator';
 import { Auditable } from '../../../common/decorators/auditable.decorator';
 import { RequirePermission } from '../../../common/decorators/require-permission.decorator';
-import { STORY_GUIDE_MODES, StoryGuidePlusSettingsService, type StoryGuidePlusSettings } from './plus-settings.service';
+import { STORY_GUIDE_MODES, StoryGuidePlusSettingsService } from './plus-settings.service';
 
-class UpdateStoryGuidePlusSettingsDto implements StoryGuidePlusSettings {
+export class UpdateStoryGuidePlusSettingsDto implements ForkStoryGuideSettings {
   @IsIn(STORY_GUIDE_MODES)
-  pipeline!: StoryGuidePlusSettings['pipeline'];
+  pipeline!: ForkStoryGuideSettings['pipeline'];
 
   @IsBoolean()
   cards!: boolean;

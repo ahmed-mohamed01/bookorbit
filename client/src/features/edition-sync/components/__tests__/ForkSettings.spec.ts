@@ -30,6 +30,10 @@ vi.mock('@/features/edition-sync/components/EditionSyncAdminSettings.vue', () =>
   default: { template: '<div data-section="server" />' },
 }))
 
+vi.mock('@/features/story-guide-tab/components/StoryGuidePipelineSettings.vue', () => ({
+  default: { template: '<div data-section="story-guide" />' },
+}))
+
 import ForkSettings from '@/features/settings/ForkSettings.vue'
 import { useEditionSyncSettings } from '@/features/edition-sync/composables/useEditionSyncSettings'
 
@@ -51,10 +55,10 @@ describe('ForkSettings', () => {
     useEditionSyncSettings().settings.value = null
   })
 
-  it('orders preferences, Server, Indexing and Books for someone holding both permissions', () => {
+  it('orders preferences, Server, Indexing, Books and Story Guide for someone holding both permissions', () => {
     allow(Permission.EditionSync, Permission.ManageAppSettings)
     const wrapper = mount(ForkSettings)
-    expect(sections(wrapper)).toEqual(['user', 'server', 'indexing', 'books'])
+    expect(sections(wrapper)).toEqual(['user', 'server', 'indexing', 'books', 'story-guide'])
     expect(wrapper.text()).toContain('Your preferences')
     expect(wrapper.text()).toContain('Server')
     expect(mocks.adminLoad).toHaveBeenCalledTimes(1)
@@ -67,10 +71,10 @@ describe('ForkSettings', () => {
     expect(mocks.adminLoad).not.toHaveBeenCalled()
   })
 
-  it('shows only Server and Indexing with the manage settings permission', () => {
+  it('shows Server, Indexing and Story Guide with the manage settings permission', () => {
     allow(Permission.ManageAppSettings)
     const wrapper = mount(ForkSettings)
-    expect(sections(wrapper)).toEqual(['server', 'indexing'])
+    expect(sections(wrapper)).toEqual(['server', 'indexing', 'story-guide'])
   })
 
   it('hides the books until the settings load, and while the server switch is off', async () => {

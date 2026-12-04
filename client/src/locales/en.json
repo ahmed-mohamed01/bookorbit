@@ -9978,6 +9978,14 @@
         }
       },
       "storyGuideTab": {
+        "settings": {
+          "heading": "Story Guide pipeline",
+          "plus": "Use Story Guide Plus",
+          "cards": "Character cards",
+          "help": "Pipeline changes apply to the next build. Existing guides from a different pipeline show as outdated.",
+          "loadError": "Story Guide settings could not be loaded.",
+          "saveError": "Story Guide settings could not be saved."
+        },
         "sections": {
           "recap": "Story so far",
           "timeline": "Timeline",

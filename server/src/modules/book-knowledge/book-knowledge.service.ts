@@ -84,9 +84,6 @@ export class BookKnowledgeService implements OnApplicationBootstrap, OnModuleDes
     const identity = file.fileHash ? `${file.fileHash}:${info.size}` : `nohash:${info.size}:${info.mtimeMs}`;
     return { file, fingerprint: createHash('sha256').update(identity).digest('hex') };
   }
-  enabled(): Promise<boolean> {
-    return this.settings.enabled();
-  }
   async sourceFileId(bookId: number): Promise<number | null> {
     return (await this.knowledgeFile(bookId))?.id ?? null;
   }

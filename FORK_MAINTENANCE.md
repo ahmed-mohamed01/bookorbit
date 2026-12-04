@@ -1078,19 +1078,20 @@ Measured against the same merge tree and upstream baseline.
 | `client/src/features/book-requests/requestStatusCard.ts` |          0/0 |         4/1 | Reuses the batch predicate and outcome copy for the detail card.                      |
 | `client/src/locales/en.json`                             |      2888/48 |     2895/49 | Adds labels and summaries for dock discards and print download history.               |
 
-### Book Knowledge as the story guide
+### Story guide pipeline switch
 
-Measured with `git diff -w --numstat upstream/main` on 2026-11-26 (36 added, 3 removed, 26 of the added in one test).
+Measured with `git diff -w --numstat 1b6847ee4` on 2026-12-04. The table covers the switch hooks.
+The Plus-specific hooks are tracked in their own rows below.
 
-| Upstream file                                              | Added | Removed | Hook                                                                                                                                                                        |
-| ---------------------------------------------------------- | ----: | ------: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server/src/modules/story-guides/story-guides.module.ts`   |     3 |       1 | Import the fork module and providers, add `BkPipelineModule` to `imports`, and list `...bkStoryGuidePipelineProviders` after upstream's own `STORY_GUIDE_PIPELINE` provider |
-| `server/src/modules/story-guides/story-guides.service.ts`  |     1 |       1 | `statusFor` passes `own.enabled && (await this.feature.buildable?.()) !== false` to `buildReason`, so Build is not offered while Book Knowledge is off                      |
-| `server/src/modules/ai-jobs/ai-feature.ts`                 |     4 |       0 | Optional `progress(phase, done, total)` on `AiStepContext`; optional `coverageOf(artifact)` on `AiFeature`                                                                  |
-| `server/src/modules/ai-jobs/ai-job-runner.service.ts`      |     2 |       1 | `runUnit`'s context passes `progress` to the lease-guarded `AiJobRepository.setProgress`; `assemble` stores `Math.min(coverage, run.feature.coverageOf?.(artifact) ?? 1)`   |
-| `server/src/modules/ai-jobs/ai-job-runner.service.test.ts` |    26 |       0 | A unit's own progress lands between the step's start and its final count; the stored coverage is the lower of the engine's and `coverageOf`'s                               |
+| Upstream file                                              | Added | Removed | Hook                                                                                                                                                          |
+| ---------------------------------------------------------- | ----: | ------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/story-guides/story-guides.module.ts`   |     3 |       1 | Import `StoryGuideSelectionModule` and `storyGuideSelectionProviders`, add the module as `Selection` to imports, and list the providers after upstream's own. |
+| `server/src/modules/ai-jobs/ai-feature.ts`                 |     2 |       0 | Optional `coverageOf(artifact)` on `AiFeature`.                                                                                                               |
+| `server/src/modules/ai-jobs/ai-job-runner.service.ts`      |     1 |       1 | Assembly stores `Math.min(coverage, run.feature.coverageOf?.(artifact) ?? 1)`.                                                                                |
+| `server/src/modules/ai-jobs/ai-job-runner.service.test.ts` |    11 |       0 | Check the combined coverage with a lower, higher or absent feature value.                                                                                     |
+| `client/src/locales/en.json`                               |     8 |       0 | English labels and feedback for the pipeline settings card.                                                                                                   |
 
-The Book Knowledge file-selection hooks in `book.repository.ts` and `book-read.service.ts` are gone: the query is
+The Book Knowledge file-selection hooks in `book.repository.ts` and `book-read.service.ts` are gone. The query is
 `BookKnowledgeRepository.knowledgeFileCandidates`.
 
 ### Story Guide Plus batch 1
@@ -1101,7 +1102,7 @@ The Book Knowledge file-selection hooks in `book.repository.ts` and `book-read.s
 
 ### Story Guide Plus batch 2
 
-The existing provider registration in `story-guides.module.ts` serves both fork pipelines.
+The existing provider registration in `story-guides.module.ts` serves both pipeline choices.
 Batch 2 adds the following line replacements. Counts are relative to the end of batch 1.
 
 | Upstream file                                         | Added | Removed | Hook                                                                                                  |
@@ -1218,7 +1219,7 @@ change from earlier fork changes in the same files.
 | Upstream file                                             | Feature added / removed | Total added / removed | Hook                                                                                                 |
 | --------------------------------------------------------- | ----------------------: | --------------------: | ---------------------------------------------------------------------------------------------------- |
 | `server/src/modules/ai-jobs/ai-job-worker.service.ts`     |                   1 / 0 |                 1 / 0 | After a completed job's timings are learned, call the registered feature's optional `published(row)` |
-| `server/src/modules/story-guides/story-guides.service.ts` |                   1 / 0 |                 2 / 1 | `statusFor` merges the feature's optional `buildStats(artifact, withCost)` into `guide`              |
+| `server/src/modules/story-guides/story-guides.service.ts` |                   1 / 0 |                 1 / 0 | `statusFor` merges the feature's optional `buildStats(artifact, withCost)` into `guide`              |
 | `client/src/locales/en.json`                              |                  10 / 0 |             2913 / 47 | `book.detail.storyGuideTab.buildStats` copy                                                          |
 
 The `StoryGuideInfo.build` field is a module augmentation in the fork types file
@@ -1894,7 +1895,9 @@ reader. Real KEPUB mapping is deferred; no link beats a wrong link. An OPF whose
 converter's indexes against foliate's; that is the same limit the recap has.
 
 **Owned (fork-only) files:** `client/src/features/story-guide-tab/`,
-`packages/types/src/fork-story-recap.ts` and `packages/types/src/fork-story-guide-peek.ts`. The cut extends the existing
+`packages/types/src/fork-story-recap.ts` and `packages/types/src/fork-story-guide-peek.ts`.
+The Settings > Fork card is `story-guide-tab/components/StoryGuidePipelineSettings.vue`, mounted
+in `client/src/features/settings/ForkSettings.vue`. The cut extends the existing
 `server/src/modules/fork-story-guide/` recap route. The hooks above register the web surface.
 Disabling the page's availability provider falls back to Details, preserving the original card.
 
@@ -1910,7 +1913,7 @@ service, repository, `pgTable`, bootstrap SQL and its bootstrap service, tests);
 `packages/types/src/fork-story-guide-build.ts`; `client/src/features/story-guide-tab/components/StoryGuideBuildStats.vue`
 and `lib/story-guide-build-stats.ts`. `SelectedStoryGuideFeature` declares and implements the two optional
 hooks (`AiFeature.published`, `StoryGuideFeature.buildStats`) and takes the service from
-`bkStoryGuidePipelineProviders`; `BkPipelineModule` provides the repository and the bootstrap.
+`storyGuideSelectionProviders`; `StoryGuideSelectionModule` provides the repository and the bootstrap.
 
 **Why at publish time.** A later job for the same book, even a cancelled or failed one, re-stamps every
 cached `ai_job_steps` row it reuses to itself, and `ai_step_timings` keeps only five runs per step and model.
@@ -1932,7 +1935,7 @@ a failure never fails the job or the status.
 `StoryGuideBuildStatsSchemaBootstrapService`), never a Drizzle migration. Upstream ignores the table.
 
 **Removal.** Delete the two hook lines in `ai-job-worker.service.ts` and `story-guides.service.ts`, the
-`build-stats/` folder, its providers in `bk-story-guide-pipeline.module.ts`, the `stats` argument and the two
+`build-stats/` folder, its providers in `story-guide-selection.module.ts`, the `stats` argument and the two
 hook methods in `selected-story-guide-feature.ts`, the types file and its re-export, the footer component
 and the `buildStats` locale keys. Drop `fork_story_guide_build_stats` if discarding the data.
 
@@ -2335,7 +2338,7 @@ stored and replayed like the other steps) on the fast slot that sends the title,
 subjects and the first 2,500 body words, else EPUB subjects or Kindle catalog genres when the call
 fails or stays unreadable after one retry. The run records `modeSource` (`override`, `model` or
 `subjects`) and the payload carries `mode` and `modeSource`. A dry run plans the call and keeps the
-subject mode. `XRAY_MODE_VERSION` is a `BK_PROMPT_VERSION` part.
+subject mode.
 **Junk judge** (`xray/xray-role-review.ts`). After kind review and cast selection, every admitted
 entry except the narrator, characters included, is labelled keep, minor or junk by the fast slot:
 batches of about 12 cut at stable hash points of the sorted term keys (so one changed entry re-asks
@@ -2345,8 +2348,7 @@ temperature 0.7. Fiction and nonfiction have their own prompts (`EVERYDAY_OBJECT
 keep, and nothing is judged by the words in its name. Tally: 3 of 3 junk removes, 2 of 3 asks 2 more
 votes and removes at 4 of 5; a character needs every vote junk (5 of 5 after escalation); 2 minor
 votes mark the entry minor. A missing vote counts as keep, but more than a third missing fails the
-build as `low-coverage`. Only `bad-request` refusals are downgraded to an unreadable answer; pause
-codes (`provider-down`, `budget` and the rest) reach the job engine, and so does the mode call's.
+build as `low-coverage`. The bench run fails on provider outages during mode classification or role review.
 Fused names (an entry that only joins other character or group entries) are dropped before fragment
 pruning, names that differ only by case, spacing or punctuation fold into the more mentioned
 spelling, and the merge step never joins a fused name to one of its parts. A whole name rejected
@@ -2409,6 +2411,9 @@ migration; its own `book-knowledge.config.ts` for `BOOK_KNOWLEDGE_GLINER_THREADS
 `server/scripts/book-knowledge-*`, `server/scripts/gliner-parity.*`,
 `client/src/features/book-knowledge/`, `packages/types/src/book-knowledge.ts`.
 
+The pipeline switch cleanup removes the unused Book Knowledge `enabled()` wrapper and the X-Ray slot's
+unused abort path. `XrayCompleter` is internal to the standalone X-Ray service. These edits stay in the overlay.
+
 Initial overlay measured 2026-11-24 with `git diff -w HEAD --stat` on the uncommitted branch
 (17 upstream source files, 91 lines added + removed). On 2026-11-25 the two file-selection hooks in
 `book.repository.ts` and `book-read.service.ts` moved into `BookKnowledgeRepository.knowledgeFileCandidates`,
@@ -2450,137 +2455,56 @@ undefined and need guards at four non-test upstream sites (`ai-budget.service.ts
 that touches those literals, keep the entry; if a test literal is rewritten to spread over
 `AI_FEATURES`, drop it.
 
-## Book Knowledge as the story guide
+## Story guide pipeline switch
 
-Build and Update on the Story guide card run Book Knowledge (BK) through upstream's AI job engine.
-The pipeline has one `bk` step on the `fast` slot and one unit per book. The runner waits for the
-BK index and a shared build slot, honours job cancellation and reuses the BK unit cache within one
-job generation: the runner passes `String(ctx.job.generation)` as `buildForStoryGuide`'s `replayScope`,
-which joins every stored answer's request hash, so Continue, Retry and Update replay while Rebuild asks
-the model again (a finished build compacts the unit file to its own generation; the bench passes no scope). Build
-calls go through `ctx.complete`, so the job's recorded model, cost tracking and story-guide budget
-apply. The admin bench runs independently of the job engine and shares the build code.
+Settings > Fork offers Story Guide Plus and Character cards to users with Manage App Settings.
+GET and PUT `/api/v1/app-settings/story-guide` read and replace `{ pipeline, cards }`. The values for
+`pipeline` are `plus` and `upstream`. The managed key stays `ai.fork.story-guide`. At startup only a
+stored `upstream` selects upstream. Missing, invalid and legacy `book-knowledge` values select Plus.
+Cards default to true and retain their saved value while the upstream pipeline is selected. Reads
+leave the stored settings as they were.
 
-**Switches.** `BkStoryGuideFeature` extends upstream's `StoryGuideFeature` and is provided under its token
-after upstream's provider (the later provider wins, as for the estimator). Its `check` refuses with `off`
-while BK's own switch or its AI feature row is off, and with `unreadable` for a file BK does not build
-from; otherwise it calls upstream's `check`. The engine therefore never creates or retries such a job.
-The runner keeps its own checks for jobs queued before a switch changed. A pause with `off` was rejected:
-`AiJobPauses.blocker` only reads the story-guide switch, so the minute sweep would resume and re-pause the
-job forever. For the status, the subclass implements `buildable()`, declared as an optional member of
-`StoryGuideFeature` by module augmentation in `bk-story-guide-feature.ts`; upstream's `statusFor` reads it
-in one line, so Build is not offered (reason `off`) while BK is off. The card and the tab then show
-upstream's "story guides are turned off" copy, since the status cannot tell the two switches apart.
+The selected feature captures the active name when a job is enqueued. For existing jobs it uses an
+exact upstream name, the named Plus cards variant, or the section and cards option encoded in a cut
+name. Older Plus names ending in a `.p<number>` suffix use the current Plus steps with the cards
+variant indicated by the name. Former Book Knowledge names, older upstream names and unknown names
+fall back to the current selection. A queued Book Knowledge job starts the selected steps with no
+matching Book Knowledge unit cache and stores the concrete pipeline name with the finished artifact.
 
-**Build progress.** `AiStepContext` carries an optional `progress(phase, done, total)` that `runUnit` passes
-to the lease-guarded `AiJobRepository.setProgress` (a write after pause, cancel or takeover is a no-op).
-BK's `buildForStoryGuide` takes an optional `onProgress(stage, done, total)`: `kinds` per review batch,
-`alias` before the dense pass, `dense` from `runDense`'s `onUnit` (0 of n, then after each unit), and
-`finish`. `BkStoryGuideProgress` maps these onto upstream's phase names (`text` and `names` from the index
-wait, `review`, `lines`, `assemble`), writes a phase change at once, the same phase at most once a second
-and the last unit always, and skips a write equal to the last one (the index poll repeats itself). The newest
-dropped value lands when the second is up, on an unref'd timer, and `settled()` flushes it before the build
-returns, so no timer outlives the build. Writes are chained in order and a failed write is swallowed. Upstream's card, the Jobs
-page and the tab read the same phases. Minutes left is timed in memory by the running build from its last
-four description chunks, shown only in `lines` after three chunks; another server answering the poll
-shows none. Only the one-unit `bk` step may call `progress`: a step with parallel units would fight the
-engine's own counter. The two BK hooks (`onUnit` in `xray/dense/dense-run.ts`, `onProgress` in
-`book-knowledge-xray.service.ts`) belong to the Book Knowledge session's files; keep them on rebase.
+The upstream factory, estimator and feature serve the upstream path directly. Plus retains its
+step versions, saved-mode lookup, model choices, series state, cut estimation and coverage. Build
+stats are recorded for both pipelines. When a legacy job publishes under a new name, the stored
+artifact supplies the pipeline for build stats and series publication. The optional coverage hook lets Plus lower engine coverage
+for cut builds. Existing format 1 Book Knowledge guides stay readable and show as outdated. The
+fork content route, recap and Book Knowledge reader apply the extras rewrite after upstream reader
+fixes. The existing ETag suffix accounts for that rewrite. An upstream guide may return 404 in the
+Book Knowledge X-Ray viewer and may lack the chronicle cut in recap.
 
-**Coverage.** The engine sees one unit, so its 0.9 floor never fires; BK measures its own.
-`buildForStoryGuide` lowers the payload's `coverage` to the lowest share of units that returned a valid
-answer over `BK_COVERAGE_STEPS` (kinds, notes, facts, describe, ties; an empty alias, now or about result is
-normal), counting steps with at least `BK_COVERAGE_MIN_UNITS` (10) units, and a smaller step only when
-less than half of it answered, both exported from `book-knowledge-xray.service.ts`. A refused or filtered
-unit is skipped after one try and counts against it. Junk judge units are excluded from kind coverage;
-the judge has its own missing-vote floor. The runner fails the job as
-`low-coverage` below `AI_JOBS_MIN_COVERAGE`, so the stored guide is kept.
-Assembly uses the lower of the engine's and BK's coverage, falls back to engine coverage for missing or
-non-finite cached BK coverage, and clamps the payload coverage to [0, 1]. The engine writes
-`ai_artifacts.coverage`, which the status, the card's "whole book" label, the admin list and the
-`completed` activity read, so `AiFeature` has an optional `coverageOf(artifact)` hook: the runner stores
-`Math.min(coverage, run.feature.coverageOf?.(artifact) ?? 1)`, and `BkStoryGuideFeature.coverageOf` returns the
-payload's finite `coverage` clamped to [0, 1], or 1 when it is missing or non-finite. The hook can only
-lower the engine's value and is inert for a feature without it. A build's `[book_knowledge.xray]` log
-reports a pause or the job's abort as `[end] outcome=paused|cancelled`, not `[fail]`.
+**Plugin removal.** In `story-guides.module.ts`, remove the fork import, `StoryGuideSelectionModule`
+from imports, and `...storyGuideSelectionProviders`. Remove the Settings > Fork card and nav keywords.
+To remove the entire Plus overlay, follow its removal instructions below. The generic coverage hook
+and its test can go with Plus. Unregister `ForkStoryGuideModule` when removing the fork readers and
+recap as well. Book Knowledge's standalone index and X-Ray build can still run.
 
-**Source and estimates.** BK indexes the file upstream's card picks and rejects jobs for another
-file of the same book. `buildForStoryGuide` takes the job's `fileId` and fails as `unreadable` when the
-file it resolves after the index wait and build slot is another one, so a guide never lands under the
-wrong text key. The job path reads `context` with `required = false`, so a switch to a file without a ready
-index still reports `unreadable`. If the source lookup throws a `BadRequestException`, the job reports
-`unreadable` with the exception's message. The same file without an artifact fails as `error`. Bench builds
-and plans propagate source errors and require a ready index. EPUB and KEPUB retain the existing extractor.
-MOBI, AZW3 and AZW use upstream's `readBookText` with BK sentence splitting. Estimates use a dry-run plan when the index is
-ready. Planning reads the index without queueing it or taking the build slot. A failed plan (no BK
-model, say) is kept for `BK_PLAN_FAILURE_TTL_MS` and answered as already failed, so status polls neither
-retry it nor log it again. When planning is unavailable, `BkStoryGuideEstimator` prices upstream's estimate across the `fast`-slot entries of
-`STORY_GUIDE_STEP_COSTS` (BK runs on Fast only, so an unpriced Careful slot cannot null the quote) at `BK_ESTIMATE_FALLBACK_FACTOR` (1, measured on one live build; figures beside the constant) and
-preserves unknown values. Upstream's `StoryGuideFeature.estimate` reaches it through the swapped
-`StoryGuideEstimator` token, so the pipeline carries no estimate hook. The `bk` step fingerprint
-leaves out `BK_PAYLOAD_VERSION`: a payload bump only re-assembles from the cached `bk` result.
+**Owned (fork-only) files:** `server/src/modules/fork-story-guide/selection/` owns selection, feature
+and estimator adapters, and provider wiring. `server/src/modules/fork-story-guide/rewrite-bk-extras.ts`
+owns the reader rewrite. `packages/types/src/fork-story-guide-settings.ts` defines the settings
+contract. The client card, API and composable live in `client/src/features/story-guide-tab/`.
 
-**Storage and serving.** The engine stores the format 1 result in the usual story-guide
-`ai_artifacts` row under upstream's `textKey`. Assembly projects chronicle `about` entries into
-`profiles` for entities and joins, retains BK extras such as `chronicle` and `links`, and sets
-`chronicle.basis` to `builtAt`. The mobile, Absorb and BK reader routes read the same row. Older
-upstream guides remain readable by mobile and Absorb until rebuilt. The BK pipeline name marks
-those guides as eligible for Update. At serve time `rewriteBkExtras` runs after upstream applies
-reader fixes. It updates `about` from the fixed profiles and reconciles chronicle keys, pairs and
-links. Fixes keyed to old upstream entities may become orphans after a BK rebuild. The rewrite runs in
-the three fork readers (Absorb content route, recap, BK reader) through `bkGuideContent`, after
-`StoryGuidesService.content` returns, so upstream's service is untouched. The fork ETag adds the extras rewrite version to
-upstream's stored hash, format and fixes revision. A matching rewrite suffix is removed before
-the upstream comparison. Upstream's own mobile
-route serves the fixed guide without the extras rewrite; it does not read the extras.
+**After an upstream merge**
 
-**Versions.** `BK_PROMPT_VERSION` is a 31-bit FNV-1a hash of the nine BK versions it depends on, in
-order (dense prompt, kind review, kind spans, text, terms, artifact, mode, fiction and nonfiction
-junk judge), so any bump changes it and it stays a safe integer however large a part grows. Indexes for
-MOBI, AZW3 and AZW mark as `body` only the sentences inside upstream's `storySections` (the rest is
-`front` before the first story section, `other` after); ordinals and spine bytes still cover every linear
-section. `TEXT_VERSION` was not bumped: Kindle indexes did not exist before this branch, and a bump would
-mark every EPUB index stale. Delete Kindle index rows built before this change by hand.
-
-**Index wait.** A job waits up to `BK_INDEX_TIMEOUT_MS` (45 minutes) for the BK index while holding one
-of the engine's build slots. Behind a long BK index queue that slot is idle; a queue-position check is a
-later change.
-
-**Plugin removal:** in `story-guides.module.ts`, drop the fork import, `BkPipelineModule` from `imports` and
-`...bkStoryGuidePipelineProviders`; revert the `buildable` line in `story-guides.service.ts` and the
-`progress` and `coverageOf` hooks in `ai-feature.ts` and `ai-job-runner.service.ts` (optional, harmless if kept); then
-unregister `ForkStoryGuideModule`. This is an accepted exception to rule 7: upstream's story guides
-module imports fork code directly, as the spec approved, so unregistering the fork module alone leaves
-the BK pipeline live.
-
-**Owned (fork-only) files:** `server/src/modules/fork-story-guide/bk-pipeline/` owns the pipeline,
-runner, estimator, assembly and extras rewrite. `server/src/modules/book-knowledge/` owns the index,
-source selection and shared X-Ray build. `server/src/modules/fork-story-guide/bk-xray-reader.controller.ts`
-serves the BK panel and, like the fork content route, is `@InteractiveOnly()`. The upstream hooks are listed in the current conflict surface above.
-
-**After an upstream merge:**
-
-1. Check `storyGuidePipelineName` and its arguments. The BK step and assembly versions must feed
-   the same name used for the stored pipeline and the card's Update check.
-2. Check `STORY_GUIDE_STEP_COSTS` and the `StoryGuideEstimator` constructor, `estimate` and
-   `minutesLeft` signatures. The fallback uses the upstream costed steps on the `fast` slot. Keep
-   `...bkStoryGuidePipelineProviders` after upstream's `StoryGuideEstimator` in the module's
-   `providers` array so `BkStoryGuideEstimator` wins that token. The guard in
-   `bk-story-guide-pipeline.module.test.ts` pins this ordering and wiring.
-3. Check `StoryGuidesService.content` and `fixes.apply` signatures. Keep the extras rewrite after
-   reader fixes (`bkGuideContent`), and verify the three fork readers still use the service's access
-   checks and return its body. Recheck ETag and conditional responses on the Absorb route.
-4. Check `StoryGuideFeature`'s constructor and `check`: `bkStoryGuidePipelineProviders` builds the
-   subclass with the same arguments, and `statusFor` still passes `buildable` into `buildReason`.
-5. Confirm `AiStepContext` and `runUnit`'s context literal still carry `progress`, that `assemble` still
-   stores the lower of its coverage and `coverageOf`, and that
-   `storyGuidePhase` still maps `text`, `names`, `review`, `lines` and `assemble`. If upstream adds its
-   own in-unit progress, delete ours and adapt `BkStoryGuideProgress`.
+1. Check `createStoryGuidePipeline`, `storyGuidePipelineName` and the `StoryGuideFeature` constructor.
+   The same upstream name must identify both the stored payload and the status comparison.
+2. Check `StoryGuideEstimator` and `STORY_GUIDE_STEP_COSTS`. Keep `storyGuideSelectionProviders` after
+   upstream's providers. The selection module test verifies which provider owns each token.
+3. Check `StoryGuidesService.content` and `fixes.apply`. Keep the extras rewrite after reader fixes
+   and recheck conditional responses on the fork content route.
+4. Confirm assembly stores the lower of engine coverage and the optional feature coverage.
 
 ## Story Guide Plus overlay
 
 **Owned (fork-only) files.** `server/src/modules/fork-story-guide/plus/` owns the Plus settings,
-pipeline steps and bench tools. `bk-pipeline/selected-story-guide-*.ts` selects the concrete pipeline
+pipeline steps and bench tools. `selection/selected-story-guide-*.ts` selects the concrete pipeline
 behind the existing fork provider. The replay report lives at `.sgplus/replay/results.md`.
 `STORY_GUIDE_BENCH_FOCUS` limits fiction card and portrait requests to selected entries in bench builds.
 `STORY_GUIDE_BENCH_DUMP_DIR` optionally records each Plus profile, card and portrait request attempt in an absolute local directory.
@@ -2588,10 +2512,10 @@ behind the existing fork provider. The replay report lives at `.sgplus/replay/re
 **Settings.** Administrators with Manage App Settings can read and replace
 `{pipeline, cards}` via GET and PUT `/api/v1/app-settings/story-guide`. The fork stores both in
 `app_settings` under the managed key `ai.fork.story-guide`, reads it at server start, and applies
-writes on the server handling the request after persistence. The defaults are `book-knowledge`
+writes on the server handling the request after persistence. The defaults are `plus`
 and `cards: true`. A new build captures the selected pipeline name at enqueue. The worker and
-retry checks use the name stored on the job, and status compares an artifact with the active name.
-The format 1 payload retains the same name as its job. The fork declares the optional
+retry checks resolve the name stored on the job, and status compares an artifact with the active name.
+The format 1 payload stores the resolved pipeline name. The fork declares the optional
 `AiFeature.forPipeline` hook in its own feature file. The AI jobs engine needs the hook because
 it takes the slots, steps and assembly name from a singleton feature across asynchronous calls.
 
@@ -2889,12 +2813,11 @@ skips pairs with two empty descriptions, and uses `BOOK` for both the ID prefix 
 The snapshot pair tool accepts two optional trailing `legacy` or `card` arguments, one per
 input. Legacy uses composed prose. Card renders visible sections and key events.
 
-**Removal.** Restore the Book Knowledge factory and feature providers in
-`bk-pipeline/bk-story-guide-pipeline.module.ts` and remove its Plus settings controller, config and
-providers. Revert the AI job selection and model-choice hooks listed in the conflict surface, then delete
-the Plus directory and the selection files. Remove `ai.fork.story-guide` from `app_settings` if
-discarding the setting. Existing format 1 Plus artifacts remain readable and appear outdated
-under Book Knowledge.
+**Removal.** Restore upstream's providers in `story-guides.module.ts` as described in the
+pipeline switch section. Revert the AI job selection and model-choice hooks listed in the conflict
+surface, then delete the Plus directory and the selection files. Move the build-stats providers and
+hooks if keeping build stats. Remove the settings UI and the `ai.fork.story-guide` managed row if
+discarding the setting. Format 1 Plus artifacts remain readable and appear outdated under upstream.
 
 ## Remote read-aloud worker: local work folders
 

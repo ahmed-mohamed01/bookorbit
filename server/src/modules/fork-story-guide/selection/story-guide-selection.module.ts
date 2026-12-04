@@ -5,27 +5,24 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, type ConfigType } from '@nestjs/config';
 import { AppSettingsModule } from '../../app-settings/app-settings.module';
 
-import { AiModule } from '../../ai/ai.module';
 import { parseModeAnswer } from '../../book-knowledge/xray/xray-mode';
-import { BookKnowledgeModule } from '../../book-knowledge/book-knowledge.module';
 import { AiConnectionService } from '../../ai/ai-connection.service';
 import { AiSettingsService } from '../../ai/ai-settings.service';
 import { AiJobsService } from '../../ai-jobs/ai-jobs.service';
 import { AiStepRates } from '../../ai-jobs/ai-step-rates.service';
+import { createStoryGuidePipeline } from '../../story-guides/pipeline/create-pipeline';
 import { STORY_GUIDE_PIPELINE } from '../../story-guides/pipeline/story-guide-pipeline';
 import { BookService } from '../../book/book.service';
 import { StoryGuideEstimator } from '../../story-guides/story-guide-estimator.service';
 import { StoryGuideFeature } from '../../story-guides/story-guide.feature';
 import { StoryGuidesRepository } from '../../story-guides/story-guides.repository';
 import { StoryTextService } from '../../story-guides/story-text.service';
-import { BkStoryGuideEstimator } from './bk-story-guide-estimator';
+import { PlusStoryGuideEstimator } from './plus-story-guide-estimator';
 import { SelectedStoryGuideFeature } from './selected-story-guide-feature';
 import { SelectedStoryGuidePipeline } from './selected-story-guide-pipeline';
 import { StoryGuidePlusSettingsController } from '../plus/plus-settings.controller';
 import { StoryGuidePlusSettingsService } from '../plus/plus-settings.service';
 import { storyGuidePlusConfig } from '../plus/plus.config';
-import { createBkStoryGuidePipeline } from './bk-story-guide-pipeline';
-import { BkStoryGuideRunner } from './bk-story-guide-runner.service';
 import { StoryGuideBuildStatsSchemaBootstrapService } from '../build-stats/story-guide-build-stats-schema-bootstrap.service';
 import { StoryGuideBuildStatsRepository } from '../build-stats/story-guide-build-stats.repository';
 import { StoryGuideBuildStatsService } from '../build-stats/story-guide-build-stats.service';
@@ -40,25 +37,23 @@ export function savedModeReader(jobs: Pick<AiJobsService, 'readArtifact'>) {
 }
 
 @Module({
-  imports: [AiModule, BookKnowledgeModule, AppSettingsModule, ConfigModule.forFeature(storyGuidePlusConfig)],
+  imports: [AppSettingsModule, ConfigModule.forFeature(storyGuidePlusConfig)],
   controllers: [StoryGuidePlusSettingsController],
   providers: [
-    BkStoryGuideRunner,
     StoryGuidePlusSettingsService,
     StoryGuideBuildStatsRepository,
     StoryGuideBuildStatsSchemaBootstrapService,
     SeriesStateRepository,
     SeriesStateService,
   ],
-  exports: [BkStoryGuideRunner, StoryGuidePlusSettingsService, StoryGuideBuildStatsRepository, SeriesStateService, ConfigModule],
+  exports: [StoryGuidePlusSettingsService, StoryGuideBuildStatsRepository, SeriesStateService, ConfigModule],
 })
-export class BkPipelineModule {}
+export class StoryGuideSelectionModule {}
 
 /**
- * Listed in StoryGuidesModule's providers after upstream's own: the pipeline in place of upstream's, an
- * estimator that prices the `bk` step and a feature that refuses jobs BK cannot build (the later provider of a token wins).
+ * Listed after upstream's providers so the selection owns the pipeline, estimator and feature tokens.
  */
-export const bkStoryGuidePipelineProviders = [
+export const storyGuideSelectionProviders = [
   StoryGuideBuildStatsService,
   {
     provide: StoryGuideEstimator,
@@ -66,24 +61,28 @@ export const bkStoryGuidePipelineProviders = [
       settings: AiSettingsService,
       connections: AiConnectionService,
       rates: AiStepRates,
-      texts: StoryTextService,
-      runner: BkStoryGuideRunner,
+      selectionSettings: StoryGuidePlusSettingsService,
       jobs: AiJobsService,
       config: ConfigType<typeof storyGuidePlusConfig>,
-    ) => new BkStoryGuideEstimator([settings, connections, rates], texts, runner, jobs, config.throughSection, savedModeReader(jobs)),
-    inject: [AiSettingsService, AiConnectionService, AiStepRates, StoryTextService, BkStoryGuideRunner, AiJobsService, storyGuidePlusConfig.KEY],
+    ) =>
+      new PlusStoryGuideEstimator(
+        [settings, connections, rates],
+        config.throughSection,
+        savedModeReader(jobs),
+        () => selectionSettings.get().pipeline === 'plus',
+      ),
+    inject: [AiSettingsService, AiConnectionService, AiStepRates, StoryGuidePlusSettingsService, AiJobsService, storyGuidePlusConfig.KEY],
   },
   {
     provide: STORY_GUIDE_PIPELINE,
     useFactory: (
-      runner: BkStoryGuideRunner,
       texts: StoryTextService,
       settings: StoryGuidePlusSettingsService,
       config: ConfigType<typeof storyGuidePlusConfig>,
       jobs: AiJobsService,
     ) =>
       new SelectedStoryGuidePipeline(
-        createBkStoryGuidePipeline(runner),
+        createStoryGuidePipeline(texts),
         texts,
         settings,
         config.throughSection,
@@ -91,7 +90,7 @@ export const bkStoryGuidePipelineProviders = [
         config.benchFocus,
         config.benchDumpDir,
       ),
-    inject: [BkStoryGuideRunner, StoryTextService, StoryGuidePlusSettingsService, storyGuidePlusConfig.KEY, AiJobsService],
+    inject: [StoryTextService, StoryGuidePlusSettingsService, storyGuidePlusConfig.KEY, AiJobsService],
   },
   {
     provide: StoryGuideFeature,
@@ -102,10 +101,20 @@ export const bkStoryGuidePipelineProviders = [
       books: BookService,
       estimator: StoryGuideEstimator,
       pipeline: SelectedStoryGuidePipeline,
-      runner: BkStoryGuideRunner,
       stats: StoryGuideBuildStatsService,
       series: SeriesStateService,
-    ) => new SelectedStoryGuideFeature([texts, repository, settings, books, estimator, pipeline], runner, pipeline, stats, series),
+      connections: AiConnectionService,
+      rates: AiStepRates,
+      jobs: AiJobsService,
+    ) =>
+      new SelectedStoryGuideFeature(
+        [texts, repository, settings, books, estimator, pipeline],
+        new StoryGuideEstimator(settings, connections, rates),
+        pipeline,
+        stats,
+        series,
+        jobs,
+      ),
     inject: [
       StoryTextService,
       StoryGuidesRepository,
@@ -113,9 +122,11 @@ export const bkStoryGuidePipelineProviders = [
       BookService,
       StoryGuideEstimator,
       STORY_GUIDE_PIPELINE,
-      BkStoryGuideRunner,
       StoryGuideBuildStatsService,
       SeriesStateService,
+      AiConnectionService,
+      AiStepRates,
+      AiJobsService,
     ],
   },
 ];

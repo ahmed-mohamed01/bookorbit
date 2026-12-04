@@ -1,17 +1,16 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
   type BookKnowledgeXrayMode,
   type BookKnowledgeXrayPayload,
   type BookKnowledgeXrayRun,
-  type BookKnowledgeXrayStep,
   type BookKnowledgeXrayStepId,
   type StoryGuideSectionInfo,
 } from '@bookorbit/types';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import type { RequestUser } from '../../common/types/request-user';
-import { AiError, isAiError, type AiEffort, type AiResult, type AiSlotChoice as AiModelChoice } from '../ai/ai-client.types';
-import { AiJobFailure, AiJobPause } from '../ai-jobs/ai-feature';
+import { AiError, type AiEffort, type AiResult, type AiSlotChoice as AiModelChoice } from '../ai/ai-client.types';
+import { AiJobFailure } from '../ai-jobs/ai-feature';
 import { BookReadService } from '../book/book-read.service';
 import { readBookText } from '../story-guides/text/book-text-reader';
 import { BookKnowledgeModelService, bookKnowledgeTuning, CLASSIFY_TEMPERATURE } from './book-knowledge-model.service';
@@ -77,12 +76,11 @@ const sameModel = (a: AiModelChoice, b: AiModelChoice) => a.connectionId === b.c
  * What a stored answer is keyed on beyond the prompt: the connection, since two can serve the same model name, and the
  * effort that is actually sent once the slot's own setting and Book Knowledge's tuning have had their say.
  */
-export function replayIdentity(use: AiModelChoice, effort: AiEffort | undefined, replayScope: string | undefined): Record<string, unknown> {
+function replayIdentity(use: AiModelChoice, effort: AiEffort | undefined): Record<string, unknown> {
   return {
     model: use.model,
     connectionId: use.connectionId,
     sentEffort: use.effort ?? bookKnowledgeTuning(use.model, { effort }).effort ?? null,
-    ...(replayScope === undefined ? {} : { replayScope }),
   };
 }
 
@@ -106,19 +104,11 @@ interface BuildInput {
   dryRun: boolean;
   /** Ignore the stored answers of earlier builds, so a bench run measures every call. */
   fresh: boolean;
-  /** Part of every stored answer's key, so a new scope (a rebuilt job's generation) asks the model again. */
-  replayScope?: string;
-  onProgress?: XrayBuildProgress;
   /** The book's genre subjects, which decide the mode when the model does not. */
   subjects: readonly string[];
 }
 
-export type XrayBuildStage = 'kinds' | 'alias' | 'dense' | 'finish';
-/** What a build is doing; synchronous and must not throw. */
-export type XrayBuildProgress = (stage: XrayBuildStage, done: number, total: number) => void;
-
-/** With no signal on this request, in-flight job calls settle after a pause and their answers are dropped. */
-export type XrayCompleter = (request: {
+type XrayCompleter = (request: {
   use: AiModelChoice;
   system: string;
   user: string;
@@ -143,31 +133,6 @@ type AskWith = (
 const DENSE_CONCURRENCY = 8;
 /** Removed role review names written to the end log line. */
 const ROLE_REVIEW_LOGGED_NAMES = 60;
-
-/** The steps whose skipped units lower a story guide build's coverage; an empty alias, now or about result is normal. */
-export const BK_COVERAGE_STEPS: readonly BookKnowledgeXrayStepId[] = ['kinds', 'notes', 'facts', 'describe', 'ties'];
-/**
- * A step with fewer units is left out of coverage, one refused batch of a handful would fail an otherwise sound build,
- * unless less than `BK_SMALL_STEP_MIN_ANSWERED` of them answered: a short work whose units were all refused is not covered.
- */
-export const BK_COVERAGE_MIN_UNITS = 10;
-export const BK_SMALL_STEP_MIN_ANSWERED = 0.5;
-
-/** The lowest share of units that returned a valid answer over the counted steps; 1 when none is counted. */
-export function storyGuideCoverage(steps: readonly BookKnowledgeXrayStep[]): number {
-  let coverage = 1;
-  for (const step of steps) {
-    if (!BK_COVERAGE_STEPS.includes(step.step)) continue;
-    const roleUnits = step.step === 'kinds' ? (step.counts?.roleReviewUnits ?? 0) : 0;
-    const units = step.units - roleUnits;
-    if (units <= 0) continue;
-    const skippedRoleUnits = roleUnits ? (step.skippedUnits?.filter((id) => id.startsWith('r')).length ?? 0) : 0;
-    const answered = (units - step.skipped + skippedRoleUnits) / units;
-    if (units < BK_COVERAGE_MIN_UNITS && answered >= BK_SMALL_STEP_MIN_ANSWERED) continue;
-    coverage = Math.min(coverage, answered);
-  }
-  return coverage;
-}
 
 /**
  * The X-Ray build: Book Knowledge's entities without a model, then the dense pass in chunks through upstream's
@@ -214,90 +179,14 @@ export class BookKnowledgeXrayService {
     }
   }
 
-  /** The payload's coverage is the lower of the book share read and the counted steps' answered share. */
-  async buildForStoryGuide({
-    bookId,
-    fileId,
-    user,
-    complete,
-    signal,
-    use,
-    replayScope,
-    onProgress,
-  }: {
-    bookId: number;
-    /** The file the job was started for; a build that would read another one fails as unreadable. */
-    fileId: number;
-    user: RequestUser;
-    complete: XrayCompleter;
-    signal: AbortSignal;
-    use: AiModelChoice;
-    replayScope?: string;
-    onProgress?: XrayBuildProgress;
-  }): Promise<BookKnowledgeXrayPayload> {
-    const release = await this.slot.acquire(signal);
-    const abort = new AbortController();
-    let run: BookKnowledgeXrayRun | undefined;
-    const cancel = () => {
-      // The engine aborts a paused, cancelled or lost job alike; none of them is a failed build.
-      if (run?.status === 'running') run.error = CANCELLED;
-      abort.abort(signal.reason);
-    };
-    signal.addEventListener('abort', cancel, { once: true });
-    try {
-      signal.throwIfAborted();
-      const { input } = await this.prepare(bookId, user, {
-        runId: `${RUN_PREFIX}${randomUUID()}`,
-        abort,
-        fast: use,
-        // The engine sends every request on the step's fast slot, so the job's entry text stays on fast too.
-        careful: use,
-        // The job engine replaces use with its recorded model, so the cap rides on request.maxOutputTokens.
-        complete,
-        fileId,
-        replayScope,
-        onProgress,
-      });
-      run = input.run;
-      const payload = await this.build(input);
-      abort.signal.throwIfAborted();
-      if (!payload) throw new AiJobFailure('error', 'X-Ray build returned no payload');
-      return { ...payload, coverage: Math.min(payload.coverage, storyGuideCoverage(input.run.steps)) };
-    } catch (error) {
-      const failure: unknown = abort.signal.aborted ? abort.signal.reason : error;
-      if (
-        (signal.aborted && Object.is(failure, signal.reason)) ||
-        failure instanceof AiJobPause ||
-        failure instanceof AiJobFailure ||
-        (failure instanceof Error && failure.name === 'AbortError') ||
-        isAiError(failure)
-      ) {
-        throw failure;
-      }
-      const message = failure instanceof Error ? failure.message.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
-      throw new AiJobFailure('error', message || 'X-Ray build failed');
-    } finally {
-      signal.removeEventListener('abort', cancel);
-      release();
-    }
-  }
-
   private async prepare(
     bookId: number,
     user: RequestUser,
-    options: XrayRunOptions &
-      Pick<BuildInput, 'fast' | 'careful' | 'complete' | 'onProgress' | 'replayScope'> & { runId: string; abort: AbortController; fileId?: number },
+    options: XrayRunOptions & Pick<BuildInput, 'fast' | 'careful' | 'complete'> & { runId: string; abort: AbortController },
   ): Promise<{ stored: StoredRun; input: BuildInput }> {
     const { runId, abort, fast, careful, complete, through, dryRun = false } = options;
-    // A job reads the file without a ready index too, so a switch to an unindexed file reports the switch.
-    const { artifact, fingerprint, file } = await this.knowledge.context(bookId, user, 'full', options.fileId === undefined).catch((error) => {
-      if (options.fileId !== undefined && error instanceof BadRequestException) throw new AiJobFailure('unreadable', error.message);
-      throw error;
-    });
+    const { artifact, fingerprint, file } = await this.knowledge.context(bookId, user, 'full');
     abort.signal.throwIfAborted();
-    if (options.fileId !== undefined && file.id !== options.fileId) {
-      throw new AiJobFailure('unreadable', "The book's main ebook file changed after this build was started");
-    }
     if (!artifact) throw new ConflictException('Book Knowledge is not ready');
     const subjects =
       file.format === 'epub' || file.format === 'kepub'
@@ -339,8 +228,6 @@ export class BookKnowledgeXrayService {
         complete,
         dryRun,
         fresh: options.fresh ?? false,
-        replayScope: options.replayScope,
-        onProgress: options.onProgress,
         subjects: subjects ?? [],
       },
     };
@@ -409,9 +296,8 @@ export class BookKnowledgeXrayService {
       run.error = cancelled ? CANCELLED : failure instanceof Error ? failure.message : 'X-Ray build failed';
       run.finishedAt = new Date().toISOString();
       for (const step of run.steps) step.end ??= run.finishedAt;
-      const stopped = failure instanceof AiJobPause ? 'paused' : cancelled ? CANCELLED : null;
-      if (stopped) {
-        this.logger.log(`[book_knowledge.xray] [end] ${ids} durationMs=${Date.now() - started} outcome=${stopped} - X-Ray build stopped`);
+      if (cancelled) {
+        this.logger.log(`[book_knowledge.xray] [end] ${ids} durationMs=${Date.now() - started} outcome=${CANCELLED} - X-Ray build stopped`);
       } else {
         this.logger.error(
           `[book_knowledge.xray] [fail] ${ids} durationMs=${Date.now() - started} errorClass=${failure instanceof Error ? failure.name : 'UnknownError'} error="${sanitizeLogValue(run.error.slice(0, 200))}" - X-Ray build failed`,
@@ -430,7 +316,7 @@ export class BookKnowledgeXrayService {
     calls: XrayRunCalls,
     opened: { store: XrayUnitStore | null },
   ): Promise<BookKnowledgeXrayPayload | null> {
-    const { run, artifact, fingerprint, bookPath, fast, careful, complete, dryRun, onProgress } = input;
+    const { run, artifact, fingerprint, bookPath, fast, careful, complete, dryRun } = input;
     const through = run.through;
     const sentences = artifact.sentences;
     const text = await readBookText(bookPath);
@@ -491,7 +377,7 @@ export class BookKnowledgeXrayService {
           ),
         {
           ...request,
-          ...replayIdentity(use, effort, input.replayScope),
+          ...replayIdentity(use, effort),
           ...(optionalReviewVersion === undefined ? {} : { reviewVersion: optionalReviewVersion }),
         },
       );
@@ -510,7 +396,7 @@ export class BookKnowledgeXrayService {
     const mode = run.mode ?? 'fiction';
     const reviews = planKindReview(artifact, reviewCheckpoint(sentences, through), mode, true);
     const kinds = dryRun ? null : step('kinds');
-    const answers = kinds ? await this.reviewKinds(reviews, kinds, fast, ask, onProgress) : new Map<string, KindAnswer>();
+    const answers = kinds ? await this.reviewKinds(reviews, kinds, fast, ask) : new Map<string, KindAnswer>();
 
     const dropped = { generic: 0, fragment: 0 };
     let entities = xrayEntities(artifact, through, answers, mode, undefined, dropped);
@@ -530,7 +416,7 @@ export class BookKnowledgeXrayService {
           entities,
           through,
         );
-      const votes = await this.reviewRoles(roleBatches, rebatch, strict, kinds, fast, ask, reviews.length, mode, onProgress);
+      const votes = await this.reviewRoles(roleBatches, rebatch, strict, kinds, fast, ask, mode);
       const kept = withoutNoRole(entities, votes.removed, sentences);
       const removedNames = entities.filter(({ key }) => votes.removed.has(key)).map(({ name }) => name);
       roleRemoved = entities.length - kept.length;
@@ -599,7 +485,6 @@ export class BookKnowledgeXrayService {
       };
     const dense = askOn(fast);
     const write = writer === fast ? dense : askOn(writer);
-    onProgress?.('alias', 0, 0);
     const result = await runDense({
       entities,
       sentences,
@@ -611,9 +496,7 @@ export class BookKnowledgeXrayService {
       askWrite: write,
       askAbout: write,
       readDescription: async () => (await this.read.findById(run.bookId))?.book.book_metadata?.description ?? null,
-      onUnit: onProgress && ((done, total) => onProgress('dense', done, total)),
     });
-    onProgress?.('finish', 0, 0);
     for (const current of Object.values(steps)) finish(current);
     const links = windowLinks(
       result.cast,
@@ -743,7 +626,7 @@ export class BookKnowledgeXrayService {
         signal.throwIfAborted();
         return result;
       },
-      { ...request, ...replayIdentity(input.fast, request.effort, input.replayScope) },
+      { ...request, ...replayIdentity(input.fast, request.effort) },
     );
     const failed = (errorClass: string, error: string) =>
       this.logger.warn(
@@ -798,11 +681,8 @@ export class BookKnowledgeXrayService {
     current: XrayStepRun,
     use: AiModelChoice,
     ask: AskWith,
-    onProgress?: XrayBuildProgress,
   ): Promise<Map<string, KindAnswer>> {
     const answers = new Map<string, KindAnswer>();
-    let done = 0;
-    onProgress?.('kinds', 0, batches.length);
     const found = await inOrder([...batches.entries()], DENSE_CONCURRENCY, async ([index, batch]) => {
       const send = ask(use, KIND_REVIEW_SYSTEM, batch.user, KIND_REVIEW_MAX_TOKENS, XRAY_EFFORT, CLASSIFY_TEMPERATURE);
       const answer = await current.unit({
@@ -814,7 +694,6 @@ export class BookKnowledgeXrayService {
           return parsed?.size ? { items: parsed, rejected: {} } : null;
         },
       });
-      onProgress?.('kinds', ++done, batches.length);
       return answer;
     });
     for (const batch of found) for (const [key, answer] of batch ?? []) answers.set(key, answer);
@@ -832,14 +711,10 @@ export class BookKnowledgeXrayService {
     current: XrayStepRun,
     use: AiModelChoice,
     ask: AskWith,
-    kindBatches: number,
     mode: BookKnowledgeXrayMode,
-    onProgress?: XrayBuildProgress,
   ): Promise<{ removed: Set<string>; minor: Set<string>; escalated: number }> {
     const system = roleReviewSystem(mode);
     const version = roleReviewVersion(mode);
-    let total = kindBatches + batches.length * ROLE_REVIEW_VOTES;
-    let done = kindBatches;
     const judge = (round: readonly KindReviewBatch[], votes: number, prefix: string) =>
       inOrder(
         round.flatMap((batch, index) => Array.from({ length: votes }, (_, vote) => ({ batch, unit: `${prefix}${index + 1}v${vote + 1}` }))),
@@ -866,7 +741,6 @@ export class BookKnowledgeXrayService {
           const first = await sample(unit);
           const answer =
             first && first.size < batch.keys.length ? new Map<string, RoleAnswer>([...first, ...((await sample(`${unit}b`)) ?? [])]) : first;
-          onProgress?.('kinds', ++done, total);
           return answer;
         },
       );
@@ -883,7 +757,6 @@ export class BookKnowledgeXrayService {
     const extra = new Map<string, (Map<string, RoleAnswer> | null)[]>();
     if (edge.size) {
       const again = rebatch(edge);
-      total += again.length * ROLE_ESCALATION_VOTES;
       // "rx" never starts a first-round unit id ("r1v1"), so a stored answer of one round is never replayed into the other.
       const more = await judge(again, ROLE_ESCALATION_VOTES, 'rx');
       again.forEach((batch, index) => {
