@@ -30,6 +30,7 @@ import type { StoryGuideAction } from '@/features/story-guide/lib/story-guide-pr
 import { progressPercentLabel } from '@/features/book/lib/progress-percent'
 import { useStoryGuideTab, type GuideSection } from '../composables/useStoryGuideTab'
 import { useStoryGuideTabStatus } from '../composables/useStoryGuideTabStatus'
+import { provideStoryGuidePeek } from '../composables/useStoryGuidePeek'
 import { storyGuideMenuActions } from '../lib/story-guide-tab-state'
 import { seriesLine } from '../lib/story-guide-series'
 import { ENTITY_GROUPS, matchesName, MIN_STORY_SEARCH, searchStory } from '../lib/story-guide-search'
@@ -57,6 +58,10 @@ const { section, guide, recap, stopAt, view, error, loadingCut, refreshing, refr
   () => status.value,
 )
 const series = computed(() => seriesLine(guide.value?.series))
+provideStoryGuidePeek(() => {
+  const fileId = status.value?.fileId
+  return fileId == null ? null : { bookId: props.book.id, fileId, position: guide.value?.series?.position }
+})
 const cover = computed(() => (props.book.coverSource ? coverUrl(props.book.id, 'thumbnail', props.book.coverVersion) : null))
 
 const sections = [

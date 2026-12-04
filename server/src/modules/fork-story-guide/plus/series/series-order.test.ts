@@ -34,8 +34,8 @@ it('invariant 2: a decimal build is never asked for a seed and leaves the seed f
     }),
     execute: vi.fn((query: SQL) => {
       const { sql, params } = dialect.sqlToQuery(query);
+      if (sql.includes('LIMIT 20')) return { rows: [] };
       expect(sql).toContain("ss.role = 'main'");
-      expect(sql).toContain("m.series_index ~ '^[0-9]+$'");
       expect(sql).toContain('a.sha256 = ss.artifact_sha256');
       expect(params).toEqual(['story-guides', 7, 3, 'third', 'third']);
       const last = built.filter(({ role, artifact, saved }) => role === 'main' && artifact === saved).at(-1)!;
@@ -50,7 +50,46 @@ it('invariant 2: a decimal build is never asked for a seed and leaves the seed f
   expect(await service.resolve({ key: 'side', bookId: 25 })).toEqual({
     volume: { seriesId: 7, position: 2.5, index: '2.5', role: 'side', prev: null },
   });
-  expect(db.execute).toHaveBeenCalledTimes(2);
+  expect(db.execute.mock.calls.filter(([query]) => dialect.sqlToQuery(query).sql.includes("ss.role = 'main'"))).toHaveLength(2);
+});
+
+it.each([undefined, 'old-sha'])('recovers a completed predecessor before reading its %s state', async (saved) => {
+  const previous = { ...state(1), volume: { ...state(1).volume, index: '1.0' } };
+  let stateSha = saved;
+  const db = {
+    select: () => ({
+      from: () => ({
+        where: (query: SQL) => {
+          const [id] = dialect.sqlToQuery(query).params;
+          return [{ seriesId: 7, seriesIndex: id === 1 ? '1.0' : '3', seriesUnit: 'volume' }];
+        },
+      }),
+    }),
+    execute: vi.fn((query: SQL) => {
+      const { sql, params } = dialect.sqlToQuery(query);
+      if (sql.includes('LIMIT 20')) {
+        expect(params).toEqual(['story-guides', 7]);
+        expect(sql).toContain("j.status = 'completed'");
+        expect(sql).toContain("s.step = 'closing' AND s.unit = 'book'");
+        expect(sql).toContain('ss.artifact_sha256 = a.sha256');
+        return { rows: stateSha === 'current-sha' ? [] : [{ job_id: 'build-first' }] };
+      }
+      const pattern = sql.match(/m.series_index ~ '([^']+)'/)?.[1];
+      const eligible = pattern && new RegExp(pattern).test(previous.volume.index) && stateSha === 'current-sha' && params[2] === 3;
+      return { rows: eligible ? [{ subject_key: 'first', closing: bytes(previous) }] : [] };
+    }),
+  };
+  const repo = new SeriesStateRepository(db as never);
+  const publish = vi.spyOn(repo, 'publish').mockImplementation(() => {
+    stateSha = 'current-sha';
+    return Promise.resolve(true);
+  });
+  const service = new SeriesStateService(repo);
+  const expected = { seed: previous, volume: { ...state(3).volume, prev: 'first', gaps: [2] } };
+  expect(await service.resolve(current)).toEqual(expected);
+  expect(await service.resolve(current)).toEqual(expected);
+  expect(publish).toHaveBeenCalledExactlyOnceWith('story-guides', 'build-first');
+  expect(await service.resolve({ key: 'first', bookId: 1 })).toEqual({ volume: previous.volume });
 });
 
 it('invariant 1: publishing writes only the state for the artifact of this job', async () => {

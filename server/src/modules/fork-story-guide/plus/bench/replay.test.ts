@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 import { AiUnitSkipped, type AiStepRequest } from '../../../ai-jobs/ai-feature';
 import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-guide-subject';
 import { fakeStepContext, syntheticNames, syntheticText, type SyntheticEntry } from '../../../story-guides/pipeline/step-context.testing';
@@ -12,7 +13,8 @@ import type { PlusStoryGuidePayload } from '../passage-count';
 import { mergePlusNames } from '../plus-merge';
 import { storyGuidePlusConfig } from '../plus.config';
 import { applyPlusReview } from '../plus-review';
-import { replayCardPayload, type StoredStep } from './card-replay';
+import type { ClosingState, MainVolume } from '../series/series-state';
+import { replayCardPayload, replaySeed, type StoredStep } from './card-replay';
 import { BOOKS, compareReplay } from './replay';
 
 it.each(BOOKS)('matches shipped upstream for %s with the Plus fixes disabled', (book) => {
@@ -73,6 +75,72 @@ it.each([{ benchFocus: [] }, { benchFocus: ['maren-vale', 'salt quay'] }])(
     }
   },
 );
+
+it('replays structured series facts and their events from a seeded export', async () => {
+  const { read, sections, results } = fixture();
+  const closing = previousVolume();
+  const seed = replaySeed([{ step: 'closing', unit: 'book', result: { compressed: gzipSync(JSON.stringify(closing)).toString('base64') } }]);
+  const volume = nextVolume(seed);
+  const { id: maren } = results.merge.book.entities.find(({ name }) => name === 'Maren Vale')!;
+  const fact = 'Injured left hand';
+  const event = 'Maren Vale hurts her left hand testing the lock.';
+  const data = { ...results, series: {} as Record<string, unknown>, profiles: {} as Record<string, unknown> };
+  const ctx = fakeStepContext(
+    data,
+    ({ system }) =>
+      system === PORTRAIT_SYSTEM
+        ? '{"summary":"She values patience. She prizes close friendships."}'
+        : JSON.stringify({
+            people: [{ id: maren, line: 'A river pilot', looks: [{ text: fact, because: 'new 1' }] }],
+            events: [{ who: [maren], text: event, weight: 3, follows: null }],
+          }),
+    { key: results.text.book.key, text: { language: 'en', sections } as StoryGuideSubject['text'], volume, seed },
+  );
+  const pipeline = createPlusStoryGuidePipeline({ read }, { cards: false, throughSection: sections.at(-1)!.s });
+  data.series.book = await pipeline.steps.find(({ id }) => id === 'series')!.run(ctx, { id: 'book' });
+  const profile = (await pipeline.steps.find(({ id }) => id === 'profiles')!.run(ctx, { id: 'c1' })) as CardUnitResult;
+  data.profiles.c1 = profile;
+  const payload = (await pipeline.assemble({ ...ctx, coverage: 1, format: 1 })) as PlusStoryGuidePayload;
+  data.profiles.c1 = { ...profile, changes: [], events: [] };
+  const stored = Object.entries(data).flatMap(([step, units]) => Object.entries(units).map(([unit, result]) => ({ step, unit, result })));
+  const raw = new Map((await read(ctx.subject.file)).book.sections.map(({ index, text }) => [index, text]));
+  const replayed = await replayCardPayload(stored, payload, raw, false, seed);
+  const appearance = replayed.entities.find(({ name }) => name === 'Maren Vale')?.card?.sections.find(({ id }) => id === 'looks');
+  expect(appearance?.facts).toContainEqual(expect.objectContaining({ text: fact, cause: expect.objectContaining({ text: event }) }));
+  expect(replayed.events).toEqual(payload.events);
+  expect(replayed.series).toEqual({ v: 1, position: volume.position, index: volume.index, role: volume.role, prev: volume.prev });
+});
+
+it.each([{ throughSection: 0 }, { benchFocus: ['maren-vale'] }])(
+  'runs series identity without closing for a seeded $throughSection$benchFocus build',
+  (options) => {
+    const { read, sections, results } = fixture();
+    const seed = previousVolume();
+    const ctx = fakeStepContext({ ...results, series: { book: { keys: {}, ledger: [], joins: [], carryFrom: {} } } }, undefined, {
+      text: { language: 'en', sections } as StoryGuideSubject['text'],
+      seed,
+      volume: nextVolume(seed),
+    });
+    const pipeline = createPlusStoryGuidePipeline({ read }, options);
+    expect(pipeline.steps.find(({ id }) => id === 'series')!.units(ctx)).toEqual([{ id: 'book' }]);
+    expect(pipeline.steps.find(({ id }) => id === 'closing')!.units(ctx)).toEqual([]);
+  },
+);
+
+function previousVolume(): ClosingState {
+  return {
+    v: 1,
+    volume: { seriesId: 7, position: 1, index: '1', role: 'main', prev: null },
+    lineage: ['first-volume'],
+    ledger: [],
+    cards: {},
+    events: [],
+  };
+}
+
+function nextVolume(seed: ClosingState): MainVolume {
+  return { ...seed.volume, position: 2, index: '2', prev: 'first-volume' };
+}
 
 it('replays a filtered people batch without asking for missing halves', async () => {
   const { read, sections, results } = fixture();

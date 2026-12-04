@@ -5,7 +5,7 @@ import { peoplePrompt } from '../card/people-prompt';
 import { worldPrompt } from '../card/world-prompts';
 import { cardRowPrompt } from '../card/card-step';
 import { CardReplay, applyCardChange, guardCards, type CardRow, type CardState } from '../card/card-state';
-import { guardEvents, type CardEvent } from '../card/card-events';
+import { eventReference, guardEvents, type CardEvent } from '../card/card-events';
 
 const row: CardRow = { id: 0, kind: 'character', tier: 'full', name: 'Tavi Mora' };
 const mark = { book: 2, chapter: 'ch. 1', at: { s: 0, end: true as const } };
@@ -186,9 +186,9 @@ it('allows follows only for shown events with a shared participant and rejects s
   const raw = { who: [0], weight: 3, text: 'Tavi bandaged the injury.' };
   const guard = (answer: unknown, shown = [{ ...event, promptId: 'P1' }]) =>
     guardEvents([answer], allowed, [event], shown, [], 0, 'present', names, {});
-  expect(guard({ ...raw, follows: 'P1' })).toMatchObject([{ n: 1, follows: -1 }]);
-  expect(guard({ ...raw, who: [1], follows: 'P1' })[0]).not.toHaveProperty('follows');
-  expect(guard({ ...raw, follows: 'P1' }, [])[0]).not.toHaveProperty('follows');
+  expect(guard({ ...raw, follows: 'P1' })).toMatchObject([{ n: 1, followed: eventReference(event) }]);
+  expect(guard({ ...raw, who: [1], follows: 'P1' })[0]).not.toHaveProperty('followed');
+  expect(guard({ ...raw, follows: 'P1' }, [])[0]).not.toHaveProperty('followed');
   expect(guard({ ...raw, replaces: -1 })).toEqual([]);
 });
 
@@ -199,7 +199,7 @@ it('accepts a deliberate null follows and drops an invalid link without dropping
     const dropped = {};
     const accepted = guardEvents([{ ...raw, follows }], allowed, [event], [event], [], 0, 'present', names, dropped);
     expect.soft(accepted).toMatchObject([{ text: raw.text }]);
-    expect.soft(accepted[0]).not.toHaveProperty('follows');
+    expect.soft(accepted[0]).not.toHaveProperty('followed');
     expect.soft(dropped).toEqual(expectedDrops);
   };
   check(null, {});
@@ -228,7 +228,7 @@ it('requires a nullable follows in series and preserves the exact standalone eve
     properties: {
       events: {
         items: {
-          properties: { follows: { type: ['integer', 'string', 'null'], pattern: '^P[1-9][0-9]*$' } },
+          properties: { follows: { type: ['string', 'null'], pattern: '^(E|P)[1-9][0-9]*$' } },
           required: [...standalone.required, 'follows'],
         },
       },
@@ -240,7 +240,7 @@ it.each(['identity', 'looks', 'nature'])('requires both text and a nullable beca
   expect(peoplePrompt('', 'present', false, false, true).schema).toHaveProperty(`properties.people.items.properties.${field}.items`, {
     type: 'object',
     additionalProperties: false,
-    properties: { text: { type: 'string' }, because: { type: ['integer', 'string', 'null'], pattern: '^(P[1-9][0-9]*|new [1-9][0-9]*)$' } },
+    properties: { text: { type: 'string' }, because: { type: ['string', 'null'], pattern: '^(E[1-9][0-9]*|P[1-9][0-9]*|new [1-9][0-9]*)$' } },
     required: ['text', 'because'],
   });
 });
@@ -390,7 +390,7 @@ it('keeps full row and event windows equal in size after 2 and 24 volumes', () =
   expect(fixture(24)).toEqual(fixture(2));
 });
 
-it('retains a restatement outside the window without duplicating or ending it', () => {
+it('shows six eligible nature facts and preserves provenance when the sixth is retired and restated', () => {
   const state = structuredClone(card);
   state.lists.nature.push(
     ...Array.from({ length: 5 }, (_, index) => ({
@@ -401,7 +401,9 @@ it('retains a restatement outside the window without duplicating or ending it', 
     })),
   );
   const cards = new Map([[0, state]]);
-  expect(cardRowPrompt(row, cards, false)).not.toContain('Distrusts city officials');
+  const prompt = cardRowPrompt(row, cards, false);
+  expect(prompt).toContain('N6 Distrusts city officials [carried]');
+  for (let index = 0; index < 5; index++) expect(prompt).toContain(`N${index + 1} Other observation ${4 - index} [carried]`);
   const dropped: Record<string, number> = {};
   const [change] = guardCards(
     [row],
@@ -413,9 +415,15 @@ it('retains a restatement outside the window without duplicating or ending it', 
     dropped,
   );
   applyCardChange(cards, change, 3, 'present');
-  expect(dropped).toMatchObject({ 'invalid-gone': 1, 'invalid-reinforces': 1, 'duplicate-fact': 1 });
-  expect(cards.get(0)?.lists.nature).toHaveLength(7);
-  expect(cards.get(0)?.lists.nature[0]).not.toHaveProperty('until');
+  expect(dropped).toEqual({ 'invalid-reinforces': 1 });
+  expect(change.retire).toEqual([{ field: 'nature', index: 0 }]);
+  const facts = cards.get(0)?.lists.nature;
+  expect(facts).toHaveLength(8);
+  expect(facts?.[0]).toMatchObject({ ...card.lists.nature[0], until: 3 });
+  expect(facts?.slice(6)).toMatchObject([
+    { text: 'Distrusts city officials', from: 3, origin: mark },
+    { text: 'Calm in emergencies', from: 3 },
+  ]);
 });
 
 it('reinforces a paraphrased same-key bond without ending the carried fact', () => {
@@ -431,7 +439,7 @@ it('keeps a repeat occurrence that follows a seeded event and still rejects a lo
   const answer = { who: [0], weight: 3, text: event.text, follows: 'P1' };
   const shown = [{ ...event, promptId: 'P1' }];
   const accepted = guardEvents([answer], allowed, [event], shown, [], 0, 'present', names, {});
-  expect(accepted).toMatchObject([{ n: 1, follows: -1 }]);
+  expect(accepted).toMatchObject([{ n: 1, followed: eventReference(event) }]);
   expect(guardEvents([answer], allowed, [event, ...accepted], shown, [], 1, 'present', names, {})).toEqual([]);
 });
 
@@ -449,7 +457,7 @@ it('keeps the newest twenty dated marks in the current volume and retains the ea
   expect(fact.seen.count).toBe(23);
 });
 
-it.each([false, true])('supersedes an overlapping size while reinforcing a restatement (carried %s)', (carried) => {
+it.each([false, true])('drops an overlapping size as a duplicate while reinforcing a restatement (carried %s)', (carried) => {
   const state = structuredClone(card);
   state.lists.looks = [
     { text: 'Round body the size of a tennis ball', from: carried ? -1 : 0, era: 'present', ...(carried && { origin: mark }) },
@@ -458,10 +466,10 @@ it.each([false, true])('supersedes an overlapping size while reinforcing a resta
   const cards = new Map([[0, state]]);
   const answer = (text: string) => guardCards([row], [{ id: 0, looks: [text] }], cards, 'present', names, new Set(), {})[0];
   expect.soft(answer('Round body the size of a tennis ball').reinforces).toEqual([{ field: 'looks', index: 0 }]);
-  expect(answer('Round body the size of a softball')).toMatchObject({
-    retire: [{ field: 'looks', index: 0 }],
-    add: [{ field: 'looks', text: 'Round body the size of a softball' }],
-  });
+  const overlapping = answer('Round body the size of a softball');
+  expect(overlapping.retire).toBeUndefined();
+  expect(overlapping.add).toBeUndefined();
+  expect(overlapping.reinforces).toBeUndefined();
 });
 
 it('rotates hidden carried facts into usable gone tags while the current facts fill the window', () => {
@@ -493,15 +501,15 @@ it('uses the exact earlier-book token and refuses numeric aliases and replacemen
   ] as const);
   const answer = { text: 'Tavi bandaged the injury.', who: [0], weight: 3 };
   const guard = (fields: Record<string, unknown>) => guardEvents([{ ...answer, ...fields }], allowed, [event], shown, [], 0, 'present', names, {});
-  expect.soft(guard({ follows: 'P1' })[0]).toMatchObject({ follows: -1 });
-  for (const follows of [1, -1, -10, 'p1', 'P01']) expect.soft(guard({ follows })[0]).not.toHaveProperty('follows');
-  expect.soft(guard({ follows: 'P1', who: [1] })[0]).not.toHaveProperty('follows');
+  expect.soft(guard({ follows: 'P1' })[0]).toMatchObject({ followed: eventReference(event) });
+  for (const follows of [1, -1, -10, 'p1', 'P01']) expect.soft(guard({ follows })[0]).not.toHaveProperty('followed');
+  expect.soft(guard({ follows: 'P1', who: [1] })[0]).not.toHaveProperty('followed');
   expect(guard({ replaces: 'P1' })).toEqual([]);
 });
 
 it('models an earlier-book continuation and same-answer cause in a worked series answer', () => {
   const { system = '' } = peoplePrompt('', 'present', true, false, true);
-  const worked = system.split('\n').find((line) => line.startsWith('{"people"') && line.includes('"follows":"P2"'));
+  const worked = system.split('\n').find((line) => line.startsWith('{"events"') && line.includes('"follows":"P2"'));
   expect.soft(system).not.toContain('"follows":"P1"');
   expect.soft(system).toMatch(/Earlier books:\nP1 .*\nP2 .*\nP3 /);
   expect.soft(worked ?? '').toContain('"follows":null');

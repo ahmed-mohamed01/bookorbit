@@ -91,15 +91,22 @@ export class AiJobRunner {
     const run = new JobRun(row, owner, feature, subject, models, controller, this.jobs);
 
     for (const [index, step] of feature.steps.entries()) {
+      if (step.alongside) continue;
       if (index > 0) {
         await this.checks.verify(row, feature);
         if (!(await this.ports.settings.get(feature.id)).enabled) throw new AiJobPause('off');
       }
-      try {
-        await this.runStep(run, step);
-      } catch (error) {
-        throw error instanceof AiStepError ? error : new AiStepError(step.id, error);
-      }
+      const group = [step];
+      for (let next = index + 1; feature.steps[next]?.alongside; next++) group.push(feature.steps[next]);
+      const results = await Promise.allSettled(
+        group.map((member) =>
+          this.runStep(run, member).catch((error: unknown) => {
+            throw error instanceof AiStepError ? error : new AiStepError(member.id, error);
+          }),
+        ),
+      );
+      const failure = results.find((result) => result.status === 'rejected');
+      if (failure) throw failure.reason;
     }
     return { kind: 'completed', artifact: await this.assemble(run), timings: run.timings };
   }

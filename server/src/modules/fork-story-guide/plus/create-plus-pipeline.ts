@@ -40,6 +40,12 @@ import { plusSummariesStep } from './plus-summaries';
 import { withPlusModelRequests } from './plus-model-requests';
 import { plusReviewStep, type PlusJoin } from './plus-review';
 
+declare module '../../ai-jobs/ai-feature' {
+  interface AiStep {
+    alongside?: true;
+  }
+}
+
 // Pipeline names fit the job and artifact columns, which hold 40 characters.
 const PLUS_VERSION_PREFIX = /^(x\d+)\.?(te\d+)\.?(na\d+)(?:\.?(gu\d+))?\.?(me\d+)\./;
 
@@ -157,7 +163,7 @@ export function createPlusStoryGuidePipeline(
     fingerprint: (ctx, unit) => step.fingerprint(series(ctx), unit),
     run: (ctx, unit) => step.run(series(ctx), unit),
   });
-  const seriesEligible = throughSection === undefined && benchFocus.length === 0;
+  const fullBuild = throughSection === undefined && benchFocus.length === 0;
   const seriesStep = seriesIdentityStep(narrated);
   const strands = strandTimeline();
   const replacements = [
@@ -179,17 +185,22 @@ export function createPlusStoryGuidePipeline(
           plus,
           narratorStep(),
           identityStep(),
-          { ...seriesStep, units: (ctx) => (seriesEligible ? seriesStep.units(ctx) : []) },
+          { ...seriesStep, units: (ctx) => (fullBuild || ctx.subject.seed ? seriesStep.units(ctx) : []) },
           withNarration(strandsStep()),
           keep,
           useRetained(nonfictionLinksStep()),
         ];
       }
       if (step.id === 'profiles') return [withNarration(withSeries(useRetained(plus)))];
-      return [['lines', 'summaries'].includes(step.id) ? withNarration(useRetained(plus)) : plus];
+      if (step.id === 'summaries') return [{ ...withNarration(useRetained(plus)), alongside: true as const }];
+      return [step.id === 'lines' ? withNarration(useRetained(plus)) : plus];
     });
-  if (cards) steps.push(withNarration(withSeries(useRetained(nonCharacterCardsStep(benchFocus, benchDumpDir)))));
-  steps.push(withNarration(withSeries(seriesClosingStep(snapshot, cards, benchFocus))));
+  if (cards) {
+    const world = withNarration(withSeries(useRetained(nonCharacterCardsStep(benchFocus, benchDumpDir))));
+    steps.push(steps.at(-1)?.id === 'summaries' ? { ...world, alongside: true } : world);
+  }
+  const closing = seriesClosingStep(snapshot, cards);
+  steps.push(withNarration(withSeries({ ...closing, units: (ctx) => (fullBuild ? closing.units(ctx) : []) })));
   if (throughSection !== undefined) {
     const text = steps[0];
     steps[0] = {
@@ -239,7 +250,7 @@ export function createPlusStoryGuidePipeline(
       const review = reviewResult(ctx);
       const world = cards ? ctx.results('cards') : new Map<string, unknown>();
       const mapping = seriesIdentity(ctx);
-      const volume = seriesEligible && mapping && ctx.subject.seed && ctx.subject.volume?.role === 'main' ? ctx.subject.volume : undefined;
+      const volume = mapping && ctx.subject.seed && ctx.subject.volume?.role === 'main' ? ctx.subject.volume : undefined;
       const mapped =
         volume &&
         seedReplay(

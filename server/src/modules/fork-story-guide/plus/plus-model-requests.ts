@@ -14,7 +14,7 @@ export function plusModelChoices(models: AiJobModels): AiJobModels {
   };
 }
 
-export function plusOutputTokens(answerBudget: number): number {
+function plusOutputTokens(answerBudget: number): number {
   return answerBudget + PLUS_REASONING_HEADROOM;
 }
 

@@ -10125,10 +10125,18 @@
           "namedFact": "{name}: {detail}",
           "factInfo": {
             "open": "Where this comes from",
+            "openFor": "Where this comes from: {fact}",
             "cause": "Caused by",
             "first": "First mentioned",
-            "again": "Mentioned again"
+            "again": "Mentioned again",
+            "peek": "Peek at {place} in the reader"
           }
+        },
+        "peek": {
+          "notice": "Peeking at {place} from the story guide. Your reading position is unchanged.",
+          "noticeChapterStart": "Peeking at the start of {place} from the story guide. Your reading position is unchanged.",
+          "back": "Back to guide",
+          "dismiss": "Hide this note"
         },
         "entryTabs": "Entry sections",
         "searchStory": "Search the story",

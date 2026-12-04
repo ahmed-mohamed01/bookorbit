@@ -137,7 +137,7 @@ export function countDrop(dropped: DropCounts, reason: string) {
   dropped[reason] = (dropped[reason] ?? 0) + 1;
 }
 
-export const CURRENT_SEEN_LIMIT = 20;
+const CURRENT_SEEN_LIMIT = 20;
 
 export function applyCardChange(state: Map<number, CardState>, change: CardChange, unit: number, era: CardEra, chapter?: ChapterStrand): CardState {
   let card = state.get(change.id);
@@ -268,7 +268,23 @@ export function openCardUnit(
       existing.appearances = Math.max(existing.appearances, carried.appearances);
       existing.seenPresent ||= carried.seenPresent;
       for (const [field, text] of Object.entries(carried.texts)) existing.texts[field] ??= text;
-      for (const [field, facts] of Object.entries(carried.lists)) (existing.lists[field] ??= []).push(...facts);
+      for (const [field, facts] of Object.entries(carried.lists)) {
+        const list = (existing.lists[field] ??= []);
+        const inBook = list.filter((fact) => !fact.origin && fact.until === undefined);
+        const keyed = field === 'bonds' || field === 'skills';
+        const keys = keyed ? new Set(inBook.map(({ text }) => factKey(text))) : undefined;
+        for (const fact of facts) {
+          if (keys) {
+            if (keys.has(factKey(fact.text))) continue;
+          } else {
+            const words = factWords(fact.text);
+            for (const current of inBook) {
+              if (current.until === undefined && current.era === fact.era && isFactRestatement(words, current.text)) current.until = unit;
+            }
+          }
+          list.push(fact);
+        }
+      }
     }
     changed.add(id);
   }
@@ -429,7 +445,7 @@ export function namePattern(source: string): RegExp {
   return pattern;
 }
 
-const wholeName = (name: string) => namePattern(`(?<!${WORD_CHAR})${escapeRegExp(name.replace(/’/gu, "'"))}(?!${WORD_CHAR})`);
+export const wholeName = (name: string) => namePattern(`(?<!${WORD_CHAR})${escapeRegExp(name.replace(/’/gu, "'"))}(?!${WORD_CHAR})`);
 
 const cleanFact = (text: string) => text.replace(/(?:\s*\(earlier\))+\s*$/iu, '');
 
@@ -496,7 +512,7 @@ export function guardCards(
   turningPoints: ReadonlySet<number>,
   dropped: DropCounts,
   bondKey: (name: string) => string = nameKey,
-  series?: { cause?: (event: unknown, id: number) => ForkStoryGuideEventReference | undefined },
+  series?: { cause?: (event: unknown, id: number, names: readonly string[]) => ForkStoryGuideEventReference | undefined },
 ): CardChange[] {
   const allowed = new Set(rows.map(({ id }) => id));
   const standInLive = rows.some((row) => row.narratorStandIn) || undefined;
@@ -538,6 +554,16 @@ export function guardCards(
 
 const wearerTraitFields = new Set(['nature', 'looks', 'bonds']);
 const personaTraitFields = new Set([...wearerTraitFields, 'story']);
+
+function factKey(text: string, normalize = nameKey): string {
+  return normalize(text.split(':', 1)[0]);
+}
+
+function isFactRestatement(words: ReadonlySet<string>, other: string): boolean {
+  const compared = factWords(other);
+  const shared = factOverlap(words, compared);
+  return shared === Math.min(words.size, compared.size) && shared > 0 && shared >= Math.max(words.size, compared.size) * SHOWN_FACT_SHARE;
+}
 
 function duplicateFact(text: string, other: string, list: boolean): boolean {
   const words = factWords(text);
@@ -703,11 +729,15 @@ function guardRow(
     retire.push({ field: fact.field, index: fact.index });
   };
   const gone = values.get('gone');
+  const explicitlyRetired: typeof live = [];
   if (values.has('gone')) {
     for (const tag of Array.isArray(gone) ? gone : [null]) {
       const fact = typeof tag === 'string' ? tags.get(tag) : undefined;
       if (!fact || retired.has(factId(fact)) || (fact.origin && row.appeared === false)) countDrop(dropped, 'invalid-gone');
-      else close(fact);
+      else {
+        close(fact);
+        explicitlyRetired.push(fact);
+      }
     }
   }
 
@@ -753,20 +783,20 @@ function guardRow(
     }
     const active = allLive.filter((fact) => !retired.has(factId(fact)));
     const existing = [...active, ...add];
-    const keyOf = (value: string) => (field.id === 'bonds' ? bondKey : nameKey)(value.split(':', 1)[0]);
+    const keyOf = (value: string) => factKey(value, field.id === 'bonds' ? bondKey : nameKey);
     const key = field.rule === 'keyed' ? keyOf(text) : undefined;
     const sameKey = (item: { field: string; text: string }) => key !== undefined && item.field === field.id && keyOf(item.text) === key;
     const updatesAspect = field.id === 'looks' || field.id === 'nature' || field.id === 'identity';
-    const sameAspect = active.filter(
-      (item) => item.field === field.id && item.era === factEra && updatesAspect && duplicateFact(text, item.text, true),
-    );
+    const words = factWords(text);
+    const sameFieldAndEra = (item: (typeof active)[number]) => item.field === field.id && item.era === factEra;
     const restatement =
       !inherited &&
       active.find((item) => {
-        if (!(item.era === factEra && (sameKey(item) || sameAspect.includes(item)))) return false;
+        if (item.era !== factEra) return false;
+        if (updatesAspect && sameFieldAndEra(item)) return nameKey(text) === nameKey(item.text) || isFactRestatement(words, item.text);
+        if (!sameKey(item)) return false;
         if (nameKey(text) === nameKey(item.text)) return true;
-        const words = [...factWords(text)];
-        return words.length > 0 && words.join(' ') === [...factWords(item.text)].join(' ');
+        return words.size > 0 && [...words].join(' ') === [...factWords(item.text)].join(' ');
       });
     if (restatement) {
       if (row.appeared !== false && (updatesAspect || windowed)) {
@@ -801,9 +831,6 @@ function guardRow(
       confirmed = true;
       return;
     }
-    const superseded = inherited || row.appeared === false ? [] : sameAspect;
-    const retiredByUpdate = new Set(superseded.map(factId));
-    const remaining = [...active.filter((item) => !retiredByUpdate.has(factId(item))), ...add];
     if (priorItem?.origin && row.appeared === false) return;
     if (same && factEra === 'earlier' && (same.era === 'present' || (earlier && seenPresent && !inherited))) {
       countDrop(dropped, 'era');
@@ -813,16 +840,15 @@ function guardRow(
       countDrop(dropped, 'numbered-fact');
     } else if (
       (same && (inherited || ((same.era === factEra || same.origin) && nameKey(same.text) === nameKey(text)))) ||
-      remaining.some((item) => 'origin' in item && item.origin && item.field === field.id && !sameKey(item) && duplicate(item.text, true)) ||
+      existing.some((item) => 'origin' in item && item.origin && item.field === field.id && !sameKey(item) && duplicate(item.text, true)) ||
       (field.id !== 'bonds' &&
         field.id !== 'members' &&
-        remaining.some((item) => item.era === factEra && item.field !== 'bonds' && !sameKey(item) && duplicate(item.text, true))) ||
+        existing.some((item) => item.era === factEra && item.field !== 'bonds' && !sameKey(item) && duplicate(item.text, true))) ||
       (!portrait && field.id !== 'members' && duplicate(texts.intro ?? card?.texts.intro?.text ?? '', false))
     )
       countDrop(dropped, 'duplicate-fact');
     else if (
       !same &&
-      !superseded.length &&
       field.rule !== 'keyed' &&
       !(windowed && field.id === 'identity') &&
       existing.filter(
@@ -831,15 +857,18 @@ function guardRow(
     )
       countDrop(dropped, 'full');
     else {
-      for (const fact of superseded) close(fact);
       if (priorItem && !retired.has(factId(priorItem))) close(priorItem);
-      const shapingEvent = cause ?? inherited?.cause;
+      const restated =
+        !inherited && updatesAspect ? explicitlyRetired.find((item) => sameFieldAndEra(item) && isFactRestatement(words, item.text)) : undefined;
+      const provenance = restated ?? inherited;
+      const shapingEvent = restated ? (cause ?? restated.cause) : (cause ?? inherited?.cause);
       const fact = {
         field: field.id,
         text,
         era: factEra,
         ...(shapingEvent && { cause: shapingEvent }),
-        ...(inherited?.origin && { origin: inherited.origin, seen: inherited.seen, eraLabel: inherited.eraLabel }),
+        ...(provenance?.origin && { origin: provenance.origin }),
+        ...((restated || inherited?.origin) && { seen: provenance?.seen, eraLabel: provenance?.eraLabel }),
         ...(inherited?.strand && { strand: inherited.strand, birthEra: inherited.birthEra }),
       };
       if (addedItem < 0) add.push(fact);
@@ -863,7 +892,8 @@ function guardRow(
               : undefined;
           const text = checkText(shaped ? shaped.text : raw, field.words, field.id, true);
           if (text) {
-            const cause = row.kind === 'character' && shaped ? series?.cause?.(shaped.because, row.id) : undefined;
+            const cause =
+              row.kind === 'character' && shaped ? series?.cause?.(shaped.because, row.id, [row.name, ...(row.aliases ?? [])]) : undefined;
             insert(field, text, era, undefined, cause);
           }
         }
@@ -939,7 +969,8 @@ export function cardFactWindow(row: CardRow, card: CardState | undefined, earlie
   return cardFields(row.kind, row.tier, row.guise?.type).lists.flatMap(({ id, cap, tag, rule }) => {
     const facts = grouped.get(id) ?? [];
     if ((!windowed && rule !== 'keyed') || (!windowed && facts.length <= cap)) return facts;
-    const carried = rotate && facts.length > cap ? facts.filter(({ origin }) => origin) : [];
+    const limit = windowed && (id === 'looks' || id === 'nature') && facts.length <= 2 * cap ? facts.length : cap;
+    const carried = rotate && facts.length > limit ? facts.filter(({ origin }) => origin) : [];
     const rotating = carried.length ? carried[(card?.appearances ?? 0) % carried.length] : undefined;
     const ranked = facts.sort(
       (a, b) =>
@@ -949,7 +980,7 @@ export function cardFactWindow(row: CardRow, card: CardState | undefined, earlie
         (b.origin?.book ?? 0) - (a.origin?.book ?? 0) ||
         b.index - a.index,
     );
-    const shown = ranked.slice(0, cap);
+    const shown = ranked.slice(0, limit);
     if (id === 'identity') shown.sort((a, b) => Number(Boolean(b.origin)) - Number(Boolean(a.origin)));
     return shown.map((fact, index) => ({ ...fact, tag: `${tag}${index + 1}` }));
   });

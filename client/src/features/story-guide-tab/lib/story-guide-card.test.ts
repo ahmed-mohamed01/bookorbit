@@ -255,8 +255,13 @@ it('counts only reinforcement marks visible at the reader’s cut', () => {
     seen: { first: mark(1, 0), latest: [mark(2, 12)], count: 1, current: [mark(3, 2), mark(3, 7), mark(3, 8)] },
   }
   const card = source({ sections: [facts('looks', 'Appearance', [scar])] })
-  const displayed = (cut: number) => profileCard(card, [], at(cut), noLinks)!.sections[0]!.facts[0]!.info
+  const info = (cut: number) => profileCard(card, [], at(cut), noLinks)!.sections[0]!.facts[0]!.info
+  const displayed = (cut: number) => {
+    const shown = info(cut)
+    return { first: shown?.first?.label, again: shown?.again?.map(({ label }) => label) }
+  }
   expect(displayed(2)).toEqual({ first: 'Book 1, chapter 0', again: ['Book 2, chapter 12'] })
+  expect(info(2)?.first?.origin).toEqual(mark(1, 0))
   expect(displayed(3)?.again).toEqual(['Book 2, chapter 12', 'Book 3, chapter 2'])
   expect(displayed(8)?.again).toEqual(['Book 2, chapter 12', 'Book 3, chapter 2', 'Book 3, chapter 7'])
   expect(displayed(9)?.again).toEqual(['Book 2, chapter 12', 'Book 3, chapter 7', 'Book 3, chapter 8', 'and 1 more'])
@@ -268,6 +273,7 @@ it('cuts legacy mixed reinforcement summaries without using their unanchored cou
   const future = { book: 3, chapter: 'ch. 8', at: end(7) }
   const scar = { text: 'Rope scar', from: end(0), origin: first, seen: { first, latest: [prior, future], count: 5 } }
   const card = source({ sections: [facts('looks', 'Appearance', [scar])] })
-  const displayed = JSON.stringify(profileCard(card, [], at(2), noLinks, 3))
-  expect(displayed).toContain('"first":"Book 1, chapter 1","again":["Book 2, chapter 1"]')
+  const info = profileCard(card, [], at(2), noLinks, 3)!.sections[0]!.facts[0]!.info
+  expect(info?.first?.label).toBe('Book 1, chapter 1')
+  expect(info?.again?.map(({ label }) => label)).toEqual(['Book 2, chapter 1'])
 })

@@ -63,7 +63,7 @@ export function worldPrompt(family: readonly WorldKind[], user: string, earlier:
       `- intro: ${purpose[kind]}, at most ${texts[1].words} words.`,
       ...lists.map(
         ({ id, words, cap, rule }) =>
-          `- ${id}: ${facts[id]}. At most ${rule === 'keyed' ? `At most ${words} words per fact.` : `At most ${cap} facts of ${words} words each.`}`,
+          `- ${id}: ${facts[id]}. ${rule === 'keyed' ? `At most ${words} words per fact.` : `At most ${cap} facts of ${words} words each.`}`,
       ),
       ...texts
         .slice(2)

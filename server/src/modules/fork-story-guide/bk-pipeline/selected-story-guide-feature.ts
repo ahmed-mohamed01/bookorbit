@@ -43,7 +43,13 @@ class PlusSeriesStoryGuideFeature extends BkStoryGuideFeature {
     const subject = await super.resolveSubject(ref);
     const key = `${subject.bookId}/${subject.key}`;
     if (this.resolved?.key !== key) this.resolved = { key, seed: this.series.resolve(subject) };
-    return { ...subject, ...(await this.resolved.seed) };
+    const resolved = this.resolved;
+    try {
+      return { ...subject, ...(await resolved.seed) };
+    } catch (error) {
+      if (this.resolved === resolved) this.resolved = undefined;
+      throw error;
+    }
   }
 }
 
@@ -66,10 +72,9 @@ export class SelectedStoryGuideFeature extends BkStoryGuideFeature {
     const pipeline = this.selection.select(name);
     const [texts, repository, settings, books, estimator] = this.shared;
     const shared: ConstructorParameters<typeof BkStoryGuideFeature>[0] = [texts, repository, settings, books, estimator, pipeline];
-    const feature =
-      !pipeline.bookKnowledge && /^x\d+\.w/.test(pipeline.name)
-        ? new PlusSeriesStoryGuideFeature(shared, this.bkRunner, pipeline.name, this.series)
-        : new BkStoryGuideFeature(shared, this.bkRunner, pipeline.bookKnowledge, pipeline.name);
+    const feature = pipeline.bookKnowledge
+      ? new BkStoryGuideFeature(shared, this.bkRunner, pipeline.bookKnowledge, pipeline.name)
+      : new PlusSeriesStoryGuideFeature(shared, this.bkRunner, pipeline.name, this.series);
     return pipeline.bookKnowledge ? feature : Object.assign(feature, { modelChoices: plusModelChoices });
   }
 

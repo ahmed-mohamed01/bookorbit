@@ -8,7 +8,7 @@ import { profilesRows, unitText } from '../../../story-guides/pipeline/profiles-
 import { storyLexicon } from '../../../story-guides/pipeline/story-lexicon';
 import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-guide-subject';
 import { cardFocus } from './bench-focus';
-import { guardEvents, recordedEvents, type CardEvent } from './card-events';
+import { guardEvents, recordedEvents, shownEvent, type CardEvent } from './card-events';
 import { hasPortrait, LATELY_STALE_UNITS, PEOPLE_ROWS_PER_REQUEST, type CardEra } from './card-fields';
 import { applyCardChange, contentWords, countDrop, guardCards, openingCheckDue, readCardRows, type CardRow, type DropCounts } from './card-state';
 import {
@@ -28,7 +28,7 @@ import { peoplePrompt } from './people-prompt';
 import { CARRIED_PORTRAIT_RULE, guardPortrait, portraitRequest, PORTRAIT_SYSTEM, PERSONA_PORTRAIT_SYSTEM } from './portrait';
 
 // Bump when the people guard changes what it keeps, so cached answers are checked again.
-const PEOPLE_GUARD_VERSION = 16;
+const PEOPLE_GUARD_VERSION = 18;
 
 export function peopleCardStep(benchFocus: readonly string[] = [], benchDumpDir?: string): Pick<AiStep<StoryGuideSubject>, 'fingerprint' | 'run'> {
   const book = cardContext();
@@ -345,6 +345,8 @@ export function peopleCardStep(benchFocus: readonly string[] = [], benchDumpDir?
         const bondKey = index.bondKey(at);
         const changes = answers.flatMap((answer) => {
           const { people, rows: batchRows, recorded } = answer;
+          const batchEvents = answer === eventAnswer ? newEvents : undefined;
+          const guard = series ? causeGuard(recorded, (id) => route(id, at), batchEvents) : undefined;
           return guardCards(
             batchRows,
             dropOtherSubjects(
@@ -361,7 +363,13 @@ export function peopleCardStep(benchFocus: readonly string[] = [], benchDumpDir?
             turningPoints,
             dropped,
             bondKey,
-            series ? causeGuard(recorded, (id) => route(id, at), answer === eventAnswer ? newEvents : undefined) : undefined,
+            guard && {
+              cause(value, id, aliases) {
+                const cause = guard.cause(value, id, aliases);
+                if (!cause && typeof value === 'string' && !shownEvent(value, recorded, batchEvents)) countDrop(dropped, 'unknown-cause');
+                return cause;
+              },
+            },
           );
         });
         changes.push(...guardCards(joining, [], cards, era, names, turningPoints, dropped, bondKey));

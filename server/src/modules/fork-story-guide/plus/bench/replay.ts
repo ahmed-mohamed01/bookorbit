@@ -4,6 +4,7 @@
 // BOOK_FILE overrides the exported path. Replay makes no model calls. Prompt edits need a fresh focus build
 // to sample new answers. Older exports without request keys replay answer groups in their saved order.
 // Append --rebuild-guises to replay merge and review from saved verdicts and review groups.
+// Pass --seed STEPS_OR_JOB to replay a series volume using the earlier volume's closing state.
 // With no arguments the original upstream comparison report is regenerated.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -11,7 +12,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { StoryGuidePayloadV1 } from '@bookorbit/types';
+import type { ForkStoryGuidePayload, StoryGuidePayloadV1 } from '@bookorbit/types';
 import { readBookText } from '../../../story-guides/text/book-text-reader';
 import { STORY_TEXT_EXTRACTION_VERSION } from '../../../story-guides/text/extraction-version';
 import { storySections, storyTextKey } from '../../../story-guides/text/story-sections';
@@ -38,7 +39,7 @@ import { mergePlusNames } from '../plus-merge';
 import { applyPlusReview } from '../plus-review';
 import { trimProfile } from '../profile-length';
 
-import { replayCardPayload, replayResults, type ReplaySource, type StoredStep } from './card-replay';
+import { replayCardPayload, replayResults, replaySeed, type ReplaySource, type StoredStep } from './card-replay';
 
 export const BOOKS = ['bob', 'rot', 'super'] as const;
 type Book = (typeof BOOKS)[number];
@@ -323,15 +324,34 @@ async function main(args: string[]) {
     writeFileSync(path, JSON.stringify(captured) + '\n');
     return;
   }
+  const usage = 'Usage: replay.ts JOB_OR_STEPS PAYLOAD OUT [BOOK_FILE] [--rebuild-guises] [--seed STEPS_OR_JOB]';
+  const seedAt = args.indexOf('--seed');
+  const seedInput = seedAt === -1 ? undefined : args[seedAt + 1];
+  if (seedAt !== -1) {
+    assert(seedInput && !seedInput.startsWith('--'), usage);
+    args.splice(seedAt, 2);
+  }
   const rebuildGuises = args.at(-1) === '--rebuild-guises';
   if (rebuildGuises) args = args.slice(0, -1);
-  assert(args.length === 3 || args.length === 4, 'Usage: replay.ts JOB_OR_STEPS PAYLOAD OUT [BOOK_FILE] [--rebuild-guises]');
+  assert((args.length === 3 || args.length === 4) && !args.includes('--seed'), usage);
   const [input, payloadPath, out, book] = args;
   const steps = loadSteps(input);
-  const payload = JSON.parse(readFileSync(payloadPath, 'utf8')) as StoryGuidePayloadV1;
+  const payload = JSON.parse(readFileSync(payloadPath, 'utf8')) as ForkStoryGuidePayload;
+  const seed = seedInput ? replaySeed(loadSteps(seedInput)) : undefined;
   const source = await sourceText(steps, book);
-  const replayed = await replayCardPayload(steps, payload, new Map(source.raw), rebuildGuises);
+  const replayed = await replayCardPayload(steps, payload, new Map(source.raw), rebuildGuises, seed);
   writeFileSync(out, JSON.stringify(replayed, null, 2) + '\n');
+  if (seed) {
+    const cardSections = ({ entities }: ForkStoryGuidePayload) =>
+      new Map(entities.flatMap((entity) => [entity, ...entity.joins].flatMap(({ key, card }) => (card ? [[key, card.sections] as const] : []))));
+    const before = cardSections(payload);
+    const after = cardSections(replayed);
+    const changed = [...new Set([...before.keys(), ...after.keys()])].filter((key) => !isDeepStrictEqual(before.get(key), after.get(key))).length;
+    const eventsMatch = isDeepStrictEqual(payload.events, replayed.events);
+    console.log(
+      `Seeded replay ${changed === 0 && eventsMatch ? 'matches' : 'differs'}: changed card sections=${changed}, events match=${eventsMatch}`,
+    );
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === __filename) {

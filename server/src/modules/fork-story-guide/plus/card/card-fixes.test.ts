@@ -11,7 +11,21 @@ import { mergePlusNames } from '../plus-merge';
 import { applyPlusReview } from '../plus-review';
 import { createPlusStoryGuidePipeline } from '../create-plus-pipeline';
 import { storyGuidePlusConfig } from '../plus.config';
-import { CardReplay, namePattern, openCardUnit, replayCards, type CardReplayBook, type CardUnitResult } from './card-state';
+import { causeGuard } from '../series/series-prompts';
+import { eventReference, type CardEvent } from './card-events';
+import {
+  applyCardChange,
+  cardFactWindow,
+  CardReplay,
+  guardCards,
+  namePattern,
+  openCardUnit,
+  replayCards,
+  type CardRow,
+  type CardState,
+  type CardReplayBook,
+  type CardUnitResult,
+} from './card-state';
 import { composeFictionCards } from './assemble-cards';
 import { priorCards } from './card-step';
 import { nameLocator } from './card-timeline';
@@ -23,6 +37,169 @@ import { worldPrompt } from './world-prompts';
 import { worldCardStep } from './world-step';
 
 const word = (prefix: string, i: number) => `${prefix}${String.fromCharCode(97 + Math.floor(i / 26))}${String.fromCharCode(97 + (i % 26))}o`;
+
+describe('series fact updates', () => {
+  const row: CardRow = { id: 0, name: 'Nera Vale', kind: 'character', tier: 'full' };
+  const origin = { book: 1, chapter: 'The Crossing', at: { s: 0, end: true as const } };
+  const priorText = 'Titanic ancient croc, oldest and most powerful monster';
+  const updatedText = 'Titanic ancient croc, oldest and most powerful dungeon monster';
+  const twoScars = 'Two broad scars across her left cheek';
+  const threeScars = 'Three broad scars across her left cheek';
+  const cardWith = (lists: CardState['lists']): CardState => ({ tier: 'full', lists, texts: {}, appearances: 1, seenPresent: true });
+  const guard = (card: CardState, answer: Record<string, unknown>, dropped = {}, series?: ReturnType<typeof causeGuard>) =>
+    guardCards(
+      [row],
+      [{ id: row.id, ...answer }],
+      new Map([[row.id, card]]),
+      'present',
+      { visible: [], later: [] },
+      new Set(),
+      dropped,
+      undefined,
+      series,
+    )[0];
+  const newEvent: CardEvent = {
+    n: 8,
+    unit: 1,
+    text: 'Nera Vale cuts her cheek on the lantern.',
+    who: [row.id],
+    where: null,
+    quote: null,
+    weight: 3,
+    era: 'present',
+  };
+  const verifiedCause = causeGuard([newEvent], (id) => id);
+
+  it('reinforces a live identity restated with one extra content word', () => {
+    const card = cardWith({ identity: [{ text: priorText, from: -1, era: 'present', origin }] });
+    const dropped = {};
+    const change = guard(card, { identity: [updatedText] }, dropped);
+
+    expect(change.reinforces).toEqual([{ field: 'identity', index: 0 }]);
+    expect(change.add).toBeUndefined();
+    expect(change.retire).toBeUndefined();
+    expect(dropped).toEqual({ 'duplicate-fact': 1 });
+  });
+
+  it('preserves the provenance of a restated identity retired through gone', () => {
+    const seen = { count: 0, units: [] };
+    const eraLabel = 'Before the crossing';
+    const cause = { id: 7, text: 'The croc claims the crossing.', book: 1, origin };
+    const card = cardWith({ identity: [{ text: priorText, from: -1, era: 'present', origin, seen, eraLabel, cause }] });
+    const change = guard(card, { gone: ['I1'], identity: [updatedText] });
+
+    expect(change.retire).toEqual([{ field: 'identity', index: 0 }]);
+    expect(change.add).toEqual([{ text: updatedText, field: 'identity', era: 'present', origin, seen, eraLabel, cause }]);
+  });
+
+  it('prefers a verified new cause while preserving the origin of a retired restatement', () => {
+    const cause = { id: 7, text: 'Nera Vale cut her cheek in the crossing.', book: 1, origin };
+    const card = cardWith({ looks: [{ text: 'Broad scars across her left cheek', from: -1, era: 'present', origin, cause }] });
+    const change = guard(card, { gone: ['L1'], looks: [{ text: twoScars, because: 'E8' }] }, {}, verifiedCause);
+
+    expect(change.retire).toEqual([{ field: 'looks', index: 0 }]);
+    expect(change.add).toEqual([{ text: twoScars, field: 'looks', era: 'present', origin, cause: eventReference(newEvent) }]);
+  });
+
+  it('drops a changed scar count as a duplicate without reinforcing the live fact', () => {
+    const card = cardWith({ looks: [{ text: twoScars, from: -1, era: 'present', origin }] });
+    const dropped = {};
+    const change = guard(card, { looks: [threeScars] }, dropped);
+
+    expect(change.retire).toBeUndefined();
+    expect(change.add).toBeUndefined();
+    expect(change.reinforces).toBeUndefined();
+    expect(dropped).toEqual({ 'duplicate-fact': 1 });
+  });
+
+  it('keeps the new cause and starts fresh provenance when gone retires a changed scar count', () => {
+    const cause = { id: 7, text: 'Nera Vale cut her cheek in the crossing.', book: 1, origin };
+    const card = cardWith({ looks: [{ text: twoScars, from: -1, era: 'present', origin, cause }] });
+    const change = guard(card, { gone: ['L1'], looks: [{ text: threeScars, because: 'E8' }] }, {}, verifiedCause);
+
+    expect(change.retire).toEqual([{ field: 'looks', index: 0 }]);
+    expect(change.add).toEqual([{ text: threeScars, field: 'looks', era: 'present', cause: eventReference(newEvent) }]);
+  });
+
+  it('drops a partially overlapping duplicate without retiring the live fact', () => {
+    const card = cardWith({ looks: [{ text: 'Scar on left hand', from: 0, era: 'present' }] });
+    const dropped = {};
+    const change = guard(card, { looks: ['Scar on right hand'] }, dropped);
+
+    expect(change.retire).toBeUndefined();
+    expect(change.add).toBeUndefined();
+    expect(change.reinforces).toBeUndefined();
+    expect(dropped).toEqual({ 'duplicate-fact': 1 });
+  });
+
+  it('adds a distinct fact with partial overlap without retiring the live fact', () => {
+    const card = cardWith({ looks: [{ text: 'Scar on left hand', from: 0, era: 'present' }] });
+    const dropped = {};
+    const change = guard(card, { looks: ['Scar above right eyebrow'] }, dropped);
+
+    expect(change.retire).toBeUndefined();
+    expect(change.add).toEqual([{ field: 'looks', text: 'Scar above right eyebrow', era: 'present' }]);
+    expect(dropped).toEqual({});
+  });
+
+  it.each([
+    [
+      'closes a pre-alias rope scar at the opening unit and keeps the carried fact',
+      'Deep rope scar across her left wrist',
+      'Rope scar across her left wrist',
+      2,
+    ],
+    ['keeps an in-book scar count live beside a different carried count at a late opening', threeScars, twoScars, undefined],
+  ] as const)('%s', (_description, currentText, carriedText, until) => {
+    const current = { text: currentText, from: 0, era: 'present' as const };
+    const carried = { ...current, text: carriedText, from: -1, origin };
+    const result: CardUnitResult = {
+      unit: 0,
+      era: 'present',
+      changes: [{ id: row.id, tier: 'full', add: [{ field: 'looks', text: current.text, era: 'present' }] }],
+      events: [],
+      raw: [],
+      dropped: {},
+    };
+    const book: CardReplayBook = {
+      kinds: ['character'],
+      marks: new Map(),
+      seedOpenings: new Map([[2, new Map([[row.id, cardWith({ looks: [carried] })]])]]),
+    };
+    const replay = new CardReplay(undefined, book);
+    const before = replay.before(1, [result]).cards.get(row.id)!;
+    const opened = replay.before(2, [result]).cards.get(row.id)!;
+
+    expect(before.lists.looks).toEqual([current]);
+    expect(opened.lists.looks).toEqual([until === undefined ? current : { ...current, until }, carried]);
+  });
+
+  it('keeps in-book keyed facts when a late seed carries the same keys', () => {
+    const card = cardWith({
+      bonds: [{ text: 'Ivo: Trusts him with the lantern', from: 0, era: 'present' }],
+      skills: [{ text: 'Ropework: Can splice an anchor line', from: 0, era: 'present' }],
+    });
+    const seed = cardWith({
+      bonds: [{ text: 'Ivo: Childhood friend', from: -1, era: 'earlier', origin }],
+      skills: [{ text: 'Ropework: Ties sailing knots', from: -1, era: 'present', origin }],
+    });
+    const cards = new Map([[row.id, card]]);
+    const existing = structuredClone(card.lists);
+    openCardUnit(cards, undefined, 2, { kinds: ['character'], marks: new Map(), seedOpenings: new Map([[2, new Map([[row.id, seed]])]]) });
+
+    expect(cards.get(row.id)?.lists).toEqual(existing);
+  });
+
+  it.each(['looks', 'nature'])('shows all eight %s facts, then ranks only five when there are eleven', (field) => {
+    const card = cardWith({ [field]: [] });
+    const cards = new Map([[row.id, card]]);
+    for (let unit = 0; unit < 11; unit++) {
+      applyCardChange(cards, { id: row.id, tier: 'full', add: [{ field, text: word('fact', unit), era: 'present' }] }, unit, 'present');
+      if (unit === 7) expect.soft(cardFactWindow(row, card, false, true)).toHaveLength(8);
+    }
+    expect(cardFactWindow(row, card, false, true).map(({ from }) => from)).toEqual([10, 9, 8, 7, 6]);
+  });
+});
 
 function scene(people: number, places: number, groups = 0, actions = ['gathered.', 'gathered.', 'gathered.']) {
   const cast = Array.from({ length: people }, (_, i) => word('Ka', i));
@@ -196,6 +373,29 @@ it('keeps a world fact but ignores a supplied cause even if the event involved t
   const result = await step.run(ctx, { id: 'c1' });
   expect.soft(ctx.requests[0].user).not.toContain('The harbour walls changed.');
   expect(result.changes[0].add).toEqual([{ field: 'looks', text: 'Walls of green stone', era: 'present' }]);
+});
+
+it('counts an unknown cause label and keeps the fact without a cause', async () => {
+  const { results, cast, id } = scene(1, 0, 0, ['gathered.', 'gathered.', 'gathered.', 'gathered.']);
+  const person = id(cast[0]);
+  const ctx = fakeStepContext(
+    { ...results, series: { book: { keys: { [person]: 'sailor' }, carryFrom: {}, joins: [] } } },
+    () => JSON.stringify({ people: [{ id: person, looks: [{ text: 'Burn scar on left cheek', because: 'E7' }] }], events: [] }),
+    {
+      seed: {
+        v: 1,
+        lineage: [],
+        volume: { seriesId: 1, index: '1', position: 1, role: 'main', prev: null },
+        ledger: [],
+        cards: {},
+        events: [],
+      },
+    },
+  );
+  const result = await peopleCardStep().run(ctx, { id: 'c1' });
+
+  expect(result.dropped['unknown-cause']).toBe(1);
+  expect(result.changes[0].add).toEqual([{ field: 'looks', text: 'Burn scar on left cheek', era: 'present' }]);
 });
 
 describe('card opening checks', () => {

@@ -46,6 +46,8 @@ Use only this chapter and these cards. Never use knowledge of the book, series o
 Never write the words strand, earlier strand or later strand in any text; say flashbacks or name the time instead.
 A character's accusation, rumour, prophecy, cover story or mistaken belief is a claim. Keep claims out of line, intro and fact lists. Lately can describe a character's response to a claim.`;
 
+const answer = (eventsFirst: boolean, people: string, events: string) => `{${eventsFirst ? `${events},${people}` : `${people},${events}`}}`;
+
 const eventInstructions = (series: boolean) => `Also named lists other entries by ID. Recorded events lists events already written.
 A key event passes this test: after it, something is different for someone, and it stays different.
 It changes their standing (alive or dead, free or held, whole or hurt for good, rank, post, home or side), or a bond (how they stand with someone), or their aim or what they know (a task taken on or dropped, a truth or a claim about themselves or their world that they now carry).
@@ -56,25 +58,33 @@ For a claim, the event is the saying. Name who says it and set claim to true. Co
 Set past to true for something recounted from before the main story and write that event in past tense. Omit claim, past and replaces when absent. Quote the chapter only in quote.
 
 Example, from an invented book. Maren Voss pilots ships in Saltmere and raised her brother Tobin after their mother drowned. She can read currents by moonlight and has a rope scar on her left palm. Orrin strips Maren's licence after she wrecks the Heron to stop a slaver. A dockhand accuses her of taking silver to do it. Maren spends the evening mending nets with Tobin.
-{"people":[{"id":4,"line":"Maren Voss is a former Saltmere harbour pilot and Tobin’s elder sister.","looks":[${series ? '{"text":"rope scar on her left palm","because":null}' : '"rope scar on her left palm"'}],"bonds":["Tobin: younger brother she raised"],"skills":["Navigation: reads currents by moonlight"],"lately":"Out of work in Saltmere and looking for a way to clear her name.","note":"Maren wrecks the Heron to stop a slaver and loses her pilot's licence."}],"events":[{"text":"Orrin strips Maren Voss of her pilot's licence after she wrecks the Heron.","who":[4,9],"where":21,"quote":"struck the bar with a sound like a door closing","weight":3${series ? ',"follows":null' : ''}},{"text":"A dockhand accuses Maren Voss of taking silver to wreck the Heron.","who":[4],"where":21,"quote":"paid in silver, I heard","weight":2,"claim":true${series ? ',"follows":null' : ''}}]}
+${answer(
+  series,
+  `"people":[{"id":4,"line":"Maren Voss is a former Saltmere harbour pilot and Tobin’s elder sister.","looks":[${series ? '{"text":"rope scar on her left palm","because":null}' : '"rope scar on her left palm"'}],"bonds":["Tobin: younger brother she raised"],"skills":["Navigation: reads currents by moonlight"],"lately":"Out of work in Saltmere and looking for a way to clear her name.","note":"Maren wrecks the Heron to stop a slaver and loses her pilot's licence."}]`,
+  `"events":[{"text":"Orrin strips Maren Voss of her pilot's licence after she wrecks the Heron.","who":[4,9],"where":21,"quote":"struck the bar with a sound like a door closing","weight":3${series ? ',"follows":null' : ''}},{"text":"A dockhand accuses Maren Voss of taking silver to wreck the Heron.","who":[4],"where":21,"quote":"paid in silver, I heard","weight":2,"claim":true${series ? ',"follows":null' : ''}}]`,
+)}
 In the next chapter Maren sails to the salt flats to find the slaver’s buyer. Send only the changed state.
-{"people":[{"id":4,"lately":"On the salt flats, hunting the slaver’s buyer.","note":"Maren sails to the salt flats to find the slaver’s buyer."}],"events":[]}${
+${answer(series, '"people":[{"id":4,"lately":"On the salt flats, hunting the slaver’s buyer.","note":"Maren sails to the salt flats to find the slaver’s buyer."}]', '"events":[]')}${
   series
     ? `
 
 Another example from an invented book.
-Earlier books:
-P1 (earlier book) Nera Vale wins a seat on the Saltmere council.
-P2 (earlier book) Nera Vale swears to keep the harbour lantern lit through the blockade.
-P3 (earlier book) Maren Voss takes command of the Heron.
+Recorded events:
+E7 (3) Orrin seizes the Heron from Maren Voss for the harbour guard.
+E8 (2) Nera Vale takes the harbour watch after the harbourmaster flees.
 
-Now the lantern bursts, leaving a lasting burn scar on Nera's cheek while she fulfils that oath. At home she finds a letter in her missing brother's hand and learns that he is alive.
-{"people":[{"id":6,"looks":[{"text":"Burn scar on her cheek","because":"new 1"}]}],"events":[{"text":"The harbour lantern bursts and leaves Nera Vale scarred while she keeps her oath.","who":[6],"weight":3,"follows":"P2"},{"text":"Nera Vale discovers her missing brother is alive when she reads his letter.","who":[6],"weight":2,"follows":null}]}`
+Earlier books:
+P1 (Book 1) Nera Vale wins a seat on the Saltmere council.
+P2 (Book 1) Nera Vale swears to keep the harbour lantern lit through the blockade.
+P3 (Book 1) Maren Voss rescues Tobin from the slaver's hold.
+
+Now the lantern bursts, leaving a lasting burn scar on Nera's cheek while she fulfils that oath. Maren takes the Heron back from Orrin's guards. At home Nera finds a letter in her missing brother's hand and learns that he is alive.
+{"events":[{"text":"The harbour lantern bursts and leaves Nera Vale scarred while she keeps her oath.","who":[6],"weight":3,"follows":"P2"},{"text":"Maren Voss takes the Heron back from Orrin's guards.","who":[4,9],"weight":3,"follows":"E7"},{"text":"Nera Vale discovers her missing brother is alive when she reads his letter.","who":[6],"weight":2,"follows":null}],"people":[{"id":6,"looks":[{"text":"Burn scar on her cheek","because":"new 1"}]}]}`
     : ''
 }`;
 
 const SERIES_EVENT_RULES =
-  'For follows, null is the usual answer. Link only when this event directly continues a listed event (same conflict, object, promise or consequence). Sharing a person or place is not enough. List order means nothing. Use the event number from Recorded events or the exact token from Earlier books. Only current-book event numbers can be used in replaces.';
+  'For follows, null is the usual answer: most events continue nothing listed. Link only when this event directly continues a listed event (same conflict, object, promise or consequence). Sharing a person or place is not enough. List order means nothing. Copy the label exactly: E12 from Recorded events or P1 from Earlier books. replaces takes only the number of a Recorded event, such as 12.';
 
 const EARLIER_RULES = `Write all facts, events and descriptions from this strand in past tense. For someone seen in the present, update a brief intro only to add a lasting past fact, using past tense and keeping present facts. Nature and skills may gain facts this chapter shows. They are kept as facts of that earlier time. The same rule applies to bonds. Keep existing details for any bond already on the card. Leave out line, identity, looks, gone and lately. People who live only in the earlier strand so far get a normal card for this time, without identity or lately. All events in this chapter are earlier, so leave past out.
 For each person you write facts for, you may send then: a heading of at most ${TIME_LABEL_WORDS} words for who they
@@ -112,7 +122,7 @@ const array = (items: Record<string, unknown>) => ({ type: 'array', items });
 const object = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
 const fact = (series: boolean) =>
   series
-    ? object({ text: string, because: { type: ['integer', 'string', 'null'], pattern: '^(P[1-9][0-9]*|new [1-9][0-9]*)$' } }, ['text', 'because'])
+    ? object({ text: string, because: { type: ['string', 'null'], pattern: '^(E[1-9][0-9]*|P[1-9][0-9]*|new [1-9][0-9]*)$' } }, ['text', 'because'])
     : string;
 const people = (earlier: boolean, guises: boolean, series: boolean) =>
   array(
@@ -150,13 +160,14 @@ const events = (series: boolean) =>
         claim: boolean,
         past: boolean,
         replaces: integer,
-        ...(series && { follows: { type: ['integer', 'string', 'null'], pattern: '^P[1-9][0-9]*$' } }),
+        ...(series && { follows: { type: ['string', 'null'], pattern: '^(E|P)[1-9][0-9]*$' } }),
       },
       ['text', 'who', 'weight', ...(series ? ['follows'] : [])],
     ),
   );
 
 export function peoplePrompt(user: string, timeline: keyof typeof TIMELINE, withEvents: boolean, guises = false, series = false): AiStepRequest {
+  const eventsFirst = series && withEvents;
   return {
     system: [
       peopleInstructions(series),
@@ -173,10 +184,15 @@ export function peoplePrompt(user: string, timeline: keyof typeof TIMELINE, with
         : []),
       withEvents ? eventInstructions(series) : 'Write only people changes. Do not record events.',
       ...(series && withEvents ? [SERIES_EVENT_RULES] : []),
-      withEvents ? 'Answer with JSON only as {"people":[],"events":[]}.' : 'Answer with JSON only as {"people":[]}.',
+      withEvents ? `Answer with JSON only as ${answer(eventsFirst, '"people":[]', '"events":[]')}.` : 'Answer with JSON only as {"people":[]}.',
     ].join('\n\n'),
     user,
-    schema: object({ people: people(timeline === 'earlier', guises, series), ...(withEvents && { events: events(series) }) }, ['people']),
+    schema: object(
+      eventsFirst
+        ? { events: events(series), people: people(timeline === 'earlier', guises, series) }
+        : { people: people(timeline === 'earlier', guises, series), ...(withEvents && { events: events(series) }) },
+      ['people'],
+    ),
     maxOutputTokens: 14000,
     effort: 'medium',
   };

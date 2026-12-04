@@ -22,38 +22,49 @@ export function originPlace({ book, chapter }: ForkStoryGuideOrigin): string {
   return `Book ${book}, ${number ? `chapter ${number}` : chapter}`
 }
 
+/** A line of the info box; `origin` is where the reader can peek, absent for a bare book or a count. */
+export interface FactPlace {
+  label: string
+  origin?: ForkStoryGuideOrigin
+}
+
 export interface FactCause {
   text: string
-  where?: string
+  where?: FactPlace
 }
 
-/** What the info box beside a fact explains: the event behind it, where it was first read and where again. */
+/** What the info box beside a fact explains: the event behind it, where it was first read and where again. `fact` names the fact for its button. */
 export interface FactInfo {
+  fact?: string
   cause?: FactCause
-  first?: string
-  again?: string[]
+  first?: FactPlace
+  again?: FactPlace[]
 }
 
-function againPlaces(seen: ForkStoryGuideSeen, visible?: (anchor: StoryGuideAnchor) => boolean, position?: number): string[] {
+function factPlace(origin: ForkStoryGuideOrigin): FactPlace {
+  return { label: originPlace(origin), origin }
+}
+
+function againPlaces(seen: ForkStoryGuideSeen, visible?: (anchor: StoryGuideAnchor) => boolean, position?: number): FactPlace[] {
   const current = (seen.current ?? []).filter(({ at }) => !visible || visible(at))
   const legacyCut = seen.current === undefined && visible && position !== undefined
   const latest = legacyCut ? seen.latest.filter(({ book, at }) => book < position || (book === position && visible(at))) : seen.latest
   const marks = [...latest, ...current.slice(-2)]
-  const places = [...new Set(marks.map(originPlace))]
+  const places = marks.map(factPlace).filter((place, i, all) => all.findIndex(({ label }) => label === place.label) === i)
   const more = (legacyCut ? latest.length : seen.count) + current.length - places.length
   if (more <= 0) return places
-  if (!places.length) return [`${more} time${more === 1 ? '' : 's'}`]
-  return [...places, `and ${more} more`]
+  if (!places.length) return [{ label: `${more} time${more === 1 ? '' : 's'}` }]
+  return [...places, { label: `and ${more} more` }]
 }
 
 export function causeInfo(cause?: ForkStoryGuideEventReference): FactCause | undefined {
   if (!cause) return
-  const where = cause.origin ? originPlace(cause.origin) : cause.book === undefined ? undefined : `Book ${cause.book}`
+  const where = cause.origin ? factPlace(cause.origin) : cause.book === undefined ? undefined : { label: `Book ${cause.book}` }
   return { text: cause.text, ...(where && { where }) }
 }
 
 export function factInfo(
-  { origin, seen, cause }: Pick<ForkStoryGuideCardFact, 'origin' | 'seen' | 'cause'>,
+  { text, origin, seen, cause }: Pick<ForkStoryGuideCardFact, 'origin' | 'seen' | 'cause'> & { text?: string },
   visible?: (anchor: StoryGuideAnchor) => boolean,
   position?: number,
 ): FactInfo | undefined {
@@ -61,7 +72,12 @@ export function factInfo(
   const again = seen ? againPlaces(seen, visible, position) : []
   const shaped = causeInfo(cause)
   if (!first && !shaped) return
-  return { ...(shaped && { cause: shaped }), ...(first && { first: originPlace(first) }), ...(again.length && { again }) }
+  return {
+    ...(text && { fact: text }),
+    ...(shaped && { cause: shaped }),
+    ...(first && { first: factPlace(first) }),
+    ...(again.length && { again }),
+  }
 }
 
 function bookMark(book?: number): string {

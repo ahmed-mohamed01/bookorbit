@@ -1,0 +1,67 @@
+import { inject, provide, type InjectionKey } from 'vue'
+import type { ForkStoryGuidePeekTarget } from '@bookorbit/types'
+import type { RouteLocationRaw } from 'vue-router'
+import { fetchStoryGuidePeek } from '../api/story-guide-peek.api'
+import type { FactPlace } from '../lib/story-guide-series'
+import { peekPlace, peekPlaceKey, storyGuidePeekRoute, type StoryGuidePeekContext } from '../lib/story-guide-peek'
+
+const PEEK_CONTEXT: InjectionKey<() => StoryGuidePeekContext | null> = Symbol('story-guide-peek')
+/** Matches the server's per-request cap. */
+const MAX_PLACES = 12
+const MAX_CACHED = 200
+const cache = new Map<string, Promise<ForkStoryGuidePeekTarget | null>>()
+
+function remember(key: string, target: Promise<ForkStoryGuidePeekTarget | null>) {
+  cache.set(key, target)
+  while (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value!)
+}
+
+/** Identifies an info box line across re-renders, which rebuild the place objects. */
+export function factPlaceKey({ label, origin }: FactPlace): string {
+  return JSON.stringify([label, origin?.book, origin?.at, origin?.open])
+}
+
+export function provideStoryGuidePeek(context: () => StoryGuidePeekContext | null) {
+  provide(PEEK_CONTEXT, context)
+}
+
+/** Resolves an info box's places to reader routes by `factPlaceKey`, once per found place; a place that cannot open gets none. */
+export function useStoryGuidePeek() {
+  const context = inject(PEEK_CONTEXT, () => null)
+
+  async function routes(places: FactPlace[]): Promise<Map<string, RouteLocationRaw>> {
+    const guide = context()
+    const found = new Map<string, RouteLocationRaw>()
+    if (!guide) return found
+    const linked = places.filter((place) => place.origin).slice(0, MAX_PLACES)
+    const requests = linked.map((place) => peekPlace(place.origin!, guide.position))
+    const keys = requests.map((request) => peekPlaceKey(guide.fileId, request))
+    const missing = [...new Set(keys.filter((key) => !cache.has(key)))]
+    if (missing.length) {
+      const batch = fetchStoryGuidePeek(
+        guide.fileId,
+        missing.map((key) => requests[keys.indexOf(key)]!),
+      ).catch(() => missing.map(() => null))
+      missing.forEach((key, i) => {
+        const target = batch.then((targets) => targets[i] ?? null)
+        remember(key, target)
+        // Only found places are remembered: a book imported or shared later, or a failed read, gets asked again.
+        void target.then((found) => {
+          if (!found && cache.get(key) === target) cache.delete(key)
+        })
+      })
+    }
+    const targets = await Promise.all(keys.map((key) => cache.get(key) ?? Promise.resolve(null)))
+    linked.forEach((place, i) => {
+      const target = targets[i]
+      if (target) found.set(factPlaceKey(place), storyGuidePeekRoute(target, place.label, guide.bookId))
+    })
+    return found
+  }
+
+  return { routes }
+}
+
+export function clearStoryGuidePeekCache() {
+  cache.clear()
+}

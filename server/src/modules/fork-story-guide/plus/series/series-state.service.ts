@@ -1,4 +1,5 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { STORY_GUIDE_FEATURE } from '@bookorbit/types';
 import { sanitizeLogValue } from '../../../../common/utils/log-sanitize.utils';
 import type { AiJobRow } from '../../../../db/schema';
 import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-guide-subject';
@@ -38,9 +39,19 @@ export class SeriesStateService implements OnModuleInit {
     const { seriesId, seriesIndex: index } = meta;
     const position = Number(index);
     if (!Number.isSafeInteger(Math.trunc(position))) return {};
-    if (index.includes('.')) return { volume: { seriesId, index, position, role: 'side', prev: null } };
+    if (!/^[0-9]+(\.0+)?$/.test(index)) return { volume: { seriesId, index, position, role: 'side', prev: null } };
     const volume: MainVolume = { seriesId, index, position, role: 'main', prev: null };
-    const previous = await this.repo.nearest(seriesId, position, subject.key);
+    for (const id of await this.repo.unpublishedJobs(seriesId)) {
+      await this.record({ id, feature: STORY_GUIDE_FEATURE, status: 'completed' });
+    }
+    const previous = await this.repo.nearest(seriesId, position, subject.key).catch((error: unknown) => {
+      const errorClass = error instanceof Error ? error.name : 'UnknownError';
+      const message = sanitizeLogValue(error instanceof Error ? error.message : String(error));
+      this.logger.warn(
+        `[${EVENT}] [fail] bookId=${subject.bookId} seriesId=${seriesId} durationMs=${Date.now() - started} errorClass=${errorClass} error="${message}" - seed lookup failed`,
+      );
+      return undefined;
+    });
     if (!previous) return { volume };
     if (previous.indexClash) {
       this.logger.warn(

@@ -1,9 +1,14 @@
 import type { StoryGuideAnchor } from "./story-guide-payload";
 
+/**
+ * Where something was read. `at` is the unit's end, the reader's spoiler cut; `open`, when set, is
+ * where a link to the place lands. Without `open` a link lands at the start of `at`'s section.
+ */
 export interface ForkStoryGuideOrigin {
   book: number;
   chapter: string;
   at: StoryGuideAnchor;
+  open?: StoryGuideAnchor;
 }
 
 export interface ForkStoryGuideEventReference {
@@ -57,7 +62,6 @@ declare module "./fork-story-guide-card" {
   }
 
   interface ForkStoryGuideEvent {
-    origin?: ForkStoryGuideOrigin;
     follows?: ForkStoryGuideEventReference;
   }
 }

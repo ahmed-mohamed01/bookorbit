@@ -12,7 +12,6 @@ export interface LedgerEntry {
   kind: StoryGuideEntityKind;
   first: number;
   last: number;
-  positions: number[];
   joins: { key: string; name: string; first: number }[];
   guise?: true;
   standIn?: true;
@@ -36,7 +35,6 @@ export interface ClosingState {
   ledger: LedgerEntry[];
   cards: Record<string, CardState>;
   events: SeriesEvent[];
-  narrator?: { key: string; title: string };
 }
 
 declare module '../../../story-guides/pipeline/story-guide-subject' {

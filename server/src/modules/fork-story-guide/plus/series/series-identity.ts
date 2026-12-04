@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { AiUnitSkipped, type AiRunContext, type AiStep } from '../../../ai-jobs/ai-feature';
 import { hashOf } from '../../../ai-jobs/ai-fingerprint';
 import { storyGuideKey } from '../../../story-guides/pipeline/assemble-step';
@@ -26,9 +27,10 @@ export interface SeriesIdentity {
 
 const MAX_CANDIDATES = 200;
 const BATCH_SIZE = 25;
+const logger = new Logger('StoryGuidePlus');
 type Context = AiRunContext<StoryGuideSubject>;
 type Identity = Pick<LedgerEntry, 'name' | 'names' | 'kind' | 'guise' | 'standIn' | 'title'>;
-type Match = { previous: LedgerEntry; names: readonly string[] };
+type Match = { previous: LedgerEntry; names: readonly string[]; strict?: true };
 type Candidate = { current: number; previous: LedgerEntry };
 
 export function seriesIdentity(ctx: Context): SeriesIdentity | undefined {
@@ -53,7 +55,7 @@ function strictMatch(current: Identity, previous: LedgerEntry, shared: Set<strin
   return shared.size > 1 && [...shared].some((key) => key.includes(' '));
 }
 
-function reconcile(ctx: Context, matches: ReadonlyMap<number, Match>, current: ReadonlyMap<number, Identity>): SeriesIdentity {
+function reconcile(ctx: Context, matches: ReadonlyMap<number, Match>, current: ReadonlyMap<number, Identity>) {
   const merge = mergeResult(ctx);
   const review = reviewResult(ctx) as PlusNarratorReview;
   const narrator = review.narration?.identity;
@@ -98,8 +100,9 @@ function reconcile(ctx: Context, matches: ReadonlyMap<number, Match>, current: R
   };
   const firstUnit = (id: number) => unitOf.get(first(id)?.passage ?? '') ?? 0;
   const headMatches = new Map<number, { entry: LedgerEntry; from: number }>();
+  const strictHeads = new Set<number>();
   const conflicts = new Set<number>();
-  for (const [id, { previous: entry, names: matchedNames }] of matches) {
+  for (const [id, { previous: entry, names: matchedNames, strict }] of matches) {
     const head = root(id);
     const names = new Set(matchedNames);
     const narratedAt =
@@ -119,6 +122,7 @@ function reconcile(ctx: Context, matches: ReadonlyMap<number, Match>, current: R
       from = Math.max(from, (join.endOfChapter ? chapterEnd.get(join.chapter) : unitOf.get(join.at.passage)) ?? Infinity);
     }
     if (!Number.isFinite(from)) continue;
+    if (strict) strictHeads.add(head);
     const existing = headMatches.get(head);
     if (existing && existing.entry.key !== entry.key) conflicts.add(head);
     if (!existing || from < existing.from) headMatches.set(head, { entry, from });
@@ -126,6 +130,7 @@ function reconcile(ctx: Context, matches: ReadonlyMap<number, Match>, current: R
   for (const id of conflicts) headMatches.delete(id);
   const joins: StoryJoin[] = [];
   const heads = new Map<string, number>();
+  let modelOnlyJoins = 0;
   for (const [id, { entry, from }] of [...headMatches].sort(([a], [b]) => byAppearance(a, b))) {
     const head = heads.get(entry.key);
     if (head === undefined) {
@@ -137,6 +142,7 @@ function reconcile(ctx: Context, matches: ReadonlyMap<number, Match>, current: R
     if (!at || chapter === undefined) continue;
     const join = { member: id, into: head, at, chapter, reveal: false };
     joins.push(join);
+    if (!strictHeads.has(id) && !strictHeads.has(head)) modelOnlyJoins++;
     joinOf.set(id, join);
     const match = headMatches.get(head)!;
     match.from = Math.min(match.from, from);
@@ -170,19 +176,19 @@ function reconcile(ctx: Context, matches: ReadonlyMap<number, Match>, current: R
       names: [...new Set([...(previous?.names ?? []), ...identity.names, ...members.flatMap((member) => current.get(member)?.names ?? [])])],
       first: previous?.first ?? position,
       last: position,
-      positions: [...new Set([...(previous?.positions ?? []), position])],
       joins: [...historicalJoins.values()],
       tier: previous?.tier ?? 'line',
     });
   }
   const carryFrom = Object.fromEntries([...headMatches].map(([id, { from }]) => [id, from]));
-  return { keys, ledger: [...history.values()], joins, carryFrom };
+  const identity: SeriesIdentity = { keys, ledger: [...history.values()], joins, carryFrom };
+  return { identity, modelOnlyJoins };
 }
 
 export function seriesIdentityStep(narrated: ReturnType<typeof narratedView>): AiStep<StoryGuideSubject> {
   return {
     id: 'series',
-    version: 3,
+    version: 4,
     slot: 'careful',
     dependsOn: ['text', 'merge', 'review', 'pov-naming', 'identity'],
     units: (ctx) => (ctx.subject.volume?.role === 'main' && plusTextResult(ctx).mode !== 'nonfiction' ? [{ id: 'book' }] : []),
@@ -193,6 +199,7 @@ export function seriesIdentityStep(narrated: ReturnType<typeof narratedView>): A
         ctx.subject.seed?.ledger.map(({ key }) => ctx.subject.seed?.cards[key]?.texts?.line?.text),
       ),
     async run(ctx) {
+      const started = Date.now();
       const local = narrated(ctx);
       const review = reviewResult(local) as PlusNarratorReview;
       const merge = mergeResult(local);
@@ -224,11 +231,12 @@ export function seriesIdentityStep(narrated: ReturnType<typeof narratedView>): A
       }
       const matches = new Map<number, Match>();
       const unresolved: Candidate[] = [];
-      for (const [id, identity] of current) {
+      let capped = 0;
+      const byPassageCount = [...current].sort(([a], [b]) => merge.entities[b].passages.length - merge.entities[a].passages.length);
+      for (const [id, identity] of byPassageCount) {
         const candidates = new Map<string, { previous: LedgerEntry; shared: Set<string> }>();
         for (const name of identity.names) {
           for (const previous of byName.get(name) ?? []) {
-            if (!candidates.has(previous.key) && candidates.size > MAX_CANDIDATES) break;
             const match = candidates.get(previous.key) ?? { previous, shared: new Set<string>() };
             match.shared.add(name);
             candidates.set(previous.key, match);
@@ -238,16 +246,19 @@ export function seriesIdentityStep(narrated: ReturnType<typeof narratedView>): A
           const [{ previous, shared }] = candidates.values();
           const names = [...shared].filter((name) => currentNameCounts.get(name) === 1 && byName.get(name)?.length === 1);
           if (names.length && strictMatch(identity, previous, shared)) {
-            matches.set(id, { previous, names });
+            matches.set(id, { previous, names, strict: true });
             continue;
           }
         }
         for (const { previous } of candidates.values()) {
-          if (unresolved.length === MAX_CANDIDATES) break;
-          unresolved.push({ current: id, previous });
+          if (previous.kind !== identity.kind) continue;
+          if (unresolved.length < MAX_CANDIDATES) unresolved.push({ current: id, previous });
+          else capped++;
         }
       }
+      const strict = matches.size;
       const start = new Map<number, LedgerEntry[]>();
+      let same = 0;
       for (let offset = 0; offset < unresolved.length; offset += BATCH_SIZE) {
         const batch = unresolved.slice(offset, offset + BATCH_SIZE);
         const data = batch.map(({ current: id, previous }, i) => ({
@@ -266,7 +277,7 @@ export function seriesIdentityStep(narrated: ReturnType<typeof narratedView>): A
             line: ctx.subject.seed?.cards[previous.key]?.texts?.line?.text,
           },
         }));
-        let same: unknown;
+        let accepted: unknown;
         try {
           const reply = await ctx.complete({
             system:
@@ -274,14 +285,14 @@ export function seriesIdentityStep(narrated: ReturnType<typeof narratedView>): A
             user: JSON.stringify(data),
             maxOutputTokens: 512,
           });
-          if (reply.finish === 'stop') same = parseJsonReply(reply.text)?.same;
+          if (reply.finish === 'stop') accepted = parseJsonReply(reply.text)?.same;
         } catch (error) {
           if (!(error instanceof AiUnitSkipped)) throw error;
         }
-        if (!Array.isArray(same) || !same.every((id) => Number.isInteger(id) && id > 0 && id <= batch.length)) continue;
-        for (const i of new Set(same as number[])) {
+        if (!Array.isArray(accepted) || !accepted.every((id) => Number.isInteger(id) && id > 0 && id <= batch.length)) continue;
+        for (const i of new Set(accepted as number[])) {
           const candidate = batch[i - 1];
-          if (candidate.previous.kind !== current.get(candidate.current)?.kind) continue;
+          same++;
           const entries = start.get(candidate.current) ?? [];
           entries.push(candidate.previous);
           start.set(candidate.current, entries);
@@ -292,6 +303,7 @@ export function seriesIdentityStep(narrated: ReturnType<typeof narratedView>): A
       }
       const narrator = review.narration?.identity;
       const verdict = ctx.results('pov-naming').get('book') as NarratorVerdict | undefined;
+      let returningNarrator = false;
       if (
         narrator &&
         !narrator.backward &&
@@ -310,11 +322,14 @@ export function seriesIdentityStep(narrated: ReturnType<typeof narratedView>): A
           const match = matches.get(id);
           return match && !match.previous.guise && !current.get(id)?.guise;
         });
-        if (key.size === 1 && named) {
-          return { ...reconcile(narrated(ctx, true), matches, current), returningNarrator: true };
-        }
+        returningNarrator = key.size === 1 && named;
       }
-      return reconcile(local, matches, current);
+      const { identity, modelOnlyJoins } = reconcile(returningNarrator ? narrated(ctx, true) : local, matches, current);
+      logger.log(
+        `[story_guide.series_identity] [end] jobId=${ctx.job.id} heads=${review.cast.length} strict=${strict} asked=${unresolved.length} capped=${capped} same=${same} joins=${identity.joins.length} modelOnlyJoins=${modelOnlyJoins} durationMs=${Date.now() - started} - series identities resolved`,
+      );
+      if (returningNarrator) identity.returningNarrator = true;
+      return identity;
     },
   };
 }

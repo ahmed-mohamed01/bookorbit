@@ -33,9 +33,6 @@ export function seedReplay(
           })),
       ]),
     );
-    if (source.death && !lists.deathHistory?.length) {
-      lists.deathHistory = [{ text: `Death recorded by Book ${seed.volume.position}`, from: -1, era: 'present' }];
-    }
     const unit = identity.carryFrom[id];
     const opening = seedOpenings.get(unit) ?? new Map<number, CardState>();
     seedOpenings.set(unit, opening);

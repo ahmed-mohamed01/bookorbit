@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
+import { gunzipSync } from 'node:zlib';
 import type { AiJobModels, AiJobSkipReason, ForkStoryGuidePayload } from '@bookorbit/types';
-import { AiUnitSkipped, type AiAssembleContext } from '../../../ai-jobs/ai-feature';
+import { AiUnitSkipped, type AiAssembleContext, type AiRunContext } from '../../../ai-jobs/ai-feature';
 import { AiError } from '../../../ai/ai-client.types';
 import { linesUnits } from '../../../story-guides/pipeline/lines-step';
 import { mergeResult, namesResults, reviewResult, textResult } from '../../../story-guides/pipeline/step-context';
@@ -18,6 +19,9 @@ import { mergePlusNames } from '../plus-merge';
 import { applyPlusReview, type PlusReviewResult } from '../plus-review';
 import { narratedView } from '../narrator-step';
 import { plusTextResult } from '../plus-mode';
+import { seriesIdentity, seriesView } from '../series/series-identity';
+import type { ClosingState } from '../series/series-state';
+import { MAX_CLOSING_BYTES, type StoredClosing } from '../series/series-state.repository';
 
 export interface StoredStep {
   step: string;
@@ -42,6 +46,16 @@ export function replayResults(steps: readonly StoredStep[]) {
     units.set(unit, result);
   }
   return results;
+}
+
+export function replaySeed(steps: readonly StoredStep[]): ClosingState {
+  const closing = replayResults(steps).get('closing')?.get('book') as StoredClosing | null | undefined;
+  assert(closing?.compressed, 'Seed export is missing closing/book');
+  const seed = JSON.parse(
+    gunzipSync(Buffer.from(closing.compressed, 'base64'), { maxOutputLength: MAX_CLOSING_BYTES }).toString('utf8'),
+  ) as ClosingState;
+  assert(seed.v === 1, 'Unsupported seed closing state version');
+  return seed;
 }
 
 function savedReplies(saved: CardUnitResult, label: string): NonNullable<CardStepContext['completeCard']> {
@@ -72,6 +86,7 @@ export async function replayCardPayload(
   payload: ForkStoryGuidePayload,
   raw: ReadonlyMap<number, string>,
   rebuildGuises = false,
+  seed?: ClosingState,
 ): Promise<PlusStoryGuidePayload> {
   const data = replayResults(stored);
   const empty = new Map();
@@ -125,6 +140,14 @@ export async function replayCardPayload(
     bookId: 0,
     text: { sections: payload.sections, language: payload.language },
   } as StoryGuideSubject;
+  if (seed) {
+    const series = payload.series;
+    assert(series?.role === 'main', 'Seeded replay requires a main-line series payload');
+    assert(results('series').has('book'), 'Missing series/book. Export the complete seeded job.');
+    subject.seed = seed;
+    const { position, index, prev, gaps, gapThrough } = series;
+    subject.volume = { seriesId: seed.volume.seriesId, role: 'main', position, index, prev, gaps, gapThrough };
+  }
   const models: AiJobModels = {};
   for (const slot of ['fast', 'careful'] as const) {
     const model = payload.models[slot];
@@ -149,6 +172,11 @@ export async function replayCardPayload(
   };
 
   const narrated = narratedView();
+  const series = seriesView();
+  const cardContext = <T extends AiRunContext<StoryGuideSubject>>(context: T): T => {
+    if (!seed) return narrated(context);
+    return series(narrated(context, seriesIdentity(context)?.returningNarrator));
+  };
   async function run(step: string, runner: ReturnType<typeof peopleCardStep>, saved: ReadonlyMap<string, CardUnitResult>, units: string[]) {
     const replayed = new Map<string, unknown>();
     data.set(step, replayed);
@@ -168,7 +196,7 @@ export async function replayCardPayload(
         completeCard: savedReplies(result, `${step}/${id}`),
       };
       try {
-        replayed.set(id, await runner.run(narrated(replay), { id }));
+        replayed.set(id, await runner.run(cardContext(replay), { id }));
       } catch (error) {
         if (!(error instanceof AiUnitSkipped)) throw error;
       }
@@ -188,7 +216,7 @@ export async function replayCardPayload(
       'cards',
       world,
       savedWorld,
-      world.units(narrated(ctx)).map(({ id }) => id),
+      world.units(cardContext(ctx)).map(({ id }) => id),
     );
   const pipeline = createPlusStoryGuidePipeline(
     {

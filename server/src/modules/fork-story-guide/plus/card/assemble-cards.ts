@@ -1,4 +1,4 @@
-import type { ForkStoryGuideOrigin } from '@bookorbit/types';
+import type { ForkStoryGuideEventReference, ForkStoryGuideOrigin } from '@bookorbit/types';
 import { seriesOrigin, seriesSeen } from '../series/series-marks';
 import type {
   ForkStoryGuideCard,
@@ -282,6 +282,13 @@ export function addFictionCards(
     if (!anchor || !chapter || book.position === undefined) return undefined;
     return seriesOrigin(book.position, chapter, anchor);
   };
+  const currentEvents = new Map(book.events.filter(({ n }) => n > 0).map((event) => [event.n, event]));
+  const currentCause = (cause: ForkStoryGuideEventReference): ForkStoryGuideEventReference => {
+    const event = currentEvents.get(cause.id);
+    const origin = event && originAt(event.unit);
+    const open = origin && event.quote && anchors.span(event.quote);
+    return { ...cause, book: book.position, ...(origin && { origin: { ...origin, ...(open && { open }) } }) };
+  };
   const appearances = new Map<number, StoryGuideAnchor[]>();
   const strandAppearances = new Map<number, NonNullable<ForkStoryGuideCard['strandAppearances']>>();
   for (const [unit, named] of index.named.entries()) {
@@ -338,7 +345,7 @@ export function addFictionCards(
           const from = throughUnit(fact.from, id);
           const until = fact.until === undefined ? null : throughUnit(fact.until);
           const seen = seriesSeen(fact, fact.origin, originAt);
-          const cause = fact.cause && { ...fact.cause, book: fact.cause.book ?? book.position };
+          const cause = fact.cause && (fact.cause.book === undefined ? currentCause(fact.cause) : fact.cause);
           return from
             ? [
                 {

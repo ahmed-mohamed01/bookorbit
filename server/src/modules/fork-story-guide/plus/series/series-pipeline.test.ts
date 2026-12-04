@@ -66,6 +66,7 @@ function fixture(
 }
 
 const volume = (position: number, prev: string | null = null): MainVolume => ({ seriesId: 7, index: String(position), role: 'main', position, prev });
+const ropeEvent = "The rope burned Tavi's palm.";
 
 function opening(): CardUnitResult {
   return {
@@ -86,7 +87,7 @@ function opening(): CardUnitResult {
         ],
       },
     ],
-    events: [{ n: 1, unit: 0, text: 'The rope burned her palm.', who: [0], where: null, quote: null, weight: 3, era: 'present' }],
+    events: [{ n: 1, unit: 0, text: ropeEvent, who: [0], where: null, quote: null, weight: 3, era: 'present' }],
   };
 }
 
@@ -360,7 +361,7 @@ it('publishes a real closing replay and applies it through people prompts and as
   expect(second.ctx.requests).toEqual([]);
   second.data.profiles.c1 = await second.step('profiles').run(second.ctx, { id: 'c1' });
   expect(second.ctx.requests[0].user).toContain('Rope scar on left palm');
-  expect(second.ctx.requests[0].user).toContain('Recorded events:\nnone\n\nEarlier books:\nP1 (Book 1, Part 1) The rope burned her palm.');
+  expect(second.ctx.requests[0].user).toContain(`Recorded events:\nnone\n\nEarlier books:\nP1 (Book 1) ${ropeEvent}`);
   const payload = await second.assemble();
   const [entity] = payload.entities;
   const facts = (key: string) => entity.card?.sections.find(({ id }) => id === key)?.facts;
@@ -381,7 +382,7 @@ it('publishes a real closing replay and applies it through people prompts and as
 });
 
 it.each([
-  ['earlier-book', 'P1', 1, 'The rope burned her palm.'],
+  ['earlier-book', 'P1', 1, ropeEvent],
   ['current-book', 1, 2, 'Tavi finally untangled the rigging.'],
 ] as const)('stores an identity cause from a shown %s event in the change, payload and closing state', async (_case, because, book, text) => {
   const fact = 'Became a licensed rigger';
@@ -451,7 +452,7 @@ it('resolves answer positions to recorded numbers and carries the event text thr
   const third = fixture('third', volume(3, 'second'), closing);
   third.data.series = { book: await third.step('series').run(third.ctx, { id: 'book' }) };
   await third.step('profiles').run(third.ctx, { id: 'c1' });
-  expect(third.ctx.requests[0].user).toContain(`(Book 2, Part 2) ${text}`);
+  expect(third.ctx.requests[0].user).toContain(`(Book 2) ${text}`);
 });
 
 it.each([
@@ -602,7 +603,7 @@ it('keeps Ada Vale’s carried card out of the masked Pilot’s opening and date
   await second.step('profiles').run(second.ctx, { id: 'c1' });
   const openingRequests = JSON.stringify(second.ctx.requests);
   expect(openingRequests).not.toContain('Rope scar on left palm');
-  expect(openingRequests).not.toContain('The rope burned her palm.');
+  expect(openingRequests).not.toContain(ropeEvent);
 });
 
 it('asks the careful slot when two current entities share the same ledger names', async () => {

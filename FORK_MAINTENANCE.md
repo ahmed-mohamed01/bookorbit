@@ -1170,10 +1170,25 @@ Batch 2 adds the following line replacements. Counts are relative to the end of 
 
 ### Story Guide Plus main-line series
 
-| Upstream file | Hook                                                                                            | Footprint |
-| ------------- | ----------------------------------------------------------------------------------------------- | --------- |
-| None          | Series replay, cross-book event windows, card guards and carried identity prompts live in Plus. | 0 lines   |
-| None          | Carried people identity facts and their web profile section live in fork files.                 | 0 lines   |
+| Upstream file | Hook                                                                                                                        | Footprint |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------- | --------- |
+| None          | Series replay, cross-book event windows, card guards and carried identity prompts live in Plus.                             | 0 lines   |
+| None          | Carried people identity facts and their web profile section live in fork files.                                             | 0 lines   |
+| None          | Seeded bench replay, cut seed resolution and series identity in cut and focus builds live in fork-owned Plus files.         | 0 lines   |
+| None          | Event labels, earlier-book cause ownership, fact restatement and the looks and nature window live in fork-owned Plus files. | 0 lines   |
+| None          | Series prompt order, link labels and the cause and retiring rules live in fork-owned Plus files.                            | 0 lines   |
+| None          | Series state recovery, candidate budgeting and removal of the closing focus input live in fork-owned files.                 | 0 lines   |
+| None          | Same-book cause places and their landing anchors are set in fork-owned assembly (`assemble-cards.ts`).                      | 0 lines   |
+
+### Story Guide Plus chains side by side
+
+Measured with `git diff -w --numstat` against `e7a8b8fb9` (the fork before this branch) on 2026-12-03; the
+feature column is this change alone. The total against `upstream/main` is 19 / 9 and includes the model
+choices hook above.
+
+| Upstream file                                         | Feature added / removed | Hook                                                                                                                                         |
+| ----------------------------------------------------- | ----------------------: | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/ai-jobs/ai-job-runner.service.ts` |                  12 / 5 | Run contiguous `alongside` followers with their leader, check once per group, and report the first rejection in step order after all settle. |
 
 ### Web Story Guide tab
 
@@ -1217,9 +1232,24 @@ Card facts show only their text. Where a fact has a cause or provenance, a small
 Mentioned again, built by `factInfo` in `story-guide-series.ts`. The intro, role, Now and text sections
 keep their inline marks.
 
-| Upstream file                | Feature added / removed | Hook                                         |
-| ---------------------------- | ----------------------: | -------------------------------------------- |
-| `client/src/locales/en.json` |                   6 / 1 | `book.detail.storyGuideTab.profile.factInfo` |
+The `en.json` row counts the fact info box and the peek links together, once. Measured with
+`git diff -w --numstat e7a8b8fb9` on 2026-12-03 (the removed line is `namedFact`, which gained a
+trailing comma). The file's total against `upstream/main` is 2924 / 44.
+
+| Upstream file                | Feature added / removed | Hook                                                                              |
+| ---------------------------- | ----------------------: | --------------------------------------------------------------------------------- |
+| `client/src/locales/en.json` |                  15 / 1 | `book.detail.storyGuideTab.profile.factInfo` and `book.detail.storyGuideTab.peek` |
+
+### Story guide peek links
+
+Each place in the fact info box opens the reader in Peek mode at that spot when the server can map it
+(see "Peek links" in the Web Story Guide tab overlay). Measured with `git diff -w --numstat e7a8b8fb9`
+on 2026-12-03; the feature column is this change alone. Its `en.json` lines are counted once, in the
+fact info box row above.
+
+| Upstream file                               | Feature added / removed | Hook                                                                                     |
+| ------------------------------------------- | ----------------------: | ---------------------------------------------------------------------------------------- |
+| `client/src/features/reader/ReaderView.vue` |                   2 / 0 | Import and mount the fork's `StoryGuidePeekNotice` inside the EPUB reader's content area |
 
 ### Jobs queue action and request drawer hooks
 
@@ -1828,8 +1858,43 @@ an "Opening" group. Every label uses the chapter title, never a spine number; re
 rows carry their spine index `s` so the tab can group them. Upstream format 1 guides work with
 their available fields.
 
-**Owned (fork-only) files:** `client/src/features/story-guide-tab/` and
-`packages/types/src/fork-story-recap.ts`. The cut extends the existing
+**Peek links.** A place in a fact's info box (the Caused by place, First mentioned and each Mentioned
+again line) becomes a link when the server can open it; a bare "Book 2", a count and anything the server
+cannot map stay plain text. Opening the box posts its places (at most 12) to
+`POST /story-guide-content/files/:fileId/peek` (`fork-story-guide/peek/`), where `fileId` is the guide's
+source file. The guide's own book sends no `book`; another book sends its series position, and the
+server finds that book through the guide's series lineage (`fork_story_guide_series_state.lineage` to the
+text key that built that position, then its content files, lowest book first). Every such file the user
+may open is a candidate, and a place uses the first one whose spine section loads and maps, so a missing
+copy falls through to the next. A place lands where its origin's optional `open` anchor points; without
+one it sends only `s` and opens at the start of that section. The origin's `at` is the unit's end (the
+reader's spoiler cut) and its quote is never sent, since it would land past the passage. Assembly sets
+`open` only on causes in the book being built: their origin is the event's chapter and `open` its verified
+quote. Carried causes, First mentioned and Mentioned again open at the chapter start. The browser caches
+found places only, so a place without a target, or a failed read, is asked again on the next opening.
+The link opens the reader with `mode=peek` and the target `cfi`, plus `from=story-guide`, `guide` (the
+guide page's book), `place` (the label) and `precision`, so the reader's `StoryGuidePeekNotice.vue` can
+say "Peeking at Book 1, chapter 23 from the story guide. Your reading position is unchanged.", or "the
+start of Book 1, chapter 23" for a `chapter` landing, with Back to guide and a dismiss button. Back to
+guide calls `router.back()` when the previous history entry is that guide tab, and pushes it otherwise.
+The info button's label names its fact, and coarse pointers get a larger hit area. Upstream's Peek badge
+and Start reading stay; starting to read drops `mode` and the notice with it.
+
+The mapping relies on the guide anchor's `s` being the reader's spine index, the same assumption the
+recap cut makes in the other direction (`chapterIndexFromSpineStep` on the reader CFI, compared with
+anchor `s`): the guide text comes from foliate's `book.sections` (one per spine itemref, in order) and
+the reader's CFIs use the same sections. The server loads that spine document with `EpubDomService`,
+finds the anchor's quote with `ChapterTextIndex.searchNormalized` (whitespace tolerant; the raw offset
+`o`, counted like `rawSectionText`, picks between repeats) and turns it into a CFI with
+`collapsedPointToCfi`. A section-end anchor or a quote that cannot be found opens at the section's first
+text (`precision: chapter`). Only EPUB files map; KEPUB, MOBI and AZW3 files, and books outside the
+user's libraries, show plain text. KEPUB is left out on purpose: the converter strips the Kobo span
+wrappers (`canonicalKepub` in `EpubDomService`), so its CFIs would point at the wrong nodes in the
+reader. Real KEPUB mapping is deferred; no link beats a wrong link. An OPF whose spine names a missing manifest item would shift the
+converter's indexes against foliate's; that is the same limit the recap has.
+
+**Owned (fork-only) files:** `client/src/features/story-guide-tab/`,
+`packages/types/src/fork-story-recap.ts` and `packages/types/src/fork-story-guide-peek.ts`. The cut extends the existing
 `server/src/modules/fork-story-guide/` recap route. The hooks above register the web surface.
 Disabling the page's availability provider falls back to Details, preserving the original card.
 
@@ -2724,7 +2789,10 @@ state while retaining the standalone payload. The per-job fork feature attaches 
 state, and the `series` step reconciles exact-name candidates after the narrator identity step.
 The fork review view contributes carried joins and assembly remaps the format 1 keys. Live
 facts and recorded events carry between volumes, with bounded model windows and anchored origins,
-causes, follows links and reinforcement marks. Automatic matches require a name unique on both sides.
+causes, follows links and reinforcement marks. A code (strict) match needs exactly one earlier
+candidate, at least one shared name used by only that entry on both sides, the same kind, no guise,
+stand-in or title on either side, and at least two shared spellings of which one has several words.
+Every other candidate of the same kind goes to the model, up to the candidate cap.
 Carried cards enter replay and display once the matching cast member's name and join are visible.
 Carried lines and intros retain their identity and book of origin through the next volume's opening.
 After the first present appearance a carried line can be rewritten. A prior death is a historical
@@ -2732,24 +2800,56 @@ fact with its origin. This book establishes its own deceased state. A rejected s
 waits for changed portrait inputs before retrying.
 Earlier artifacts and state rows are left as built.
 
-The final `closing` unit saves the live card replay, ledger, events and narrator under the
+The final `closing` unit saves the live card replay, ledger and events under the
 book's own text key and records the full seed lineage through the existing `published` hook.
+Closing keeps the first death record of a card; a second `died` adds no second entry.
 Resumed jobs attach and publish state through the selected pipeline. Fork bootstrap SQL owns
 `fork_story_guide_series_state`. The 8 MiB uncompressed cap reduces the least recently seen brief
 cards to their lines first. Format 1 type extensions live in the fork's shared types.
-The pipeline is `x1.w3c47e4785C32445.ca25.p27` with world cards and
-`x1.w3c47e4785C32445.p27` without them. `series` is version 4, `closing` version 5,
-profiles version 38, the people guard version 16, world cards version 25, and assembly
+The pipeline is `x1.w3c47e4785C32456.ca25.p27` with world cards and
+`x1.w3c47e4785C32456.p27` without them. `series` is version 5, `closing` version 6,
+profiles version 38, the people guard version 18, world cards version 25, and assembly
 upstream + 25. World cards depend on their own inputs and replay. Legacy names still expand for update estimates. Remove the series providers
 and steps with the Plus overlay to remove the feature. The fork table can be dropped separately.
+
+**Series state.** Before selecting a seed, Plus republishes up to 20 completed same-series artifacts
+whose closing state is missing or stale. Whole-number indices such as `1.0` count as main volumes.
+Corrupt stored closing state logs a failure and leaves the build standalone, and a rejected seed
+resolution is not cached, so the next build retries. Series identity drops kind mismatches before the
+model candidate cap, asks about entries with more passages first, and logs the capped candidates and
+model-only joins. The narrator and ledger-position writers are gone from closing state.
+Closing composes cards with empty focus, and its fingerprint omits the focus input.
+
+**Chains side by side.** Plus runs `summaries` and, when enabled, world `cards` alongside `profiles`
+through the `alongside` flag on the pipeline's steps (the runner hook is in the conflict surface);
+`closing` waits for all three. The three chains share one job progress field, so the displayed phase can
+jump. On pause or failure the sibling chains settle first and their saved units are reused on resume.
+Learned timings stay per step, so the summed build estimate can overstate elapsed time.
+Two chains can pass the budget and ownership checks at the same moment; the same race exists inside a
+pooled step, the overspend is bounded by one request per chain, and the checks are upstream's code.
+
+**Seeded bench replay.** The Plus replay bench takes `--seed STEPS_OR_JOB` to load an earlier volume's
+closing state and compares card sections and events for seeded runs. On the server, the same Plus
+series feature resolves the stored predecessor for full and cut builds. Seeded cut and focus builds
+run series identity and emit series metadata. Cut and focus builds have no closing unit, so they
+publish no series state.
 
 People requests reserve up to five earlier-book events, including at most two major events,
 inside the 15-event and eight-major caps. The window ranks earlier events by routed chapter IDs
 in participants and places, then visible fact causes, open thread ends and recency. Each new series
 event requires a listed `follows` link or null. New series looks, nature and identity facts
 require `because` with a listed event reference, a same-answer position such as `new 1`, or null.
-Earlier-book events use exact prompt tokens such as `P1` for both links. Current-book references
-remain numeric.
+In series requests with events, events come before people (schema order, closing line and worked
+examples). Event labels are strings: `E<n>` for current-book events and `P<n>` for earlier-book events,
+used by both `follows` and `because` (`because` also takes `new <n>`). Legacy integer references to
+current-book events are still read, and unknown labels are counted separately. Earlier-book event lines
+print `P<n> (Book <b>)` with no chapter. The cause rule cites only non-claim events that happen to
+the owner or are their own act. Earlier-book causes must name the owner in the event text.
+Current-book events can also qualify when the first routed participant is the owner. Before adding
+a new looks fact, the row rule retires the looks facts it replaces and any passing states, carried
+ones included. A followed earlier event leaves
+the prompt window unless a visible fact cites it. The standalone people prompt is pinned by a snapshot
+test (`plus/card/people-prompt.test.ts`).
 Series `follows` defaults to null and links only direct continuations. Each target can be followed once per unit; `repeat-follows` drops the duplicate link and keeps the event. The changed prompt invalidates cached people steps through their existing fingerprint.
 Same-answer links become recorded event references if the event passes the guard and involves
 that person. Accepted causes carry into cards and closing state.
@@ -2758,8 +2858,14 @@ identity without a discovery. Discovery and guise reveals retain their dated ope
 
 Standalone full fiction people cards keep up to three twelve-word Identity facts. In a seeded
 series book, the limit applies to the prompt window. Keyed facts are also window-limited in all
-books. Carried facts rotate through a reserved window slot when the list overflows. A changed
-overlapping trait supersedes the old value, and restatements reinforce it. The facts use the
+books. Carried facts rotate through a reserved window slot when the list overflows. Looks and nature
+show every eligible fact up to twice the field cap. Partial overlap leaves the old fact live. Distinct
+facts are added alongside it, duplicates are dropped, and restatements reinforce it. A restatement
+requires one content-word set to contain the other and the shared words to cover at least 70% of
+the larger set. Old facts end only through an explicit `gone`. A restatement after `gone` keeps the
+fact's provenance, and a newly verified cause takes precedence over an inherited cause. A late
+series match reconciles the carried facts with the matching in-book card instead of appending copies.
+The facts use the
 tagged lists, replay and closing state, so a line rewrite leaves them live. Format 1 emits
 Identity before Appearance.
 

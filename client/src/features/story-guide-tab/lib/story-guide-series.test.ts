@@ -14,7 +14,12 @@ describe('Story Guide series marks', () => {
     expect(originPlace(origin(2.5, 'Chapter 3'))).toBe('Book 2.5, chapter 3')
     expect(originPlace(origin(2, '50'))).toBe('Book 2, chapter 50')
     expect(originPlace(origin(2, 'The Crossing'))).toBe('Book 2, The Crossing')
-    expect(factInfo({ origin: origin(2) })).toEqual({ first: 'Book 2, chapter 3' })
+    expect(factInfo({ origin: origin(2) })).toEqual({ first: { label: 'Book 2, chapter 3', origin: origin(2) } })
+    expect(factInfo({ text: 'Rope scar', origin: origin(2) })).toEqual({
+      fact: 'Rope scar',
+      first: { label: 'Book 2, chapter 3', origin: origin(2) },
+    })
+    expect(factInfo({ text: 'Rope scar' })).toBeUndefined()
   })
 
   it.each([
@@ -25,14 +30,24 @@ describe('Story Guide series marks', () => {
     { books: [], count: 2, expected: ['2 times'] },
   ])('lists where $books repeat the fact with count $count', ({ books, count, expected }) => {
     const seen = { first: origin(1), latest: books.map((book) => origin(book)), count }
-    expect(factInfo({ origin: origin(2), seen })).toEqual({ first: 'Book 1, chapter 3', again: expected })
+    const info = factInfo({ origin: origin(2), seen })
+    expect(info?.first).toEqual({ label: 'Book 1, chapter 3', origin: origin(1) })
+    expect(info?.again?.map(({ label }) => label)).toEqual(expected)
+  })
+
+  it('keeps the first origin of a repeated place and none on counts', () => {
+    const seen = { first: origin(1), latest: [origin(3, 'ch. 3'), { ...origin(3), at: end(9) }], count: 3 }
+    expect(factInfo({ seen })?.again).toEqual([{ label: 'Book 3, chapter 3', origin: origin(3) }, { label: 'and 2 more' }])
   })
 
   it('explains shaping events, retaining whatever location the reference supplies', () => {
-    expect(causeInfo({ id: 1, text: 'The gate fell.', origin: origin(2) })).toEqual({ text: 'The gate fell.', where: 'Book 2, chapter 3' })
-    expect(causeInfo({ id: 1, text: 'The gate fell.', book: 2 })).toEqual({ text: 'The gate fell.', where: 'Book 2' })
+    expect(causeInfo({ id: 1, text: 'The gate fell.', origin: origin(2) })).toEqual({
+      text: 'The gate fell.',
+      where: { label: 'Book 2, chapter 3', origin: origin(2) },
+    })
+    expect(causeInfo({ id: 1, text: 'The gate fell.', book: 2 })).toEqual({ text: 'The gate fell.', where: { label: 'Book 2' } })
     expect(causeInfo({ id: 1, text: 'The gate fell.' })).toEqual({ text: 'The gate fell.' })
-    expect(factInfo({ cause: { id: 1, text: 'The gate fell.', book: 2 } })).toEqual({ cause: { text: 'The gate fell.', where: 'Book 2' } })
+    expect(factInfo({ cause: { id: 1, text: 'The gate fell.', book: 2 } })).toEqual({ cause: { text: 'The gate fell.', where: { label: 'Book 2' } } })
   })
 
   it('formats an earlier thread with its book number', () => {

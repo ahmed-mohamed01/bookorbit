@@ -51,6 +51,33 @@ export class SeriesStateRepository {
     return row;
   }
 
+  async unpublishedJobs(seriesId: number): Promise<string[]> {
+    const { rows } = await this.db.execute<{ job_id: string }>(sql`
+      SELECT a.job_id
+      FROM ai_artifacts a
+      JOIN ai_jobs j ON j.id = a.job_id AND j.status = 'completed'
+      WHERE a.feature = ${STORY_GUIDE_FEATURE}
+        AND EXISTS (
+          SELECT 1 FROM book_file_texts ft
+          JOIN book_files f ON f.id = ft.file_id
+          JOIN book_metadata m ON m.book_id = f.book_id
+          WHERE ft.text_key = a.subject_key AND m.series_id = ${seriesId}
+        )
+        AND EXISTS (
+          SELECT 1 FROM ai_job_steps s
+          WHERE s.job_id = a.job_id AND s.feature = a.feature AND s.subject_key = a.subject_key
+            AND s.step = 'closing' AND s.unit = 'book'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM fork_story_guide_series_state ss
+          WHERE ss.subject_key = a.subject_key AND ss.artifact_sha256 = a.sha256
+        )
+      ORDER BY a.built_at DESC, a.subject_key
+      LIMIT 20
+    `);
+    return rows.map(({ job_id }) => job_id);
+  }
+
   async nearest(
     seriesId: number,
     position: number,
@@ -66,7 +93,7 @@ export class SeriesStateRepository {
         JOIN book_metadata m ON m.book_id = f.book_id
         WHERE ft.text_key = ss.subject_key AND m.series_id = ss.series_id
           AND (m.series_unit IS NULL OR m.series_unit = 'volume')
-          AND CASE WHEN m.series_index ~ '^[0-9]+$' THEN m.series_index::numeric = ss.position ELSE false END
+          AND CASE WHEN m.series_index ~ '^[0-9]+(\\.0+)?$' THEN m.series_index::numeric = ss.position ELSE false END
         ORDER BY m.book_id
         LIMIT 1
       ) b ON true

@@ -52,6 +52,7 @@ import ReaderSettingsPanel from './epub/components/ReaderSettingsPanel.vue'
 import NewerPositionDialog from './epub/components/NewerPositionDialog.vue'
 import SelectionPopup from './epub/components/SelectionPopup.vue'
 import KnowledgeReaderHost from '@/features/book-knowledge/components/KnowledgeReaderHost.vue'
+import StoryGuidePeekNotice from '@/features/story-guide-tab/components/StoryGuidePeekNotice.vue'
 import ReaderSearchPanel from './epub/components/ReaderSearchPanel.vue'
 import NoteDialog from './shared/components/NoteDialog.vue'
 import DictionaryPopover from './epub/components/DictionaryPopover.vue'
@@ -1698,6 +1699,7 @@ onUnmounted(() => {
       </div>
 
       <div ref="containerRef" class="absolute inset-0" />
+      <StoryGuidePeekNotice />
       <div
         v-if="isNavigationLocked"
         class="absolute inset-0 z-[40] touch-none"

@@ -40,15 +40,15 @@ function encodeClosing(closing: ClosingState) {
   return { json: Buffer.from(JSON.stringify(closing)), reduced };
 }
 
-export function seriesClosingStep(source: StoryTextSource, world: boolean, focus: readonly string[]): AiStep<StoryGuideSubject> {
+export function seriesClosingStep(source: StoryTextSource, world: boolean): AiStep<StoryGuideSubject> {
   const strands = strandTimeline();
   return {
     id: 'closing',
-    version: 5,
+    version: 6,
     slot: null,
     dependsOn: ['text', 'merge', 'review', 'identity', 'series', 'strands', 'profiles', ...(world ? ['cards'] : [])],
     units: (ctx) => (seriesIdentity(ctx) && ctx.subject.volume?.role === 'main' ? [{ id: 'book' }] : []),
-    fingerprint: (ctx) => hashOf(ctx.subject.volume, ctx.subject.seed, ctx.subject.text.language, focus),
+    fingerprint: (ctx) => hashOf(ctx.subject.volume, ctx.subject.seed, ctx.subject.text.language),
     async run(ctx): Promise<StoredClosing | null> {
       const started = Date.now();
       const volume = ctx.subject.volume as MainVolume;
@@ -65,7 +65,7 @@ export function seriesClosingStep(source: StoryTextSource, world: boolean, focus
       const { book: sourceBook } = await source.read(ctx.subject.file);
       const anchors = new StoryAnchors(text, new Map(sourceBook.sections.map(({ index, text }) => [index, text])));
       const results = [...ctx.results('profiles').values(), ...(world ? ctx.results('cards').values() : [])] as CardUnitResult[];
-      const book = composeFictionCards(text, merge, review, results, world, ctx.subject.text.language, strands(ctx), focus, {
+      const book = composeFictionCards(text, merge, review, results, world, ctx.subject.text.language, strands(ctx), [], {
         ...mapped,
         position: volume.position,
       });
@@ -132,7 +132,7 @@ export function seriesClosingStep(source: StoryTextSource, world: boolean, focus
             }),
           ]),
         );
-        if (state?.death) {
+        if (state?.death && !lists.deathHistory?.length) {
           (lists.deathHistory ??= []).push({
             text: `Died in Book ${volume.position}`,
             era: 'present',
@@ -171,8 +171,6 @@ export function seriesClosingStep(source: StoryTextSource, world: boolean, focus
         };
         events.push(stored);
       }
-      const narrator = book.narration?.identity;
-      const narratorKey = narrator && identity.keys[book.index.route(narrator.head, book.index.units.length - 1)];
       const closing: ClosingState = {
         v: 1,
         volume,
@@ -180,7 +178,6 @@ export function seriesClosingStep(source: StoryTextSource, world: boolean, focus
         ledger,
         cards: Object.fromEntries(cards),
         events,
-        ...(narrator && narratorKey && { narrator: { key: narratorKey, title: narrator.title } }),
       };
       const { json, reduced } = encodeClosing(closing);
       if (reduced || json.length > MAX_CLOSING_BYTES) {
