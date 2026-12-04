@@ -1034,6 +1034,7 @@ Measured with `git diff -w --numstat upstream/main`. Before is HEAD against its 
 | `server/src/modules/story-guides/story-guides.module.ts`               |               3/1 |        3/0 | Import the selection module and apply its providers after upstream's.                                 |
 | `server/src/modules/story-guides/story-guides.service.ts`              |               1/0 |        1/0 | Attach build stats from the basis artifact.                                                           |
 | `client/src/features/story-guide-tab/`                                 |        fork-owned | fork-owned | Offer and import notices and sharing actions stay in the tab.                                         |
+| `server/package.json`                                                  |               4/0 |        6/2 | Give `lint:check` and `lint:fix` an 8 GB heap; at 6 GB ESLint runs out of memory on the merged code.  |
 
 ### 2026-11-29 upstream merge hooks
 
