@@ -2,6 +2,125 @@
 
 Releases of the ahmed-mohamed01/bookorbit fork. Versions are `v<upstream base>-m<N>`; see [FORK_MAINTENANCE.md](FORK_MAINTENANCE.md). Upstream changes are in the [upstream releases](https://github.com/bookorbit/bookorbit/releases).
 
+## v3.11.0-m1 - 2026-12-04
+
+Upstream base: v3.11.0 · Previous: v3.5.0-m1
+
+### Highlights
+
+- **Up to date with upstream BookOrbit 3.11.0**: plus upstream `main` up to 9f59146e3, including sharing story guides between editions, story guide export, import and restore, an achievement reset, and work counts in the browse header.
+- **Improved story guides, across a whole series**: upstream's story guide, extended and no longer limited to the iOS app: it works on the web and in third-party apps. A guide now follows the story across every book in a series, carrying characters, ties and what happened in earlier books into the next one. Character and place cards gain dated facts, relationships and a timeline, all cut at your reading position, with peek links between entries. A star map follows you as you read, and each guide shows its build stats. Settings switches between this pipeline and upstream's.
+- **Edition sync and read along**: an ebook and its audiobook sync positions from a read-aloud timing index, and the ebook reads along with the audio. Sync sits in the book page's right rail, with queue and failure monitoring in Settings.
+- **Watchlist**: an Upcoming tab for future releases, auto-download chosen per book, editable author watch settings, and display options for an author's book list.
+- **Faster browsing**: lighter browsing views, smaller app chunks, cached static assets and covers, and thumbnails made ahead of time.
+- **Audiobooks to M4B**: MP3 books are converted to M4B as soon as the Book Dock files them.
+
+### Features
+
+- **story-guide:** switch between plus and upstream pipelines (bd5d2baf5)
+- **story-guide:** peek links and plus review rounds 1-2 (18c044721)
+- **server:** story guide plus series cards, review fixes and fact info box (wip) (bf9e348b1)
+- **client:** story guide star map follows the reader (e7a8b8fb9)
+- **client:** story guide profile card, dated ties and build stats footer (724f5e855)
+- **server:** story guide plus beta pipeline, review fixes and build stats (67e6689a6)
+- **server:** retype story guide plus fiction ideas (wip) (9f808edae)
+- **server:** add story guide plus card pipeline (wip) (2aa69580f)
+- **story-guide:** add a toolbar with search, and tabbed entry sheets (0d8812122)
+- **book-knowledge:** judge junk in both modes, decide fiction or nonfiction, and fix spoiler and filtering bugs (2ec0d524b)
+- **story-guide:** page Previously and the Timeline, and redesign the entry sheet (86b8c09e2)
+- **story-guide:** rank names from what you've read and show where a character was last seen (78a23f894)
+- **story-guide:** story guide tab on the book page (64ebd047e)
+- **book-knowledge:** build story guides through the AI job engine (e0a4e3f3d)
+- **book-knowledge:** fiction entry gates, alias and description fixes (4f7f02ff2)
+- **monitored:** keep Audible audiobook covers on Watchlist works (#26) (fb7a98fa9)
+- **book-knowledge:** reader panel and term cards (266f8aab0)
+- **book-knowledge:** spoiler-safe book knowledge index, reader API and X-Ray build (a98516166)
+- **jobs:** drag handles, Move to top menu and request drawer in Jobs (1405d0857)
+- **jobs:** queue actions and reordering for fork job queues (4ac0c1199)
+- **edition-sync:** re-index a ready book from scratch (a7bad346c)
+- **cover:** make missing thumbnails ahead of time and shrink new ones (86442fe5e)
+- **reader:** read along from the edition sync timing index (8a81f6e44)
+- **server:** convert MP3 books to M4B as soon as the Book Dock files them (3a71ae2c1)
+- **server:** add a fork tool that converts audiobooks to M4B (645cefb86)
+- **read-aloud:** run remote worker jobs in a local work folder (17d2508ef)
+- **edition-sync:** monitor the queue and failures on the settings page (645f16986)
+- **edition-sync:** fold position sync into the book page right rail (b9237c7fa)
+- **edition-sync:** keep the timing index when only metadata changes (b6fc77e40)
+- **edition-sync:** sync editions from a read-aloud timing index (7324b6488)
+- **watchlist:** give upcoming releases their own tab (996aa51c5)
+- **watchlist:** drop the per-format owned counts from author cards (6b4348fb9)
+- **watchlist:** choose auto-download per book (c33fdf899)
+- **watchlist:** restyle the author book bar with local search and a pinned toolbar (f4135cbf0)
+- **watchlist:** edit an author's watch settings (0552b14cf)
+- **watchlist:** add display options to the author book list (1fc329266)
+
+### Fixes
+
+- **story-guide:** drop a needless regex escape (dad923086)
+- **story-guide:** show card lines as sentences (9d7a0971e)
+- **server:** story guide plus rechecks first-sight card openings (33ea6e5fa)
+- **reader:** centre narration controls inside the reader content wrapper (67f2a51d9)
+- **server:** settle discarded batch units and mark chapters transactionally (ec83d1dba)
+- **book-knowledge:** follow the AI settings toggle and drop the old switch (2c27a6187)
+- **docker:** rebuild the read-aloud worker's runtime stage on every image build (74e027ce1)
+- **book-knowledge:** bump onnxruntime-node to 1.31.1 to clear the adm-zip scan failure (31b6a145d)
+- **requests:** Shelfmark search time limit and full time for searches you start (e48297876)
+- **requests:** keep the release file list inside its card on phones (f3b270404)
+- **read-aloud:** split audiobooks without losing or repeating audio (4272a1137)
+- **reader:** stop xHE-AAC re-encodes hanging on decoder garbage (646a74269)
+- **reader:** keep read-aloud timings in step for xHE-AAC audio (2f77474c3)
+- **server:** stop repeat finishes from adding empty reads (589c8f710)
+- **docker:** upgrade base packages in the read-aloud worker image (be24a4255)
+- **scanner:** re-read file metadata only when the leading source changes (66f6e2948)
+- **watchlist:** follow the Authors page rule for author artwork (74ac0e92d)
+- **watchlist:** remove the watchlist line from the editions card (f398d9e78)
+- **watchlist:** open book details from covers that have art (374bbc5ab)
+- **docker:** install the pnpm version packageManager pins (d0600f95d)
+- **client:** stop the browse header folding into a scroll loop (e82f98c12)
+- **deps:** bump undici and zod past HIGH advisories (3b93006ce)
+- **docker:** bump Node base image to 26.12.1 (#1912) (26efbc892)
+- **watchlist:** drop the watching switch from owned formats (7c64dfd1d)
+- **watchlist:** show books hidden on the author page under the Hidden filter (835dff8c8)
+
+### Performance
+
+- **client:** remove blur, stagger and will-change from browsing views (c0d6a3082)
+- **client:** split vendor and icon chunks and overlap app boot (d2ee831d4)
+- **client:** share progress refresh scheduling and cache session settings (780315a4a)
+- **server:** cache static assets, portraits and hot aggregate queries (b2377188c)
+
+### Security
+
+- **deps:** rebuild kepubify with go 1.27.4 (e21a64972)
+- **docker:** drop npm from the read-aloud worker runtime image (37033b4c0)
+
+### Maintenance
+
+- **server:** give eslint an 8 GB heap (a630f6ad7)
+- **server:** move fork indexer and series merge code out of upstream files (27c1a6a45)
+- **server:** move the ABS read import into a fork service (2a745849d)
+- **server:** move fork admin request routes into a fork controller (06f14b9b7)
+- **story-guide:** fix the lint and type errors in the story guide tests (e1c5ec3ae)
+- **fork:** enforce FORK_MAINTENANCE.md with git hooks (8af843fb8)
+- move fork code out of upstream files (515e59ba6)
+- reuse upstream helpers in place of fork copies (9699e90f5)
+- **edition-sync:** lay out edition sync settings as one-line rows (313e45309)
+- **watchlist:** type the author modal spec mocks (b90999ebf)
+- **release:** bake the release version into the tagged image (7be5b89dc)
+
+### Upstream syncs
+
+- Merge upstream 9f59146e3 into monitored (bfea55fab)
+- Merge upstream 1b6847ee4 into monitored (2e0c36f71)
+- Merge upstream v3.10.0 into monitored (6f4ce6a7e)
+- Merge upstream v3.9.0+43 into monitored (33b0c8afa)
+- Merge upstream v3.9.0 into monitored (7beae24bf)
+- Merge upstream v3.8.0 into monitored (70c6a7cb0)
+- Merge upstream v3.7.0 into monitored (5645466f9)
+- Merge upstream/main (76450d6dd) into monitored (6bfeb748f)
+- Merge upstream/main (ab9bd0099) into monitored (a9e5154f4)
+- Merge upstream v3.6.0 into monitored (ef2a42e31)
+
 ## v3.5.0-m1 - 2026-10-22
 
 Upstream base: v3.5.0 · Previous: v3.4.0-m6
