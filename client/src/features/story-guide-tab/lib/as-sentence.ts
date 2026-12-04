@@ -1,6 +1,6 @@
 const ENDS_SENTENCE = /[.!?…:;]["'”’)\]]*$/u
 const NEEDS_STOP = /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\d]["'”’)\]]*$/u
-const LOWER_FIRST = /^(["'“‘(\[]*)(\p{Ll})/u
+const LOWER_FIRST = /^(["'“‘([]*)(\p{Ll})/u
 
 /** Model lines arrive as fragments; shown as prose they start with a capital and end with a stop. */
 export function asSentence(text: string): string {
