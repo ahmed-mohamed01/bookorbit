@@ -1264,14 +1264,14 @@ choices hook above.
 Measured with `git diff -w --numstat upstream/main` on 2026-11-27, the `en.json` and `DetailsTab.vue`
 rows on 2026-11-30. The feature column isolates this tab's changes from earlier fork changes in the same files.
 
-| Upstream file                                                    | Feature added / removed | Total added / removed | Hook                                                                                       |
-| ---------------------------------------------------------------- | ----------------------: | --------------------: | ------------------------------------------------------------------------------------------ |
-| `client/src/features/book/lib/book-detail-tabs.ts`               |                   1 / 1 |                 1 / 1 | Recognize the tab query value                                                              |
-| `client/src/features/book/components/detail/BookDetailTabs.vue`  |                   5 / 1 |                 5 / 1 | Read the optional availability flag and insert the tab after Chapters                      |
-| `client/src/views/BookDetailView.vue`                            |                   7 / 1 |                21 / 7 | Provide availability, lazy-load the tab and fall back to Details                           |
-| `client/src/features/book/components/detail/tabs/DetailsTab.vue` |                   4 / 2 |             158 / 153 | Hide upstream's `StoryGuideCard` while the tab is available (`useStoryGuideCardOnDetails`) |
-| `packages/types/src/index.ts`                                    |                   1 / 0 |                13 / 0 | Re-export the fork recap contract                                                          |
-| `client/src/locales/en.json`                                     |                 177 / 0 |             2913 / 47 | Tab, window title, section, toolbar, map, profile card and unavailable-state copy          |
+| Upstream file                                                    | Feature added / removed | Total added / removed | Hook                                                                                         |
+| ---------------------------------------------------------------- | ----------------------: | --------------------: | -------------------------------------------------------------------------------------------- |
+| `client/src/features/book/lib/book-detail-tabs.ts`               |                   1 / 1 |                 1 / 1 | Recognize the tab query value                                                                |
+| `client/src/features/book/components/detail/BookDetailTabs.vue`  |                   5 / 1 |                 5 / 1 | Read the optional availability flag and insert the tab after Chapters                        |
+| `client/src/views/BookDetailView.vue`                            |                   7 / 1 |                21 / 7 | Provide availability, lazy-load the tab and fall back to Details                             |
+| `client/src/features/book/components/detail/tabs/DetailsTab.vue` |                   4 / 2 |             158 / 153 | Hide upstream's `StoryGuideCard` while the tab is available (`useStoryGuideCardOnDetails`)   |
+| `packages/types/src/index.ts`                                    |                   1 / 0 |                13 / 0 | Re-export the fork recap contract                                                            |
+| `client/src/locales/en.json`                                     |                 178 / 0 |             2914 / 47 | Tab, window title, section, toolbar, map, profile card, name fold and unavailable-state copy |
 
 The cut-based ranking lives entirely in the tab overlay and adds no upstream hooks.
 
@@ -1972,6 +1972,14 @@ user's libraries, show plain text. KEPUB is left out on purpose: the converter s
 wrappers (`canonicalKepub` in `EpubDomService`), so its CFIs would point at the wrong nodes in the
 reader. Real KEPUB mapping is deferred; no link beats a wrong link. An OPF whose spine names a missing manifest item would shift the
 converter's indexes against foliate's; that is the same limit the recap has.
+
+Where a profile line was read (a line's `origin`) shows as the same info button as a fact's, never as
+inline "(Book 1, ch. 3)" text. Names of other entries in guide text link to their sheet
+(`lib/story-guide-mentions.ts`, `StoryGuideMentionText.vue`, wired by `composables/useMentionLinks.ts`):
+whole words, case for case except a lowered leading "The", longest name first, first mention per paragraph,
+never the entry itself, and a name two entries share stays plain. The matcher knows only the entries
+visible at the cut, so a link cannot spoil a name. Long "Also known as" lists fold to four names
+(`lib/entity-names.ts`); a search shows them all in the list card.
 
 **Owned (fork-only) files:** `client/src/features/story-guide-tab/`,
 `packages/types/src/fork-story-recap.ts` and `packages/types/src/fork-story-guide-peek.ts`.

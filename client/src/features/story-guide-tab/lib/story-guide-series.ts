@@ -7,15 +7,6 @@ import type {
   StoryGuideAnchor,
 } from '@bookorbit/types'
 
-function originLocation({ book, chapter }: ForkStoryGuideOrigin): string {
-  const number = /^(?:chapter\s+)?(\d+)$/i.exec(chapter)?.[1]
-  return `Book ${book}, ${number ? `ch. ${number}` : chapter}`
-}
-
-export function originMark(origin?: ForkStoryGuideOrigin): string | undefined {
-  return origin && `(${originLocation(origin)})`
-}
-
 /** Where something was read, spelled out for the fact info box: "Book 2, chapter 3". */
 export function originPlace({ book, chapter }: ForkStoryGuideOrigin): string {
   const number = /^(?:ch(?:apter)?\.?\s*)?(\d+)$/i.exec(chapter.trim())?.[1]

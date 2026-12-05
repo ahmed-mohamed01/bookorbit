@@ -17,10 +17,14 @@ import {
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import StoryGuideFactInfo from './StoryGuideFactInfo.vue'
 import StoryGuideHereMark from './StoryGuideHereMark.vue'
+import StoryGuideMentionText from './StoryGuideMentionText.vue'
+import { provideMentionLinks } from '../composables/useMentionLinks'
 import StoryGuideProfileCard from './StoryGuideProfileCard.vue'
 import { entityKindColor, entityKindIcon } from '../lib/entity-kind-icon'
 import { asSentence } from '../lib/as-sentence'
+import { canFoldNames, foldNames } from '../lib/entity-names'
 import { inStoryRows } from '../lib/in-story-rows'
 import type { ProfileCard } from '../lib/story-guide-card'
 import type { EntityView, StoryGuideView } from '../lib/story-guide-view'
@@ -35,11 +39,20 @@ const tab = ref<'timeline' | 'ties'>('timeline')
 const searching = ref(false)
 const query = ref('')
 const searchInput = ref<{ $el: HTMLInputElement } | null>(null)
+const allNames = ref(false)
+const names = computed(() => foldNames(props.entity?.aliases ?? [], allNames.value))
+const foldable = computed(() => canFoldNames(props.entity?.aliases.length ?? 0))
 const person = computed(() => props.entity?.kind === 'character' || props.entity?.kind === 'group')
 const profileCard = computed(() => props.entity?.card)
 const description = computed<ProfileCard['intro'] | undefined>(() => {
   const card = profileCard.value
   return card?.hasIntro ? card.intro : (card?.intro ?? props.entity?.profiles[0])
+})
+/** The lead line and the description read as one paragraph, so a name the lead links stays plain after it. */
+const leadLinks = computed(() => {
+  const lead = description.value?.lead
+  if (!lead || !props.entity) return []
+  return props.view.mentions(lead.text, props.entity.key).flatMap(({ key }) => (key ? [key] : []))
 })
 const hasProfile = computed(() => {
   const card = profileCard.value
@@ -91,6 +104,7 @@ watch(
   () => {
     newestFirst.value = false
     all.value = false
+    allNames.value = false
     tab.value = hasTimeline.value ? 'timeline' : 'ties'
     searching.value = false
     query.value = ''
@@ -102,6 +116,10 @@ watch([hasTimeline, hasTies], ([timeline, ties]) => {
   if (tab.value === 'ties' && !ties) tab.value = 'timeline'
   else if (tab.value === 'timeline' && !timeline && ties) tab.value = 'ties'
 })
+
+function toggleNames() {
+  allNames.value = !allNames.value
+}
 
 function handleOpenChange(open: boolean) {
   if (!open) emit('close')
@@ -122,6 +140,8 @@ function handleTabChange(value: string | number) {
 function openEntry(key: string) {
   emit('open', key)
 }
+
+provideMentionLinks(() => (props.entity ? { view: props.view, self: props.entity.key, open: openEntry } : null))
 
 async function toggleSearch() {
   searching.value = !searching.value
@@ -168,7 +188,7 @@ async function toggleSearch() {
             </h3>
             <div class="flex flex-wrap gap-1.5">
               <span
-                v-for="alias in entity.aliases"
+                v-for="alias in names.shown"
                 :key="alias.name"
                 class="inline-flex flex-wrap items-center gap-1.5 rounded-full bg-muted px-2 py-0.5 text-xs"
               >
@@ -176,6 +196,16 @@ async function toggleSearch() {
                 {{ alias.name }}
                 <span class="text-muted-foreground">{{ view.chapterTitle(alias.s) }}</span>
               </span>
+              <button
+                v-if="foldable"
+                type="button"
+                class="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-ring"
+                :aria-expanded="allNames"
+                data-testid="story-guide-more-names"
+                @click="toggleNames"
+              >
+                {{ allNames ? t('book.detail.storyGuideTab.profile.showFewer') : t('book.detail.storyGuideTab.moreNames', { count: names.hidden }) }}
+              </button>
             </div>
           </section>
           <section ref="card" class="rounded-xl border border-border bg-muted/30 p-3.5" data-testid="story-guide-what">
@@ -192,24 +222,25 @@ async function toggleSearch() {
             </div>
             <p class="mt-1.5 text-[14px]/[1.55]" :class="{ 'text-muted-foreground': !description }">
               <template v-if="description?.lead">
-                {{ description.lead.text }}<span class="text-xs text-muted-foreground">{{ ' ' + description.lead.mark }}</span>
+                <StoryGuideMentionText :text="description.lead.text" /><StoryGuideFactInfo :info="description.lead.info" />{{ ' ' }}
               </template>
-              {{ description?.text ?? t('book.detail.storyGuideTab.noProfile') }}
-              <span v-if="description?.mark" class="text-xs text-muted-foreground">{{ ' ' + description.mark }}</span>
+              <StoryGuideMentionText v-if="description" :text="description.text" :linked="leadLinks" />
+              <template v-else>{{ t('book.detail.storyGuideTab.noProfile') }}</template>
+              <StoryGuideFactInfo v-if="description?.info" :info="description.info" />
             </p>
             <p v-if="profileCard?.role" class="mt-1.5 text-xs text-muted-foreground" data-testid="story-guide-role">
-              {{ profileCard.role }}<template v-if="profileCard.roleMark">{{ ' ' + profileCard.roleMark }}</template>
+              <StoryGuideMentionText :text="profileCard.role" /><StoryGuideFactInfo v-if="profileCard.roleInfo" :info="profileCard.roleInfo" />
             </p>
             <div v-if="now" class="mt-3 rounded-e-md border-s-2 border-primary bg-primary/10 px-3 py-2" data-testid="story-guide-profile-now">
               <p class="text-[11px] font-semibold text-primary">
                 {{ t('book.detail.storyGuideTab.profile.now', { chapter: view.chapterTitle(now.s) }) }}
               </p>
               <p v-if="now.text" class="mt-0.5 text-[13.5px]/[1.5]">
-                {{ now.text }}<span v-if="now.mark" class="text-xs text-muted-foreground">{{ ' ' + now.mark }}</span>
+                <StoryGuideMentionText :text="now.text" /><StoryGuideFactInfo v-if="now.info" :info="now.info" />
               </p>
               <ul v-if="now.events.length" class="mt-1 list-disc space-y-0.5 ps-4 text-xs text-muted-foreground">
                 <li v-for="event in now.events" :key="event.id">
-                  {{ asSentence(event.text) }}
+                  <StoryGuideMentionText :text="asSentence(event.text)" />
                   <p v-if="event.follows" class="break-words">{{ event.follows }}</p>
                 </li>
               </ul>
@@ -289,7 +320,7 @@ async function toggleSearch() {
                         aria-hidden="true"
                       />
                       <span v-if="row.chapter" class="block truncate font-semibold">{{ row.chapter }}</span>
-                      <span class="block">{{ row.note.text }}</span>
+                      <span class="block"><StoryGuideMentionText :text="row.note.text" /></span>
                       <span v-if="row.note.follows" class="block text-xs break-words text-muted-foreground">{{ row.note.follows }}</span>
                     </div>
                   </template>

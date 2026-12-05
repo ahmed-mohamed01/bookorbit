@@ -1,12 +1,21 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { entityKindColor, entityKindIcon } from '../lib/entity-kind-icon'
+import { foldNames } from '../lib/entity-names'
 import type { EntityView } from '../lib/story-guide-view'
 import StoryGuideHighlight from './StoryGuideHighlight.vue'
 
 const props = defineProps<{ entity: EntityView; since: string; query?: string }>()
 const emit = defineEmits<{ open: [key: string] }>()
 const { t } = useI18n()
+/** A search shows every name, so a match is never folded away. */
+const names = computed(() =>
+  foldNames(
+    props.entity.aliases.map(({ name }) => name),
+    !!props.query,
+  ),
+)
 
 function open() {
   emit('open', props.entity.key)
@@ -36,11 +45,13 @@ function open() {
       </span>
     </span>
     <span v-if="entity.aliases.length" class="text-xs break-words text-muted-foreground"
-      >{{ t('book.detail.storyGuideTab.alsoKnownAs') }} <StoryGuideHighlight :text="entity.aliases.map(({ name }) => name).join(', ')" :query="query"
-    /></span>
+      >{{ t('book.detail.storyGuideTab.alsoKnownAs') }} <StoryGuideHighlight :text="names.shown.join(', ')" :query="query" /><template
+        v-if="names.hidden"
+        >{{ ' ' + t('book.detail.storyGuideTab.moreNames', { count: names.hidden }) }}</template
+      ></span
+    >
     <span class="line-clamp-3 text-sm break-words" :class="{ 'text-muted-foreground': !entity.profiles.length }">
       {{ entity.profiles[0]?.text ?? t('book.detail.storyGuideTab.noProfile') }}
-      <span v-if="entity.profiles[0]?.mark" class="text-xs text-muted-foreground">{{ ' ' + entity.profiles[0].mark }}</span>
     </span>
     <span class="mt-auto pt-1 text-xs tabular-nums text-muted-foreground">{{ t('book.detail.storyGuideTab.since', { chapter: since }) }}</span>
   </button>

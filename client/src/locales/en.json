@@ -10292,6 +10292,7 @@
         },
         "since": "Since {chapter}",
         "alsoKnownAs": "Also known as",
+        "moreNames": "+{count} more",
         "noProfile": "Nothing written about them yet at this point.",
         "noNames": "No names match.",
         "showMore": "Show more",

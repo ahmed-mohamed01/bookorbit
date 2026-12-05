@@ -6,6 +6,8 @@ import { SHOWN_FACTS, type ProfileCard, type ProfileFact, type ProfileSection } 
 import type { StoryGuideView } from '../lib/story-guide-view'
 import { useProfileCardState } from '../composables/useProfileCardState'
 import StoryGuideFactInfo from './StoryGuideFactInfo.vue'
+import StoryGuideMentionText from './StoryGuideMentionText.vue'
+import { ENTRY_LINK_CLASS } from '../lib/story-guide-mentions'
 
 type RowKind = 'ability' | 'linkedName' | 'link' | 'plain'
 
@@ -80,14 +82,14 @@ function openLink(fact: ProfileFact) {
               </template>
               <i18n-t v-else-if="kind === 'linkedName'" keypath="book.detail.storyGuideTab.profile.namedFact" scope="global">
                 <template #name>
-                  <button type="button" class="hover:underline" @click="openLink(fact)">{{ fact.name }}</button>
+                  <button type="button" :class="ENTRY_LINK_CLASS" @click="openLink(fact)">{{ fact.name }}</button>
                 </template>
                 <template #detail>{{ fact.detail }}</template>
               </i18n-t>
-              <button v-else-if="kind === 'link'" type="button" class="text-start hover:underline" @click="openLink(fact)">
+              <button v-else-if="kind === 'link'" type="button" class="text-start" :class="ENTRY_LINK_CLASS" @click="openLink(fact)">
                 {{ fact.detail }}
               </button>
-              <template v-else>{{ fullText(fact) }}</template>
+              <template v-else><StoryGuideMentionText :text="fullText(fact)" /></template>
               <span v-if="fact.stage" class="ms-1 rounded border border-border px-1 text-[10px] text-muted-foreground">{{ fact.stage }}</span>
               <StoryGuideFactInfo v-if="fact.info" :info="fact.info" />
             </li>
@@ -120,7 +122,7 @@ function openLink(fact: ProfileFact) {
         <span class="ms-auto max-w-[60%] truncate font-normal normal-case tracking-normal">{{ view.chapterTitle(text.s) }}</span>
       </button>
       <p v-if="!isFolded(text.id)" :id="`story-guide-profile-body-${text.id}`" class="text-[13.5px]/[1.5]">
-        {{ text.text }}<span v-if="text.mark" class="text-xs text-muted-foreground">{{ ' ' + text.mark }}</span>
+        <StoryGuideMentionText :text="text.text" /><StoryGuideFactInfo v-if="text.info" :info="text.info" />
       </p>
     </section>
   </div>

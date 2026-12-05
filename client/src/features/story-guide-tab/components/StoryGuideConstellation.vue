@@ -8,6 +8,9 @@ import { fitBox, followMove, spreadWeb, starWeb, touches, WHOLE_MAP, webBox } fr
 import { LABEL_SIZE, labelRoom, placeLabels } from '../lib/constellation-labels'
 import { entityKindColor, entityKindIcon } from '../lib/entity-kind-icon'
 import { entityGroup, type StoryGuideView } from '../lib/story-guide-view'
+import StoryGuideFactInfo from './StoryGuideFactInfo.vue'
+import StoryGuideMentionText from './StoryGuideMentionText.vue'
+import { provideMentionLinks } from '../composables/useMentionLinks'
 
 const props = defineProps<{ view: StoryGuideView; percent: string }>()
 const emit = defineEmits<{ open: [key: string] }>()
@@ -153,6 +156,12 @@ function showEverything() {
 function open() {
   if (selected.value) emit('open', selected.value.entity.key)
 }
+
+function openEntry(key: string) {
+  emit('open', key)
+}
+
+provideMentionLinks(() => (selected.value ? { view: props.view, self: selected.value.entity.key, open: openEntry } : null))
 
 function handleBackgroundClick() {
   if (!wasDragged() && selection.value !== null) clear()
@@ -330,8 +339,9 @@ function handleKeydown(event: KeyboardEvent) {
             <h3 class="text-base font-semibold break-words">{{ selected.entity.name }}</h3>
           </div>
           <p class="max-w-prose">
-            {{ selected.entity.profiles[0]?.text ?? t('book.detail.storyGuideTab.noProfile') }}
-            <span v-if="selected.entity.profiles[0]?.mark" class="text-xs text-muted-foreground">{{ ' ' + selected.entity.profiles[0].mark }}</span>
+            <StoryGuideMentionText v-if="selected.entity.profiles[0]" :text="selected.entity.profiles[0].text" />
+            <template v-else>{{ t('book.detail.storyGuideTab.noProfile') }}</template>
+            <StoryGuideFactInfo v-if="selected.entity.profiles[0]?.info" :info="selected.entity.profiles[0].info" />
           </p>
           <p class="text-xs text-muted-foreground">
             {{ t('book.detail.storyGuideTab.connections', { ties: selectedTies.length, links: selectedLinks.length }) }}

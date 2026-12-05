@@ -18,6 +18,7 @@ import {
   type ProfileCardSource,
   type ProfileLine,
 } from './story-guide-card'
+import { mentionMatcher, type MentionMatcher } from './story-guide-mentions'
 import { followsLine } from './story-guide-series'
 
 export function anchorVisibility(cut: ForkStoryGuideCut | null) {
@@ -478,8 +479,30 @@ export function buildStoryGuideView(guide: ForkStoryGuidePayload, cut: ForkStory
     return chapterOf(s)?.title ?? openingTitle
   }
 
+  let matcher: MentionMatcher | undefined
+  /** Links the entries a text names; only entries visible at the cut are known, so a link never spoils a name. */
+  function mentions(text: string, self?: string, linked?: Iterable<string>) {
+    matcher ??= mentionMatcher(entities)
+    return matcher(text, self, linked)
+  }
+
   const nonfiction = guide.mode === 'nonfiction'
-  return { chapters, chapterBySpine, currentChapter, chapterOf, chapterTitle, timeline, entities, groups, byKey, ties, links, details, nonfiction }
+  return {
+    chapters,
+    chapterBySpine,
+    currentChapter,
+    chapterOf,
+    chapterTitle,
+    timeline,
+    entities,
+    groups,
+    byKey,
+    ties,
+    links,
+    details,
+    mentions,
+    nonfiction,
+  }
 }
 
 export function previouslyByChapter(previously: ForkStoryRecap['previously'], view: StoryGuideView, openingTitle: string) {

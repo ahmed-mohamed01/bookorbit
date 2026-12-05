@@ -189,7 +189,8 @@ describe('StoryGuideEntitySheet', () => {
     expect(profile.firstElementChild).toBe(identity)
     expect(identity.querySelector('[data-testid=story-guide-profile-fold-identity]')?.textContent?.trim()).toBe('Identity')
     expect([...identity.querySelectorAll('li')].map((item) => item.textContent?.trim())).toEqual(['Ben', 'Reincarnated from a human navigator'])
-    expect(identity.querySelector('li button:not([data-testid=story-guide-fact-info])')).toBeNull()
+    expect(identity.querySelector('li button:not([data-testid=story-guide-fact-info]):not([data-testid=story-guide-mention])')).toBeNull()
+    expect([...identity.querySelectorAll('[data-testid=story-guide-mention]')].map((link) => link.textContent)).toEqual(['Ben'])
     expect(identity.querySelectorAll('[data-testid=story-guide-fact-info]')).toHaveLength(1)
   })
 
@@ -231,9 +232,47 @@ describe('StoryGuideEntitySheet', () => {
     await flushPromises()
     const box = document.querySelector('[data-testid=story-guide-fact-info-box]')!
     expect([...box.querySelectorAll('p')].map((line) => line.textContent)).toEqual(['Caused by', 'The gate fell.', 'Book 2, chapter 3'])
-    expect(dialog().querySelector('[data-testid=story-guide-what] p')?.textContent?.trim()).toBe('A veteran. (Book 2, ch. 3) A captain of the gate.')
+    const intro = dialog().querySelector('[data-testid=story-guide-what] p')!
+    expect(intro.textContent!.replace(/\s+/g, ' ').trim()).toBe('A veteran. A captain of the gate.')
+    intro.querySelector<HTMLButtonElement>('[data-testid=story-guide-fact-info]')!.click()
+    await flushPromises()
+    const boxes = [...document.querySelectorAll('[data-testid=story-guide-fact-info-box]')]
+    expect(boxes.map((box) => [...box.querySelectorAll('p')].map((line) => line.textContent))).toContainEqual([
+      'First mentioned',
+      'Book 2, chapter 3',
+    ])
     expect(rows()).toContain('Ana rebuilds the gate. follows: The gate fell. (Book 2)')
     expect(dialog().textContent).not.toContain('Future event.')
+  })
+
+  it('links other entries named in the description and opens them', async () => {
+    const [, role, ...rest] = plusCard.sections
+    await openCardSheet({
+      ...plusCard,
+      sections: [
+        { id: 'intro', label: '', type: 'text', versions: [{ through: end(1), text: 'Ana guards the gate with Ben, and Ben trusts her.' }] },
+        role!,
+        ...rest,
+      ],
+    })
+    const links = [...dialog().querySelectorAll<HTMLButtonElement>('[data-testid=story-guide-what] p [data-testid=story-guide-mention]')]
+    expect(links.map((link) => link.textContent)).toEqual(['Ben'])
+    links[0]!.click()
+    expect(wrapper!.emitted('open')).toEqual([['ben']])
+  })
+
+  it('folds a long list of other names and opens it on request', async () => {
+    const [ana, ben] = guide.entities
+    const names = ['Ana', ...Array.from({ length: 7 }, (_, index) => `Name ${index + 1}`)].map((text) => ({ text, at: end(0) }))
+    const view = buildStoryGuideView({ ...guide, entities: [{ ...ana!, names }, ben!] }, { s: 7, placedQuotes: [] }, 'Opening')
+    wrapper = mount(StoryGuideEntitySheet, { props: { entity: view.byKey.get('ana'), view }, attachTo: document.body })
+    await flushPromises()
+    const shown = () => dialog().textContent!.match(/Name \d/g)
+    expect(shown()).toEqual(['Name 1', 'Name 2', 'Name 3', 'Name 4'])
+    expect(dialog().querySelector('[data-testid=story-guide-more-names]')!.textContent!.trim()).toBe('+3 more')
+    await click('story-guide-more-names')
+    expect(shown()).toHaveLength(7)
+    expect(dialog().querySelector('[data-testid=story-guide-more-names]')!.textContent!.trim()).toBe('Show fewer')
   })
 
   it('falls back to the newest description when the card has no intro', async () => {

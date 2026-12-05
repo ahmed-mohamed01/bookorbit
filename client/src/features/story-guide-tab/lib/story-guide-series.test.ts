@@ -1,6 +1,6 @@
 import type { ForkStoryGuideSeries } from '@bookorbit/types'
 import { describe, expect, it } from 'vitest'
-import { causeInfo, factInfo, followsLine, originMark, originPlace, seriesLine } from './story-guide-series'
+import { causeInfo, factInfo, followsLine, originPlace, seriesLine } from './story-guide-series'
 import { end } from './story-guide.test-fixture'
 
 const origin = (book: number, chapter = 'ch. 3') => ({ book, chapter, at: end(0) })
@@ -8,8 +8,6 @@ const seeded: ForkStoryGuideSeries = { v: 1, position: 10, index: '10', role: 'm
 
 describe('Story Guide series marks', () => {
   it('keeps the given book number and accommodates chapter labels', () => {
-    expect(originMark(origin(2.5, 'Chapter 3'))).toBe('(Book 2.5, ch. 3)')
-    expect(originMark(origin(2, 'The Crossing'))).toBe('(Book 2, The Crossing)')
     expect(originPlace(origin(2))).toBe('Book 2, chapter 3')
     expect(originPlace(origin(2.5, 'Chapter 3'))).toBe('Book 2.5, chapter 3')
     expect(originPlace(origin(2, '50'))).toBe('Book 2, chapter 50')
@@ -68,7 +66,6 @@ describe('Story Guide series marks', () => {
 
   it('omits absent metadata', () => {
     expect(factInfo({})).toBeUndefined()
-    expect(originMark()).toBeUndefined()
     expect(causeInfo()).toBeUndefined()
     expect(followsLine()).toBeUndefined()
     expect(seriesLine()).toBeUndefined()

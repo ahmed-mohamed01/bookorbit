@@ -1,6 +1,6 @@
 import type { ForkStoryGuideCard, ForkStoryGuideCardSection, ForkStoryGuideEvent, StoryGuideAnchor, StoryGuideLine } from '@bookorbit/types'
 import { asSentence } from './as-sentence'
-import { factInfo, followsLine, originMark, type FactInfo } from './story-guide-series'
+import { factInfo, followsLine, type FactInfo } from './story-guide-series'
 
 type Visible = (anchor: StoryGuideAnchor) => boolean
 
@@ -32,24 +32,25 @@ export interface ProfileText extends ProfileLine {
 export interface ProfileLine {
   text: string
   s: number
-  mark?: string
+  /** Where the line was read, shown as an info tip. */
+  info?: FactInfo
 }
 
 export interface ProfileNow {
   text: string | null
   s: number
-  mark?: string
+  info?: FactInfo
   events: { id: number; text: string; follows?: string }[]
   /** Matching recent events left for the timeline. */
   more: number
 }
 
 export interface ProfileCard {
-  intro: (ProfileLine & { lead?: { text: string; mark: string } }) | null
+  intro: (ProfileLine & { lead?: { text: string; info: FactInfo } }) | null
   /** With an intro section, an ended intro leaves no description rather than the entry's older profile. */
   hasIntro: boolean
   role: string | null
-  roleMark?: string
+  roleInfo?: FactInfo
   sections: ProfileSection[]
   now: ProfileNow | null
   texts: ProfileText[]
@@ -99,7 +100,7 @@ function newest<T extends { through: StoryGuideAnchor }>(items: T[] | undefined,
 }
 
 export function profileLine({ text, through, origin }: StoryGuideLine): ProfileLine {
-  return { text: asSentence(text), s: through.s, ...(origin && { mark: originMark(origin) }) }
+  return { text: asSentence(text), s: through.s, ...(origin && { info: factInfo({ origin }) }) }
 }
 
 /** With fallBack, an ended version gives way to the newest earlier one still open. */
@@ -202,7 +203,7 @@ export function profileCard(
       const line = profileLine(version)
       if (intro) {
         const s = Math.max(intro.s, line.s)
-        intro = line.mark ? { ...intro, s, lead: { text: line.text, mark: line.mark } } : { ...intro, text: `${line.text} ${intro.text}`, s }
+        intro = line.info ? { ...intro, s, lead: { text: line.text, info: line.info } } : { ...intro, text: `${line.text} ${intro.text}`, s }
       } else {
         intro = line
       }
@@ -212,8 +213,8 @@ export function profileCard(
   if (!brief) {
     const { events: shown, more, s } = nowEvents(source, events, visible)
     const at = nowText?.s ?? s
-    if (at !== null) now = { text: nowText?.text ?? null, s: at, events: shown, more, ...(nowText?.mark && { mark: nowText.mark }) }
+    if (at !== null) now = { text: nowText?.text ?? null, s: at, events: shown, more, ...(nowText?.info && { info: nowText.info }) }
   }
   if (!hasIntro && !intro && !role?.text && !sections.length && !now && !texts.length) return null
-  return { intro, hasIntro, role: role?.text ?? null, sections, now, texts, ...(role?.mark && { roleMark: role.mark }) }
+  return { intro, hasIntro, role: role?.text ?? null, sections, now, texts, ...(role?.info && { roleInfo: role.info }) }
 }
