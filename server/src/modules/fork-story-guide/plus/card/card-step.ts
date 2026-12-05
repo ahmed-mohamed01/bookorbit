@@ -173,7 +173,7 @@ export function cardTimeline(index: Pick<ReturnType<typeof cardBookIndex>, 'unit
   if (!timeline) return undefined;
   return index.units.map(({ index: unit, through }) => {
     const chapter = timeline.chapters.get(through.chapter)!;
-    return { ...chapter, rebase: chapter.rebase && index.units[unit - 1]?.through.chapter !== through.chapter };
+    return chapter.rebase && index.units[unit - 1]?.through.chapter === through.chapter ? { ...chapter, rebase: false } : chapter;
   });
 }
 
@@ -189,7 +189,8 @@ export function priorCards(
 ) {
   const results = ctx.results(step);
   let replay = replays.get(results);
-  if (!replay || replay.timeline !== timeline || replay.book !== book) replays.set(results, (replay = new CardReplay(timeline, book)));
+  if (!replay || replay.book !== book) replays.set(results, (replay = new CardReplay(timeline, book)));
+  else replay.updateTimeline(timeline);
   return replay.before(unit, results.values() as Iterable<CardUnitResult>);
 }
 
@@ -231,7 +232,9 @@ export function cardRowPrompt(row: CardRow, state: ReadonlyMap<number, CardState
     const texts = (portrait ? ['line'] : ['line', 'intro']).flatMap((key) => (member?.texts[key] ? [`${key}: ${member.texts[key].text}`] : []));
     return ` | joins now, kept apart until now as "${name}"${texts.length ? `: ${texts.join('; ')}` : ''}`;
   });
+  // jsonb reorders keys when a result is cached, so insertion order would change the request and its fingerprint.
   const texts = Object.entries(card?.texts ?? {})
+    .sort(([a], [b]) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))
     .filter(
       ([key, { text }]) =>
         text &&

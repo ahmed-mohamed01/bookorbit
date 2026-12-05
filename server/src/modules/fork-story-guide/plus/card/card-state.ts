@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { AiJobSkipReason, ForkStoryGuideEventReference, ForkStoryGuideOrigin, ForkStoryGuideSeen, StoryGuideEntityKind } from '@bookorbit/types';
 import { isPlaceholder, namedLater, type LineNames } from '../../../story-guides/pipeline/lines-step';
 import { escapeRegExp, nameKey, splitWords, WORD_CHAR } from '../../../story-guides/pipeline/name-text';
@@ -342,10 +343,21 @@ export class CardReplay {
   private last?: { unit: number; from: CardUnitResult[]; state: CardReplayState };
 
   constructor(
-    readonly timeline: readonly ChapterStrand[] | undefined,
+    private timeline: readonly ChapterStrand[] | undefined,
     readonly book: CardReplayBook = NO_BOOK,
   ) {
     this.reset();
+  }
+
+  updateTimeline(timeline: readonly ChapterStrand[] | undefined): void {
+    if (timeline === this.timeline) return;
+    for (let unit = 0; unit < this.next; unit++) {
+      if (isDeepStrictEqual(this.timeline?.[unit], timeline?.[unit])) continue;
+      this.reset();
+      break;
+    }
+    this.timeline = timeline;
+    this.last = undefined;
   }
 
   before(unit: number, results: Iterable<CardUnitResult>): CardReplayState {

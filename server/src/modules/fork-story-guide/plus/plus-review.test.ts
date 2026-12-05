@@ -132,6 +132,31 @@ it('propagates a second too-long error from a fallback batch', async () => {
   expect(ctx.requests).toHaveLength(3);
 });
 
+it('waits for the other fallback batch before propagating the first error', async () => {
+  const error = new AiError('provider-down');
+  const ctx = reviewContext((_, index) => {
+    if (index === 0) return new AiError('too-long');
+    return index === 1 ? error : '{"groups":[]}';
+  });
+  const complete = ctx.complete;
+  const deferred = Promise.withResolvers<void>();
+  vi.spyOn(ctx, 'complete').mockImplementation(async (request) => {
+    if (ctx.requests.length === 2) await deferred.promise;
+    return complete(request);
+  });
+  const settled = vi.fn();
+  const pending = plusReviewStep().run(ctx);
+  void pending.then(settled, settled);
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(ctx.requests).toHaveLength(2);
+    expect(settled).not.toHaveBeenCalled();
+  } finally {
+    deferred.resolve();
+  }
+  await expect(pending).rejects.toBe(error);
+});
+
 it('fails the job after two invalid review replies', async () => {
   const ctx = reviewContext(() => '{"groups":null}');
   await expect(plusReviewStep().run(ctx)).rejects.toBeInstanceOf(AiJobFailure);

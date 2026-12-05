@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AiUnitSkipped, type AiStepRequest } from '../../../ai-jobs/ai-feature';
 import { AiError } from '../../../ai-jobs/ai-jobs.ports';
+import { linesUnits } from '../../../story-guides/pipeline/lines-step';
 import { locateName } from '../../../story-guides/pipeline/name-text';
 import { fakeStepContext, syntheticNames, syntheticText, type SyntheticEntry } from '../../../story-guides/pipeline/step-context.testing';
-import type { ChapterStrand } from '../strands';
+import { strandTimeline, type ChapterStrand } from '../strands';
 import { mergePlusNames } from '../plus-merge';
 import { applyPlusReview } from '../plus-review';
 import { createPlusStoryGuidePipeline } from '../create-plus-pipeline';
@@ -27,7 +28,7 @@ import {
   type CardUnitResult,
 } from './card-state';
 import { composeFictionCards } from './assemble-cards';
-import { priorCards } from './card-step';
+import { cardTimeline, priorCards } from './card-step';
 import { nameLocator } from './card-timeline';
 import { spellingPatterns } from './other-subject';
 import { peoplePrompt } from './people-prompt';
@@ -702,6 +703,46 @@ describe('one card replay for the steps and the assembly', () => {
       );
     }
     expect([...reads.values()]).toEqual([1, 1]);
+  });
+
+  it('adopts growing timelines without reapplying cards and rebuilds if a used chapter changes', () => {
+    const text = syntheticText([['a '.repeat(90)], ['b '.repeat(15)], ['b '.repeat(15)]]);
+    const index = linesUnits(text);
+    const base = fakeStepContext({ text: { book: text } });
+    const stored = new Map<string, CardUnitResult>();
+    const all = new Map<string, unknown>([
+      ['c1', { note: 'At the school.' }],
+      ['c2', { strand: 'new', gap: 'years_after', than: 'A', note: 'At the harbour.' }],
+      ['c3', { strand: 'B' }],
+    ]);
+    const answers = new Map([...all].slice(0, 1));
+    const ctx = {
+      ...base,
+      results: (step: string) => (step === 'strands' ? answers : step === 'profiles' ? stored : base.results(step)),
+    };
+    const read = strandTimeline();
+    const final = cardTimeline(index, strandTimeline()({ ...ctx, results: (step) => (step === 'strands' ? all : ctx.results(step)) }));
+    const reads = vi.fn();
+    for (const result of results) {
+      stored.set(String(result.unit), {
+        ...result,
+        get changes() {
+          reads(result.unit);
+          return result.changes;
+        },
+      });
+      const unit = result.unit + 1;
+      const id = `c${unit + 1}`;
+      answers.set(id, all.get(id));
+      const growing = cardTimeline(index, read(ctx));
+      expect(priorCards(ctx, 'profiles', unit, growing, book)).toEqual(new CardReplay(final, book).before(unit, results));
+    }
+    expect(reads.mock.calls).toEqual([[0], [1]]);
+
+    answers.set('c2', { strand: 'A' });
+    const changed = cardTimeline(index, read(ctx));
+    expect(priorCards(ctx, 'profiles', 2, changed, book)).toEqual(new CardReplay(changed, book).before(2, results));
+    expect(reads.mock.calls).toEqual([[0], [1], [0], [1]]);
   });
 
   it('never lets a later unit change an earlier snapshot', () => {

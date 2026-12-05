@@ -12,7 +12,7 @@ import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-
 import type { TextStepResult } from '../../story-guides/pipeline/text-step';
 import { narrationIndex, type PlusNarratorReview } from './narrator-ledger';
 import { plusTextResult } from './plus-mode';
-import { markStrandsFailure } from './strands-gate';
+import { markStrandsFailure, startStrandsRequest } from './strands-gate';
 
 export const TIME_LABEL_WORDS = 4;
 
@@ -172,7 +172,12 @@ function affinity(state: StrandState, chapter: ChapterEvidence) {
   return { only, shared };
 }
 
-function placeChapter(state: StrandState, chapter: ChapterEvidence, answer?: Record<string, unknown>) {
+function placeChapter(
+  state: StrandState,
+  chapter: ChapterEvidence,
+  answer?: Record<string, unknown>,
+  checkLabel?: (chapter: number, label: string) => string,
+) {
   const { strands, main } = state;
   const note = typeof answer?.note === 'string' ? splitWords(answer.note).slice(0, 30).join(' ') : '';
   let strand = strands.find(({ id }) => answer?.strand === id);
@@ -182,7 +187,8 @@ function placeChapter(state: StrandState, chapter: ChapterEvidence, answer?: Rec
   else if (!main || (answer?.strand === 'new' && note && strands.length < STRAND_IDS.length)) {
     if (!main || (neighbor >= 0 && (gap === 'years_before' || gap === 'years_after'))) {
       strand = { id: STRAND_IDS[strands.length], note, words: 0 };
-      const label = timeLabel(answer?.label);
+      const rawLabel = timeLabel(answer?.label);
+      const label = rawLabel && checkLabel ? timeLabel(checkLabel(chapter.number, rawLabel)) : rawLabel;
       if (label) {
         strand.label = label;
         strand.labelChapter = chapter.number;
@@ -216,10 +222,30 @@ function placeChapter(state: StrandState, chapter: ChapterEvidence, answer?: Rec
   });
 }
 
-function replay(chapters: readonly ChapterEvidence[], answers: ReadonlyMap<string, unknown>) {
-  const state = emptyState();
-  for (const chapter of chapters) placeChapter(state, chapter, answers.get(`c${chapter.number}`) as Record<string, unknown> | undefined);
+function replay(
+  state: StrandState,
+  chapters: readonly ChapterEvidence[],
+  answers: ReadonlyMap<string, unknown>,
+  from: number,
+  to: number,
+  checkLabel?: (chapter: number, label: string) => string,
+) {
+  for (let at = from; at < to; at++) {
+    const chapter = chapters[at];
+    placeChapter(state, chapter, answers.get(`c${chapter.number}`) as Record<string, unknown> | undefined, checkLabel);
+  }
   return state;
+}
+
+function copyState(state: StrandState): StrandState {
+  const strands = state.strands.map((strand) => ({ ...strand }));
+  return {
+    strands,
+    chapters: new Map(state.chapters),
+    sightings: new Map([...state.sightings].map(([key, strands]) => [key, new Set(strands)])),
+    words: state.words,
+    ...(state.main && { main: strands[state.strands.indexOf(state.main)] }),
+  };
 }
 
 type Context = AiRunContext<StoryGuideSubject>;
@@ -234,36 +260,117 @@ function evidenceCache() {
   };
 }
 
+function timelineInputs(ctx: Context, chapters: readonly ChapterEvidence[]) {
+  const text = plusTextResult(ctx);
+  const language = ctx.subject.text.language;
+  const review = ctx.results('review').get('cast') as PlusNarratorReview | undefined;
+  const merge = ctx.results('merge').get('book') as ReturnType<typeof mergeResult> | undefined;
+  const chapterIndex = new Map(chapters.map(({ number }, at) => [`c${number}`, at]));
+  const lexicon = storyLexicon(language);
+  let firstUnit: Map<number, number> | undefined;
+  let narration: ReturnType<typeof narrationIndex> | undefined;
+  return {
+    chapterIndex,
+    matches(chaptersAtRead: typeof chapters, context: Context) {
+      return (
+        chapters === chaptersAtRead &&
+        language === context.subject.text.language &&
+        review === context.results('review').get('cast') &&
+        merge === context.results('merge').get('book')
+      );
+    },
+    checkLabel: (chapter: number, label: string) => {
+      if (!firstUnit) {
+        firstUnit = new Map();
+        for (const { index, through } of linesUnits(text).units) {
+          if (!firstUnit.has(through.chapter)) firstUnit.set(through.chapter, index);
+        }
+      }
+      const unit = firstUnit.get(chapter);
+      if (unit === undefined) return '';
+      const merged = merge ?? mergeResult(ctx);
+      if (review?.narration) narration ??= narrationIndex(text, merged, review);
+      const names = narration?.names(unit, lexicon) ?? laterNames(unit, text, merged, lexicon);
+      return namedLater(label, names).length > 0 ? '' : label;
+    },
+  };
+}
+
+function includesEntries(current: ReadonlyMap<string, unknown>, previous: ReadonlyMap<string, unknown>): boolean {
+  if (current.size < previous.size) return false;
+  for (const [id, value] of previous) {
+    if (!current.has(id) || !Object.is(current.get(id), value)) return false;
+  }
+  return true;
+}
+
+interface TimelineProgress {
+  inputs: ReturnType<typeof timelineInputs>;
+  answers: Map<string, unknown>;
+  skipped: Map<string, unknown>;
+  next: number;
+  prefix: StrandState;
+  timeline?: StrandState;
+}
+
 export function strandTimeline() {
   const evidence = evidenceCache();
-  const cache = new WeakMap<ReadonlyMap<string, unknown>, { done: number; skipped: number; timeline: StrandState }>();
+  const cache = new WeakMap<AbortSignal, TimelineProgress>();
   return (ctx: Context) => {
     const answers = ctx.results('strands');
     const skipped = ctx.skipped('strands');
-    if (answers.size === 0 && skipped.size === 0) return undefined;
-    let saved = cache.get(answers);
-    if (saved?.done !== answers.size || saved.skipped !== skipped.size) {
-      const checked = new Map(answers);
-      const text = plusTextResult(ctx);
-      const lexicon = storyLexicon(ctx.subject.text.language);
-      const review = ctx.results('review').get('cast') as PlusNarratorReview | undefined;
-      const narration = review?.narration && narrationIndex(text, mergeResult(ctx), review);
-      const firstUnit = new Map<number, number>();
-      for (const { index, through } of linesUnits(text).units) {
-        if (!firstUnit.has(through.chapter)) firstUnit.set(through.chapter, index);
-      }
-      for (const [id, raw] of answers) {
-        const answer = raw as Record<string, unknown>;
-        if (typeof answer?.label !== 'string') continue;
-        const label = timeLabel(answer.label);
-        const unit = firstUnit.get(Number(id.slice(1)));
-        const unsafe =
-          unit === undefined || namedLater(label, narration?.names(unit, lexicon) ?? laterNames(unit, text, mergeResult(ctx), lexicon)).length > 0;
-        checked.set(id, { ...answer, label: unsafe ? undefined : label });
-      }
-      saved = { done: answers.size, skipped: skipped.size, timeline: replay(evidence(ctx), checked) };
-      cache.set(answers, saved);
+    if (answers.size === 0 && skipped.size === 0) {
+      cache.delete(ctx.signal);
+      return undefined;
     }
+
+    const chapters = evidence(ctx);
+    let saved = cache.get(ctx.signal);
+    if (!saved?.inputs.matches(chapters, ctx)) {
+      saved = {
+        inputs: timelineInputs(ctx, chapters),
+        answers: new Map(),
+        skipped: new Map(),
+        next: 0,
+        prefix: emptyState(),
+      };
+      cache.set(ctx.signal, saved);
+    }
+
+    const sameAnswers = includesEntries(answers, saved.answers);
+    const sameSkips = includesEntries(skipped, saved.skipped);
+    if (sameAnswers && sameSkips && answers.size === saved.answers.size && skipped.size === saved.skipped.size) return saved.timeline;
+
+    const { chapterIndex, checkLabel } = saved.inputs;
+    let append = sameAnswers && sameSkips;
+    let next = append ? saved.next : 0;
+    for (const [entries, previous] of [
+      [answers, saved.answers],
+      [skipped, saved.skipped],
+    ] as const) {
+      for (const id of entries.keys()) {
+        const at = chapterIndex.get(id);
+        if (at === undefined) continue;
+        if (!previous.has(id) && at < saved.next) append = false;
+        next = Math.max(next, at + 1);
+      }
+    }
+    if (!append) {
+      saved.prefix = emptyState();
+      saved.next = 0;
+    }
+
+    try {
+      replay(saved.prefix, chapters, answers, saved.next, next, checkLabel);
+    } catch (error) {
+      cache.delete(ctx.signal);
+      throw error;
+    }
+    saved.next = next;
+    saved.answers = new Map(answers);
+    saved.skipped = new Map(skipped);
+    // Unanswered chapters have provisional placements. Keep their effects off the settled prefix.
+    saved.timeline = next === chapters.length ? saved.prefix : replay(copyState(saved.prefix), chapters, answers, next, chapters.length);
     return saved.timeline;
   };
 }
@@ -350,8 +457,10 @@ export function strandsStep(): AiStep<StoryGuideSubject> {
       const start = Date.now();
       const ids = `jobId=${ctx.job.id} bookId=${ctx.subject.bookId} unit=${id}`;
       logger.log(`[story_guide.plus_strands] [start] ${ids} - placing chapter`);
+      let endRequest: (() => void) | undefined;
       try {
         const input = request(ctx, id);
+        endRequest = startStrandsRequest(ctx.signal);
         const reply = await ctx.complete(input);
         const parsed = parseJsonReply(reply.text);
         const answer = parsed && !validateJson(parsed, input.schema) ? parsed : null;
@@ -366,6 +475,8 @@ export function strandsStep(): AiStep<StoryGuideSubject> {
         if (error instanceof AiUnitSkipped) return { strand: 'unclear' };
         markStrandsFailure(ctx.signal, error);
         throw error;
+      } finally {
+        endRequest?.();
       }
     },
   };

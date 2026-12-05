@@ -1773,3 +1773,19 @@ it('asks a one-passage set for named members and merges them with ties by entity
   expect(members?.filter(({ until }) => !until).map(({ text }) => text)).toEqual(['Mira: steers river ships', 'Oren', 'Tavi']);
   expect(members?.find(({ text }) => text === 'Mira Vale')?.until).toEqual({ s: 0, end: true });
 });
+
+describe('card text order in prompts', () => {
+  it('prints texts in one order whatever order they were stored in', () => {
+    const line = { text: 'harbour pilot on the north quay', from: 0 };
+    const lately = { text: 'searching the reef for a lost boat', from: 0 };
+    const first = replayCards([]).cards;
+    const second = replayCards([]).cards;
+    apply(0, [{ id: 0, line: line.text }], first);
+    apply(0, [{ id: 0, line: line.text }], second);
+    first.get(0)!.texts = { lately, line };
+    second.get(0)!.texts = { line, lately };
+    const prompt = cardRowPrompt(maren, first, false);
+    expect(cardRowPrompt(maren, second, false)).toBe(prompt);
+    expect(prompt.indexOf('line: ')).toBeLessThan(prompt.indexOf('lately: '));
+  });
+});

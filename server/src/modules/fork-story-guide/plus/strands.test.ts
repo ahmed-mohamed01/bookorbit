@@ -59,6 +59,56 @@ describe('Story Guide Plus strands', () => {
     }
   });
 
+  it.each([false, true])('matches a fresh replay for every generated prefix (out of order: %s)', (outOfOrder) => {
+    const count = 60;
+    const fixture = fiction(Array.from({ length: count }, (_, i) => [`Maren waits. ${'Word '.repeat((i * 13) % 29)}`]));
+    const { book: text } = fixture.text;
+    const base = fakeStepContext(fixture);
+    const merge = mergePlusNames(text.passages, namesResults(base));
+    const answers = new Map<string, unknown>();
+    const skipped = new Map<string, 'too-long'>();
+    const ctx = {
+      ...base,
+      results: (step: string) => (step === 'strands' ? answers : step === 'merge' ? new Map([['book', merge]]) : base.results(step)),
+      skipped: () => skipped,
+    };
+    const timeline = strandTimeline();
+    const chapters = text.chapters.map(({ number }) => number);
+    if (outOfOrder) [chapters[1], chapters[2]] = [chapters[2], chapters[1]];
+    for (const number of chapters) {
+      const id = `c${number}`;
+      if (number % 7 === 0) skipped.set(id, 'too-long');
+      else if (number < 4) answers.set(id, { ...later, label: `Era ${number}` });
+      else answers.set(id, { strand: ['A', 'B', 'C', 'unclear'][number % 4], setting: `Place ${number}` });
+
+      expect(timeline(ctx)).toStrictEqual(strandTimeline()(ctx));
+    }
+
+    answers.set('c2', { ...earlier, label: 'Earlier years' });
+    skipped.delete('c7');
+    expect(timeline(ctx)).toStrictEqual(strandTimeline()(ctx));
+  });
+
+  it('reads the growing timeline for 1,000 chapters in under two seconds', () => {
+    const count = 1000;
+    const fixture = fiction(Array.from({ length: count }, () => ['Maren waits.']));
+    const base = fakeStepContext(fixture);
+    const merge = mergePlusNames(fixture.text.book.passages, namesResults(base));
+    const answers = new Map<string, unknown>();
+    const ctx = {
+      ...base,
+      results: (step: string) => (step === 'strands' ? answers : step === 'merge' ? new Map([['book', merge]]) : base.results(step)),
+    };
+    const read = strandTimeline();
+    const start = performance.now();
+    for (let number = 1; number <= count; number++) {
+      answers.set(`c${number}`, { strand: 'A', label: 'At the harbour' });
+      read(ctx);
+    }
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(read(ctx)?.chapters.size).toBe(count);
+  });
+
   it('checks strand labels against the first part of a split chapter', () => {
     const results = fiction(
       [['Maren keeps watch.', 'Elric takes over.']],

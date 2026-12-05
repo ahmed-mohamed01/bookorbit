@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { AiAdapterRequest } from './ai-adapter.interface';
-import { setOpenRouterOverrides } from './fork-openrouter-overrides';
+import { applyOpenRouterOverrides, setOpenRouterOverrides } from './fork-openrouter-overrides';
 import { OpenAiChatAdapter } from './openai-chat.adapter';
 
 const adapter = new OpenAiChatAdapter();
@@ -46,6 +46,21 @@ describe('OpenRouter request overrides', () => {
     expect(JSON.parse(build().body!)).toMatchObject({
       provider: { require_parameters: true, order: ['example-provider'], allow_fallbacks: true },
     });
+  });
+
+  it('honors the adapter omitting provider on retry', () => {
+    setOpenRouterOverrides({ [model]: { provider: { order: ['example-provider'] } } });
+
+    expect(JSON.parse(build({ omit: new Set(['provider']) }).body!)).not.toHaveProperty('provider');
+  });
+
+  it('leaves supplied reasoning untouched when reasoning is omitted', () => {
+    const reasoning = { effort: 'minimal' };
+    const body = { model, reasoning };
+    setOpenRouterOverrides({ [model]: { reasoning: { max_tokens: 256 } } });
+
+    applyOpenRouterOverrides(body, new Set(['reasoning']));
+    expect(body.reasoning).toBe(reasoning);
   });
 
   it('looks up the base model while sending the requested variant', () => {

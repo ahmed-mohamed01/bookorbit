@@ -3,9 +3,8 @@ import { AiError } from '../../ai-jobs/ai-jobs.ports';
 import { fakeStepContext, syntheticText } from '../../story-guides/pipeline/step-context.testing';
 import { nonCharacterCardsStep } from './non-character-cards';
 import { strandsStep } from './strands';
-import { waitForStrands } from './strands-gate';
+import { STRANDS_IDLE_MS, waitForStrands } from './strands-gate';
 
-const stallMs = 20 * 60 * 1000;
 const prepareCards = nonCharacterCardsStep().prepare!;
 
 function fixture(mode: 'fiction' | 'nonfiction' = 'fiction') {
@@ -87,16 +86,63 @@ describe('strands readiness', () => {
     await expect(waitForStrands(ctx, { id: 'c1' })).resolves.toBeUndefined();
   });
 
-  it('resets the stall clock on progress and rejects after 20 minutes without it', async () => {
+  it('waits past 20 minutes for an in-flight chapter', async () => {
     const { ctx, results } = fixture();
+    const reply = Promise.withResolvers<Awaited<ReturnType<typeof ctx.complete>>>();
+    const run = strandsStep().run({ ...ctx, complete: () => reply.promise }, { id: 'c1' });
+    const settled = vi.fn();
+    const wait = waitForStrands(ctx, { id: 'c1' });
+    void wait.then(settled, settled);
+
+    await vi.advanceTimersByTimeAsync(25 * 60 * 1000);
+    expect(settled).not.toHaveBeenCalled();
+
+    reply.resolve({ text: '{"note":"One","label":"Early"}', usage: { input: 0, output: 0 }, finish: 'stop', model: 'test-model' });
+    results.set('c1', await run);
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(wait).resolves.toBeUndefined();
+  });
+
+  it('fails after two idle minutes', async () => {
+    const { ctx } = fixture();
     const settled = vi.fn();
     const wait = prepareCards(ctx).catch(settled);
-    await vi.advanceTimersByTimeAsync(stallMs - 100);
-    results.set('c1', {});
-    await vi.advanceTimersByTimeAsync(stallMs);
+    await vi.advanceTimersByTimeAsync(STRANDS_IDLE_MS - 100);
     expect(settled).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(100);
     await wait;
-    expect(settled).toHaveBeenCalledWith(new AiJobFailure('error', 'Strands step stalled for 20 minutes'));
+    expect(settled).toHaveBeenCalledWith(new AiJobFailure('error', 'Strands step stalled for 2 minutes'));
+  });
+
+  it('starts the idle clock when a request ends without a published answer', async () => {
+    const { ctx } = fixture();
+    const complete = Promise.withResolvers<Awaited<ReturnType<typeof ctx.complete>>>();
+    const run = strandsStep().run({ ...ctx, complete: () => complete.promise }, { id: 'c1' });
+    const settled = vi.fn();
+    const wait = prepareCards(ctx).catch(settled);
+    await vi.advanceTimersByTimeAsync(STRANDS_IDLE_MS * 2);
+    complete.resolve({ text: '{"note":"One","label":"Early"}', usage: { input: 0, output: 0 }, finish: 'stop', model: 'test-model' });
+    await run;
+    await vi.advanceTimersByTimeAsync(STRANDS_IDLE_MS - 100);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    await wait;
+    expect(settled).toHaveBeenCalledWith(new AiJobFailure('error', 'Strands step stalled for 2 minutes'));
+  });
+
+  it('continues waiting while answers or skips arrive within two minutes', async () => {
+    const { ctx, results, skipped } = fixture();
+    const settled = vi.fn();
+    const wait = prepareCards(ctx);
+    void wait.then(settled, settled);
+
+    await vi.advanceTimersByTimeAsync(STRANDS_IDLE_MS - 100);
+    results.set('c1', {});
+    await vi.advanceTimersByTimeAsync(STRANDS_IDLE_MS - 100);
+    expect(settled).not.toHaveBeenCalled();
+
+    skipped.set('c2', 'too-long');
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(wait).resolves.toBeUndefined();
   });
 });
