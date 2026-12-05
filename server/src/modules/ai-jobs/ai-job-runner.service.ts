@@ -133,6 +133,7 @@ export class AiJobRunner {
   }
 
   private async runStep(run: JobRun, step: AiStep): Promise<void> {
+    await step.prepare?.(run.context());
     const context = run.context();
     const units = step.units(context);
     validateUnits(step, units);
@@ -159,6 +160,7 @@ export class AiJobRunner {
     if (step.sequential) {
       for (const unit of units) {
         run.throwIfStopped();
+        await step.ready?.(run.context(), unit);
         const print = fingerprint(unit);
         const hit = (await this.steps.lookup(scope, [{ unit: unit.id, fingerprint: print }], run.row.id)).get(unit.id);
         if (hit) {

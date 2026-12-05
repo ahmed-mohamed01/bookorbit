@@ -11,6 +11,7 @@ import { peopleCardStep } from './card/people-step';
 import { NONFICTION_PEOPLE } from './nonfiction-prompts';
 import { writePlusProfiles } from './profile-length';
 import { nonfictionLaterNames } from './text-later-names';
+import { strandAnswersDigest, strandChapter, waitForStrands } from './strands-gate';
 
 export function plusProfilesStep(benchFocus: readonly string[] = [], benchDumpDir?: string) {
   const step = profilesAiStep();
@@ -19,9 +20,12 @@ export function plusProfilesStep(benchFocus: readonly string[] = [], benchDumpDi
   return {
     ...step,
     version: step.version + 33,
-    dependsOn: [...step.dependsOn, 'names', 'strands'],
+    dependsOn: [...step.dependsOn, 'names'],
+    ready: waitForStrands,
     fingerprint(ctx: Parameters<typeof step.fingerprint>[0], unit: Parameters<typeof step.fingerprint>[1]) {
-      return plusTextResult(ctx).mode === 'nonfiction' ? hashOf(step.fingerprint(ctx, unit), NONFICTION_PEOPLE) : people.fingerprint(ctx, unit);
+      return plusTextResult(ctx).mode === 'nonfiction'
+        ? hashOf(step.fingerprint(ctx, unit), NONFICTION_PEOPLE)
+        : hashOf(people.fingerprint(ctx, unit), strandAnswersDigest(ctx, strandChapter(unit.id)));
     },
     async run(ctx: Parameters<typeof step.run>[0], { id }: Parameters<typeof step.run>[1]) {
       const text = plusTextResult(ctx);

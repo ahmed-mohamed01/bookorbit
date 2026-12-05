@@ -32,6 +32,33 @@ describe('Story Guide Plus strands', () => {
     expect([...prefix.chapters.values()].slice(0, 2)).toEqual([...full.chapters.values()].slice(0, 2));
   });
 
+  it('keeps every chapter prefix identical as answers and skips are added to the runner maps', () => {
+    const fixture = fiction([['a '.repeat(90)], ['b '.repeat(30)], ['a'], ['b']]);
+    const base = fakeStepContext(fixture);
+    const all = new Map<string, unknown>([
+      ['c1', { note: 'Children inland.' }],
+      ['c2', later],
+      ['c4', { strand: 'B' }],
+    ]);
+    const answers = new Map<string, unknown>();
+    const skipped = new Map<string, 'too-long'>();
+    const ctx = { ...base, results: (step: string) => (step === 'strands' ? answers : base.results(step)), skipped: () => skipped };
+    const timeline = strandTimeline();
+    const full = timeline({ ...ctx, results: (step) => (step === 'strands' ? all : base.results(step)) })!;
+    let previous = timeline(ctx);
+    expect(previous).toBeUndefined();
+    for (const { number } of fixture.text.book.chapters) {
+      const id = `c${number}`;
+      if (all.has(id)) answers.set(id, all.get(id));
+      else skipped.set(id, 'too-long');
+      const prefix = timeline(ctx)!;
+      expect(prefix).not.toBe(previous);
+      expect(timeline(ctx)).toBe(prefix);
+      expect([...prefix.chapters].slice(0, number)).toEqual([...full.chapters].slice(0, number));
+      previous = prefix;
+    }
+  });
+
   it('checks strand labels against the first part of a split chapter', () => {
     const results = fiction(
       [['Maren keeps watch.', 'Elric takes over.']],

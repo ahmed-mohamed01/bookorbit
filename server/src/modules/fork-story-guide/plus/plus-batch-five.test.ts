@@ -469,8 +469,11 @@ describe('Story Guide Plus batch 5', () => {
     const worldContext = fakeStepContext({ ...results, strands, profiles: { c1: opening, c2: { ...flashback, era: 'present' } } }, () =>
       JSON.stringify({ cards: [{ id: 1, looks: ['warehouses on stilts'] }] }),
     );
-    expect(world.dependsOn).toContain('strands');
+    expect(world.dependsOn).not.toContain('strands');
     expect(world.dependsOn).not.toContain('profiles');
+    expect(world.fingerprint(worldContext, { id: 'c2' })).not.toBe(
+      world.fingerprint(fakeStepContext({ ...results, strands: { ...strands, c3: { strand: 'A', note: 'Later answer' } } }), { id: 'c2' }),
+    );
     expect(await world.run(worldContext, { id: 'c2' })).toMatchObject({
       era: 'earlier',
       changes: [{ add: [{ field: 'looks', era: 'earlier' }] }],

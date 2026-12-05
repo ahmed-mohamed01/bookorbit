@@ -9,7 +9,7 @@ import { storyLexicon } from '../../story-guides/pipeline/story-lexicon';
 import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
 import type { PassageSpan, StoryNameEntry, StoryNamesResult } from '../../story-guides/pipeline/story-guide.types';
 import type { StoryPassage } from '../../story-guides/pipeline/text-step';
-import { narratorFill, readTiesAnswer, TIES_MAX_OUTPUT_TOKENS, TIES_SYSTEM, tiesCast } from '../../story-guides/pipeline/ties-step';
+import { narratorFill, readTiesAnswer, TIES_SYSTEM, tiesCast } from '../../story-guides/pipeline/ties-step';
 import { checkPlusTies, type PlusTiesResult } from './fiction-ties';
 import { nonfictionNamesRequest } from './nonfiction-prompts';
 import { plusTextResult } from './plus-mode';
@@ -21,6 +21,8 @@ interface PassageRead extends NarratorNames {
   relations: unknown[];
   literalRelations?: true;
 }
+
+const PLUS_NAMES_ANSWER_TOKENS = 6000;
 
 const familyTies = new Set([
   'parent_of',
@@ -128,7 +130,7 @@ export function passageReadStep(): AiStep<StoryGuideSubject> {
         '\nFor a and b use the names or aliases from your own entries, exactly as written there. ' +
         'Use the name when the text identifies the narrator as a person. Prefer the name used by people in the story for the narrator entry. Return narratorQuote, the first verbatim sentence that identifies I by the narrator name in this passage, or null. Return narratorSelfName only for a private name the narrator gives themself, grounded as a name or alias in the narrator entry, otherwise null.',
       user: base.user + '\nAdd "relations": [{"a":"...", "type":"...", "b":"...", "quote":"..."}] to that same JSON object.',
-      maxOutputTokens: base.maxOutputTokens + TIES_MAX_OUTPUT_TOKENS,
+      maxOutputTokens: PLUS_NAMES_ANSWER_TOKENS,
     };
   }
   return {

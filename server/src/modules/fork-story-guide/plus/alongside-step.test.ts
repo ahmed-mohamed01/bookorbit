@@ -47,7 +47,7 @@ describe('alongside steps', () => {
     expect(await outcome).toMatchObject({ kind: 'completed' });
   });
 
-  it('starts each unflagged step after the previous one finishes', async () => {
+  it('runs unflagged steps without preparation in their original order', async () => {
     const h = createRunnerHarness();
     const order: string[] = [];
     const run: AiStep['run'] = async (ctx) => {
@@ -59,6 +59,69 @@ describe('alongside steps', () => {
     h.feature.steps = [step('first', run), step('second', run), step('third', run)];
     expect(await h.run(h.job())).toMatchObject({ kind: 'completed' });
     expect(order).toEqual(['start first', 'finish first', 'start second', 'finish second', 'start third', 'finish third']);
+  });
+
+  it('awaits step preparation before enumerating and fingerprinting units with a fresh context', async () => {
+    const h = createRunnerHarness();
+    const gate = deferred<void>();
+    const prepare = vi.fn<NonNullable<AiStep['prepare']>>(() => gate.promise);
+    const units = vi.fn<AiStep['units']>(() => [{ id: 'one' }]);
+    const fingerprint = vi.fn<AiStep['fingerprint']>((_ctx, unit) => unit.id);
+    h.feature.steps = [{ ...step('work', (_ctx, unit) => Promise.resolve(unit.id)), prepare, units, fingerprint }];
+
+    const outcome = h.run(h.job());
+    try {
+      await setImmediate();
+      expect(prepare).toHaveBeenCalledOnce();
+      expect(units).not.toHaveBeenCalled();
+      expect(fingerprint).not.toHaveBeenCalled();
+    } finally {
+      gate.resolve();
+      await outcome;
+    }
+    expect(await outcome).toMatchObject({ kind: 'completed' });
+    expect(units).toHaveBeenCalledOnce();
+    expect(fingerprint).toHaveBeenCalledOnce();
+    expect(units.mock.calls[0][0]).not.toBe(prepare.mock.calls[0][0]);
+    expect(fingerprint.mock.calls[0][0]).not.toBe(prepare.mock.calls[0][0]);
+    expect(h.saves).toContainEqual(expect.objectContaining({ step: 'work', unit: 'one' }));
+  });
+
+  it('awaits readiness before fingerprinting and reading each sequential cache hit', async () => {
+    const h = createRunnerHarness();
+    const job = h.job();
+    const run = vi.fn<AiStep['run']>((_ctx, { id }) => Promise.resolve(id));
+    const fingerprint = vi.fn<AiStep['fingerprint']>((_ctx, { id }) => id);
+    const work: AiStep = { ...step('work', run), units: () => [{ id: 'one' }, { id: 'two' }], fingerprint };
+    h.feature.steps = [work];
+    expect(await h.run(job)).toMatchObject({ kind: 'completed' });
+    expect(run).toHaveBeenCalledTimes(2);
+    fingerprint.mockClear();
+    run.mockClear();
+
+    const first = deferred<void>();
+    const second = deferred<void>();
+    work.ready = vi.fn((ctx, unit) => {
+      expect([...ctx.results('work').keys()]).toEqual(unit.id === 'one' ? [] : ['one']);
+      return unit.id === 'one' ? first.promise : second.promise;
+    });
+    const outcome = h.run(job);
+    try {
+      await setImmediate();
+      expect(work.ready).toHaveBeenCalledTimes(1);
+      expect(fingerprint).not.toHaveBeenCalled();
+      first.resolve();
+      await setImmediate();
+      expect(work.ready).toHaveBeenCalledTimes(2);
+      expect(fingerprint.mock.calls.map(([, unit]) => unit.id)).toEqual(['one']);
+    } finally {
+      first.resolve();
+      second.resolve();
+      await outcome;
+    }
+    expect(await outcome).toMatchObject({ kind: 'completed' });
+    expect(fingerprint.mock.calls.map(([, unit]) => unit.id)).toEqual(['one', 'two']);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('reports a follower failure after the leader settles', async () => {
@@ -144,14 +207,41 @@ describe('alongside steps', () => {
   });
 
   it.each([true, false])('flags only the Plus followers with cards=%s', (cards) => {
-    const { steps } = createPlusStoryGuidePipeline({ read: vi.fn() }, { cards });
-    expect(steps.filter(({ alongside }) => alongside).map(({ id }) => id)).toEqual(cards ? ['summaries', 'cards'] : ['summaries']);
-    expect(steps.slice(steps.findIndex(({ id }) => id === 'profiles')).map(({ id }) => id)).toEqual(
-      cards ? ['profiles', 'summaries', 'cards', 'closing'] : ['profiles', 'summaries', 'closing'],
+    const { steps, name } = createPlusStoryGuidePipeline({ read: vi.fn() }, { cards });
+    expect(name).toBe(cards ? 'x1.w3c47e4785C32456.ca25.p27' : 'x1.w3c47e4785C32456.p27');
+    expect(steps.filter(({ alongside }) => alongside).map(({ id }) => id)).toEqual(
+      cards ? ['profiles', 'summaries', 'cards'] : ['profiles', 'summaries'],
     );
+    expect(steps.slice(steps.findIndex(({ id }) => id === 'strands')).map(({ id }) => id)).toEqual(
+      cards ? ['strands', 'profiles', 'summaries', 'cards', 'closing'] : ['strands', 'profiles', 'summaries', 'closing'],
+    );
+    expect(steps.find(({ id }) => id === 'closing')?.dependsOn).toContain('strands');
   });
 
-  it('reuses every Plus chain unit from a serial seeded cut run', async () => {
+  it('fingerprints profile parts with strand results and skips through their chapter', () => {
+    const text = syntheticText([['Maren waits at Salt Quay.', 'Maren checks the tide.'], ['Maren leaves Salt Quay.']], { 1: [1, 1] });
+    const names = syntheticNames(text, { c1p1: [['Maren']], c1p2: [['Maren']], c2p1: [['Maren']] });
+    const merge = mergePlusNames(text.passages, names);
+    const review = applyPlusReview([], merge, text);
+    const pipeline = createPlusStoryGuidePipeline({ read: vi.fn() });
+    const profiles = pipeline.steps.find(({ id }) => id === 'profiles')!;
+    const fingerprint = (first: number, second: number, skip?: string) => {
+      const ctx = fakeStepContext({
+        text: { book: text },
+        names: Object.fromEntries(names),
+        merge: { book: merge },
+        review: { cast: review },
+        strands: { c1: { note: 'The fleet.', unused: first }, c2: { strand: 'A', unused: second } },
+      });
+      return profiles.fingerprint({ ...ctx, skipped: () => new Map(skip ? [[skip, 'too-long']] : []) }, { id: 'c1p2' });
+    };
+    expect(fingerprint(1, 2)).toBe(fingerprint(1, 3));
+    expect(fingerprint(1, 2)).toBe(fingerprint(1, 2, 'c3'));
+    expect(fingerprint(1, 2)).not.toBe(fingerprint(2, 2));
+    expect(fingerprint(1, 2)).not.toBe(fingerprint(1, 2, 'c1'));
+  });
+
+  it('matches the serial seeded cut run while profiles overlap strands and cards', async () => {
     const h = createRunnerHarness();
     const seed: ClosingState = {
       v: 1,
@@ -173,11 +263,11 @@ describe('alongside steps', () => {
       seed,
       volume: { ...seed.volume, position: 2, index: '2', prev: 'first-volume' },
     });
-    const text = syntheticText([['Maren waits at Salt Quay.', 'Maren checks the tide.'], ['Maren leaves Salt Quay.']]);
+    const text = syntheticText([['Maren waits at Salt Quay.', 'Maren checks the tide.'], ['Maren climbs to the watchtower and watches the water.']]);
     const names = syntheticNames(text, {
       c1p1: [['Maren'], ['Salt Quay', [], 'place', 'A sheltered harbour']],
       c1p2: [['Maren']],
-      c2p1: [['Maren'], ['Salt Quay', [], 'place', 'A sheltered harbour']],
+      c2p1: [['Maren']],
     });
     const merge = mergePlusNames(text.passages, names);
     const review = applyPlusReview([], merge, text);
@@ -195,25 +285,84 @@ describe('alongside steps', () => {
     }));
     const pipeline = createPlusStoryGuidePipeline({ read: vi.fn() }, { throughSection: 1 });
     const chains = pipeline.steps
-      .filter(({ id }) => ['profiles', 'summaries', 'cards'].includes(id))
+      .filter(({ id }) => ['strands', 'profiles', 'summaries', 'cards'].includes(id))
       .map((item): AiStep => ({
         ...item,
+        prepare: item.prepare && ((ctx) => item.prepare!({ ...ctx, subject })),
         units: (ctx) => item.units({ ...ctx, subject }),
+        ready: item.ready && ((ctx, unit) => item.ready!({ ...ctx, subject }, unit)),
         fingerprint: (ctx, unit) => item.fingerprint({ ...ctx, subject }, unit),
         run: (ctx, unit) => item.run({ ...ctx, subject }, unit),
       }));
     h.featureState.pipeline = pipeline.name;
     h.feature.assemble = ({ format, coverage }) => Promise.resolve({ format, coverage, names: [], summary: '' });
-    h.client.handler = (request) => ({
-      ...defaultAnswer(request),
-      text: JSON.stringify({ people: [], events: [], cards: [], summary: 'Maren waits for a boat at the harbour.' }),
-    });
+    const releaseStrands = deferred<void>();
+    const releaseProfiles = deferred<void>();
+    let overlap = false;
+    const peopleStarted = vi.fn();
+    h.client.handler = async (request) => {
+      const { system = '' } = request;
+      if (system.startsWith('You place one chapter') && overlap) await releaseStrands.promise;
+      if (system.startsWith('You keep reference cards for people')) {
+        peopleStarted();
+        if (overlap && peopleStarted.mock.calls.length === 2) await releaseProfiles.promise;
+      }
+      const answer = system.startsWith('Write a note of at most 30 words')
+        ? { note: 'The fleet.', setting: 'Salt Quay' }
+        : system.startsWith('You place one chapter')
+          ? { strand: 'new', gap: 'years_after', than: 'A', note: 'On watch.', label: 'Watch duty' }
+          : {
+              people: [{ id: maren, note: 'Maren checks the tide.' }],
+              events: [],
+              cards: [],
+              summary: 'Maren waits for a boat at the harbour.',
+            };
+      return { ...defaultAnswer(request), text: JSON.stringify(answer) };
+    };
+    const requests = (kind: 'people' | 'entries') =>
+      h.client.calls
+        .filter(({ system }) => system?.startsWith(`You keep reference cards for ${kind}`))
+        .map((request) => ({ ...request, signal: undefined }));
+    const saved = (id: string) => h.saves.filter(({ step }) => step === id);
     const job = h.job();
-    h.feature.steps = [...prior, ...chains.map((item) => ({ ...item, alongside: undefined }))];
+    h.feature.steps = [...prior, ...chains.map((item) => ({ ...item, alongside: undefined, prepare: undefined, ready: undefined }))];
     expect(await h.run(job)).toMatchObject({ kind: 'completed' });
-    expect(h.client.calls.some(({ user }) => user.includes('A river pilot.'))).toBe(true);
+    const people = requests('people');
+    const world = requests('entries');
+    const profiles = saved('profiles');
+    const cards = saved('cards');
+    expect(people).toHaveLength(2);
+    expect(people[0]).toMatchObject({ user: expect.stringContaining('A river pilot.'), maxOutputTokens: 8096 });
+    expect(world).toHaveLength(2);
+    expect(world[1]).toMatchObject({ user: expect.stringContaining('Salt Quay'), maxOutputTokens: 10096 });
+    expect(cards.map(({ unit }) => unit)).toEqual(['c1', 'c2']);
 
     h.feature.steps = [...prior, ...chains];
+    h.cache.clear();
+    h.saves.length = 0;
+    h.client.calls.length = 0;
+    peopleStarted.mockClear();
+    overlap = true;
+    const outcome = h.run(job);
+    try {
+      await vi.waitFor(() => expect(peopleStarted).toHaveBeenCalledOnce());
+      expect(saved('strands').map(({ unit }) => unit)).toEqual(['c1']);
+      expect(requests('entries')).toHaveLength(0);
+      releaseStrands.resolve();
+      await vi.waitFor(() => expect(saved('cards')).toHaveLength(2));
+      expect(saved('strands').map(({ unit }) => unit)).toEqual(['c1', 'c2']);
+      expect(saved('profiles')).toHaveLength(1);
+    } finally {
+      releaseStrands.resolve();
+      releaseProfiles.resolve();
+      await outcome;
+    }
+    expect(await outcome).toMatchObject({ kind: 'completed' });
+    expect(requests('people')).toEqual(people);
+    expect(requests('entries')).toEqual(world);
+    expect(saved('profiles')).toEqual(profiles);
+    expect(saved('cards')).toEqual(cards);
+
     h.events.length = 0;
     h.client.calls.length = 0;
     expect(await h.run(job)).toMatchObject({ kind: 'completed' });

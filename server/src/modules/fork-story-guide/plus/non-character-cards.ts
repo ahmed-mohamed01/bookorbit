@@ -17,6 +17,7 @@ import { cardRequestDump } from './card/card-request-dump';
 import { worldCardStep } from './card/world-step';
 import { WORLD_NOTES_PER_ROW, worldEvidence } from './card/world-evidence';
 import { nonfictionLaterNames } from './text-later-names';
+import { strandAnswersDigest, waitForStrands } from './strands-gate';
 
 const CARD_WORDS = 100;
 const ROWS_PER_REQUEST = 30;
@@ -171,9 +172,14 @@ export function nonCharacterCardsStep(benchFocus: readonly string[] = [], benchD
   return {
     ...nonfiction,
     version: nonfiction.version + 17,
-    dependsOn: [...nonfiction.dependsOn, 'names', 'strands'],
+    dependsOn: [...nonfiction.dependsOn, 'names'],
+    prepare: (ctx) => waitForStrands(ctx),
     units: (ctx) => select(ctx).units(ctx),
-    fingerprint: (ctx, unit) => select(ctx).fingerprint(ctx, unit),
+    fingerprint: (ctx, unit) => {
+      const step = select(ctx);
+      const own = step.fingerprint(ctx, unit);
+      return step === nonfiction ? own : hashOf(own, strandAnswersDigest(ctx));
+    },
     run: (ctx, unit) => select(ctx).run(ctx, unit),
   };
 }

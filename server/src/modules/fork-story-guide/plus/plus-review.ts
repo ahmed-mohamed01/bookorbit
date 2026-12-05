@@ -1,13 +1,26 @@
-import { AiJobFailure, AiUnitSkipped } from '../../ai-jobs/ai-feature';
+import { Logger } from '@nestjs/common';
+import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
+import { AiJobFailure, AiUnitSkipped, type AiStepContext, type AiStepRequest } from '../../ai-jobs/ai-feature';
 import { hashOf } from '../../ai-jobs/ai-fingerprint';
+import { aiErrorCode } from '../../ai-jobs/ai-jobs.ports';
 import { askForJson } from '../../story-guides/pipeline/json-reply';
 import { entityKind } from '../../story-guides/pipeline/merge-step';
 import { mostCommon, nameKey, namesConflict, splitWords } from '../../story-guides/pipeline/name-text';
-import { applyReview, readReviewAnswer, reviewAiStep, reviewGroups, reviewRequests, firstSighting } from '../../story-guides/pipeline/review-step';
+import {
+  applyReview,
+  firstSighting,
+  readReviewAnswer,
+  REVIEW_MAX_OUTPUT_TOKENS,
+  REVIEW_SYSTEM,
+  reviewAiStep,
+  reviewGroups,
+  reviewRequests,
+} from '../../story-guides/pipeline/review-step';
 import { mergeResult, passageOrder } from '../../story-guides/pipeline/step-context';
 import { ENGLISH_STORY_LEXICON, storyLexicon, type StoryLexicon } from '../../story-guides/pipeline/story-lexicon';
 import type { PassageSpan, StoryJoin, StoryMergedName, StoryReviewGroup, StoryReviewResult } from '../../story-guides/pipeline/story-guide.types';
 import type { TextStepResult } from '../../story-guides/pipeline/text-step';
+import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
 import { sharedAlias } from './alias-date';
 import { compareSpans, containedName, laterSighting } from './member-dates';
 import type { PlusMergeResult } from './plus-merge';
@@ -15,6 +28,9 @@ import { narratorVotes } from './narrator-ledger';
 import { nameMentions } from './narrator-mentions';
 import { plusTextResult } from './plus-mode';
 import { pairReveal } from './reveal-dates';
+
+const PLUS_REVIEW_ANSWER_TOKENS = 8000;
+const logger = new Logger('StoryGuidePlusReview');
 
 interface DatedLink {
   a: number;
@@ -430,7 +446,7 @@ function castFromDatedLinks(
   return { cast, joins: joins.sort((a, b) => compareSpans(order, a.at, b.at) || a.member - b.member) };
 }
 
-function plusReviewRequests(merge: PlusMergeResult, text: ReturnType<typeof plusTextResult>, lexicon: ReturnType<typeof storyLexicon>) {
+function plusReviewRequests(merge: PlusMergeResult, text: ReturnType<typeof plusTextResult>, lexicon: StoryLexicon, contextTokens?: number) {
   const entities = merge.entities.map((entity) => {
     const first = entity.what.find(({ text }) => text.trim());
     const latest = entity.what.findLast(({ text }) => text.trim());
@@ -438,7 +454,7 @@ function plusReviewRequests(merge: PlusMergeResult, text: ReturnType<typeof plus
     if (first.text === latest.text) return first === entity.what[0] ? entity : { ...entity, what: [first] };
     return { ...entity, what: [{ ...first, text: `${first.text} / Latest: ${latest.text}` }] };
   });
-  return reviewRequests({ ...merge, entities }, text, undefined, lexicon).map((request) => ({
+  return reviewRequests({ ...merge, entities }, text, contextTokens, lexicon).map((request) => ({
     ...request,
     system:
       request.system
@@ -448,6 +464,22 @@ function plusReviewRequests(merge: PlusMergeResult, text: ReturnType<typeof plus
         ? ''
         : '\nAlso return groupIds and characterIds, two arrays of IDs currently typed idea that the descriptions show are really groups or characters. Idea in a novel is only for things no one could meet or join: a belief, law, custom, game, art, language with no people behind it, substance or saying.\n- groupIds: named sets of beings. A pantheon (the Seven Lanterns, individually named gods), an order (the Order of the Glass Reed), a crew (the Copper Wake), a people or nationality (the Hollin, even when their language shares the name), and a title or rank several people hold (Warden-General, its holders as a group).\n- characterIds: single beings. A god or goddess people pray to (Mother Brine), and a role someone plays on stage or as a false identity (Prince Corvin, a part an actor takes in a play).\nInclude qualifying IDs even when they have no aliases. An ID goes in at most one array.'),
   }));
+}
+
+async function askForReview(ctx: AiStepContext<StoryGuideSubject>, request: AiStepRequest) {
+  try {
+    // The original request budget remains part of the review fingerprint.
+    return await askForJson(ctx, { ...request, maxOutputTokens: PLUS_REVIEW_ANSWER_TOKENS }, (value) => {
+      const groups = readReviewAnswer(value);
+      const ids = (key: string) => (Array.isArray(value[key]) ? (value[key] as unknown[]) : []);
+      return groups && { groups, groupIds: ids('groupIds'), characterIds: ids('characterIds') };
+    });
+  } catch (error) {
+    if (error instanceof AiUnitSkipped && error.reason === 'invalid-json') {
+      throw new AiJobFailure('error', 'Story Guide Plus review returned invalid JSON twice');
+    }
+    throw error;
+  }
 }
 
 export function plusReviewStep() {
@@ -466,29 +498,50 @@ export function plusReviewStep() {
       const merge = mergeResult(ctx) as PlusMergeResult;
       const text = plusTextResult(ctx);
       const lexicon = storyLexicon(ctx.subject.text.language);
-      const answered: unknown[] = [];
-      const groupIds = new Set<number>();
-      const characterIds = new Set<number>();
-      for (const request of plusReviewRequests(merge, text, lexicon)) {
-        const answer = await askForJson(ctx, request, (value) => {
-          const groups = readReviewAnswer(value);
-          const ids = (key: string) => (Array.isArray(value[key]) ? (value[key] as unknown[]) : []);
-          return groups && { groups, groupIds: ids('groupIds'), characterIds: ids('characterIds') };
-        }).catch((error: unknown) => {
-          if (error instanceof AiUnitSkipped && error.reason === 'invalid-json') {
-            throw new AiJobFailure('error', 'Story Guide Plus review returned invalid JSON twice');
-          }
-          throw error;
-        });
-        answered.push(...answer.groups);
-        if (text.mode === 'nonfiction') continue;
-        const batch = new Set(request.user.split('\n').map((line) => Number(line.split(' | ', 1)[0])));
-        const idea = (id: unknown): id is number =>
-          typeof id === 'number' && batch.has(id) && Boolean(merge.entities[id]) && entityKind(merge.entities[id]) === 'idea';
-        for (const id of answer.groupIds) if (idea(id)) groupIds.add(id);
-        for (const id of answer.characterIds) if (idea(id) && !groupIds.has(id)) characterIds.add(id);
+      const started = Date.now();
+      const ids = `jobId=${ctx.job.id} bookId=${ctx.subject.bookId} entities=${merge.entities.length}`;
+      let requests = plusReviewRequests(merge, text, lexicon);
+      let fallback = false;
+      logger.log(`[story_guide.plus_review] [start] ${ids} batches=${requests.length} fallback=${fallback} - reviewing cast`);
+      try {
+        let answers: Awaited<ReturnType<typeof askForReview>>[] = [];
+        try {
+          for (const request of requests) answers.push(await askForReview(ctx, request));
+        } catch (error) {
+          if (aiErrorCode(error) !== 'too-long' || ctx.signal.aborted || requests.length !== 1) throw error;
+          const contextTokens = REVIEW_MAX_OUTPUT_TOKENS + Math.ceil((0.6 * requests[0].user.length + REVIEW_SYSTEM.length) / 3);
+          const batches = plusReviewRequests(merge, text, lexicon, contextTokens);
+          if (batches.length < 2) throw error;
+          requests = batches;
+          fallback = true;
+          answers = await Promise.all(requests.map((request) => askForReview(ctx, request)));
+        }
+
+        const answered: unknown[] = [];
+        const groupIds = new Set<number>();
+        const characterIds = new Set<number>();
+        for (const [index, answer] of answers.entries()) {
+          answered.push(...answer.groups);
+          if (text.mode === 'nonfiction') continue;
+          const batch = new Set(requests[index].user.split('\n').map((line) => Number(line.split(' | ', 1)[0])));
+          const idea = (id: unknown): id is number =>
+            typeof id === 'number' && batch.has(id) && Boolean(merge.entities[id]) && entityKind(merge.entities[id]) === 'idea';
+          for (const id of answer.groupIds) if (idea(id)) groupIds.add(id);
+          for (const id of answer.characterIds) if (idea(id) && !groupIds.has(id)) characterIds.add(id);
+        }
+        const review = applyPlusReview(reviewGroups(answered, merge, text), merge, text, lexicon, groupIds, characterIds);
+        logger.log(
+          `[story_guide.plus_review] [end] ${ids} batches=${requests.length} fallback=${fallback} durationMs=${Date.now() - started} - cast reviewed`,
+        );
+        return review;
+      } catch (error) {
+        const errorClass = error instanceof Error ? error.name : 'UnknownError';
+        const message = sanitizeLogValue(error instanceof Error ? error.message : String(error));
+        logger.warn(
+          `[story_guide.plus_review] [fail] ${ids} batches=${requests.length} fallback=${fallback} durationMs=${Date.now() - started} errorClass=${errorClass} error="${message}" - cast review failed`,
+        );
+        throw error;
       }
-      return applyPlusReview(reviewGroups(answered, merge, text), merge, text, lexicon, groupIds, characterIds);
     },
   };
 }

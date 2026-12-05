@@ -3,8 +3,10 @@ import type { ClosingState } from '../plus/series/series-state';
 import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
 import { SeriesStateService } from '../plus/series/series-state.service';
 import { Test } from '@nestjs/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { setOpenRouterOverrides } from '../../ai/adapters/fork-openrouter-overrides';
+import { OpenAiChatAdapter } from '../../ai/adapters/openai-chat.adapter';
 import { AiConnectionService } from '../../ai/ai-connection.service';
 import { AiSettingsService } from '../../ai/ai-settings.service';
 import { AppSettingsService } from '../../app-settings/app-settings.service';
@@ -28,7 +30,17 @@ import { StoryGuideBuildStatsRepository } from '../build-stats/story-guide-build
 import { StoryGuideBuildStatsService } from '../build-stats/story-guide-build-stats.service';
 
 describe('storyGuideSelectionProviders', () => {
+  const defaultOverrides = {
+    'z-ai/glm-5.3-flash': { provider: { order: ['relace/fp4', 'wafer/us'], allow_fallbacks: true } },
+  };
+
+  afterEach(() => {
+    setOpenRouterOverrides();
+    vi.unstubAllEnvs();
+  });
+
   it("replaces upstream's estimator, pipeline and feature when listed after them", async () => {
+    vi.stubEnv('STORY_GUIDE_OPENROUTER_OVERRIDES', undefined);
     const stub = (token: abstract new (...args: never[]) => unknown) => ({ provide: token, useValue: {} });
     const getValue = vi.fn().mockResolvedValue(null);
     const setValue = vi.fn().mockResolvedValue(undefined);
@@ -40,7 +52,7 @@ describe('storyGuideSelectionProviders', () => {
         stub(StoryTextService),
         { provide: AppSettingsService, useValue: { getValue, setValue } },
         StoryGuidePlusSettingsService,
-        { provide: storyGuidePlusConfig.KEY, useValue: {} },
+        { provide: storyGuidePlusConfig.KEY, useValue: storyGuidePlusConfig() },
         stub(AiJobsService),
         stub(StoryGuidesRepository),
         stub(StoryGuideBuildStatsRepository),
@@ -54,6 +66,11 @@ describe('storyGuideSelectionProviders', () => {
     }).compile();
 
     await module.init();
+    const request = new OpenAiChatAdapter().buildRequest(
+      { baseUrl: 'https://openrouter.ai/api/v1', key: null, headers: [] },
+      { model: 'z-ai/glm-5.3-flash:floor', messages: [], json: 'none', maxOutputTokens: 800, omit: new Set() },
+    );
+    expect(JSON.parse(request.body!)).toMatchObject({ model: 'z-ai/glm-5.3-flash:floor', ...defaultOverrides['z-ai/glm-5.3-flash'] });
     expect(module.get(StoryGuideEstimator)).toBeInstanceOf(PlusStoryGuideEstimator);
     expect(module.get(STORY_GUIDE_PIPELINE)).toBeInstanceOf(SelectedStoryGuidePipeline);
     expect(module.get(StoryGuideFeature)).toBeInstanceOf(SelectedStoryGuideFeature);
@@ -97,6 +114,21 @@ describe('storyGuideSelectionProviders', () => {
     expect(feature.forPipeline(queuedPlus.pipeline).steps.map(({ id }) => id)).toContain('cards');
     await module.close();
   });
+
+  it.each([{}, { 'example/model': { provider: { order: ['example-provider'] } } }])('replaces the defaults with %j', (overrides) => {
+    vi.stubEnv('STORY_GUIDE_OPENROUTER_OVERRIDES', undefined);
+    expect(storyGuidePlusConfig().openRouterOverrides).toEqual(defaultOverrides);
+    vi.stubEnv('STORY_GUIDE_OPENROUTER_OVERRIDES', JSON.stringify(overrides));
+    expect(storyGuidePlusConfig().openRouterOverrides).toEqual(overrides);
+  });
+
+  it.each(['', '{', 'null', '[]', '{"example/model":null}', '{"example/model":{"provider":[]}}', '{"example/model":{"reasoning":1}}'])(
+    'rejects invalid OpenRouter configuration %s at load',
+    (value) => {
+      vi.stubEnv('STORY_GUIDE_OPENROUTER_OVERRIDES', value);
+      expect(() => storyGuidePlusConfig()).toThrow(RangeError);
+    },
+  );
 
   it.each([
     ['x1.bk1.as1', 'nonfiction'],

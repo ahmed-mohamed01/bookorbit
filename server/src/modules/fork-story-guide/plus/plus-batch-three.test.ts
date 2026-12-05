@@ -5,7 +5,7 @@ import { namesRequest } from '../../story-guides/pipeline/names-step';
 import { reviewRequests } from '../../story-guides/pipeline/review-step';
 import { fakeStepContext, syntheticNames, syntheticText } from '../../story-guides/pipeline/step-context.testing';
 import type { StoryNamesResult, StoryProfilesResult } from '../../story-guides/pipeline/story-guide.types';
-import { TIES_MAX_OUTPUT_TOKENS, TIES_SYSTEM } from '../../story-guides/pipeline/ties-step';
+import { TIES_SYSTEM } from '../../story-guides/pipeline/ties-step';
 import { buildCutPairs } from './bench/cut-pairs';
 import { createPlusStoryGuidePipeline } from './create-plus-pipeline';
 import { plusLinesStep } from './nonfiction-prompts';
@@ -203,8 +203,7 @@ describe('Story Guide Plus batch 3', () => {
       const step = createPlusStoryGuidePipeline({ read }, { fixes }).steps.find(({ id }) => id === 'names')!;
       await step.run(ctx, { id: text.passages[0].id });
       expect.soft(ctx.requests[0].effort).toBe(fixes ? 'minimal' : 'medium');
-      if (fixes) expect.soft(ctx.requests[0].maxOutputTokens).toBeGreaterThan(names.maxOutputTokens + TIES_MAX_OUTPUT_TOKENS);
-      else expect(ctx.requests[0].maxOutputTokens).toBe(names.maxOutputTokens);
+      expect(ctx.requests[0].maxOutputTokens).toBe(fixes ? 10096 : names.maxOutputTokens);
     }
   });
 
@@ -229,6 +228,7 @@ describe('Story Guide Plus batch 3', () => {
     });
     expect(step('lines').units(ctx)).toEqual([]);
     const [names, reviewRequest, card] = ctx.requests;
+    expect(step('names').fingerprint(ctx, { id: passage.id })).toBe('6403ce52b3b2f3ba7b68e7f5829dd09dc34ae4dc92ae9f3b6c041df710dbd4f0');
     const oldNames = namesRequest(ctx.subject, passage.text);
     const ties = TIES_SYSTEM.slice(TIES_SYSTEM.indexOf('Use only these types'), TIES_SYSTEM.indexOf('Answer with JSON only'));
     expect(names.system).toContain('Family tie types require blood, marriage or adoption');
@@ -253,7 +253,7 @@ describe('Story Guide Plus batch 3', () => {
           FICTION_RELATION_RULES +
           '\nFor a and b use the names or aliases from your own entries, exactly as written there. Use the name when the text identifies the narrator as a person. Prefer the name used by people in the story for the narrator entry. Return narratorQuote, the first verbatim sentence that identifies I by the narrator name in this passage, or null. Return narratorSelfName only for a private name the narrator gives themself, grounded as a name or alias in the narrator entry, otherwise null.',
         user: oldNames.user + '\nAdd "relations": [{"a":"...", "type":"...", "b":"...", "quote":"..."}] to that same JSON object.',
-        maxOutputTokens: 18096,
+        maxOutputTokens: 10096,
         effort: 'minimal',
       }),
     );
@@ -268,7 +268,7 @@ describe('Story Guide Plus batch 3', () => {
           .replace('first and latest descriptions', 'what it is where it first appears'),
         user: reviewRequest.user.replace(' / Latest: Could change institutions', ''),
       }),
-    ).toBe(JSON.stringify({ ...reviewRequests(merge, text)[0], maxOutputTokens: 20096, effort: 'minimal' }));
+    ).toBe(JSON.stringify({ ...reviewRequests(merge, text)[0], maxOutputTokens: 12096, effort: 'minimal' }));
     expect(card.schema).toBeUndefined();
     expect(card.user).toContain('note: Advanced cognition\ntext: Superintelligence refers to advanced cognition.');
     expect(card.user).toContain('note: Exceeds human ability\ntext: Ada Vale studied Superintelligence.');

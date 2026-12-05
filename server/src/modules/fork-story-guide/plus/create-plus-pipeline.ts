@@ -13,7 +13,7 @@ import { mergeResult, reviewResult, textResult } from '../../story-guides/pipeli
 import type { StoryGuidePipeline } from '../../story-guides/pipeline/story-guide-pipeline';
 import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
 import type { StoryTextSource } from '../../story-guides/pipeline/text-step';
-import type { AiRunContext, AiStep } from '../../ai-jobs/ai-feature';
+import type { AiRunContext, AiStep, AiSubject, AiUnit } from '../../ai-jobs/ai-feature';
 import { addFictionCards, addNonfictionCards, composeFictionCards } from './card/assemble-cards';
 import type { CardUnitResult } from './card/card-state';
 import { plusLinesStep } from './nonfiction-prompts';
@@ -41,8 +41,10 @@ import { withPlusModelRequests } from './plus-model-requests';
 import { plusReviewStep, type PlusJoin } from './plus-review';
 
 declare module '../../ai-jobs/ai-feature' {
-  interface AiStep {
+  interface AiStep<Subject extends AiSubject = AiSubject> {
     alongside?: true;
+    ready?(ctx: AiRunContext<Subject>, unit: AiUnit): Promise<void>;
+    prepare?(ctx: AiRunContext<Subject>): Promise<void>;
   }
 }
 
@@ -186,18 +188,18 @@ export function createPlusStoryGuidePipeline(
           narratorStep(),
           identityStep(),
           { ...seriesStep, units: (ctx) => (fullBuild || ctx.subject.seed ? seriesStep.units(ctx) : []) },
-          withNarration(strandsStep()),
           keep,
           useRetained(nonfictionLinksStep()),
         ];
       }
-      if (step.id === 'profiles') return [withNarration(withSeries(useRetained(plus)))];
+      if (step.id === 'profiles') {
+        return [withNarration(strandsStep()), { ...withNarration(withSeries(useRetained(plus))), alongside: true as const }];
+      }
       if (step.id === 'summaries') return [{ ...withNarration(useRetained(plus)), alongside: true as const }];
       return [step.id === 'lines' ? withNarration(useRetained(plus)) : plus];
     });
   if (cards) {
-    const world = withNarration(withSeries(useRetained(nonCharacterCardsStep(benchFocus, benchDumpDir))));
-    steps.push(steps.at(-1)?.id === 'summaries' ? { ...world, alongside: true } : world);
+    steps.push({ ...withNarration(withSeries(useRetained(nonCharacterCardsStep(benchFocus, benchDumpDir)))), alongside: true });
   }
   const closing = seriesClosingStep(snapshot, cards);
   steps.push(withNarration(withSeries({ ...closing, units: (ctx) => (fullBuild ? closing.units(ctx) : []) })));

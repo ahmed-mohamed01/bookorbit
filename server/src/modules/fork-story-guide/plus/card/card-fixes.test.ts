@@ -568,7 +568,7 @@ describe('card step failures stay inside their batch', () => {
     const result = await peopleCardStep().run(ctx, { id: 'c1' });
     const people = ctx.requests.filter((request) => request.schema?.properties?.people);
     expect(people.map(rowIds).map((ids) => ids.length)).toEqual([6, 3, 3]);
-    expect(people.every(({ maxOutputTokens }) => maxOutputTokens === 14000)).toBe(true);
+    expect(people.every(({ maxOutputTokens }) => maxOutputTokens === 4000)).toBe(true);
     expect(people[1].system).toContain('"events"');
     expect(people[2].system).not.toContain('"events"');
     expect(result.dropped).not.toHaveProperty('people-too-long');

@@ -112,9 +112,9 @@ describe('Story Guide Plus batch 2', () => {
   it('reads the optional cut from the typed config and accepts section zero', () => {
     try {
       vi.stubEnv('STORY_GUIDE_SNAPSHOT_THROUGH_SECTION', undefined);
-      expect(storyGuidePlusConfig()).toEqual({ throughSection: undefined });
+      expect(storyGuidePlusConfig()).toHaveProperty('throughSection', undefined);
       vi.stubEnv('STORY_GUIDE_SNAPSHOT_THROUGH_SECTION', '0');
-      expect(storyGuidePlusConfig()).toEqual({ throughSection: 0 });
+      expect(storyGuidePlusConfig()).toHaveProperty('throughSection', 0);
       vi.stubEnv('STORY_GUIDE_SNAPSHOT_THROUGH_SECTION', '-1');
       expect(() => storyGuidePlusConfig()).toThrow(RangeError);
     } finally {

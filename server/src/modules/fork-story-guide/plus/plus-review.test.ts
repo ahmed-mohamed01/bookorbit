@@ -1,9 +1,11 @@
 import { expect, it, vi } from 'vitest';
+import { AiJobFailure, type AiStepRequest } from '../../ai-jobs/ai-feature';
+import { AiError } from '../../ai-jobs/ai-jobs.ports';
 import { nameKey, namesConflict } from '../../story-guides/pipeline/name-text';
-import { syntheticNames, syntheticText, type SyntheticEntry } from '../../story-guides/pipeline/step-context.testing';
+import { fakeStepContext, syntheticNames, syntheticText, type SyntheticEntry } from '../../story-guides/pipeline/step-context.testing';
 import { ENGLISH_STORY_LEXICON } from '../../story-guides/pipeline/story-lexicon';
 import { mergePlusNames } from './plus-merge';
-import { applyPlusReview, familyConflicts } from './plus-review';
+import { applyPlusReview, familyConflicts, plusReviewStep } from './plus-review';
 
 it('keeps family candidate checks bounded along a chain with no shared surnames', () => {
   const count = 300;
@@ -38,6 +40,103 @@ function reviewFixture(chapters: string[][], entries: Record<string, SyntheticEn
   const id = (name: string) => merge.entities.find((entity) => entity.name === name)!.id;
   return { text, merge, id };
 }
+
+function reviewContext(reply: Parameters<typeof fakeStepContext>[1]) {
+  const names = ['Aster', 'Birch', 'Cedar', 'Daisy', 'Elmwood', 'Fennel'];
+  const entries = Object.fromEntries(
+    names.map((name, index) => [`c1p${index + 1}`, [[name, [], 'idea', 'A concept in the passage']] as SyntheticEntry[]]),
+  );
+  const { text, merge } = reviewFixture([names.map((name) => `${name} appeared.`)], entries);
+  return fakeStepContext({ text: { book: text }, merge: { book: merge } }, reply, { bookId: 1 });
+}
+
+it('caps the review request while keeping the round-1 fingerprint', async () => {
+  const ctx = reviewContext(() => '{"groups":[]}');
+  const step = plusReviewStep();
+  expect(step.fingerprint(ctx)).toBe('b911982bdd0c2be64f23931b4b9b3a99cd0c35b12c24bf3e5bda49ad5aba69cd');
+  await step.run(ctx);
+  expect(ctx.requests).toHaveLength(1);
+  expect(ctx.requests[0].maxOutputTokens).toBe(8000);
+});
+
+it('retries a too-long cast in parallel batches and combines only valid retypes', async () => {
+  const idsIn = (request: AiStepRequest) => request.user.split('\n').map((line) => Number(line.split(' | ', 1)[0]));
+  const ctx = reviewContext((request, index) => {
+    if (!index) return new AiError('too-long');
+    const [a, b, c] = idsIn(request);
+    return JSON.stringify({
+      groups: [{ ids: [a, b], from: 1 }],
+      groupIds: index === 1 ? [c, 3] : [0],
+      characterIds: index === 1 ? [c, 4] : [c, 1],
+    });
+  });
+  const complete = ctx.complete;
+  const firstBatch = Promise.withResolvers<void>();
+  const secondBatchStarted = Promise.withResolvers<void>();
+  vi.spyOn(ctx, 'complete').mockImplementation(async (request) => {
+    const reply = complete(request);
+    if (ctx.requests.length === 2) await firstBatch.promise;
+    if (ctx.requests.length === 3) secondBatchStarted.resolve();
+    return reply;
+  });
+  const pending = plusReviewStep().run(ctx);
+  // Surface a failure on the whole-cast call, even before a second batch can start.
+  try {
+    await Promise.race([secondBatchStarted.promise, pending]);
+  } finally {
+    firstBatch.resolve();
+  }
+  const result = await pending;
+  expect(ctx.requests.map(idsIn)).toEqual([
+    [0, 1, 2, 3, 4, 5],
+    [0, 1, 2],
+    [3, 4, 5],
+  ]);
+  expect(ctx.requests.map(({ maxOutputTokens }) => maxOutputTokens)).toEqual([8000, 8000, 8000]);
+  expect(result.groups.map(({ ids }) => ids)).toEqual([
+    [0, 1],
+    [3, 4],
+  ]);
+  expect(result.cast).toEqual([
+    expect.objectContaining({ id: 0, members: [0, 1] }),
+    expect.objectContaining({ id: 2, kind: 'group' }),
+    expect.objectContaining({ id: 3, members: [3, 4] }),
+    expect.objectContaining({ id: 5, kind: 'character' }),
+  ]);
+  expect(result.groupIds).toEqual([2]);
+  expect(result.characterIds).toEqual([5]);
+});
+
+it.each(['timeout', 'provider-down'])('rethrows %s without a fallback', async (code) => {
+  const error = new AiError(code);
+  const ctx = reviewContext(() => error);
+  await expect(plusReviewStep().run(ctx)).rejects.toBe(error);
+  expect(ctx.requests.map(({ maxOutputTokens }) => maxOutputTokens)).toEqual([8000]);
+});
+
+it('does not fall back if the signal was aborted when the cast failed', async () => {
+  const controller = new AbortController();
+  const error = new AiError('too-long');
+  const ctx = reviewContext(() => {
+    controller.abort();
+    return error;
+  });
+  await expect(plusReviewStep().run({ ...ctx, signal: controller.signal })).rejects.toBe(error);
+  expect(ctx.requests.map(({ maxOutputTokens }) => maxOutputTokens)).toEqual([8000]);
+});
+
+it('propagates a second too-long error from a fallback batch', async () => {
+  const error = new AiError('too-long', 'batch was cut short');
+  const ctx = reviewContext((_, index) => (index === 0 ? new AiError('too-long') : error));
+  await expect(plusReviewStep().run(ctx)).rejects.toBe(error);
+  expect(ctx.requests).toHaveLength(3);
+});
+
+it('fails the job after two invalid review replies', async () => {
+  const ctx = reviewContext(() => '{"groups":null}');
+  await expect(plusReviewStep().run(ctx)).rejects.toBeInstanceOf(AiJobFailure);
+  expect(ctx.requests.map(({ maxOutputTokens }) => maxOutputTokens)).toEqual([8000, 8000]);
+});
 
 it.each([
   ['Ned Stark', 'Eddard Stark', 'Ned', 'Eddard', 'Ned Stark was really Eddard Stark'],

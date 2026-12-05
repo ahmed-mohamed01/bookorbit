@@ -1162,6 +1162,12 @@ Measured on 2026-12-04 after the merge of upstream 9f59146e3. Counts are per hoo
 The Book Knowledge file-selection hooks in `book.repository.ts` and `book-read.service.ts` are gone. The query is
 `BookKnowledgeRepository.knowledgeFileCandidates`.
 
+### Story Guide Plus OpenRouter request overrides
+
+| Upstream file | Added | Removed | Hook |
+| --- | ---: | ---: | --- |
+| `server/src/modules/ai/adapters/openai-chat.adapter.ts` | 2 | 0 | Import and call the fork-owned override helper for OpenRouter after the adapter's routing and reasoning decisions. |
+
 ### Story Guide Plus batch 1
 
 | Upstream file | Hook                                                                                  | Footprint |
@@ -1258,6 +1264,12 @@ choices hook above.
 | Upstream file                                         | Feature added / removed | Hook                                                                                                                                         |
 | ----------------------------------------------------- | ----------------------: | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `server/src/modules/ai-jobs/ai-job-runner.service.ts` |                  12 / 5 | Run contiguous `alongside` followers with their leader, check once per group, and report the first rejection in step order after all settle. |
+
+### Story Guide Plus people cap and strand readiness
+
+| Upstream file | Feature added / removed | Hook |
+| --- | ---: | --- |
+| `server/src/modules/ai-jobs/ai-job-runner.service.ts` | 2 / 0 | Await optional step preparation before unit enumeration and optional readiness before each sequential unit's fingerprint and cache lookup. |
 
 ### Web Story Guide tab
 
@@ -2839,6 +2851,15 @@ Learned timings stay per step, so the summed build estimate can overstate elapse
 Two chains can pass the budget and ownership checks at the same moment; the same race exists inside a
 pooled step, the overspend is bounded by one request per chain, and the checks are upstream's code.
 
+**People cap and strand readiness.** Fiction people requests budget 4,000 output tokens plus the
+existing 4,096 reasoning headroom. Strands lead profiles, summaries and enabled world cards after the lines step.
+Profiles wait for their chapter's placement or skip before fingerprinting and include strand answers
+and skips through that chapter in their fingerprint. World cards wait for every strand placement or
+skip before enumerating units and fingerprinting the full timeline, then can run while profiles or
+summaries are still active. Their unit list can depend on era changes.
+Both waits poll for progress and exit on abort, a terminal strands request failure
+or 20 minutes without progress. The pipeline name and step versions stay stable.
+
 **Seeded bench replay.** The Plus replay bench takes `--seed STEPS_OR_JOB` to load an earlier volume's
 closing state and compares card sections and events for seeded runs. On the server, the same Plus
 series feature resolves the stored predecessor for full and cut builds. Seeded cut and focus builds
@@ -2905,6 +2926,23 @@ pipeline switch section. Revert the AI job selection and model-choice hooks list
 surface, then delete the Plus directory and the selection files. Move the build-stats providers and
 hooks if keeping build stats. Remove the settings UI and the `ai.fork.story-guide` managed row if
 discarding the setting. Format 1 Plus artifacts remain readable and appear outdated under upstream.
+
+### OpenRouter request overrides
+
+`STORY_GUIDE_OPENROUTER_OVERRIDES` is an optional JSON object keyed by base model ID. The
+Selection module registers it at startup. Invalid JSON or an invalid override shape raises a
+`RangeError` during config load. The fork helper `ai/adapters/fork-openrouter-overrides.ts`
+applies matching entries to OpenRouter chat requests after native routing decisions. Provider
+keys overlay the adapter's provider object. A reasoning object replaces an existing reasoning field.
+The lookup ignores a model's variant suffix and the request sends the original model ID, preserving
+step fingerprints. With the variable unset, Selection prefers `relace/fp4`, then `wafer/us` for
+`z-ai/glm-5.3-flash`, with provider fallbacks enabled. This applies to every OpenRouter feature
+using that model. The variable replaces the defaults entirely and `{}` disables overrides.
+Selection logs the configured model IDs at startup. An unregistered Selection module leaves the hook inert.
+
+Plus fiction passage reads budget 6000 answer tokens and review budgets 8000, each with the
+existing 4096-token reasoning allowance. A whole-cast review that exceeds its token allowance
+retries in parallel with upstream's name-aware batches. Both steps keep their existing fingerprints.
 
 ## Remote read-aloud worker: local work folders
 

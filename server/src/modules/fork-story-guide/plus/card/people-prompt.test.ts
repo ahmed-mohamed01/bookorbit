@@ -12,7 +12,8 @@ describe('standalone people prompt', () => {
     ['earlier', true, false],
     ['earlier', false, true],
   ] as const)('keeps the %s request (events %s, guises %s) as stored', (timeline, withEvents, guises) => {
-    const { system, schema } = peoplePrompt('', timeline, withEvents, guises);
+    const { system, schema, maxOutputTokens } = peoplePrompt('', timeline, withEvents, guises);
+    expect(maxOutputTokens).toBe(4000);
     expect(system).toMatchSnapshot('system');
     expect(schema).toMatchSnapshot('schema');
   });

@@ -1,11 +1,13 @@
 import { SeriesStateRepository } from '../plus/series/series-state.repository';
 import { SeriesStateService } from '../plus/series/series-state.service';
 import { STORY_GUIDE_FEATURE } from '@bookorbit/types';
-import { Module } from '@nestjs/common';
+import { Logger, Module } from '@nestjs/common';
 import { ConfigModule, type ConfigType } from '@nestjs/config';
 import { AppSettingsModule } from '../../app-settings/app-settings.module';
+import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 
 import { parseModeAnswer } from '../../book-knowledge/xray/xray-mode';
+import { setOpenRouterOverrides } from '../../ai/adapters/fork-openrouter-overrides';
 import { AiConnectionService } from '../../ai/ai-connection.service';
 import { AiSettingsService } from '../../ai/ai-settings.service';
 import { AiJobsService } from '../../ai-jobs/ai-jobs.service';
@@ -80,8 +82,14 @@ export const storyGuideSelectionProviders = [
       settings: StoryGuidePlusSettingsService,
       config: ConfigType<typeof storyGuidePlusConfig>,
       jobs: AiJobsService,
-    ) =>
-      new SelectedStoryGuidePipeline(
+    ) => {
+      setOpenRouterOverrides(config.openRouterOverrides);
+      const models = Object.keys(config.openRouterOverrides).sort().join(',');
+      Logger.log(
+        `[story_guide.openrouter_overrides] [start] models="${sanitizeLogValue(models)}" - OpenRouter routing overrides registered`,
+        StoryGuideSelectionModule.name,
+      );
+      return new SelectedStoryGuidePipeline(
         createStoryGuidePipeline(texts),
         texts,
         settings,
@@ -89,7 +97,8 @@ export const storyGuideSelectionProviders = [
         savedModeReader(jobs),
         config.benchFocus,
         config.benchDumpDir,
-      ),
+      );
+    },
     inject: [StoryTextService, StoryGuidePlusSettingsService, storyGuidePlusConfig.KEY, AiJobsService],
   },
   {

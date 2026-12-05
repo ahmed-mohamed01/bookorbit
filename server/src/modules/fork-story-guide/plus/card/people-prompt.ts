@@ -193,7 +193,7 @@ export function peoplePrompt(user: string, timeline: keyof typeof TIMELINE, with
         : { people: people(timeline === 'earlier', guises, series), ...(withEvents && { events: events(series) }) },
       ['people'],
     ),
-    maxOutputTokens: 14000,
+    maxOutputTokens: 4000,
     effort: 'medium',
   };
 }

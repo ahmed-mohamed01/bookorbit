@@ -28,6 +28,7 @@ import {
   refusesEffort,
   streamedError,
 } from './ai-adapter-common';
+import { applyOpenRouterOverrides } from './fork-openrouter-overrides';
 
 function isOpenRouter(baseUrl: string): boolean {
   try {
@@ -86,6 +87,7 @@ export class OpenAiChatAdapter implements AiAdapter {
     }
     if (openRouter && !omit.has('usage')) body.usage = { include: true };
 
+    if (openRouter) applyOpenRouterOverrides(body);
     return {
       method: 'POST',
       url: joinUrl(target.baseUrl, '/chat/completions'),

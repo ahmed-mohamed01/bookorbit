@@ -12,6 +12,7 @@ import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-
 import type { TextStepResult } from '../../story-guides/pipeline/text-step';
 import { narrationIndex, type PlusNarratorReview } from './narrator-ledger';
 import { plusTextResult } from './plus-mode';
+import { markStrandsFailure } from './strands-gate';
 
 export const TIME_LABEL_WORDS = 4;
 
@@ -235,12 +236,13 @@ function evidenceCache() {
 
 export function strandTimeline() {
   const evidence = evidenceCache();
-  const cache = new WeakMap<ReadonlyMap<string, unknown>, ReturnType<typeof replay>>();
+  const cache = new WeakMap<ReadonlyMap<string, unknown>, { done: number; skipped: number; timeline: StrandState }>();
   return (ctx: Context) => {
     const answers = ctx.results('strands');
-    if (answers.size === 0 && ctx.skipped('strands').size === 0) return undefined;
-    let timeline = cache.get(answers);
-    if (!timeline) {
+    const skipped = ctx.skipped('strands');
+    if (answers.size === 0 && skipped.size === 0) return undefined;
+    let saved = cache.get(answers);
+    if (saved?.done !== answers.size || saved.skipped !== skipped.size) {
       const checked = new Map(answers);
       const text = plusTextResult(ctx);
       const lexicon = storyLexicon(ctx.subject.text.language);
@@ -259,9 +261,10 @@ export function strandTimeline() {
           unit === undefined || namedLater(label, narration?.names(unit, lexicon) ?? laterNames(unit, text, mergeResult(ctx), lexicon)).length > 0;
         checked.set(id, { ...answer, label: unsafe ? undefined : label });
       }
-      cache.set(answers, (timeline = replay(evidence(ctx), checked)));
+      saved = { done: answers.size, skipped: skipped.size, timeline: replay(evidence(ctx), checked) };
+      cache.set(answers, saved);
     }
-    return timeline;
+    return saved.timeline;
   };
 }
 
@@ -361,6 +364,7 @@ export function strandsStep(): AiStep<StoryGuideSubject> {
           `[story_guide.plus_strands] [fail] ${ids} durationMs=${Date.now() - start} errorClass=${error instanceof Error ? error.name : 'Unknown'} error="${sanitizeLogValue(message)}" - chapter placement failed`,
         );
         if (error instanceof AiUnitSkipped) return { strand: 'unclear' };
+        markStrandsFailure(ctx.signal, error);
         throw error;
       }
     },
