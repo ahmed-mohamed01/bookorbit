@@ -157,6 +157,35 @@ it('waits for the other fallback batch before propagating the first error', asyn
   await expect(pending).rejects.toBe(error);
 });
 
+it('propagates the later batch quota error after the first batch fails with invalid JSON', async () => {
+  const quota = new AiError('quota');
+  const ctx = reviewContext((_, index) => {
+    if (index === 0) return new AiError('too-long');
+    return index === 2 ? quota : '{"groups":null}';
+  });
+  const complete = ctx.complete;
+  const firstBatch = Promise.withResolvers<void>();
+  let calls = 0;
+  vi.spyOn(ctx, 'complete').mockImplementation(async (request) => {
+    const reply = complete(request);
+    if (++calls === 2) await firstBatch.promise;
+    return reply;
+  });
+  const settled = vi.fn();
+  const pending = plusReviewStep().run(ctx);
+  void pending.then(settled, settled);
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(ctx.requests).toHaveLength(3);
+    expect(settled).not.toHaveBeenCalled();
+  } finally {
+    firstBatch.resolve();
+  }
+  await expect(pending).rejects.toBe(quota);
+  expect(ctx.requests).toHaveLength(4);
+  expect(ctx.requests[3].user).toBe(ctx.requests[1].user);
+});
+
 it('fails the job after two invalid review replies', async () => {
   const ctx = reviewContext(() => '{"groups":null}');
   await expect(plusReviewStep().run(ctx)).rejects.toBeInstanceOf(AiJobFailure);

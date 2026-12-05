@@ -6,9 +6,10 @@ import { termKey } from '../../book-knowledge/core/text-utils';
 import { parseJsonReply } from '../../story-guides/pipeline/json-reply';
 import { entityKind } from '../../story-guides/pipeline/merge-step';
 import { nameKey } from '../../story-guides/pipeline/name-text';
-import { mergeResult, namesResults, reviewResult } from '../../story-guides/pipeline/step-context';
+import { mergeResult, reviewResult } from '../../story-guides/pipeline/step-context';
 import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
 import type { StoryMergeResult, StoryReviewResult } from '../../story-guides/pipeline/story-guide.types';
+import { orderedNamesResults } from './ordered-names';
 import { plusTextResult } from './plus-mode';
 
 interface TermEvidence {
@@ -99,7 +100,7 @@ async function keepTerms(ctx: AiStepContext<StoryGuideSubject>, logger: Logger) 
   }
   if (undecided.size === 0) return [...kept];
 
-  const names = namesResults(ctx);
+  const names = orderedNamesResults(ctx);
   const chapterOf = new Map(text.passages.map(({ id, chapter }) => [id, chapter]));
   for (const passage of text.passages) {
     const placement = merge.placement[passage.id];

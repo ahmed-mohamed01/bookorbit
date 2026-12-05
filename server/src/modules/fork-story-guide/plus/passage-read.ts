@@ -4,7 +4,7 @@ import type { AiRunContext, AiStep } from '../../ai-jobs/ai-feature';
 import { askForJson } from '../../story-guides/pipeline/json-reply';
 import { locateName, nameKey, WORD_CHAR } from '../../story-guides/pipeline/name-text';
 import { checkNames, entryKind, namesAiStep, namesRequest, readNamesAnswer, type NamesAnswer } from '../../story-guides/pipeline/names-step';
-import { mergeResult, namesResults, passageById, reviewResult, textResult } from '../../story-guides/pipeline/step-context';
+import { mergeResult, passageById, reviewResult, textResult } from '../../story-guides/pipeline/step-context';
 import { storyLexicon } from '../../story-guides/pipeline/story-lexicon';
 import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
 import type { PassageSpan, StoryNameEntry, StoryNamesResult } from '../../story-guides/pipeline/story-guide.types';
@@ -12,6 +12,7 @@ import type { StoryPassage } from '../../story-guides/pipeline/text-step';
 import { narratorFill, readTiesAnswer, TIES_SYSTEM, tiesCast } from '../../story-guides/pipeline/ties-step';
 import { checkPlusTies, type PlusTiesResult } from './fiction-ties';
 import { nonfictionNamesRequest } from './nonfiction-prompts';
+import { orderedNamesResults } from './ordered-names';
 import { plusTextResult } from './plus-mode';
 import type { NarratorNames, PlusNarratorReview } from './narrator-ledger';
 import { filterJunkNames } from './junk-names';
@@ -187,7 +188,7 @@ export function placePassageTies(ctx: AiRunContext<StoryGuideSubject>): Map<stri
   if (plusTextResult(ctx).mode === 'nonfiction') return results;
   const { passages } = textResult(ctx);
   const reads = ctx.results('names');
-  const names = filterJunkNames(namesResults(ctx), false);
+  const names = filterJunkNames(orderedNamesResults(ctx), false);
   const merge = mergeResult(ctx) as PlusMergeResult;
   for (const id of merge.misreadNarrators ?? []) {
     const original = names.get(id);

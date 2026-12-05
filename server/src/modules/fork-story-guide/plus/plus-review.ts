@@ -22,7 +22,6 @@ import type { PassageSpan, StoryJoin, StoryMergedName, StoryReviewGroup, StoryRe
 import type { TextStepResult } from '../../story-guides/pipeline/text-step';
 import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
 import { sharedAlias } from './alias-date';
-import { awaitCardAnswers } from './card/card-step';
 import { compareSpans, containedName, laterSighting } from './member-dates';
 import type { PlusMergeResult } from './plus-merge';
 import { narratorVotes } from './narrator-ledger';
@@ -515,7 +514,13 @@ export function plusReviewStep() {
           if (batches.length < 2) throw error;
           requests = batches;
           fallback = true;
-          answers = await awaitCardAnswers(requests.map((request) => askForReview(ctx, request)));
+          const pending = requests.map((request) => askForReview(ctx, request));
+          try {
+            answers = await Promise.all(pending);
+          } catch (error) {
+            await Promise.allSettled(pending);
+            throw error;
+          }
         }
 
         const answered: unknown[] = [];

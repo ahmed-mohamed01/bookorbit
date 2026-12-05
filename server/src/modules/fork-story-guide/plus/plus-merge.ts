@@ -2,7 +2,6 @@ import { hashOf } from '../../ai-jobs/ai-fingerprint';
 import { guiseVerdicts, splitGuises, type GuiseVerdict, type PlusGuise } from './guises';
 import { mergeAiStep, mergeNames } from '../../story-guides/pipeline/merge-step';
 import { nameKey } from '../../story-guides/pipeline/name-text';
-import { namesResults } from '../../story-guides/pipeline/step-context';
 import { storyLexicon, type StoryLexicon } from '../../story-guides/pipeline/story-lexicon';
 import type { StoryMergedName, StoryMergeResult, StoryNamesResult } from '../../story-guides/pipeline/story-guide.types';
 import type { StoryPassage } from '../../story-guides/pipeline/text-step';
@@ -11,6 +10,7 @@ import { filterJunkNames } from './junk-names';
 import { variantPairs } from './name-variants';
 import { findAbbreviations, separateAbbreviationAliases, type AbbreviationJoin } from './abbreviation-joins';
 import { misreadNarratorPassages, rawNarration, type NarratorNames, type RawNarration } from './narrator-ledger';
+import { orderedNamesResults } from './ordered-names';
 import { plusTextResult } from './plus-mode';
 
 export interface PlusMergeResult extends StoryMergeResult {
@@ -109,7 +109,7 @@ export function plusMergeStep() {
       return Promise.resolve(
         mergePlusNames(
           text.passages,
-          namesResults(ctx),
+          orderedNamesResults(ctx),
           storyLexicon(ctx.subject.text.language),
           text.mode === 'nonfiction',
           guiseVerdicts(ctx.results('guises')),

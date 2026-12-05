@@ -83,10 +83,54 @@ describe('Story Guide Plus strands', () => {
 
       expect(timeline(ctx)).toStrictEqual(strandTimeline()(ctx));
     }
+  });
 
-    answers.set('c2', { ...earlier, label: 'Earlier years' });
-    skipped.delete('c7');
+  it('replays a same-size answer replacement', () => {
+    const fixture = fiction([['Maren waits.'], ['Maren returns.']]);
+    const answers = { c1: { note: 'At home.' }, c2: { strand: 'A', setting: 'Harbour' } };
+    const ctx = fakeStepContext({ ...fixture, strands: answers });
+    const timeline = strandTimeline();
+    const stale = timeline(ctx)!;
+    expect(stale.chapters.get(2)?.setting).toBe('Harbour');
+
+    answers.c2 = { strand: 'A', setting: 'Market' };
+    const updated = timeline(ctx)!;
+    expect(updated).not.toEqual(stale);
+    expect(updated.chapters.get(2)?.setting).toBe('Market');
+  });
+
+  it('invalidates the settled prefix when skips are removed or moved', () => {
+    const fixture = fiction([['Maren waits.'], ['Maren leaves.'], ['Maren returns.']]);
+    const skipped = new Map<string, 'too-long'>([
+      ['c2', 'too-long'],
+      ['c3', 'too-long'],
+    ]);
+    const ctx = { ...fakeStepContext({ ...fixture, strands: { c1: { note: 'At home.' } } }), skipped: () => skipped };
+    const timeline = strandTimeline();
+    const settled = timeline(ctx);
+
+    skipped.delete('c3');
+    const shortened = timeline(ctx);
+    expect(shortened).not.toBe(settled);
+    expect(shortened).toStrictEqual(strandTimeline()(ctx));
+
+    skipped.delete('c2');
+    skipped.set('c3', 'too-long');
+    expect(timeline(ctx)).not.toBe(shortened);
     expect(timeline(ctx)).toStrictEqual(strandTimeline()(ctx));
+  });
+
+  it('re-checks labels when the merge result is replaced', () => {
+    const fixture = fiction([['Maren keeps watch.'], ['Elric arrives.']], {}, { c1p1: [['Maren']], c2p1: [['Elric']] });
+    const { passages } = fixture.text.book;
+    const names = namesResults(fakeStepContext(fixture));
+    const merge = { book: mergePlusNames(passages, new Map([['c1p1', names.get('c1p1')!]])) };
+    const ctx = fakeStepContext({ ...fixture, merge, strands: { c1: { note: 'A watch.', label: 'Elric on Watch' } } });
+    const timeline = strandTimeline();
+    expect(timeline(ctx)?.chapters.get(1)?.labels?.A).toBe('Elric on Watch');
+
+    merge.book = mergePlusNames(passages, names);
+    expect(timeline(ctx)?.chapters.get(1)?.labels?.A).toBeUndefined();
   });
 
   it('reads the growing timeline for 1,000 chapters in under two seconds', () => {

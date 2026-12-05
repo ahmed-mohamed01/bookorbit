@@ -2864,6 +2864,9 @@ Card replay keeps its applied state when the timeline values it already used sti
 Card rows print their text fields in jsonb key order (shorter key first, then by name), so a
 card replayed from cached results and one replayed from fresh results produce the same request
 and fingerprint.
+Plus consumes names results in text passage order, with unknown passage IDs last in sorted order,
+so parallel completion and cache lookup produce identical inputs. Review fallback batches all settle
+before review rethrows the earliest rejection, preserving provider and quota pauses when they fail first.
 The pipeline name and step versions stay stable.
 
 **Seeded bench replay.** The Plus replay bench takes `--seed STEPS_OR_JOB` to load an earlier volume's

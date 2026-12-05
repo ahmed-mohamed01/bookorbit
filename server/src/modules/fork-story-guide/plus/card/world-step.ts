@@ -2,9 +2,9 @@ import { seriesIdentity } from '../series/series-identity';
 import type { AiStep } from '../../../ai-jobs/ai-feature';
 import { hashOf } from '../../../ai-jobs/ai-fingerprint';
 import { nameKey } from '../../../story-guides/pipeline/name-text';
-import { namesResults } from '../../../story-guides/pipeline/step-context';
 import { storyLexicon } from '../../../story-guides/pipeline/story-lexicon';
 import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-guide-subject';
+import { orderedNamesResults } from '../ordered-names';
 import { cardFocus } from './bench-focus';
 import type { PlusReviewResult } from '../plus-review';
 import type { CardEra } from './card-fields';
@@ -40,7 +40,7 @@ export function worldCardStep(
     const selection = focus(merge, review, index);
     const reviewedGroups = new Set((review as PlusReviewResult).groupIds);
     const passages = new Map(text.passages.map((passage) => [passage.id, passage]));
-    const names = namesResults(ctx);
+    const names = orderedNamesResults(ctx);
     const rows = index.units.map(() => new Map<number, CardRow>());
     const history = new Map<number, { unit: number; note: string }[]>();
     const addRow = (unit: number, id: number) => {

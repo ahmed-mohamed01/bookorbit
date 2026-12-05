@@ -6,11 +6,12 @@ import { AiUnitSkipped, type AiRunContext, type AiStep, type AiStepRequest } fro
 import { parseJsonReply } from '../../story-guides/pipeline/json-reply';
 import { nameKey, splitWords } from '../../story-guides/pipeline/name-text';
 import { laterNames, linesUnits, namedLater } from '../../story-guides/pipeline/lines-step';
-import { mergeResult, namesResults } from '../../story-guides/pipeline/step-context';
+import { mergeResult } from '../../story-guides/pipeline/step-context';
 import { storyLexicon } from '../../story-guides/pipeline/story-lexicon';
 import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
 import type { TextStepResult } from '../../story-guides/pipeline/text-step';
 import { narrationIndex, type PlusNarratorReview } from './narrator-ledger';
+import { orderedNamesResults } from './ordered-names';
 import { plusTextResult } from './plus-mode';
 import { markStrandsFailure, startStrandsRequest } from './strands-gate';
 
@@ -110,7 +111,7 @@ function emptyState(): StrandState {
   return { strands: [], chapters: new Map(), sightings: new Map(), words: 0 };
 }
 
-function chapterEvidence(text: TextStepResult, names: ReturnType<typeof namesResults>): ChapterEvidence[] {
+function chapterEvidence(text: TextStepResult, names: ReturnType<typeof orderedNamesResults>): ChapterEvidence[] {
   const byChapter = new Map<number, Map<string, string>>();
   const placesByChapter = new Map<number, Map<string, string>>();
   for (const { chapter, entries } of names.values()) {
@@ -255,7 +256,7 @@ function evidenceCache() {
   return (ctx: Context) => {
     const text = plusTextResult(ctx);
     let chapters = cache.get(text);
-    if (!chapters) cache.set(text, (chapters = chapterEvidence(text, namesResults(ctx))));
+    if (!chapters) cache.set(text, (chapters = chapterEvidence(text, orderedNamesResults(ctx))));
     return chapters;
   };
 }

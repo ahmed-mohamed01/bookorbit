@@ -5,7 +5,7 @@ import type { AiJobModels, AiJobSkipReason, ForkStoryGuidePayload } from '@booko
 import { AiUnitSkipped, type AiAssembleContext, type AiRunContext } from '../../../ai-jobs/ai-feature';
 import { AiError } from '../../../ai/ai-client.types';
 import { linesUnits } from '../../../story-guides/pipeline/lines-step';
-import { mergeResult, namesResults, reviewResult, textResult } from '../../../story-guides/pipeline/step-context';
+import { mergeResult, reviewResult, textResult } from '../../../story-guides/pipeline/step-context';
 import { storyLexicon } from '../../../story-guides/pipeline/story-lexicon';
 import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-guide-subject';
 import { peopleCardStep } from '../card/people-step';
@@ -18,6 +18,7 @@ import type { PlusStoryGuidePayload } from '../passage-count';
 import { mergePlusNames } from '../plus-merge';
 import { applyPlusReview, type PlusReviewResult } from '../plus-review';
 import { narratedView } from '../narrator-step';
+import { orderedNamesResults } from '../ordered-names';
 import { plusTextResult } from '../plus-mode';
 import { seriesIdentity, seriesView } from '../series/series-identity';
 import type { ClosingState } from '../series/series-state';
@@ -103,7 +104,7 @@ export async function replayCardPayload(
   const review = reviewResult({ results });
   if (rebuildGuises && results('guises').size) {
     const lexicon = storyLexicon(payload.language);
-    const merge = mergePlusNames(text.passages, namesResults({ results }), lexicon, false, guiseVerdicts(results('guises')));
+    const merge = mergePlusNames(text.passages, orderedNamesResults({ results }), lexicon, false, guiseVerdicts(results('guises')));
     data.set('merge', new Map([['book', merge]]));
     data.set(
       'review',
