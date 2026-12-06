@@ -1332,6 +1332,17 @@ fact info box row above.
 | ------------------------------------------- | ----------------------: | ---------------------------------------------------------------------------------------- |
 | `client/src/features/reader/ReaderView.vue` |                   2 / 0 | Import and mount the fork's `StoryGuidePeekNotice` inside the EPUB reader's content area |
 
+### Story guide reader panel
+
+The reader panel (see "Reader panel" in the Web Story Guide tab overlay) hooks only fork-owned files
+except for its copy. Measured with `git diff -w --numstat HEAD` on 2026-12-05 for the feature column (the
+removed line is `clear`, which gained a trailing comma) and `git diff -w --numstat upstream/main` for the
+total.
+
+| Upstream file                | Feature added / removed | Total added / removed | Hook                                    |
+| ---------------------------- | ----------------------: | --------------------: | --------------------------------------- |
+| `client/src/locales/en.json` |                  11 / 1 |            3070 / 171 | `book.detail.storyGuideTab.reader` copy |
+
 ### Jobs queue action and request drawer hooks
 
 Measured with `git diff -w upstream/main --numstat`. Totals include the existing fork changes in each file.
@@ -1992,6 +2003,26 @@ whole words, case for case except a lowered leading "The", longest name first, f
 never the entry itself, and a name two entries share stays plain. The matcher knows only the entries
 visible at the cut, so a link cannot spoil a name. Long "Also known as" lists fold to four names
 (`lib/entity-names.ts`); a search shows them all in the list card.
+
+**Reader panel.** In the EPUB reader, the knowledge drawer opens the Story Guide instead of Book
+Knowledge when the book has a built guide. The fork-owned host
+`client/src/features/book-knowledge/components/KnowledgeReaderHost.vue` calls
+`composables/useReaderStoryGuide.ts` (status on mount; opening saves progress, then loads the guide and
+its cut from the guide's source file; a status that lands while the drawer is open loads it then) and renders `components/StoryGuideReaderPanel.vue` while the guide
+is available, even before it loads, else the Book Knowledge panel; the drawer is offered for an EPUB with a
+guide even when Book Knowledge is off. Retry reloads the guide. The panel lists People, Places and Terms at
+the cut with a name search, paged by `composables/usePagedEntities.ts` (shared with
+`StoryGuideCharacters.vue`), and opens an entry as `components/StoryGuideEntityDetail.vue` (the sheet's
+body, shared with `StoryGuideEntitySheet.vue`, whose header facts are `components/StoryGuideEntityMeta.vue`)
+with Back through opened entries. The panel provides the peek context with the guide's series position
+and a place opener (`provideStoryGuidePlaceOpener` in `composables/useStoryGuidePeek.ts`);
+`StoryGuideFactPlace.vue` asks the opener first on a plain click, so a place in the open file jumps in
+place through the host's Return / Continue visit, and any other place keeps its peek link. The header
+tooltip stays "Book Knowledge" because `ReaderHeader.vue` is upstream's. The cut follows the guide file's
+saved position, so reading another EPUB of the same book shows the guide as of that file's last saved place.
+The drawer uses the shared `client/src/composables/useModal.ts` for its focus trap, Escape and focus
+restore; opening an entry focuses Back, Back to the list refocuses the opened card, and a refresh over a
+shown cut shows a small Updating spinner in the header.
 
 **Owned (fork-only) files:** `client/src/features/story-guide-tab/`,
 `packages/types/src/fork-story-recap.ts` and `packages/types/src/fork-story-guide-peek.ts`.

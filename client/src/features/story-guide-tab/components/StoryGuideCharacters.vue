@@ -1,27 +1,21 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { matchesName } from '../lib/story-guide-search'
+import { usePagedEntities } from '../composables/usePagedEntities'
 import type { EntityGroup, StoryGuideView } from '../lib/story-guide-view'
 import StoryGuideEntityCard from './StoryGuideEntityCard.vue'
 
 const props = defineProps<{ view: StoryGuideView; percent: string; group: EntityGroup; query: string }>()
 const emit = defineEmits<{ open: [key: string] }>()
 const { t } = useI18n()
-const pageSize = 48
-const limit = ref(pageSize)
-const filtered = computed(() => props.view.groups[props.group].filter((entity) => matchesName(entity, props.query)))
-const shown = computed(() => filtered.value.slice(0, limit.value))
-watch([() => props.group, () => props.query], () => {
-  limit.value = pageSize
-})
+const { shown, hasMore, showMore } = usePagedEntities(
+  () => props.view,
+  () => props.group,
+  () => props.query,
+  48,
+)
 
 function open(key: string) {
   emit('open', key)
-}
-
-function showMore() {
-  limit.value += pageSize
 }
 </script>
 
@@ -44,7 +38,7 @@ function showMore() {
     </div>
     <p v-if="!shown.length" class="text-sm text-muted-foreground">{{ t('book.detail.storyGuideTab.noNames') }}</p>
     <button
-      v-else-if="shown.length < filtered.length"
+      v-else-if="hasMore"
       type="button"
       class="rounded-md border border-input bg-background px-3 py-1.5 text-sm hover:bg-muted"
       @click="showMore"

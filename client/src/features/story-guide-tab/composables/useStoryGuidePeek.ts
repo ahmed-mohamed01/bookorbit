@@ -6,6 +6,8 @@ import type { FactPlace } from '../lib/story-guide-series'
 import { peekPlace, peekPlaceKey, storyGuidePeekRoute, type StoryGuidePeekContext } from '../lib/story-guide-peek'
 
 const PEEK_CONTEXT: InjectionKey<() => StoryGuidePeekContext | null> = Symbol('story-guide-peek')
+type PlaceOpener = (to: RouteLocationRaw) => boolean
+const PLACE_OPENER: InjectionKey<PlaceOpener> = Symbol('story-guide-place-opener')
 /** Matches the server's per-request cap. */
 const MAX_PLACES = 12
 const MAX_CACHED = 200
@@ -23,6 +25,15 @@ export function factPlaceKey({ label, origin }: FactPlace): string {
 
 export function provideStoryGuidePeek(context: () => StoryGuidePeekContext | null) {
   provide(PEEK_CONTEXT, context)
+}
+
+/** Lets a host open a place itself, such as a jump inside the open reader; returning true stops the link. */
+export function provideStoryGuidePlaceOpener(open: PlaceOpener) {
+  provide(PLACE_OPENER, open)
+}
+
+export function useStoryGuidePlaceOpener(): PlaceOpener | null {
+  return inject(PLACE_OPENER, null)
 }
 
 /** Resolves an info box's places to reader routes by `factPlaceKey`, once per found place; a place that cannot open gets none. */

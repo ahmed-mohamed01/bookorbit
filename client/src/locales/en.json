@@ -10357,7 +10357,17 @@
         "graphHelp": "Each star is a name the book has used by {percent}. Bigger stars matter more to the story. Solid lines are ties the book states. Thicker means stated more often.",
         "toggleLinks": "Show names often mentioned together",
         "open": "Open",
-        "clear": "Clear"
+        "clear": "Clear",
+        "reader": {
+          "title": "Story Guide",
+          "back": "Back",
+          "search": "Search names",
+          "more": "Show more",
+          "failed": "The story guide could not load.",
+          "retry": "Retry",
+          "updating": "Updating",
+          "goTo": "Go to {place} in the reader"
+        }
       },
       "storyGuide": {
         "title": "Story guide",

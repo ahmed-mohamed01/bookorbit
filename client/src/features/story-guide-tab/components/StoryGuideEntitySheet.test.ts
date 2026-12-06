@@ -1,7 +1,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ForkStoryGuideCard, ForkStoryGuidePayload } from '@bookorbit/types'
-import { end, guideFixture, quote } from '../lib/story-guide.test-fixture'
+import { end, entryGuide, quote } from '../lib/story-guide.test-fixture'
 import { buildStoryGuideView } from '../lib/story-guide-view'
 import StoryGuideEntitySheet from './StoryGuideEntitySheet.vue'
 
@@ -14,21 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const sections = Array.from({ length: 8 }, (_, s) => ({ s, title: `Chapter ${s + 1}: Part`, chars: 100, h: 'h' }))
-const guide: ForkStoryGuidePayload = {
-  ...guideFixture,
-  sections,
-  entities: [{ ...guideFixture.entities[0]!, joins: [] }, guideFixture.entities[1]!],
-  chronicle: {
-    ...guideFixture.chronicle!,
-    entities: {
-      ana: {
-        about: [],
-        timeline: Array.from({ length: 6 }, (_, s) => ({ note: `Event ${s + 1}.`, at: quote(s, `q${s}`), through: end(s), chapter: null })),
-      },
-    },
-  },
-}
+const guide = entryGuide()
 
 async function openSheet(key = 'ana') {
   const view = buildStoryGuideView(guide, { s: 7, placedQuotes: [] }, 'Opening')

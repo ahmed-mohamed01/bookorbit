@@ -103,3 +103,20 @@ export const rankFixture: ForkStoryGuidePayload = {
     },
   },
 }
+
+export function entryGuide(note: (n: number) => string = (n) => `Event ${n}.`): ForkStoryGuidePayload {
+  return {
+    ...guideFixture,
+    sections: Array.from({ length: 8 }, (_, s) => ({ s, title: `Chapter ${s + 1}: Part`, chars: 100, h: 'h' })),
+    entities: [{ ...guideFixture.entities[0]!, joins: [] }, guideFixture.entities[1]!],
+    chronicle: {
+      ...guideFixture.chronicle!,
+      entities: {
+        ana: {
+          about: [],
+          timeline: Array.from({ length: 6 }, (_, s) => ({ note: note(s + 1), at: quote(s, `q${s}`), through: end(s), chapter: null })),
+        },
+      },
+    },
+  }
+}
