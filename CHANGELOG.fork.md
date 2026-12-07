@@ -2,6 +2,37 @@
 
 Releases of the ahmed-mohamed01/bookorbit fork. Versions are `v<upstream base>-m<N>`; see [FORK_MAINTENANCE.md](FORK_MAINTENANCE.md). Upstream changes are in the [upstream releases](https://github.com/bookorbit/bookorbit/releases).
 
+## v3.12.0-m1 - 2026-12-07
+
+Upstream base: v3.12.0 · Previous: v3.11.0-m1
+
+### Highlights
+
+- **Up to date with upstream BookOrbit 3.12.0**: plus upstream `main` up to 8ce8bae54. Queue read-alouds and story guides for many books from the library, read-alouds that follow the audiobook's own timing, an option to run part of read-aloud generation on a remote server, fresher series, author and dashboard covers, and book requests filed into the default folder for their format. Publishing story guides to Guide Hub stays off in this fork.
+- **Story Guide in the reader**: open the guide while reading, cut at your position. Names in cards link to their own entries and alternate names fold together. Characters get portraits drawn from the chapters they appear in, and terms and places get descriptions.
+- **Read-alongs keep syncing after metadata edits**: a read-aloud made from an audiobook stays in sync when only the audiobook's metadata changes, instead of needing a rebuild.
+
+### Features
+
+- **story-guide:** chapter-grounded portraits and term and place descriptions (e139e583c)
+- **story-guide:** open the Story Guide in the reader (61a052ea1)
+- **story-guide:** link names, fold aliases and tip origins in the viewer (4c92a170c)
+
+### Fixes
+
+- **story-guide:** show the newest line when a card has no intro (1369377d7)
+- **story-guide:** stop the star map panel at Now (11ce56098)
+- **story-guide:** read names in passage order so rebuilds hit the cache (a51667582)
+- **story-guide:** harden the strand wait and reuse cached world cards (e7d3f9d5c)
+
+### Performance
+
+- **story-guide:** pin routing and overlap profiles with strands (af212e338)
+
+### Upstream syncs
+
+- Merge upstream/main (v3.12.0 + 10) into monitored (0e1f7337a)
+
 ## v3.11.0-m1 - 2026-12-04
 
 Upstream base: v3.11.0 · Previous: v3.5.0-m1
