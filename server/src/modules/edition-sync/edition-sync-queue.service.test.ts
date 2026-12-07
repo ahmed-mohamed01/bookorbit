@@ -18,6 +18,7 @@ function setup() {
     markStale: vi.fn().mockResolvedValue(true),
     findUnused: vi.fn().mockResolvedValue([]),
     deleteUnusedIndexRow: vi.fn().mockResolvedValue(true),
+    refreshReadAloudJobHashes: vi.fn().mockResolvedValue([]),
   };
   const indexStore = {
     checkContent: vi.fn().mockResolvedValue('content_changed'),
@@ -193,6 +194,27 @@ describe('content recheck budget', () => {
     expect(indexStore.checkContent).toHaveBeenCalledTimes(1);
     expect(repo.markStale).not.toHaveBeenCalled();
     expect(repo.clearRecheck).not.toHaveBeenCalled();
+  });
+  it('stays valid and skips the hash refresh when the reread after a metadata-only check fails', async () => {
+    const { service, repo, indexStore } = setup();
+    const provenance = { audio: [{ bookFileId: 9, order: 0, fileHash: 'new', audioFingerprint: 'fp', provenHashes: ['old'] }] };
+    repo.findIndexRow.mockResolvedValueOnce({ status: 'ready', provenance }).mockRejectedValueOnce(new Error('connection reset'));
+    vi.mocked(checkEditionSyncSources).mockResolvedValue({ valid: false, reason: 'audio_changed', canCheckContent: true });
+    indexStore.checkContent.mockResolvedValue('metadata_only');
+    const warn = vi.spyOn(Logger.prototype, 'warn');
+    try {
+      await expect(service.ensureValid(4, { deadline: Date.now() + 10_000 })).resolves.toBe(true);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^\[edition_sync\.refresh_read_aloud_hashes\] \[fail\] bookId=4 durationMs=\d+ errorClass=Error error="connection reset"/,
+        ),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+    expect(repo.findIndexRow).toHaveBeenCalledTimes(2);
+    expect(repo.refreshReadAloudJobHashes).not.toHaveBeenCalled();
+    expect(repo.markStale).not.toHaveBeenCalled();
   });
   it('marks failed content checks stale', async () => {
     const { service, repo } = setup();

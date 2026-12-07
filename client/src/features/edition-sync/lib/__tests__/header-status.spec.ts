@@ -117,7 +117,21 @@ describe('read-along status', () => {
       actions: [],
     })
     expect(readAlongStatus(readAlong({ state: 'unavailable', unavailableReason: 'no_audio_files' }), true, t).text).toBe(`${H}reason.noAudioFiles`)
-    expect(readAlongStatus(readAlong({ state: 'unavailable', unavailableReason: null }), true, t).text).toBe(`${H}reason.missingDuration`)
+  })
+
+  it('reads a missing reason as generic unavailable text, not a missing duration', () => {
+    const status = readAlongStatus(readAlong({ state: 'unavailable', unavailableReason: null }), true, t)
+    expect(status.text).toBe(`${H}reason.unavailable`)
+    expect(status.issue?.detail).toBe(`${H}detail.readAloudUnavailable`)
+    const missing = readAlongStatus(readAlong({ state: 'unavailable', unavailableReason: 'missing_duration' }), true, t)
+    expect(missing.text).toBe(`${H}reason.missingDuration`)
+    expect(missing.issue?.detail).toBe(`${R}reason.missing_duration`)
+  })
+
+  it('keeps EPUB only for a missing reason when an EPUB copy still syncs', () => {
+    const status = readAlongStatus(readAlong({ state: 'unavailable', unavailableReason: null }, true), true, t)
+    expect(status.text).toBe(`${H}epubOnly`)
+    expect(status.issue?.detail).toBe(`${R}epubCopiesDescription ${H}detail.readAloudUnavailable`)
   })
 
   it('reads EPUB only when the copies still sync without the audio half', () => {

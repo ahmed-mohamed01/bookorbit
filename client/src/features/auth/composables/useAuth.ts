@@ -19,6 +19,7 @@ import { disconnectAuthorEnrichmentSocket } from '@/features/settings/composable
 import { disconnectBookMetadataFetchSocket } from '@/features/book-metadata-fetch/composables/useBookMetadataFetchStatus'
 import { stopStoryGuideUpload } from '@/features/story-guide/composables/useStoryGuideUpload'
 import { disconnectStoryGuideSocket } from '@/features/story-guide/lib/story-guide-socket'
+import { forgetGuideHubUser } from '@/features/story-guide/lib/story-guide-hub'
 import { disconnectJobsSocket } from '@/features/jobs/lib/jobs-socket'
 import { disconnectScanSocket } from '@/features/scanner/composables/useScanProgress'
 import { resetWhatsNew } from '@/features/whats-new/composables/useWhatsNew'
@@ -79,6 +80,7 @@ function clearAuth() {
   resetBrowseCounts()
   resetBookRequestSummary()
   clearReleaseSearchCache()
+  if (user.value) forgetGuideHubUser(user.value.id)
   user.value = null
   setAccessToken(null)
   disconnectAuthorEnrichmentSocket()

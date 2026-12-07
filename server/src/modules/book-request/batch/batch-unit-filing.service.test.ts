@@ -35,7 +35,10 @@ describe('BatchUnitFilingService', () => {
     const dockRepo = { findById: vi.fn().mockResolvedValue(row) };
     const dock = { updateFile: vi.fn() };
     const finalize = { finalizeManagedFile: vi.fn().mockResolvedValue({ success: true, bookId: 8 }) };
-    const settings = { get: vi.fn().mockResolvedValue({ verificationEnabled: true, verificationThreshold: 70 }) };
+    const settings = {
+      get: vi.fn().mockResolvedValue({ verificationEnabled: true, verificationThreshold: 70 }),
+      defaultFolderIn: vi.fn().mockResolvedValue(null),
+    };
     const gateway = { emitChanged: vi.fn() };
     const events = new BookDockEventsService();
     const module = await Test.createTestingModule({
@@ -63,6 +66,36 @@ describe('BatchUnitFilingService', () => {
     expect(h.finalize.finalizeManagedFile).toHaveBeenCalledWith(1, { libraryId: 4, folderId: 5 });
     expect(h.batches.markFiled).toHaveBeenCalledWith(3, 8);
     expect(h.gateway.emitChanged).toHaveBeenCalled();
+  });
+  it('files into the default folder of the medium before the first folder', async () => {
+    const h = await setup();
+    h.requests.findById.mockResolvedValue({
+      request: { id: 2, title: 'Pack', authors: [], mediaKind: 'ebook', targetLibraryId: 4, targetFolderId: null },
+    });
+    h.settings.defaultFolderIn.mockResolvedValue(9);
+    expect(await h.service.fileUnit(1)).toBe('filed');
+    expect(h.settings.defaultFolderIn).toHaveBeenCalledWith('ebook', 4);
+    expect(h.finalize.finalizeManagedFile).toHaveBeenCalledWith(1, { libraryId: 4, folderId: 9 });
+    expect(h.requests.findFirstFolderId).not.toHaveBeenCalled();
+  });
+  it('files an audiobook unit of a mixed batch into the audiobook default folder', async () => {
+    const h = await setup();
+    h.batches.findUnitByDockFileId.mockResolvedValue({
+      id: 3,
+      requestId: 2,
+      title: 'Mort',
+      primaryPath: 'Mort.m4b',
+      status: 'in_dock',
+      bookDockFileId: 1,
+      mediaKind: 'audiobook',
+    });
+    h.requests.findById.mockResolvedValue({
+      request: { id: 2, title: 'Pack', authors: [], mediaKind: 'ebook', targetLibraryId: 4, targetFolderId: null },
+    });
+    h.settings.defaultFolderIn.mockResolvedValue(11);
+    expect(await h.service.fileUnit(1)).toBe('filed');
+    expect(h.settings.defaultFolderIn).toHaveBeenCalledWith('audiobook', 4);
+    expect(h.finalize.finalizeManagedFile).toHaveBeenCalledWith(1, { libraryId: 4, folderId: 11 });
   });
   it('files a unit whose ingest arrives while it is still placing', async () => {
     const h = await setup();

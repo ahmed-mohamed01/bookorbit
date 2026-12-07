@@ -265,6 +265,8 @@ export interface EditionSyncProvenanceFile {
   sizeBytes: number;
   mtimeMs: number;
   fileHash: string | null;
+  /** Earlier hashes of this file that a metadata-only check proved carry the same content fingerprint. DB copy only. */
+  provenHashes?: string[];
 }
 
 export interface EditionSyncProvenanceSource {

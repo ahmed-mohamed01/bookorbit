@@ -253,6 +253,7 @@ async function run(sandbox, request, mode = "ok") {
     device: "cpu",
     dtype: null,
     batchSize: null,
+    ctcServer: null,
     redactions: [],
     scratchDir: join(request.workDir, "scratch"),
   };

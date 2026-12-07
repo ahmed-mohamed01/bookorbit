@@ -47,6 +47,7 @@ import type {
 } from './edition-sync.types';
 
 import { EDITION_SYNC_FILE_CHANGE_REASONS, EDITION_SYNC_FILES_SETTLE_MS } from './edition-sync.constants';
+import type { ProvenReadAloudFile } from './edition-sync-read-aloud-hashes';
 
 type Db = NodePgDatabase<typeof schema>;
 type QueueDb = Pick<Db, 'execute' | 'insert'>;
@@ -937,6 +938,39 @@ export class EditionSyncRepository {
       )
       .returning({ bookId: editionSyncBookIndex.bookId });
     return rows.length > 0;
+  }
+
+  /**
+   * Moves the newest completed read-aloud job of each output file (the row upstream's
+   * `findReadAloudAudioSource` reads) from a proven earlier audio hash to the file's current one.
+   * Writes nothing when no job holds a proven earlier hash, so a rerun is a read.
+   */
+  async refreshReadAloudJobHashes(bookId: number, proven: readonly ProvenReadAloudFile[]): Promise<{ jobId: string; audio: number }[]> {
+    const result = await this.db.execute(sql`
+      WITH proven AS (
+        SELECT p.id, p.current, p.earlier
+        FROM jsonb_to_recordset(${JSON.stringify(proven)}::jsonb) AS p(id integer, current text, earlier jsonb)
+        JOIN book_files f ON f.id = p.id AND f.book_id = ${bookId} AND f.file_hash = p.current
+      ), jobs AS (
+        SELECT DISTINCT ON (j.output_file_id) j.id, j.input
+        FROM read_aloud_jobs j
+        WHERE j.book_id = ${bookId} AND j.output_file_id IS NOT NULL AND j.status IN ('completed', 'completed_with_warnings')
+        ORDER BY j.output_file_id, j.completed_at DESC, j.id DESC
+      ), stale AS (
+        SELECT jobs.id, jsonb_object_agg(p.id::text, p.current) AS hashes, count(*)::int AS n
+        FROM jobs
+        JOIN proven p ON jobs.input->'audioFileIds' @> to_jsonb(p.id)
+          AND jobs.input->'sourceHashes'->>(p.id::text) IS DISTINCT FROM p.current
+          AND p.earlier @> jsonb_build_array(jobs.input->'sourceHashes'->>(p.id::text))
+        GROUP BY jobs.id
+      )
+      UPDATE read_aloud_jobs j
+      SET input = jsonb_set(j.input, '{sourceHashes}', (j.input->'sourceHashes') || stale.hashes)
+      FROM stale
+      WHERE j.id = stale.id
+      RETURNING j.id AS "jobId", stale.n AS "audio"
+    `);
+    return rowsOf<{ jobId: string; audio: number }>(result);
   }
 
   async flagRecheck(bookId: number, retry = false): Promise<void> {

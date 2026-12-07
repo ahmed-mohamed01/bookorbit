@@ -157,7 +157,8 @@ export function indexStatus(view: IndexStatusView, acting: boolean, t: Translate
 }
 
 function readAloudReasonText(view: ReadAlongStatusView, t: Translate): string {
-  const reason = view.sync.unavailableReason ?? 'missing_duration'
+  const reason = view.sync.unavailableReason
+  if (!reason) return t(`${HEADER}detail.readAloudUnavailable`)
   if (reason === 'duration_mismatch') {
     return t(`${READ_ALOUD_SYNC}reason.durationMismatch`, { audio: view.audioDuration, overlay: view.overlayDuration })
   }
@@ -189,7 +190,7 @@ function readAlongStatus(view: ReadAlongStatusView, checked: boolean, t: Transla
       }),
     )
   }
-  const text = t(HEADER + SHORT_REASON_KEY[view.sync.unavailableReason ?? 'missing_duration'])
+  const text = t(HEADER + (view.sync.unavailableReason ? SHORT_REASON_KEY[view.sync.unavailableReason] : 'reason.unavailable'))
   return syncStatus(text, 'warning', syncIssue({ tone: 'warning', icon: 'alert', title: text, detail: reason }))
 }
 

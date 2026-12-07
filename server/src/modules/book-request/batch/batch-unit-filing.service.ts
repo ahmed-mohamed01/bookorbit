@@ -1,6 +1,6 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { basename } from 'path';
-import { parseReleaseVolumes, type BookDockMetadata, type BatchUnitView } from '@bookorbit/types';
+import { isBookRequestMediaKind, parseReleaseVolumes, type BookDockMetadata, type BatchUnitView } from '@bookorbit/types';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { BookDockEventsService, BOOK_DOCK_FILE_INGESTED, type BookDockOwnedFileExitReport } from '../../book-dock/book-dock-events.service';
 import { BookDockFinalizeService } from '../../book-dock/book-dock-finalize.service';
@@ -141,9 +141,14 @@ export class BatchUnitFilingService implements OnModuleInit {
         );
         if (!outcome.passed) return await hold(outcome.reason);
       }
-      const folderId = request.targetFolderId ?? (await this.requests.findFirstFolderId(request.targetLibraryId!));
+      const libraryId = request.targetLibraryId!;
+      const medium = unit.mediaKind === 'audiobook' ? 'audiobook' : request.mediaKind;
+      const folderId =
+        request.targetFolderId ??
+        (isBookRequestMediaKind(medium) ? await this.settings.defaultFolderIn(medium, libraryId) : null) ??
+        (await this.requests.findFirstFolderId(libraryId));
       if (folderId === null) return await hold('The destination library has no folder to file the book into');
-      const result = await this.finalizeService.finalizeManagedFile(fileId, { libraryId: request.targetLibraryId!, folderId });
+      const result = await this.finalizeService.finalizeManagedFile(fileId, { libraryId, folderId });
       if (!result.success) return await hold(result.message ?? 'The Library Dock could not file this book');
       await this.batches.markFiled(unit.id, result.bookId ?? null);
       this.gateway.emitChanged();

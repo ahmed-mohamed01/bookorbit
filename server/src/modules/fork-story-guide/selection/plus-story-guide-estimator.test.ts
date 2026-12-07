@@ -81,4 +81,56 @@ describe('PlusStoryGuideEstimator', () => {
     const estimator = make({ fast: { prices: null }, careful: { prices: { input: 2, output: 3 } } });
     expect(await estimator.estimate(text, ['pov-naming'], models)).toEqual({ words: 1000, minutes: 1, cost: 0.0049 });
   });
+  it('prices the bulk preview as the sum of single-book Plus estimates', async () => {
+    const readMode = vi.fn((key: string) => Promise.resolve(key === 'fiction' ? ('fiction' as const) : null));
+    const estimator = new PlusStoryGuideEstimator(dependencies(), 1, readMode, () => true);
+    const books = [
+      {
+        ...text,
+        textKey: 'fiction',
+        sections: [
+          { s: 0, words: 4000 },
+          { s: 1, words: 2000 },
+          { s: 2, words: 9000 },
+        ],
+      },
+      {
+        ...text,
+        textKey: 'other',
+        sections: [
+          { s: 0, words: 1000 },
+          { s: 3, words: 5000 },
+        ],
+      },
+      { ...text, textKey: null, sections: [{ words: 3000 }] },
+    ];
+    const steps = ['lines', 'strands', 'guises', 'pov-naming', 'cards'];
+    const single = await Promise.all(books.map((book) => estimator.estimate(book, steps, models)));
+    const expected = single.reduce((total, { cost }) => total + (cost ?? 0), 0);
+    expect(single.every(({ cost }) => cost !== null && cost > 0)).toBe(true);
+    expect(await estimator.totalCost(books, steps)).toBeCloseTo(expected, 10);
+    expect(await estimator.totalCost(books, steps)).toBeGreaterThan(await new StoryGuideEstimator(...dependencies()).totalCost(books, steps));
+  });
+
+  it('prices the bulk preview as null when a Plus slot has no prices', async () => {
+    const estimator = make({ fast: { prices: null }, careful: { prices: { input: 1, output: 1 } } });
+    expect(await estimator.totalCost([text], ['pov-naming'])).not.toBeNull();
+    expect(await estimator.totalCost([text], ['strands'])).toBeNull();
+  });
+
+  it("uses upstream's bulk preview total when isPlus is false", async () => {
+    const deps = dependencies();
+    const estimator = new PlusStoryGuideEstimator(deps, 0, undefined, () => false);
+    const books = [
+      {
+        ...text,
+        sections: [
+          { s: 0, words: 1000 },
+          { s: 1, words: 2000 },
+        ],
+      },
+    ];
+    const steps = ['lines', 'strands'];
+    expect(await estimator.totalCost(books, steps)).toBe(await new StoryGuideEstimator(...deps).totalCost(books, steps));
+  });
 });

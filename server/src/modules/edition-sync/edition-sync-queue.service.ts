@@ -9,6 +9,7 @@ import { ReadAloudWorkspace } from '../read-aloud/read-aloud-workspace.service';
 import { EDITION_SYNC_CLEAR_BATCH_SIZE, EDITION_SYNC_FILE_CHANGE_REASONS } from './edition-sync.constants';
 import { EditionSyncIndexStoreService } from './edition-sync-index-store.service';
 import { EditionSyncOverlaySourceService } from './edition-sync-overlay-source.service';
+import { refreshReadAloudJobHashes } from './edition-sync-read-aloud-hashes';
 import { checkEditionSyncSources } from './edition-sync-source-check';
 import type { EditionSyncClaim } from './edition-sync.types';
 import { EditionSyncRepository } from './edition-sync.repository';
@@ -72,6 +73,7 @@ export class EditionSyncQueueService {
     const verification = await checkEditionSyncSources(this.repo, bookId, row);
     if (verification.valid) {
       if (row.invalidatedAt) await this.repo.clearRecheck(bookId);
+      await refreshReadAloudJobHashes(this.repo, this.logger, bookId, row.provenance);
       return true;
     }
     if (row.provenance && verification.canCheckContent) {
@@ -88,6 +90,14 @@ export class EditionSyncQueueService {
       }
       if (outcome === 'metadata_only') {
         this.overlaySource.invalidateBook(bookId);
+        const rereadAt = Date.now();
+        const refreshed = await this.repo.findIndexRow(bookId).catch((error: unknown) => {
+          this.logger.warn(
+            `[edition_sync.refresh_read_aloud_hashes] [fail] bookId=${bookId} durationMs=${Date.now() - rereadAt} errorClass=${error instanceof Error ? error.name : 'Error'} error="${sanitizeLogValue(error instanceof Error ? error.message : String(error))}" - index reread failed, read-aloud job hashes not refreshed`,
+          );
+          return null;
+        });
+        await refreshReadAloudJobHashes(this.repo, this.logger, bookId, refreshed?.status === 'ready' ? refreshed.provenance : null);
         return true;
       }
     }

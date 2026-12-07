@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import { ReadingAttemptService } from '../src/modules/user-book-status/reading-attempt.service';
 import { ReadingAttemptRepository } from '../src/modules/user-book-status/reading-attempt.repository';
 import { READING_ATTEMPT_CHANGED, ReadingAttemptEventsService } from '../src/modules/user-book-status/reading-attempt-events.service';
-import { BookCoverStore } from '../src/modules/book-cover-store/book-cover-store.service';
 import { DashboardWidgetService } from '../src/modules/dashboard/dashboard-widget.service';
 import { DashboardWidgetRepository } from '../src/modules/dashboard/dashboard-widget.repository';
+import { BookCoverStore } from '../src/modules/book-cover-store/book-cover-store.service';
 import { LibraryService } from '../src/modules/library/library.service';
 import { LibraryScopeService } from '../src/common/library-scope/library-scope.service';
 import type { RequestUser } from '../src/common/types/request-user';
@@ -63,7 +63,6 @@ describe('Reading attempt cache integration', () => {
         { provide: AchievementEventsService, useValue: { emit: vi.fn(), on: vi.fn(), removeListener: vi.fn() } },
         { provide: KoboStatusProjectionRepository, useValue: { isEnabled: vi.fn().mockResolvedValue(false) } },
         ReadingAttemptEventsService,
-        { provide: BookCoverStore, useValue: { facesFor: vi.fn().mockResolvedValue(new Map()) } },
         DashboardWidgetService,
         UserStatisticsService,
         {
@@ -93,6 +92,7 @@ describe('Reading attempt cache integration', () => {
         { provide: ReadingAttemptRepository, useValue: fake.repo },
         { provide: DashboardWidgetRepository, useValue: { countCompletedBooks, getCurrentlyReadingBooks: vi.fn().mockResolvedValue({ books: [] }) } },
         { provide: LibraryService, useValue: { findAccessibleLibraryIds: vi.fn().mockResolvedValue([1, 2]) } },
+        { provide: BookCoverStore, useValue: { versionsFor: vi.fn().mockResolvedValue(new Map()) } },
         { provide: LibraryScopeService, useValue: { visibleIdsOrAll: vi.fn().mockResolvedValue([1, 2]) } },
       ],
     }).compile();

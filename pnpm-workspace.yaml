@@ -68,4 +68,5 @@ allowBuilds:
   vue-demi: false
 patchedDependencies:
   "@storyteller/align@0.2.17": patches/@storyteller__align@0.2.17.patch
+  "@storyteller/epub@1.1.1": patches/@storyteller__epub@1.1.1.patch
   "@storyteller/ghost-story@0.3.5": patches/@storyteller__ghost-story@0.3.5.patch

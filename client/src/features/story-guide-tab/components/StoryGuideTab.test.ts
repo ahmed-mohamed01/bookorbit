@@ -429,6 +429,7 @@ describe('StoryGuideTab', () => {
 
   it('tells readers without build permission when no guide exists', async () => {
     access.mayBuild = false
+    status.value = null
     vi.mocked(getStoryGuideStatus).mockResolvedValue({
       kind: 'fresh',
       status: { ...built, canManage: false, build: { allowed: false }, guide: null },
@@ -445,6 +446,7 @@ describe('StoryGuideTab', () => {
 
   it('shows readers an unavailable status with Refresh when the status is missing', async () => {
     access.mayBuild = false
+    status.value = null
     vi.mocked(getStoryGuideStatus).mockResolvedValue({ kind: 'missing' })
     const tab = await openTab()
     expect(tab.text()).toContain('The story guide could not be loaded.')
@@ -453,6 +455,14 @@ describe('StoryGuideTab', () => {
     await flushPromises()
     expect(getStoryGuideStatus).toHaveBeenCalledTimes(2)
     expect(tab.text()).toContain('Up to 48%, At the gate')
+  })
+
+  it("shows readers the card's live status when their own read finds none", async () => {
+    access.mayBuild = false
+    vi.mocked(getStoryGuideStatus).mockResolvedValue({ kind: 'missing' })
+    const tab = await openTab()
+    expect(tab.text()).toContain('Up to 48%, At the gate')
+    expect(tab.text()).not.toContain('The story guide could not be loaded.')
   })
 
   it('shows builders the loading row while the status is pending', async () => {
@@ -779,6 +789,7 @@ describe('StoryGuideTab build stats footer', () => {
 
   it('shows readers the time only', async () => {
     access.mayBuild = false
+    status.value = null
     vi.mocked(getStoryGuideStatus).mockResolvedValue({
       kind: 'fresh',
       status: { ...built, canManage: false, guide: { ...built.guide, build: { seconds: 2640, estimated: false } } },

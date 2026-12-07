@@ -5,6 +5,7 @@ vi.mock('./edition-sync-fingerprints', () => ({
   chapterFingerprint: vi.fn().mockResolvedValue('b'.repeat(64)),
 }));
 import { Test } from '@nestjs/testing';
+import type { EditionSyncProvenance } from '@bookorbit/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZipArchive } from 'archiver';
 import * as unzipper from 'unzipper';
@@ -157,7 +158,7 @@ describe('EditionSyncIndexStoreService', () => {
         7,
         previous,
         expect.objectContaining({
-          audio: [expect.objectContaining({ fileHash: 'new-hash', audioFingerprint: 'a'.repeat(32), sizeBytes: info.size })],
+          audio: [expect.objectContaining({ fileHash: 'new-hash', audioFingerprint: 'a'.repeat(32), sizeBytes: info.size, provenHashes: ['hash'] })],
         }),
         expect.any(Date),
       );
@@ -273,6 +274,16 @@ describe('EditionSyncIndexStoreService', () => {
     expect(await service.readProvenance(join(root, 'copy.epub'))).toEqual(captured.provenance);
     refreshed.audio[0]!.audioFingerprint = 'c'.repeat(32);
     expect(await service.verifyProvenance(7)).toEqual({ valid: false, reason: 'index_missing' });
+  });
+
+  it('keeps proven hashes off the EPUB on a metadata-only EPUB change', async () => {
+    const captured = await service.capture(input);
+    const previous = structuredClone(captured.provenance);
+    source.epub.fileHash = 'new';
+    expect(await service.checkContent(7, previous)).toBe('metadata_only');
+    const refreshed = repo.refreshProvenance.mock.calls[0]![2] as EditionSyncProvenance;
+    expect(refreshed.epub.fileHash).toBe('new');
+    expect(refreshed.epub.provenHashes).toBeUndefined();
   });
 
   it('fails closed when a newer change prevents the conditional provenance refresh', async () => {

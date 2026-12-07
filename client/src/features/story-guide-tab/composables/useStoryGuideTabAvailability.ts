@@ -2,6 +2,10 @@ import { computed, inject, watch, type InjectionKey, type Ref } from 'vue'
 import { Permission, type BookDetail } from '@bookorbit/types'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { useAppInfo } from '@/features/settings/composables/useAppInfo'
+import { storyGuidePublishing } from '@/features/story-guide/lib/story-guide-presentation'
+
+// Plus guides must not reach upstream's public Guide Hub, so the fork never offers Publish.
+storyGuidePublishing.enabled = false
 
 export const STORY_GUIDE_TAB_AVAILABLE: InjectionKey<Readonly<Ref<boolean>>> = Symbol('story-guide-tab-available')
 

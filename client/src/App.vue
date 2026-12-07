@@ -5,6 +5,7 @@ import { useChangePasswordDialog } from '@/composables/useChangePasswordDialog'
 import { useWhatsNew } from '@/features/whats-new/composables/useWhatsNew'
 import { useAuth } from '@/features/auth/composables/useAuth'
 import { useSessionBootstrap } from '@/features/auth/composables/useSessionBootstrap'
+import ServerReconnectScreen from '@/features/auth/components/ServerReconnectScreen.vue'
 import TtsMiniPlayer from '@/features/tts/components/TtsMiniPlayer.vue'
 import MediaOverlayDock from '@/features/reader/media-overlay/components/MediaOverlayDock.vue'
 import { useMediaOverlay } from '@/features/reader/media-overlay/composables/useMediaOverlay'
@@ -13,11 +14,12 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { resolveRouteViewKey } from '@/router/view-key'
 import LegalNotices from '@/components/legal/LegalNotices.vue'
 import StoryGuideBuildDialog from '@/features/story-guide/components/StoryGuideBuildDialog.vue'
+import { useReadAloudMenuRequest } from '@/features/read-aloud/composables/useReadAloudMenuRequest'
 import { useStoryGuideBuildRequest } from '@/features/story-guide/composables/useStoryGuideBuildRequest'
-import ServerReconnectScreen from '@/features/auth/components/ServerReconnectScreen.vue'
 
 const ChangePasswordDialog = defineAsyncComponent(() => import('@/features/auth/ChangePasswordDialog.vue'))
 const WhatsNewDialog = defineAsyncComponent(() => import('@/features/whats-new/WhatsNewDialog.vue'))
+const ReadAloudMenuDialog = defineAsyncComponent(() => import('@/features/read-aloud/components/ReadAloudMenuDialog.vue'))
 
 // The bottom-edge TTS player publishes its measured height, so the toaster clears it.
 const TOASTER_OFFSET = {
@@ -33,6 +35,8 @@ const TOASTER_MOBILE_OFFSET = {
 const { isOpen } = useChangePasswordDialog()
 const { request: storyGuideBuildRequest, closeStoryGuideBuild } = useStoryGuideBuildRequest()
 
+const { request: readAloudMenuRequest, closeReadAloudMenu } = useReadAloudMenuRequest()
+
 const route = useRoute()
 const { user } = useAuth()
 const { unreachable: serverUnreachable } = useSessionBootstrap()
@@ -44,7 +48,10 @@ watch(
   async (current, previous) => {
     // Narration can outlive its reader, so it must not carry on into another session.
     if (previous && (!current || current.id !== previous.id)) narration.stop()
-    if (!current) return
+    if (!current) {
+      closeReadAloudMenu()
+      return
+    }
     narration.restoreBackground(current.id)
     await evaluate()
     syncPopup(route.name as string | undefined)
@@ -74,6 +81,7 @@ watch(
       :request="storyGuideBuildRequest"
       @close="closeStoryGuideBuild"
     />
+    <ReadAloudMenuDialog v-if="readAloudMenuRequest" :key="readAloudMenuRequest.bookId" :request="readAloudMenuRequest" @close="closeReadAloudMenu" />
     <LegalNotices />
     <TtsMiniPlayer />
     <MediaOverlayDock />

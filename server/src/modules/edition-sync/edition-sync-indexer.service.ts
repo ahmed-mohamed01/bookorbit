@@ -33,6 +33,7 @@ import { buildEpubMediaOverlayPlaylistFromFile } from '../reader/epub/epub-media
 import { EDITION_SYNC_MAX_ATTEMPTS, EDITION_SYNC_PROGRESS_WRITE_MS } from './edition-sync.constants';
 import { EditionSyncIndexStoreService } from './edition-sync-index-store.service';
 import { EditionSyncSourcesChangedError } from './edition-sync-provenance';
+import { carryProvenHashes } from './edition-sync-read-aloud-hashes';
 import { EditionSyncOverlaySourceService } from './edition-sync-overlay-source.service';
 import { EditionSyncRepository } from './edition-sync.repository';
 import type { EditionSyncClaim, EditionSyncIndexJobOptions, EditionSyncIndexOutcome } from './edition-sync.types';
@@ -132,6 +133,7 @@ export class EditionSyncIndexerService {
         sources: { epub: source.epub, audio },
         workerVersion: health.health.version,
       });
+      const provenance = carryProvenHashes(row?.provenance, captured.provenance);
       await this.repo.updateIndexRow(
         claim.bookId,
         {
@@ -143,7 +145,7 @@ export class EditionSyncIndexerService {
           progress: null,
           indexPath: captured.indexPath,
           indexBytes: captured.indexBytes,
-          provenance: captured.provenance,
+          provenance,
           workerVersion: captured.provenance.workerVersion,
           indexedAt: new Date(),
           invalidatedAt: null,

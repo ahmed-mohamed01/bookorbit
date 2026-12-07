@@ -228,6 +228,51 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
 
 ### Merge log
 
+- **2026-12-06, upstream `9f59146e3..8ce8bae54` (v3.12.0 + 10), 16 commits.** 21 conflicts, plus silent
+  breaks that merged clean but failed types (duplicate `coverVersion` props in `dashboard.ts`, duplicate
+  imports and declarations in the dashboard service, series detail view and reading-attempt cache test,
+  the fork `AuthorPortrait` Pick, the widened `StoryGuideAction` in the fork tab). Migration 0179 rebuilds
+  `bulk_runs_kind_chk` (no fork value, no parking); 0180 adds nullable `read_aloud_jobs.audio_source_map`.
+  Both came in unchanged. The lockfile was taken from upstream and regenerated with the fork's align
+  patch beside upstream's new `@storyteller/epub` patch. Owner decisions: R14 Publish off, R23 option 2,
+  R5 follow-up, no arda deploy before Absorb rows 2 and 3.
+
+  | Row | Commit                   | Overlap                                | Verdict                           | Reason                                                                                                                                                                                                                                                                           |
+  | --- | ------------------------ | -------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | R1  | `8ce8bae54`              | Audio and ebook progress sync          | Keep both                         | Upstream's mapped timeline runs only for a job's output EPUB. Storyteller EPUBs and timing indexes still take the fork clock and overlay source path.                                                                                                                            |
+  | R2  | `8ce8bae54`              | Report parsing and job completion      | Outside                           | Edition sync's `parseAlignmentReport` call compiles through the new default argument.                                                                                                                                                                                            |
+  | R3  | `8ce8bae54`              | Fork sync test mocks                   | Adapt                             | Fork fixtures gain `findReadAloudAudioSource`, `fileHash` and the stat `size`.                                                                                                                                                                                                   |
+  | R4  | `8ce8bae54`              | Align patch                            | Keep                              | Players lay pieces end to end and map-less jobs still need continuity. See the patch section.                                                                                                                                                                                    |
+  | R5  | `8ce8bae54`              | Timing-index sync                      | Open adopt                        | Index sync still lays pieces end to end. Next change: build an `AudioTimelineTrack` map from `provenance.sources` for upstream's `buildMappedAudioTimeline`.                                                                                                                     |
+  | R6  | `d20998feb`              | Remote emissions vs local work folders | Outside                           | Emissions upload processed audio over HTTP. Fork rebuild test config gains `ctcServer: null`; docs keep both sections.                                                                                                                                                           |
+  | R7  | `807cf407e`              | EPUB 2 nav id patch                    | Outside                           | The server never imports `@storyteller/epub`. An older index replay of a book with a `nav` page id falls back to full alignment.                                                                                                                                                 |
+  | R8  | `fe5c63097`              | AI job request                         | Keep                              | The fork `forPipeline` line stays beside upstream's `firstBuildId`; bulk builds take the selected pipeline and estimate.                                                                                                                                                         |
+  | R9  | `fe5c63097`              | Bulk build preview price               | Wrap                              | `PlusStoryGuideEstimator.totalCost` shares the Plus cost math with `estimate`.                                                                                                                                                                                                   |
+  | R10 | `fe5c63097`              | Read-aloud module exports              | Keep                              | Union of upstream's `ReadAloudService` and the fork's worker exports. Bulk read-alouds get the fork worker hooks at dispatch.                                                                                                                                                    |
+  | R11 | `fe5c63097`              | App shell                              | Keep both                         | Fork dialogs, narration dock offsets and narration stop beside upstream's read-aloud menu.                                                                                                                                                                                       |
+  | R12 | `fe5c63097`              | Jobs reorder and request drawer        | Keep                              | Bulk-run rows open upstream's dialog; only edition sync and audio conversion reorder.                                                                                                                                                                                            |
+  | R13 | `fe5c63097`              | Route inventory                        | Outside                           | The four `/books/generation` routes are missing from upstream's own inventory and gap baseline; the check fails on upstream main too.                                                                                                                                            |
+  | R14 | `fca1cf3c6`, `44b68ecda` | Publish to Guide Hub                   | Keep off                          | `storyGuidePublishing.enabled` is set false by the fork tab availability module, so no card offers Publish or Copy link.                                                                                                                                                         |
+  | R15 | `5caf66c1f`              | Story guide actions                    | Adapt                             | The fork tab guards with `isStoryGuideClientAction`; its menu never lists publish, copy link or how it works.                                                                                                                                                                    |
+  | R16 | `5caf66c1f`              | Counts and card mark                   | Keep                              | Plus and BK guides are format 1, so counts and `hasStoryGuide` work. Counts in the tab header are an optional follow-up.                                                                                                                                                         |
+  | R17 | `5caf66c1f`              | Status for non-builders                | Keep                              | Live check the tab's request count.                                                                                                                                                                                                                                              |
+  | R18 | `6ea582dc5`              | Series, dashboard and palette covers   | Replace                           | Upstream's `versionsFor` gives the same token and also versions volume slots. The fork payloads from `b2377188c` are gone.                                                                                                                                                       |
+  | R19 | `f92281164`              | Default destination folder             | Adopt / Keep                      | Batch filing uses `defaultFolderIn`. Watchlist inherits it through `submit`; Web Serials already applied the same rule.                                                                                                                                                          |
+  | R20 | `ba350d6eb`              | Book `updatedAt`                       | Keep                              | No fork module writes genres, tags, authors or narrators. Unmatched ABS items retry after such an edit.                                                                                                                                                                          |
+  | R21 | `3f9071531`              | Details cover                          | Replace                           | Take upstream's cover frame; the import keeps only `hasCoverPair`.                                                                                                                                                                                                               |
+  | R22 |                          | Charts, docs, KOReader, regex budget   | Outside                           | Take upstream.                                                                                                                                                                                                                                                                   |
+  | R23 | `8ce8bae54`              | Generated sync after metadata saves    | Wrap (fork-owned) + one-line hook | Edition sync's `metadata_only` proof refreshes recorded hashes. The hook: upstream's `generatedTimeline` cache key in `audiobook-ebook-progress-sync.service.ts` calls the fork's `generatedTimelineKey`. Read-aloud EPUB saves (`outputHash`) uncovered pending owner decision. |
+  - **Absorb impact (fix in the absorb repo before deploying).** Row 2: generated read-alouds now report
+    `enabled` even when durations differ, and Absorb stretches by the ratio. Row 3: `unavailable` with a
+    null reason shows "No duration" in the Position sync sheet. Row 1: reordered tracks (an epigraph read
+    at the end) highlight early because Absorb lays tracks in spine order. Optional: seed cover versions
+    from series and dashboard payloads.
+  - **Recorded, not fixed.** Upstream's generated sync needs exact `fileHash` matches, and
+    `supportsGeneratedSync(...).catch(() => false)` reports `unavailable` on any error. A metadata save on
+    the read-aloud EPUB turns generated sync off until rebuild; this `outputHash` coverage stays narrowed
+    pending owner decision. `recommendation.service.ts` still uses
+    `facesFor`, which is upstream's own.
+
 - **2026-12-04, upstream `1b6847ee4..9f59146e3`, 54 commits.** 34 conflicts.
   Upstream migrations came in unchanged. The Story Guide tab now shows copy offers and pending
   imports above the content, and Restore, Export and Import in its own actions menu. It uses
@@ -1016,6 +1061,28 @@ until it has one. Cover placeholders need no participant: the fork's hunk in `ad
 book-move and scanner paths the slot and flag cascade together.
 
 ## Current conflict surface (semantic, `-w`)
+
+### 2026-12-06 upstream merge hooks
+
+Measured with `git diff -w --numstat upstream/main`. Before is HEAD against its merge base.
+
+| File                                                                |     Before |      After | Hook                                                                                                                              |
+| ------------------------------------------------------------------- | ---------: | ---------: | --------------------------------------------------------------------------------------------------------------------------------- |
+| `client/src/App.vue`                                                |      23/10 |       20/8 | Fork dialogs and narration dock offsets beside upstream's read-aloud menu.                                                        |
+| `client/src/features/story-guide/lib/story-guide-presentation.ts`   |        0/0 |        3/1 | `storyGuidePublishing.enabled` gate on `canPublish`, set false by the fork tab.                                                   |
+| `client/src/features/series/components/SeriesGridCard.vue`          |        3/3 |        2/2 | Fork shadow and blur classes only; covers come from upstream.                                                                     |
+| `client/src/features/series/components/SeriesIndexRow.vue`          |        1/1 |        0/0 | Upstream versioned covers.                                                                                                        |
+| `client/src/features/series/views/SeriesDetailView.vue`             |        5/1 |        0/0 | Upstream versioned covers.                                                                                                        |
+| `client/src/features/command-palette/components/CommandPalette.vue` |     264/52 |     264/53 | Fork `PaletteCover` uses upstream's `seriesCoverVersion`.                                                                         |
+| `packages/types/src/series.ts`, `packages/types/src/dashboard.ts`   |        5/0 |        0/0 | Upstream cover versions.                                                                                                          |
+| `server/src/modules/dashboard/dashboard-widget.service.ts`          |       39/7 |       16/1 | Only the reading-status cache listener remains.                                                                                   |
+| `server/src/modules/dashboard/dashboard-widget.repository.ts`       |        6/7 |        0/0 | Equals upstream.                                                                                                                  |
+| `server/src/modules/series/series.service.ts`                       |       13/0 |       11/0 | Only `findOwnedVolumes` remains.                                                                                                  |
+| `server/src/modules/book/audiobook-ebook-progress-sync.service.ts`  |      99/16 |     100/16 | Overlay source resolver, timing index and fork clock beside upstream's generated timeline; cache key from `generatedTimelineKey`. |
+| `server/src/modules/read-aloud/read-aloud.module.ts`                |        1/0 |        1/1 | Fork worker exports beside upstream's `ReadAloudService`.                                                                         |
+| `server/src/modules/ai-jobs/ai-jobs.service.ts`                     |        4/3 |        4/3 | `forPipeline` beside upstream's `firstBuildId`.                                                                                   |
+| `pnpm-workspace.yaml`                                               |        2/0 |        2/0 | Align patch beside upstream's epub and ghost-story patches.                                                                       |
+| `server/src/modules/edition-sync/edition-sync-read-aloud-hashes.ts` | fork-owned | fork-owned | Writes upstream's `read_aloud_jobs.input.sourceHashes`; recheck every merge.                                                      |
 
 ### 2026-12-04 upstream merge hooks
 
@@ -1828,6 +1895,12 @@ the unit and any all-discarded cancellation in the same transaction. The list an
 the same outcome. Print download history keeps discarded units in the original selection, and an
 unowned volume can be requested again once a discard leaves it without another active download.
 
+Since upstream `f92281164`, `batch-unit-filing.service.ts` files a unit whose request carries no folder
+into the medium's default folder (`RequestAutomationSettingsService.defaultFolderIn`) before falling
+back to the library's first folder, as upstream's request import does. Units resolve that default by
+their own medium: an audiobook unit of a mixed batch takes the audiobook folder, every other unit the
+request's medium.
+
 ## Story guide content route for Absorb
 
 `GET /api/v1/story-guide-content/files/:fileId` serves story guide content to Absorb with a login
@@ -2636,6 +2709,9 @@ contract. The client card, API and composable live in `client/src/features/story
 3. Check `StoryGuidesService.content` and `fixes.apply`. Keep the extras rewrite after reader fixes
    and recheck conditional responses on the fork content route.
 4. Confirm assembly stores the lower of engine coverage and the optional feature coverage.
+5. Check `StoryGuideEstimator.totalCost` (upstream's bulk build preview). `PlusStoryGuideEstimator`
+   overrides it with the same `plusCost`/`plusWork` math as `estimate`, so the preview total equals the
+   sum of single-book Plus estimates. If upstream adds another estimator entry point, override it too.
 
 ## Story Guide Plus overlay
 
@@ -3102,7 +3178,18 @@ piece stops at an estimated duration, short of the real end; and a copied MP3 pi
 two frames of silence at a cut, because MP3 frames borrow data from the frames before them.
 `AUDIO_PREPARE_VERSION` (in the fork-owned `xhe-aac.ts`) went to 4 so cached splits are redone; a
 read-along generated before this keeps its drift until it is regenerated. BookOrbit's own timing indexes
-place each piece at its recorded start, so they are not affected.
+place each piece at its recorded start for playback (`buildIndexNarration`). Progress sync with the index
+as overlay source still lays the pieces end to end through upstream's `buildAudioTimeline`, so it keeps
+any drift a piece carries; moving it onto upstream's `buildMappedAudioTimeline` is an open adopt (see the
+2026-12-06 merge log).
+
+Since upstream `8ce8bae54` the server maps BookOrbit-generated read-alouds through each piece's recorded
+source range (`read_aloud_jobs.audio_source_map`), which fixes dropped pauses and packet overrun for
+server sync on jobs that have a map. The patch stays: Absorb and other EPUB 3 players lay pieces end to
+end, jobs without a map and upstream's legacy recovery (pieces must sum to each file within 1 s) still
+depend on continuity, timing-index sync is end to end, and the VAD scratch-file race has nothing to do
+with sync. The patch keeps track names (`NNNNN-NNNNN.ext`) and `.source.json` ranges in the shape
+upstream's `parseSourceTracks` reads.
 
 **Owned (fork-only) files:** `patches/@storyteller__align@0.2.17.patch`,
 `workers/read-aloud/test/split-continuity.test.mjs`. Its cases: pause cuts, chapter cuts, a chapter
@@ -3294,3 +3381,38 @@ The server and worker audio fingerprint helpers are twins and must change togeth
 The chapter fingerprint is implemented twice (cheerio on the server, xmldom in the
 worker). Both implementations must pass the shared parity fixture at
 `workers/read-aloud/test/fixtures/chapter-fingerprints.json`.
+
+**Generated read-aloud hashes (since the 2026-12-06 merge).** Upstream's generated sync
+(`resolveReadAloudSourceTimeline`) needs every audio file's current `file_hash` to equal the completed
+read-aloud job's `input.sourceHashes`; any metadata write changes `file_hash`, so a tag save would turn
+sync off. Each metadata-only check that moves a file to a new hash appends the old one to that file's
+`provenHashes` on the DB provenance (`provenHashesAfter`, last 8, DB copy only; `immutableProvenance`
+ignores it): hashes proven to carry the indexed content fingerprint. On every `ensureValid` that returns
+true (valid or `metadata_only`), `edition-sync-read-aloud-hashes.ts` passes each fingerprinted audio file
+with earlier proven hashes to `EditionSyncRepository.refreshReadAloudJobHashes`: one UPDATE on the
+newest completed job of each output file (upstream's `findReadAloudAudioSource` ordering, `DISTINCT ON
+output_file_id`), moving an audio hash only from a proven earlier hash to the file's current one, and
+only while `book_files.file_hash` still equals it. Nothing is ever written on `content_changed` or
+`retry`. Collecting new proof needs the server edition-sync switch on (the scheduler's content check):
+with the switch off the scheduler's `tick()` returns before `recheckFlaggedIndexes`, and the book state
+read calls `ensureValid` with deadline 0, so a changed source there is only flagged, never
+content-checked. Proof already stored is applied on any book state read of a ready index, switch on or
+off. A re-index keeps the proof (`carryProvenHashes` in the indexer) for each audio file whose file id
+and audio fingerprint match the previous index. Because
+the proof persists, two saves before one refresh, or a job that completes after the check (upstream
+checks hashes when a job starts, not when it completes) all catch up on the next successful check. After
+a failed refresh, or a failed index reread after `metadata_only` (which skips the refresh and still
+returns true), the catch-up is the next book state read, whose valid branch refreshes again. A book
+with no proven hashes costs no query; otherwise the steady state
+is one indexed UPDATE that matches no row and writes nothing. It never throws. This is a fork write into
+upstream's `read_aloud_jobs.input`: recheck its shape and `findReadAloudAudioSource`'s ordering at every
+merge. Upstream's `generatedTimeline` cache key is built by the fork's `generatedTimelineKey`
+(`overlay-source-provider.ts`): job id, `input.sourceHashes`, `audio_source_map.outputHash`, the EPUB
+hash and upstream's audio tuples, never `map.tracks`. A job refreshed in place is re-resolved without
+waiting for the playlist cache to drop.
+Indexes from before this merge carry no `provenHashes`, so a job left behind by an earlier metadata
+save stays off until the next read-aloud run. The proof never covers a metadata save on the generated
+read-aloud EPUB itself (`audio_source_map.outputHash`), because the index source excludes media-overlay
+EPUBs; that save still turns generated sync off until the read-aloud is rebuilt. The audio fingerprint
+hashes packets without timestamps, so a timestamp-only remux passes as metadata-only; this refresh
+inherits that edition sync behaviour.

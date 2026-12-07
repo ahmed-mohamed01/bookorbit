@@ -54,7 +54,7 @@ describe('EditionSyncIndexerService', () => {
     store.capture.mockResolvedValue({
       indexPath: '/books/book.bookorbit-timings',
       indexBytes: 10,
-      provenance: { workerVersion: 'test', report: { sentences: 10, matchedSentences: 9 } },
+      provenance: { workerVersion: 'test', report: { sentences: 10, matchedSentences: 9 }, audio: [] },
     });
     playOrder.resolveAudioPlayOrder.mockResolvedValue([{ fileId: 3 }, { fileId: 2 }]);
     const module = await Test.createTestingModule({
@@ -177,6 +177,29 @@ describe('EditionSyncIndexerService', () => {
     expect(result.status).toBe('cancelled');
     expect(repo.markRunningStale).toHaveBeenCalledWith(7, 'interrupted');
     expect(worker.start).not.toHaveBeenCalled();
+  });
+  it('carries proven hashes onto the new index for audio whose fingerprint did not change', async () => {
+    repo.findIndexRow.mockResolvedValue({
+      attemptCount: 1,
+      provenance: { audio: [{ bookFileId: 3, fileHash: 'old', audioFingerprint: 'fp', provenHashes: ['older'] }] },
+    });
+    store.capture.mockResolvedValue({
+      indexPath: '/books/book.bookorbit-timings',
+      indexBytes: 10,
+      provenance: {
+        workerVersion: 'test',
+        report: { sentences: 10, matchedSentences: 9 },
+        audio: [{ bookFileId: 3, fileHash: 'new', audioFingerprint: 'fp' }],
+      },
+    });
+    expect((await run()).status).toBe('ready');
+    expect(repo.updateIndexRow).toHaveBeenLastCalledWith(
+      7,
+      expect.objectContaining({
+        provenance: expect.objectContaining({ audio: [expect.objectContaining({ fileHash: 'new', provenHashes: ['older', 'old'] })] }),
+      }),
+      expect.any(Date),
+    );
   });
   it('removes the superseded index after recording the replacement', async () => {
     repo.findIndexRow.mockResolvedValue({ attemptCount: 1, indexPath: '/books/old.bookorbit-timings' });

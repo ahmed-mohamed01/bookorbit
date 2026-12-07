@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import { mount } from '@vue/test-utils'
-import type { BookDetail } from '@bookorbit/types'
+import type { BookDetail, StoryGuideStatus } from '@bookorbit/types'
+import { storyGuideMenu, storyGuidePresentation } from '@/features/story-guide/lib/story-guide-presentation'
 import { STORY_GUIDE_TAB_AVAILABLE, useStoryGuideCardOnDetails, useStoryGuideTabAvailability } from './useStoryGuideTabAvailability'
 
 const app = vi.hoisted(() => ({ feature: true, files: false }))
@@ -92,5 +93,23 @@ describe('useStoryGuideCardOnDetails', () => {
     expect(cardShown(true)).toBe(false)
     expect(cardShown(false)).toBe(true)
     expect(cardShown()).toBe(true)
+  })
+})
+
+describe('Publish to Guide Hub', () => {
+  it('is never offered on the Details card, even for a guide built here with guide files on', () => {
+    const status: StoryGuideStatus = {
+      fileId: 812,
+      textKey: 'a'.repeat(64),
+      canManage: true,
+      build: { allowed: true },
+      guide: { builtAt: '2026-11-09T18:20:00.000Z', models: {}, coverage: 1, format: 1, outdated: false, modelsChanged: false },
+      job: null,
+    }
+    const presentation = storyGuidePresentation({ status, exports: true, imports: true })
+    expect(presentation.canPublish).toBe(false)
+    expect(presentation.menu).toContain('export')
+    expect(storyGuideMenu(presentation)).not.toContain('publish')
+    expect(storyGuideMenu(presentation, true)).not.toContain('copyLink')
   })
 })

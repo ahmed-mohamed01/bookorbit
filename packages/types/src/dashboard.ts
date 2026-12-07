@@ -124,12 +124,13 @@ export interface ReadingGoalWidgetData {
 }
 
 export interface CurrentlyReadingBook {
-  coverVersion: BookCard["coverVersion"];
   bookId: number;
   title: string | null;
   authors: string[];
   progress: number;
   hasCover: boolean;
+  /** Cover version, as a book card's `coverVersion`: asking for `?t=<version>` makes a changed cover a new URL. Absent from servers without `cover-versions`. */
+  coverVersion?: string;
   /** The book's primary file, whatever its format. */
   fileId: number | null;
   fileFormat: string | null;
@@ -165,12 +166,13 @@ export interface LibraryOverviewWidgetData {
 }
 
 export interface HighlightOfTheDayWidgetData {
-  coverVersion: BookCard["coverVersion"];
   text: string;
   note: string | null;
   bookTitle: string | null;
   bookId: number;
   hasCover: boolean;
+  /** Cover version, as a book card's `coverVersion`: asking for `?t=<version>` makes a changed cover a new URL. Absent from servers without `cover-versions`. */
+  coverVersion?: string;
   chapterTitle: string | null;
   createdAt: string;
 }
@@ -201,10 +203,11 @@ export interface YearProjectionWidgetData {
 }
 
 export interface NeglectedGem {
-  coverVersion: BookCard["coverVersion"];
   bookId: number;
   title: string | null;
   hasCover: boolean;
+  /** Cover version, as a book card's `coverVersion`: asking for `?t=<version>` makes a changed cover a new URL. Absent from servers without `cover-versions`. */
+  coverVersion?: string;
   rating: number;
   waitingDays: number;
   genre: string | null;
@@ -230,10 +233,11 @@ export interface ReadingDnaWidgetData {
 }
 
 export interface LongWaitWidgetData {
-  coverVersion: BookCard["coverVersion"];
   bookId: number;
   title: string | null;
   hasCover: boolean;
+  /** Cover version, as a book card's `coverVersion`: asking for `?t=<version>` makes a changed cover a new URL. Absent from servers without `cover-versions`. */
+  coverVersion?: string;
   addedAt: string;
   waitingDays: number;
   pageCount: number | null;

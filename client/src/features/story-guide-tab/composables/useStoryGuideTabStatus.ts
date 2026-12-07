@@ -42,7 +42,7 @@ export function useStoryGuideTabStatus(bookId: () => number) {
     if (mayBuild.value) void management.reload()
   }
 
-  const status = computed(() => (mayBuild.value ? (management.status.value ?? readerStatus.value) : readerStatus.value))
+  const status = computed(() => management.status.value ?? readerStatus.value)
   const statusLoading = computed(() => readerLoading.value && !status.value)
   const statusError = computed(() => readerError.value && !status.value)
   return { ...management, status, mayBuild, readerLoading: statusLoading, readerError: statusError, retryReaderStatus }

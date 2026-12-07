@@ -29,6 +29,7 @@ import {
   provenanceFile,
 } from './edition-sync-provenance';
 import { audioFingerprint, chapterFingerprint } from './edition-sync-fingerprints';
+import { provenHashesAfter } from './edition-sync-read-aloud-hashes';
 import { EditionSyncRepository } from './edition-sync.repository';
 import type { EditionSyncCaptureInput, EditionSyncCaptureResult, EditionSyncVerification, EditionSyncBookFileRef } from './edition-sync.types';
 
@@ -444,7 +445,7 @@ export class EditionSyncIndexStoreService {
           end('content_changed');
           return 'content_changed';
         }
-        Object.assign(target, provenanceFile(current));
+        Object.assign(target, provenanceFile(current), current.id === source.epub.id ? {} : provenHashesAfter(previous, current.fileHash));
       }
       for (const [path, file] of checked) {
         const info = await stat(path);

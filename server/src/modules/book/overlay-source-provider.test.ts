@@ -19,6 +19,7 @@ const AUDIO = {
   durationSeconds: 100,
   mediaOverlayAvailable: false,
   mediaOverlayDurationSeconds: null,
+  fileHash: null,
 };
 const EPUB = { ...AUDIO, id: 20, absolutePath: '/library/book/book.epub', format: 'epub', sortOrder: 1, durationSeconds: null };
 const INDEX = {
@@ -68,6 +69,7 @@ function setup(files: OverlaySourceCandidate[], resolver?: OverlaySourceResolver
     upsertSyncedEpubProgressIfNewer: vi.fn().mockResolvedValue(true),
     syncKoboReadingStateFromProgress: vi.fn().mockResolvedValue(undefined),
     upsertAudioProgress: vi.fn().mockResolvedValue({ revision: 2 }),
+    findReadAloudAudioSource: vi.fn().mockResolvedValue(null),
   };
   const positionConverter = {
     fragmentToPositions: vi.fn(({ bookFileId, fragment }: { bookFileId: number; fragment: string }) =>
@@ -84,7 +86,7 @@ const audioParams = { userId: 7, bookId: 5, currentFileId: AUDIO.id, positionSec
 describe('overlay source resolver seam', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockStat.mockResolvedValue({ mtimeMs: 1234 } as never);
+    mockStat.mockResolvedValue({ mtimeMs: 1234, size: 1 } as never);
     mockBuildPlaylist.mockImplementation((_path, _bookId, fileId) => Promise.resolve(playlist(fileId as number) as never));
   });
 

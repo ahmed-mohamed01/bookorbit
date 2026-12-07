@@ -136,6 +136,7 @@ import { AudiobookEbookProgressSyncService } from './audiobook-ebook-progress-sy
 import type { DeliveryArtifact } from './delivery-artifact.service';
 import { DeliverySelectionService } from './delivery-selection.service';
 import { AudiolessEpubService } from './audioless-epub.service';
+import { attachCardGuides } from './book-card-guides';
 import { attachCardLinks } from './book-card-links';
 import { BookLinkMembersRepository, toLinkedBookSummary } from './book-link-members.repository';
 import { BookRepository } from './book.repository';
@@ -159,6 +160,7 @@ import { READING_DATE_ERROR_CODES } from '../user-book-status/user-book-status.c
 import { readEpubAudioTimelineSeconds } from '../reader/epub/epub-audio-timeline';
 import { inspectEpubMediaOverlayFields, mediaOverlayCapabilityFromFields } from '../reader/epub/epub-media-overlay-capability';
 import { readAloudDurationsMatch } from '../reader/epub/epub-media-overlay-timeline';
+import type { AudioSyncFile } from './read-aloud-source-timeline';
 import { computeFileHash } from '../scanner/lib/hash';
 import { compareCfi } from '../position-converter/cfi.utils';
 import { PositionConverterService } from '../position-converter/position-converter.service';
@@ -751,6 +753,21 @@ export class BookService {
       return this.bookRepo.findIdsByWhere(where, dto.query.collapseLinked === true ? { collapseLinkedForUserId: user.id } : {});
     }
     throw new BadRequestException('Either bookIds or query must be provided');
+  }
+
+  async verifySelectedBooks(bookIds: number[], user: RequestUser): Promise<void> {
+    try {
+      await this.verifyLibraryAccessForBookIds(bookIds, user, 'viewer', this.isSuperuser(user) ? undefined : user.contentFilters);
+    } catch (error) {
+      if (error instanceof ForbiddenException) throw new NotFoundException('One or more books were not found');
+      throw error;
+    }
+  }
+
+  async visibleBookTitles(bookIds: number[], user: RequestUser): Promise<Map<number, string | null>> {
+    if (bookIds.length === 0) return new Map();
+    const rows = await this.bookRepo.findTitlesByIds(bookIds, await this.accessibleBooksWhere(user));
+    return new Map(rows.map(({ id, title }) => [id, title]));
   }
 
   acquireExportSlot(userId: number): () => void {
@@ -1400,6 +1417,7 @@ export class BookService {
       );
       await this.coverStore.enrichCardFaces(cards);
       await this.attachCardLinks(cards, options?.viewer);
+      await attachCardGuides(this.bookRepo, cards);
       const result: BooksPage = {
         items: cards,
         total,
@@ -1450,6 +1468,7 @@ export class BookService {
     );
     await this.coverStore.enrichCardFaces(cards);
     await this.attachCardLinks(cards, options?.viewer);
+    await attachCardGuides(this.bookRepo, cards);
     const result: BooksPage = {
       items: cards,
       total,
@@ -2301,6 +2320,10 @@ export class BookService {
 
     const communityRatings = this.normalizeCommunityRatingInputs(dto.communityRatings);
     const scalarFieldCount = Object.keys(scalarFields).length;
+    // Scalar edits and series memberships already move updatedAt; these lists replace rows in their own tables.
+    const touchesUpdatedAt =
+      scalarFieldCount === 0 &&
+      (dto.authors !== undefined || dto.genres !== undefined || dto.tags !== undefined || dto.audioMetadata?.narrators !== undefined);
     const hasMetadataUpdate = Object.keys(dto).length > 0;
     const customMetadataLibraryId = dto.customMetadata !== undefined ? await this.bookRepo.findLibraryIdByBookId(id) : null;
     if (dto.customMetadata !== undefined && customMetadataLibraryId === null) throw new NotFoundException(`Book ${id} not found`);
@@ -2367,6 +2390,11 @@ export class BookService {
 
       if (options.lockedFields !== undefined) {
         normalizedLockedFields = await this.bookMetadataLockService.replaceLockedFields(id, options.lockedFields, tx);
+      }
+
+      // Last, so the books row is locked after the metadata rows, the order every scalar edit takes.
+      if (touchesUpdatedAt) {
+        await this.bookRepo.touchUpdatedAt([id], tx);
       }
 
       this.throwIfMetadataUpdateFailpoint('beforeTransactionCommit');
@@ -3157,6 +3185,7 @@ export class BookService {
             }
             await this.narratorService.replaceForBook(bookId, names, { executor: tx });
           }
+          await this.bookRepo.touchUpdatedAt(updatableIds, tx);
         });
       }
       await this.triggerPostMetadataUpdateEffects(updatableIds, user.id);
@@ -3176,15 +3205,15 @@ export class BookService {
         for (const bookId of bookIds) {
           await this.metadataService.replaceTags(bookId, tags, { executor: tx });
         }
-        return;
+      } else {
+        const currentTagsMap = await this.bookRepo.findTagsByBookIds(bookIds, tx);
+        for (const bookId of bookIds) {
+          const current = currentTagsMap.get(bookId) ?? [];
+          const next = mode === 'add' ? [...new Set([...current, ...tags])] : current.filter((t) => !tags.includes(t));
+          await this.metadataService.replaceTags(bookId, next, { executor: tx });
+        }
       }
-
-      const currentTagsMap = await this.bookRepo.findTagsByBookIds(bookIds, tx);
-      for (const bookId of bookIds) {
-        const current = currentTagsMap.get(bookId) ?? [];
-        const next = mode === 'add' ? [...new Set([...current, ...tags])] : current.filter((t) => !tags.includes(t));
-        await this.metadataService.replaceTags(bookId, next, { executor: tx });
-      }
+      await this.bookRepo.touchUpdatedAt(bookIds, tx);
     });
     await this.triggerPostMetadataUpdateEffects(bookIds, user.id);
 
@@ -3246,6 +3275,12 @@ export class BookService {
       for (const id of updatableIds) allUpdatedBookIds.add(id);
     };
 
+    const listEditedBookIds = new Set<number>();
+    const recordListResult = (fieldName: string, updatableIds: number[]) => {
+      recordResult(fieldName, updatableIds);
+      for (const id of updatableIds) listEditedBookIds.add(id);
+    };
+
     try {
       await this.bookRepo.withTransaction(async (tx) => {
         for (const fieldName of ['seriesName', 'publisher', 'language', 'editionName'] as const) {
@@ -3288,7 +3323,7 @@ export class BookService {
 
         if (fields.authors) {
           const ids = getUpdatableIds('authors');
-          recordResult('authors', ids);
+          recordListResult('authors', ids);
           if (ids.length > 0) {
             const names = this.normalizePersonNameListValues(fields.authors.values);
             if (fields.authors.mode === 'replace') {
@@ -3319,7 +3354,7 @@ export class BookService {
 
         if (fields.genres) {
           const ids = getUpdatableIds('genres');
-          recordResult('genres', ids);
+          recordListResult('genres', ids);
           if (ids.length > 0) {
             const names = this.normalizeListValues(fields.genres.values);
             if (fields.genres.mode === 'replace') {
@@ -3339,7 +3374,7 @@ export class BookService {
 
         if (fields.tags) {
           const ids = getUpdatableIds('tags');
-          recordResult('tags', ids);
+          recordListResult('tags', ids);
           if (ids.length > 0) {
             const names = this.normalizeListValues(fields.tags.values);
             if (fields.tags.mode === 'replace') {
@@ -3359,7 +3394,7 @@ export class BookService {
 
         if (fields.narrators) {
           const ids = getUpdatableIds('narrators');
-          recordResult('narrators', ids);
+          recordListResult('narrators', ids);
           if (ids.length > 0) {
             const names = this.normalizePersonNameListValues(fields.narrators.values);
             if (fields.narrators.mode === 'replace') {
@@ -3379,6 +3414,8 @@ export class BookService {
             }
           }
         }
+
+        if (listEditedBookIds.size > 0) await this.bookRepo.touchUpdatedAt([...listEditedBookIds], tx);
       });
     } catch (error) {
       const durationMs = Date.now() - startedAt;
@@ -3937,7 +3974,7 @@ export class BookService {
       collections: collectionRows,
     });
     const mediaOverlayByFileId = await this.resolveMediaOverlayCapabilities(fileRows);
-    const readAloudSync = await this.resolveReadAloudProgressSync(fileRows, mediaOverlayByFileId, book.books.primaryFileId, readAloudSyncMode);
+    const readAloudSync = await this.resolveReadAloudProgressSync(id, fileRows, mediaOverlayByFileId, book.books.primaryFileId, readAloudSyncMode);
 
     return {
       id: book.books.id,
@@ -4093,15 +4130,21 @@ export class BookService {
   }
 
   private async resolveReadAloudProgressSync(
-    fileRows: Array<{ id: number; format: string | null; absolutePath: string; durationSeconds: number | null }>,
+    bookId: number,
+    fileRows: AudioSyncFile[],
     mediaOverlayByFileId: Map<number, EpubMediaOverlayCapability | null>,
     primaryFileId: number | null,
     mode: ReadAloudProgressSyncMode,
   ): Promise<ReadAloudProgressSync> {
     const overlayFile = this.selectReadAloudOverlay(fileRows, mediaOverlayByFileId, primaryFileId);
     const hasAudio = fileRows.some((file) => file.format && isAudioFormat(file.format));
-    const timelineSeconds = overlayFile && hasAudio && mode !== 'disabled' ? await this.measureReadAloudTimeline(overlayFile) : null;
-    return this.buildReadAloudProgressSync(fileRows, overlayFile, timelineSeconds, mode);
+    if (!overlayFile || !hasAudio || mode === 'disabled') return this.buildReadAloudProgressSync(fileRows, overlayFile, null, mode);
+
+    const [timelineSeconds, generatedSync] = await Promise.all([
+      this.measureReadAloudTimeline(overlayFile),
+      this.audiobookEbookProgressSync?.supportsGeneratedSync(bookId, overlayFile, fileRows).catch(() => false),
+    ]);
+    return this.buildReadAloudProgressSync(fileRows, overlayFile, timelineSeconds, mode, generatedSync);
   }
 
   /**
@@ -4134,6 +4177,7 @@ export class BookService {
     overlayFile: { id: number } | null,
     overlayDurationSeconds: number | null,
     mode: ReadAloudProgressSyncMode,
+    generatedSync?: boolean,
   ): ReadAloudProgressSync {
     const audioFiles = fileRows.filter((file) => file.format && isAudioFormat(file.format));
     const audioDurationSeconds = this.sumPositiveDurations(audioFiles);
@@ -4163,6 +4207,9 @@ export class BookService {
     if (audioFiles.length === 0) {
       return { ...base, state: 'unavailable', unavailableReason: 'no_audio_files' };
     }
+    if (generatedSync === true) return { ...base, state: 'enabled', unavailableReason: null };
+    if (generatedSync === false) return { ...base, state: 'unavailable', unavailableReason: null };
+
     if (audioDurationSeconds == null || overlayDurationSeconds == null || overlayDurationSeconds <= 0) {
       return { ...base, state: 'unavailable', unavailableReason: 'missing_duration' };
     }

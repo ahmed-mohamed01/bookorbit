@@ -31,7 +31,7 @@ import {
   type StoryGuideConfirmationChoice,
 } from '@/features/story-guide/lib/story-guide-confirmation'
 import { storyGuideBuiltText, storyGuideOfferDetail, storyGuidePreviousText } from '@/features/story-guide/lib/story-guide-copy'
-import { isStoryGuideDialogAction, type StoryGuideAction } from '@/features/story-guide/lib/story-guide-presentation'
+import { isStoryGuideClientAction, type StoryGuideAction } from '@/features/story-guide/lib/story-guide-presentation'
 import { progressPercentLabel } from '@/features/book/lib/progress-percent'
 import { useStoryGuideTab, type GuideSection } from '../composables/useStoryGuideTab'
 import { useStoryGuideTabStatus } from '../composables/useStoryGuideTabStatus'
@@ -235,12 +235,12 @@ function togglePrevious(s: number) {
 }
 
 function requestAction(action: StoryGuideAction) {
-  if (isStoryGuideDialogAction(action)) {
+  if (isStoryGuideClientAction(action)) {
     if (action === 'export') exporting.value = true
     else if (action === 'import') {
       importOpener.value = menuTrigger()
       importFlow.start()
-    } else if (pendingImport.value) importFlow.resume(pendingImport.value.id)
+    } else if (action === 'decideImport' && pendingImport.value) importFlow.resume(pendingImport.value.id)
     return
   }
   confirmation.value = storyGuideConfirmation(action, status.value)

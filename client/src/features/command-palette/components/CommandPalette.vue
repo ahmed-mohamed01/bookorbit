@@ -221,6 +221,12 @@ function bookSubtitle(item: PaletteItem) {
   return item.book.authors.join(', ')
 }
 
+function seriesCoverVersion(item: PaletteItem) {
+  if (item.kind !== 'series') return undefined
+  const [leadBookId] = item.series.coverBookIds
+  return leadBookId === undefined ? undefined : item.series.coverVersionByBookId?.[leadBookId]
+}
+
 function seriesLabel(item: PaletteItem) {
   if (item.kind !== 'book' || !item.book.seriesName) return ''
   return item.book.seriesIndex
@@ -664,7 +670,7 @@ const highlightClass = 'rounded-[2px] bg-(--shell-accent-tint) font-semibold tex
                   <span class="absolute inset-0 translate-x-[3px] translate-y-[3px] rounded-[2px] border border-border bg-muted" aria-hidden="true" />
                   <PaletteCover
                     class="relative"
-                    :src="item.series.coverBookIds[0] ? coverUrl(item.series.coverBookIds[0]) : null"
+                    :src="item.series.coverBookIds[0] ? coverUrl(item.series.coverBookIds[0], 'thumbnail', seriesCoverVersion(item)) : null"
                     :title="item.series.name"
                     :authors="item.series.authors"
                     :seed="item.key"
