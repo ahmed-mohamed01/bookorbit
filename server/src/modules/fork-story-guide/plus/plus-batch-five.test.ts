@@ -338,6 +338,12 @@ describe('Story Guide Plus batch 5', () => {
     expect(apply(2, [{ id: 0, gone: ['S1'] }], cards).changes[0].retire).toEqual([{ field: 'skills', index: 1 }]);
   });
 
+  it('drops facts that are only an echoed tag', () => {
+    const result = apply(0, [{ id: 0, nature: ['N1', 'N2 C3', 'patient with apprentices'], identity: ['I1'] }], replayCards([]).cards);
+    expect(result.dropped).toEqual({ placeholder: 3 });
+    expect(result.changes[0].add).toEqual([expect.objectContaining({ field: 'nature', text: 'patient with apprentices' })]);
+  });
+
   it('rejects place intros and facts that refer to a chapter', () => {
     const saltmere: CardRow = { id: 1, name: 'Saltmere', kind: 'place', tier: 'full' };
     const result = apply(
@@ -1084,6 +1090,22 @@ describe('Story Guide Plus batch 5', () => {
     expect(portraitRequest(maren, card)).toBeUndefined();
   });
 
+  it('leaves the entry name out of the narration overlap when asked', () => {
+    const events = ['Tidemarking failed again.'].map(contentWords);
+    const guard = (ignore?: ReadonlySet<string>) => guardPortrait('Tidemarking is a magic.', undefined, events, known, {}, { fewest: 1, ignore });
+    expect(guard()).toBeUndefined();
+    expect(guard(contentWords('Tidemarking'))).toBe('Tidemarking is a magic.');
+  });
+
+  it('cuts a narrated later sentence from a description, but fails one whose opening narrates', () => {
+    const events = ['Anthony spent one Skill Point on Stealth.'].map(contentWords);
+    const dropped = {};
+    const guard = (text: string) => guardPortrait(text, undefined, events, known, dropped, { fewest: 1, ignore: contentWords('Stealth'), cut: true });
+    expect(guard('Stealth is a skill for moving unseen. Anthony spent one Skill Point on it.')).toBe('Stealth is a skill for moving unseen.');
+    expect(guard('Anthony spent one Skill Point on Stealth. It hides him.')).toBeUndefined();
+    expect(dropped).toEqual({ 'narration-cut': 1, 'portrait-narration': 1 });
+  });
+
   it('guards each portrait sentence against all recorded events and checks later names, length and similarity', () => {
     const events = ['Orrin stripped Maren of her licence.'].map(contentWords);
     const dropped = {};
@@ -1093,9 +1115,9 @@ describe('Story Guide Plus batch 5', () => {
     expect(guard('Unknown.')).toBeUndefined();
     expect(guard('She is patient and attentive. Loyalty drives her.', 'She is attentive and patient. Loyalty drives her.')).toBeUndefined();
     expect(guard('She is patient and attentive.')).toBeUndefined();
-    expect(guard('She is patient. She is attentive. She is outspoken. She is careful.')).toBeUndefined();
+    expect(guard('She is patient. She is attentive. She is outspoken. She is careful. She is kind.')).toBeUndefined();
     const short = 'She is a patient teacher. Loyalty drives her.';
-    expect(guard(short + ' Quiet ' + 'quiet '.repeat(50) + 'as a mouse.')).toBe(short);
+    expect(guard(short + ' Quiet ' + 'quiet '.repeat(120) + 'as a mouse.')).toBe(short);
     expect(dropped).toEqual({ 'portrait-narration': 1, 'names-later-entity': 1, placeholder: 1, similar: 1, 'portrait-sentences': 2 });
   });
 
@@ -1149,7 +1171,7 @@ describe('Story Guide Plus batch 5', () => {
       );
       expect(ctx.requests[1].system).toContain('Never narrate actions');
       expect(ctx.requests[1].system).toContain('continues the given identity sentence');
-      expect(ctx.requests[1].system).toContain('two or three sentences totalling at most 50 words');
+      expect(ctx.requests[1].system).toContain('two to four sentences totalling at most 110 words');
       expect(ctx.requests[1].user).not.toMatch(/chapter|events|red door|took the helm|At the bar/);
       expect(logger.mock.calls.some(([message]) => String(message).includes('portraitCalls=1 portraitInputTokens=200 portraitOutputTokens=30'))).toBe(
         true,
@@ -1196,6 +1218,7 @@ describe('Story Guide Plus batch 5', () => {
       bonds: [],
       skills: [],
       past: [],
+      scenes: ['Shade is Maren.'],
     });
     expect(result.changes).toMatchObject([{ id: 1, texts: { intro: summary } }]);
   });

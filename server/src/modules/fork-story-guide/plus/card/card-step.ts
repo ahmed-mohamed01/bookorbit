@@ -304,9 +304,10 @@ export async function runCardUnit(
   let portraitCalls = 0;
   let portraitInputTokens = 0;
   let portraitOutputTokens = 0;
+  const side = step === 'profiles' ? 'portrait' : 'describe';
   const portraitUsage = () =>
-    step === 'profiles'
-      ? ` portraitCalls=${portraitCalls} portraitInputTokens=${portraitInputTokens} portraitOutputTokens=${portraitOutputTokens}`
+    portraitCalls || step === 'profiles'
+      ? ` ${side}Calls=${portraitCalls} ${side}InputTokens=${portraitInputTokens} ${side}OutputTokens=${portraitOutputTokens}`
       : '';
   logger.log(
     `[story_guide.plus_cards] [start] ${ids} requests=${requests}${focus.length ? ` focus=${focus.length} - bench focus active` : ' - writing card changes'}`,
@@ -314,7 +315,7 @@ export async function runCardUnit(
   try {
     const result = await run(
       async (key, request) => {
-        const portrait = key.startsWith('portrait:');
+        const portrait = key.startsWith(`${side}:`);
         calls++;
         if (portrait) portraitCalls++;
         const addUsage = (input: number, output: number) => {

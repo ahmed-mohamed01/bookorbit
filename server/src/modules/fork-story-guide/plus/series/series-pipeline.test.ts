@@ -691,7 +691,7 @@ it('backs off a rejected carried portrait with unchanged inputs and accepts a co
   const book = await carriedPerson(({ system, user }) => {
     if (system.startsWith('Write a portrait')) {
       attempts++;
-      expect.soft(system).toContain('Rewrite within 50 words');
+      expect.soft(system).toContain('Rewrite within 110 words');
       return JSON.stringify({ summary: JSON.parse(user).nature.includes('Patient with apprentices') ? summary : 'One sentence only.' });
     }
     peopleCalls++;

@@ -464,7 +464,7 @@ const cleanFact = (text: string) => text.replace(/(?:\s*\(earlier\))+\s*$/iu, ''
 const factTagPatterns = Object.fromEntries(
   Object.entries(CARD_FIELDS).flatMap(([kind, { lists }]) =>
     lists.length
-      ? [[kind, new RegExp(`^(?:(?:${[...lists.map(({ tag }) => tag), ...(kind === 'character' ? ['C'] : [])].join('|')})\\d+\\s+)+`, 'u')]]
+      ? [[kind, new RegExp(`^(?:(?:${[...lists.map(({ tag }) => tag), ...(kind === 'character' ? ['C'] : [])].join('|')})\\d+(?:\\s+|$))+`, 'u')]]
       : [],
   ),
 ) as Partial<Record<StoryGuideEntityKind, RegExp>>;
@@ -482,7 +482,7 @@ function firstSentence(text: string, honorifics: ReadonlySet<string>): string {
   return sentence;
 }
 
-const chapterReference = /\b(?:this|the)\s+chapter\b/iu;
+export const chapterReference = /\b(?:this|the)\s+chapter\b/iu;
 
 function keptNames(previous: string, next: string, names: LineNames) {
   const old = previous.replace(/’/g, "'");

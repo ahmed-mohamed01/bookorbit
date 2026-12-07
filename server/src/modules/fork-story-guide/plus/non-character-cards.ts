@@ -112,7 +112,7 @@ function nonfictionCardsStep(benchDumpDir?: string): AiStep<StoryGuideSubject> {
   }
   return {
     id: 'cards',
-    version: 7,
+    version: 12,
     slot: 'fast',
     dependsOn: ['text', 'merge', 'review'],
     optional: true,

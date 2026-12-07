@@ -34,6 +34,7 @@ import { spellingPatterns } from './other-subject';
 import { peoplePrompt } from './people-prompt';
 import { peopleCardStep } from './people-step';
 import { PORTRAIT_SYSTEM } from './portrait';
+import { WORLD_DESCRIPTION_SYSTEM } from './world-description';
 import { worldPrompt } from './world-prompts';
 import { worldCardStep } from './world-step';
 
@@ -467,7 +468,11 @@ describe('card opening checks', () => {
     const intro = 'An inland refuge stands beneath crumbling cliffs.';
     const cards: Record<string, CardUnitResult> = {};
     const context = (chapter: string) =>
-      fakeStepContext({ ...results, cards }, () => JSON.stringify({ cards: [{ id: id(place), ...(chapter === 'c3' ? { intro } : old) }] }));
+      fakeStepContext({ ...results, cards }, (request) => {
+        const answer = chapter === 'c3' ? { intro } : old;
+        if (request.system.startsWith(WORLD_DESCRIPTION_SYSTEM)) return JSON.stringify({ description: answer.intro });
+        return JSON.stringify({ cards: [{ id: id(place), ...answer }] });
+      });
     for (const chapter of ['c1', 'c2']) {
       const ctx = context(chapter);
       cards[chapter] = await step.run(ctx, { id: chapter });
@@ -491,6 +496,47 @@ describe('card opening checks', () => {
     const fourth = context('c4');
     await step.run(fourth, { id: 'c4' });
     expect(fourth.requests[0].user).not.toContain('| check opening');
+  });
+
+  it('replaces the world card draft with its description and keeps the draft when the description is rejected', async () => {
+    const { results, ports, id } = scene(0, 1, 0, ['shelters the fleet.', 'collects harbour dues.', 'stands inland.', 'held a fair.']);
+    const [place] = ports;
+    const draft = { line: 'A port town', intro: `${place} is a port town with a walled quay.`, role: 'part of the main story' };
+    const run = async (description: string) => {
+      const ctx = fakeStepContext({ ...results, cards: {} }, (request) =>
+        request.system.startsWith(WORLD_DESCRIPTION_SYSTEM)
+          ? JSON.stringify({ description })
+          : JSON.stringify({ cards: [{ id: id(place), ...draft }] }),
+      );
+      const result = await worldCardStep().run(ctx, { id: 'c1' });
+      return { intro: result.changes[0].texts?.intro, described: ctx.requests.filter(({ system }) => system.startsWith(WORLD_DESCRIPTION_SYSTEM)) };
+    };
+    const written = `${place} is a walled harbour town on the coast.`;
+    const accepted = await run(written);
+    expect(accepted.intro).toBe(written);
+    expect(JSON.parse(accepted.described[0].user)).toMatchObject({ name: place, line: 'A port town', draft: draft.intro });
+    expect((await run('One. Two. Three. Four. Five.')).intro).toBe(draft.intro);
+    expect((await run(`${place} shelters the fleet.`)).intro).toBe(draft.intro);
+  });
+
+  it('does not ask again for a description it rejected while its input is unchanged', async () => {
+    const { results, ports, id } = scene(0, 1, 0, ['shelters the fleet.', 'collects harbour dues.', 'stands inland.', 'held a fair.']);
+    const [place] = ports;
+    const cards: Record<string, CardUnitResult> = {};
+    const context = () =>
+      fakeStepContext({ ...results, cards }, (request) =>
+        request.system.startsWith(WORLD_DESCRIPTION_SYSTEM)
+          ? JSON.stringify({ description: 'One. Two. Three. Four. Five.' })
+          : JSON.stringify({ cards: [{ id: id(place), line: 'A port town', role: 'part of the main story' }] }),
+      );
+    const described = (ctx: ReturnType<typeof context>) => ctx.requests.filter(({ system }) => system.startsWith(WORLD_DESCRIPTION_SYSTEM)).length;
+    const first = context();
+    cards.c1 = await worldCardStep().run(first, { id: 'c1' });
+    expect(described(first)).toBe(1);
+    expect(cards.c1.changes[0].rejectedPortrait).toBeDefined();
+    const second = context();
+    cards.c2 = await worldCardStep().run(second, { id: 'c2' });
+    expect(described(second)).toBe(0);
   });
 
   it('includes the opening, kinship and definition instructions in the prompts', () => {

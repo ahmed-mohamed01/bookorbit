@@ -317,9 +317,9 @@ describe('Story Guide Plus family joins', () => {
 describe('Story Guide Plus pipeline names', () => {
   it('parses old packed names and fits the links step in 40 characters', () => {
     const pipeline = createPlusStoryGuidePipeline({ read: vi.fn() });
-    expect.soft(pipeline.name).toBe('x1.w3c47e4785C32456.ca25.p27');
-    expect.soft(createPlusStoryGuidePipeline({ read: vi.fn() }, { cards: false }).name).toBe('x1.w3c47e4785C32456.p27');
-    expect(expandPlusVersionPrefix(pipeline.name)).toBe('x1.te3.na12.gu4.me7.re14.po4.id7.st8.li5.pr38.su3.nf2.ke4.se5.cl6.ca25.p27');
+    expect.soft(pipeline.name).toBe('x1.w3c47e4785E32456.ca30.p27');
+    expect.soft(createPlusStoryGuidePipeline({ read: vi.fn() }, { cards: false }).name).toBe('x1.w3c47e4785E32456.p27');
+    expect(expandPlusVersionPrefix(pipeline.name)).toBe('x1.te3.na12.gu4.me7.re14.po4.id7.st8.li5.pr40.su3.nf2.ke4.se5.cl6.ca30.p27');
     expect(expandPlusVersionPrefix('x1.w3c47e4785u32421.ca21.p23')).toBe(
       'x1.te3.na12.gu4.me7.re14.po4.id7.st8.li5.pr30.su3.nf2.ke4.se2.cl1.ca21.p23',
     );

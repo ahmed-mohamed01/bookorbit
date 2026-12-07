@@ -14,7 +14,7 @@ function fixture() {
 
 it('selects the Plus variants according to the cards setting', () => {
   const { selected, settings } = fixture();
-  expect(selected.select().name).toMatch(/\.ca25\.p27$/);
+  expect(selected.select().name).toMatch(/\.ca30\.p27$/);
   settings.cards = false;
   expect(selected.select().name).toMatch(/\.p27$/);
   expect(selected.select().name).not.toContain('.ca');

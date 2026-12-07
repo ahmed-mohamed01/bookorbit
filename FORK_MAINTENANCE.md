@@ -1271,6 +1271,12 @@ choices hook above.
 | ----------------------------------------------------- | ----------------------: | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `server/src/modules/ai-jobs/ai-job-runner.service.ts` |                   2 / 0 | Await optional step preparation before unit enumeration and optional readiness before each sequential unit's fingerprint and cache lookup. |
 
+### Story Guide Plus chapter-grounded portraits
+
+| Upstream file | Hook                                                                                                                                                                                                   | Footprint |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
+| None          | Longer portraits that read lines from the current chapter, the term and place descriptions, the guard against facts that are only a tag, and the star map panel's card sections all live in fork files | 0 lines   |
+
 ### Web Story Guide tab
 
 Measured with `git diff -w --numstat upstream/main` on 2026-11-27, the `en.json` and `DetailsTab.vue`
@@ -2927,6 +2933,23 @@ Same-answer links become recorded event references if the event passes the guard
 that person. Accepted causes carry into cards and closing state.
 A matched returning narrator carries their card from the opening when the book establishes the
 identity without a discovery. Discovery and guise reveals retain their dated openings.
+
+**Chapter-grounded portraits and descriptions.** Fiction portraits and world-card descriptions allow
+110 words: two to four sentences for portraits, one to four for descriptions. Both read up to six
+lines from the current chapter that name the entry (`portraitScenes`), only to judge what matters,
+never as a source of new details. Full world cards (place, group, object, idea, event, no guise) get
+a separate description call after the world-card call (`card/world-description.ts`). It runs when
+the world call wrote a draft intro, which goes along as input because facts it states were dropped
+from the lists, when the card has none yet, or after three changed facts. Level, rank and upgrade
+progress is filtered out of its line and facts unless the entry is about levels. A card that needs
+a timeline role waits for it. The answer passes the portrait guard with the entry's own name words
+left out of the narration overlap. A narrated sentence after the opening one is cut; a narrated
+opening fails the answer. Places also reject chapter references. A rejected answer keeps the draft
+minus its narrated and progress sentences (`keptDraft`), or no intro when its opening fails, and
+stores its input fingerprint (scenes excluded) in `rejectedPortrait`, so the same input is not asked
+again. In a series, the carried description goes along as
+`previousDescription`. The viewer shows the newest line, not the composed profile, when a card has
+fact sections but no intro, and the star map panel stops at Now.
 
 Standalone full fiction people cards keep up to three twelve-word Identity facts. In a seeded
 series book, the limit applies to the prompt window. Keyed facts are also window-limited in all

@@ -25,7 +25,7 @@ import {
 import { dropOtherSubjects } from './other-subject';
 import type { NarratorEntity } from '../narrator-ledger';
 import { peoplePrompt } from './people-prompt';
-import { CARRIED_PORTRAIT_RULE, guardPortrait, portraitRequest, PORTRAIT_SYSTEM, PERSONA_PORTRAIT_SYSTEM } from './portrait';
+import { CARRIED_PORTRAIT_RULE, guardPortrait, portraitRequest, portraitScenes, PORTRAIT_SYSTEM, PERSONA_PORTRAIT_SYSTEM } from './portrait';
 
 // Bump when the people guard changes what it keeps, so cached answers are checked again.
 const PEOPLE_GUARD_VERSION = 18;
@@ -403,11 +403,13 @@ export function peopleCardStep(benchFocus: readonly string[] = [], benchDumpDir?
             timeline?.[at],
             bondKey,
             series,
+            era === 'present' || !card.seenPresent ? portraitScenes(passages, [row.name, ...(row.aliases ?? [])]) : [],
           );
           const previous = card.texts.intro?.text;
           if (reset && previous) (change.clear ??= []).push('intro');
           if (!request) return [];
-          const fingerprint = series ? hashOf(request.system, request.user) : undefined;
+          // Chapter scenes change every unit, so they stay out of the fingerprint that holds back a rejected portrait.
+          const fingerprint = series ? hashOf(request.system, JSON.stringify({ ...JSON.parse(request.user), scenes: undefined })) : undefined;
           if (fingerprint && fingerprint === before?.rejectedPortrait) return [];
           return [{ request, change, previous: reset ? undefined : previous, fingerprint }];
         });

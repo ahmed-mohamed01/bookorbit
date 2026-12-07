@@ -8,7 +8,17 @@ import { orderedNamesResults } from '../ordered-names';
 import { cardFocus } from './bench-focus';
 import type { PlusReviewResult } from '../plus-review';
 import type { CardEra } from './card-fields';
-import { countDrop, guardCards, openingCheckDue, readCardRows, type CardRow, type DropCounts } from './card-state';
+import {
+  applyCardChange,
+  chapterReference,
+  contentWords,
+  countDrop,
+  guardCards,
+  openingCheckDue,
+  readCardRows,
+  type CardRow,
+  type DropCounts,
+} from './card-state';
 import {
   askCardJson,
   awaitCardAnswers,
@@ -22,6 +32,26 @@ import {
 } from './card-step';
 import { ideaWorldEvidence, WORLD_NOTES_PER_ROW, WORLD_RECHECK_NOTES, worldEvidence } from './world-evidence';
 import { WORLD_FAMILIES, WORLD_ROWS_PER_REQUEST, worldPrompt } from './world-prompts';
+import { guardPortrait, narratedSentences, portraitScenes, sentencesOf } from './portrait';
+import { progressCheck, WORLD_DESCRIPTION_WORDS, worldDescriptionRequest } from './world-description';
+
+/** The world card's own draft never passed the description rules, so a draft kept after a rejection loses its narrated and progress sentences. */
+export function keptDraft(
+  draft: string,
+  scenes: readonly ReadonlySet<string>[],
+  ignore: ReadonlySet<string>,
+  progress: (text: string) => boolean,
+): string | undefined {
+  const parts = sentencesOf(draft);
+  const narrated = narratedSentences(parts, scenes, ignore);
+  const kept = parts.map((part, index) => !narrated[index] && !progress(part));
+  return kept[0]
+    ? parts
+        .filter((_, index) => kept[index])
+        .join('')
+        .trim()
+    : undefined;
+}
 
 export function worldCardStep(
   benchFocus: readonly string[] = [],
@@ -301,6 +331,66 @@ export function worldCardStep(
             dropped,
           ),
         );
+        const { index, merge, timeline } = book(ctx);
+        const rowById = new Map(rows.map((row) => [row.id, row]));
+        const descriptions = changes.flatMap((change) => {
+          const row = rowById.get(change.id);
+          const draft = change.texts?.intro;
+          if (!row || (row.appeared === false && !draft)) return [];
+          const before = cards.get(row.id);
+          const card = applyCardChange(new Map(before ? [[row.id, structuredClone(before)]] : []), change, unit, era, timeline?.[unit]);
+          const spellings = [row.name, ...(merge.entities[row.id]?.names.map(({ text }) => text) ?? [])];
+          const scenes = era === 'present' && row.appeared !== false ? portraitScenes(index.passages[unit], spellings) : [];
+          const request = worldDescriptionRequest(row, card, draft, scenes, series, before?.texts.intro);
+          if (!request) return [];
+          // Chapter scenes change every unit, so they stay out of the fingerprint that holds back a rejected description.
+          const fingerprint = hashOf(request.system, JSON.stringify({ ...JSON.parse(request.user), scenes: undefined }));
+          if (fingerprint === before?.rejectedPortrait) return [];
+          const ignore = contentWords(spellings.join(' '));
+          return [{ change, row, request, scenes, ignore, fingerprint, previous: draft ? undefined : before?.texts.intro?.text }];
+        });
+        if (descriptions.length) {
+          const written = await awaitCardAnswers(
+            descriptions.map(async ({ change, row, request, scenes, ignore, fingerprint, previous }) => {
+              const replies: string[] = [];
+              try {
+                const answer = await askCardJson(
+                  (prompt) => complete(`describe:${change.id}`, prompt),
+                  request,
+                  replies,
+                  ({ description }) => (typeof description === 'string' ? description : null),
+                );
+                const retold = scenes.map(contentWords);
+                const guarded = guardPortrait(answer, previous, retold, names, dropped, {
+                  words: WORLD_DESCRIPTION_WORDS,
+                  fewest: 1,
+                  ignore,
+                  cut: true,
+                });
+                const intro = guarded && row.kind === 'place' && chapterReference.test(guarded) ? undefined : guarded;
+                if (guarded && !intro) countDrop(dropped, 'chapter-reference');
+                if (intro) (change.texts ??= {}).intro = intro;
+                else {
+                  change.rejectedPortrait = fingerprint;
+                  const draft = change.texts?.intro;
+                  if (draft) {
+                    const kept = keptDraft(draft, retold, ignore, progressCheck(row));
+                    if (kept !== draft) countDrop(dropped, kept ? 'draft-cut' : 'draft-dropped');
+                    if (kept) change.texts!.intro = kept;
+                    else delete change.texts!.intro;
+                  }
+                }
+              } catch (error) {
+                const reason = cardSkipReason(error);
+                if (!reason) throw error;
+                countDrop(dropped, `describe-${reason}`);
+              }
+              return replies;
+            }),
+          );
+          raw.push(...written);
+          rawKeys.push(...descriptions.map(({ change }) => `describe:${change.id}`));
+        }
         return { unit, era, changes, events: [], raw, dropped, timelineRoles: true };
       });
     },

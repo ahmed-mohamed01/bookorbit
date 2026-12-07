@@ -208,7 +208,7 @@ describe('alongside steps', () => {
 
   it.each([true, false])('flags only the Plus followers with cards=%s', (cards) => {
     const { steps, name } = createPlusStoryGuidePipeline({ read: vi.fn() }, { cards });
-    expect(name).toBe(cards ? 'x1.w3c47e4785C32456.ca25.p27' : 'x1.w3c47e4785C32456.p27');
+    expect(name).toBe(cards ? 'x1.w3c47e4785E32456.ca30.p27' : 'x1.w3c47e4785E32456.p27');
     expect(steps.filter(({ alongside }) => alongside).map(({ id }) => id)).toEqual(
       cards ? ['profiles', 'summaries', 'cards'] : ['profiles', 'summaries'],
     );

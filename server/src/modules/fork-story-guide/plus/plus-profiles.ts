@@ -19,7 +19,7 @@ export function plusProfilesStep(benchFocus: readonly string[] = [], benchDumpDi
   const laterNames = nonfictionLaterNames();
   return {
     ...step,
-    version: step.version + 33,
+    version: step.version + 35,
     dependsOn: [...step.dependsOn, 'names'],
     ready: waitForStrands,
     fingerprint(ctx: Parameters<typeof step.fingerprint>[0], unit: Parameters<typeof step.fingerprint>[1]) {

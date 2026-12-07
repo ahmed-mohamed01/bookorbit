@@ -72,7 +72,7 @@ function savedReplies(saved: CardUnitResult, label: string): NonNullable<CardSte
   return async (key) => {
     if (!saved.rawKeys && !groups.has(key) && next < saved.raw.length) groups.set(key, [...saved.raw[next++]]);
     const replies = groups.get(key);
-    if (!replies && !key.startsWith('portrait:')) throw new Error(`Missing stored answer for ${label} (${key})`);
+    if (!replies && !key.startsWith('portrait:') && !key.startsWith('describe:')) throw new Error(`Missing stored answer for ${label} (${key})`);
     const reason = saved.rawSkips?.[key];
     if (reason) throw new AiUnitSkipped(reason);
     if (cutShort.has(key)) throw new AiError('too-long', 'cut short');
