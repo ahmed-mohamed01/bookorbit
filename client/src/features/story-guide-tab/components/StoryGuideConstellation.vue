@@ -8,7 +8,9 @@ import { fitBox, followMove, spreadWeb, starWeb, touches, WHOLE_MAP, webBox } fr
 import { LABEL_SIZE, labelRoom, placeLabels } from '../lib/constellation-labels'
 import { entityKindColor, entityKindIcon } from '../lib/entity-kind-icon'
 import { entityGroup, type StoryGuideView } from '../lib/story-guide-view'
+import type { ProfileCard } from '../lib/story-guide-card'
 import StoryGuideFactInfo from './StoryGuideFactInfo.vue'
+import { asSentence } from '../lib/as-sentence'
 import StoryGuideMentionText from './StoryGuideMentionText.vue'
 import { provideMentionLinks } from '../composables/useMentionLinks'
 
@@ -38,6 +40,12 @@ const secondEdges = computed(() =>
 const isConnected = (edge: ConstellationEdge) => selection.value !== null && touches(edge, selection.value)
 const selectedTies = computed(() => graph.value.ties.filter(isConnected))
 const selectedLinks = computed(() => links.value.filter(isConnected))
+const selectedCard = computed(() => selected.value?.entity.card)
+const selectedDescription = computed<ProfileCard['intro'] | undefined>(() => {
+  const card = selectedCard.value
+  return card?.hasIntro ? card.intro : (card?.intro ?? selected.value?.entity.profiles[0])
+})
+const selectedNow = computed(() => (selected.value?.entity.lastSeen ? null : selectedCard.value?.now))
 
 const colors = { people: 'fill-star-highlight', places: 'fill-info', terms: 'fill-muted-foreground' } as const
 
@@ -339,10 +347,27 @@ function handleKeydown(event: KeyboardEvent) {
             <h3 class="text-base font-semibold break-words">{{ selected.entity.name }}</h3>
           </div>
           <p class="max-w-prose">
-            <StoryGuideMentionText v-if="selected.entity.profiles[0]" :text="selected.entity.profiles[0].text" />
+            <template v-if="selectedDescription?.lead">
+              <StoryGuideMentionText :text="selectedDescription.lead.text" /><StoryGuideFactInfo :info="selectedDescription.lead.info" />{{ ' ' }}
+            </template>
+            <StoryGuideMentionText v-if="selectedDescription" :text="selectedDescription.text" />
             <template v-else>{{ t('book.detail.storyGuideTab.noProfile') }}</template>
-            <StoryGuideFactInfo v-if="selected.entity.profiles[0]?.info" :info="selected.entity.profiles[0].info" />
+            <StoryGuideFactInfo v-if="selectedDescription?.info" :info="selectedDescription.info" />
           </p>
+          <p v-if="selectedCard?.role" class="text-xs text-muted-foreground" data-testid="story-guide-map-role">
+            <StoryGuideMentionText :text="selectedCard.role" /><StoryGuideFactInfo v-if="selectedCard.roleInfo" :info="selectedCard.roleInfo" />
+          </p>
+          <div v-if="selectedNow" class="rounded-e-md border-s-2 border-primary bg-primary/10 px-3 py-2" data-testid="story-guide-map-now">
+            <p class="text-[11px] font-semibold text-primary">
+              {{ t('book.detail.storyGuideTab.profile.now', { chapter: view.chapterTitle(selectedNow.s) }) }}
+            </p>
+            <p v-if="selectedNow.text" class="mt-0.5 text-[13px]/[1.5]">
+              <StoryGuideMentionText :text="selectedNow.text" /><StoryGuideFactInfo v-if="selectedNow.info" :info="selectedNow.info" />
+            </p>
+            <ul v-if="selectedNow.events.length" class="mt-1 list-disc space-y-0.5 ps-4 text-xs text-muted-foreground">
+              <li v-for="event in selectedNow.events" :key="event.id"><StoryGuideMentionText :text="asSentence(event.text)" /></li>
+            </ul>
+          </div>
           <p class="text-xs text-muted-foreground">
             {{ t('book.detail.storyGuideTab.connections', { ties: selectedTies.length, links: selectedLinks.length }) }}
           </p>

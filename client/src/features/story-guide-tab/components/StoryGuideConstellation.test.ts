@@ -81,6 +81,34 @@ describe('StoryGuideConstellation', () => {
     expect(map.get('g[aria-label="dee"]').attributes('opacity')).toBe('1')
   })
 
+  it('shows the picked card up to Now and leaves the facts to the entry', async () => {
+    const map = mountMap([['ana', 'ben']])
+    const { view } = map.props() as unknown as { view: StoryGuideView }
+    Object.assign(view, { chapterTitle: () => 'Chapter 3', mentions: (text: string) => [{ text }] })
+    Object.assign(view.entities[0]!, {
+      profiles: [{ text: 'Ana is a pilot. Now: Resting. Appearance: Red coat.', s: 3 }],
+      card: {
+        intro: { text: 'Ana is a pilot. She is patient.', s: 3 },
+        hasIntro: true,
+        role: 'Harbour pilot of Saltmere',
+        sections: [
+          { id: 'looks', label: 'Appearance', style: 'list', facts: [{ key: 'l1', name: null, detail: 'Red coat', stage: null, link: null }] },
+        ],
+        now: { text: 'Resting in the harbour.', s: 3, events: [{ id: 1, text: 'docks the ferry' }], more: 0 },
+        texts: [],
+      },
+    })
+    await map.setProps({ view: { ...view } })
+    await map.get('g[aria-label="ana"]').trigger('click')
+    const card = map.get('[data-testid=story-guide-map-card]')
+    expect(card.text()).toContain('Ana is a pilot. She is patient.')
+    expect(card.text()).not.toContain('Now: Resting.')
+    expect(card.get('[data-testid=story-guide-map-now]').text()).toContain('Resting in the harbour.')
+    expect(card.text()).not.toContain('Red coat')
+    expect(card.get('[data-testid=story-guide-map-role]').text()).toBe('Harbour pilot of Saltmere')
+    expect(card.get('[data-testid=story-guide-map-now]').text()).toContain('Docks the ferry.')
+  })
+
   it('shows Often together in the legend only when the guide has links', () => {
     expect(mountMap([['ana', 'ben']]).text()).not.toContain('Often together')
     wrapper!.unmount()
