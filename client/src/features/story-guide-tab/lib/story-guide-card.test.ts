@@ -87,6 +87,14 @@ describe('profileCard', () => {
     expect(profileCard(card, [], at(3), noLinks)?.intro).toEqual({ text: 'Line two. Intro.', s: 2 })
   })
 
+  it('describes an entry without an intro by its newest line instead of the composed profile', () => {
+    const card = source(
+      { sections: [text('inStory', 'In the story', [{ through: end(1), text: 'Beyn senses it.' }])] },
+      { lines: [{ through: end(1), text: 'game-like power granting status and menus' }] },
+    )
+    expect(profileCard(card, [], at(2), noLinks)?.intro).toEqual({ text: 'Game-like power granting status and menus.', s: 1 })
+  })
+
   it('hides facts before their from anchor and drops them at until', () => {
     const card = source({
       sections: [

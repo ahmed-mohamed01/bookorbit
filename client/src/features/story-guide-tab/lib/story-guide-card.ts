@@ -209,6 +209,10 @@ export function profileCard(
       }
     }
   }
+  if (!source.joinLine && !hasIntro && !brief && (sections.length || texts.length)) {
+    const version = newest(source.lines, visible)
+    if (version) intro = { ...profileLine(version), text: asSentence(version.text) }
+  }
   let now: ProfileNow | null = null
   if (!brief) {
     const { events: shown, more, s } = nowEvents(source, events, visible)

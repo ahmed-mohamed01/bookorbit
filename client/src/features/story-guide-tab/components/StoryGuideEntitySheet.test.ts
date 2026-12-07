@@ -261,11 +261,12 @@ describe('StoryGuideEntitySheet', () => {
     expect(dialog().querySelector('[data-testid=story-guide-more-names]')!.textContent!.trim()).toBe('Show fewer')
   })
 
-  it('falls back to the newest description when the card has no intro', async () => {
+  it('falls back to the newest line, not the composed profile, when a card with facts has no intro', async () => {
     const [, , looks] = plusCard.sections
     await openCardSheet({ ...plusCard, sections: [looks!] }, 7, { mode: 'nonfiction' })
     const card = dialog().querySelector<HTMLElement>('[data-testid=story-guide-what]')!
-    expect(card.textContent).toContain('Future profile')
+    expect(card.textContent).toContain('An old line.')
+    expect(card.textContent).not.toContain('Future profile')
     expect(card.textContent).not.toContain('Nothing written about them yet')
   })
 
