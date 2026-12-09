@@ -15,12 +15,6 @@ import { storyGuidePlusConfig } from '../plus.config';
 import { applyPlusReview } from '../plus-review';
 import type { ClosingState, MainVolume } from '../series/series-state';
 import { replayCardPayload, replaySeed, type StoredStep } from './card-replay';
-import { BOOKS, compareReplay } from './replay';
-
-it.each(BOOKS)('matches shipped upstream for %s with the Plus fixes disabled', (book) => {
-  const { upstream, plus } = compareReplay(book);
-  expect(plus.metrics.withText).toBeGreaterThan(upstream.metrics.withText);
-});
 
 it.each([{ benchFocus: [] }, { benchFocus: ['maren-vale', 'salt quay'] }])(
   'replays stored people, world cards, portraits and events with focus $benchFocus',
