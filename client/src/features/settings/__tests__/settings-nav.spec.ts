@@ -128,6 +128,18 @@ describe('visibleSettingsNav', () => {
     expect(accountsIds(SUPERUSER)).toContain('fork-settings')
   })
 
+  it('shows the fork settings page in the server group to settings admins only', () => {
+    const serverIds = (context: SettingsNavContext) =>
+      visibleSettingsNav(context)
+        .find((group) => group.id === 'server')
+        ?.items.map((item) => item.id) ?? []
+
+    expect(serverIds(NOBODY)).not.toContain('fork-admin-settings')
+    expect(serverIds({ ...NOBODY, permissions: [Permission.EditionSync] })).not.toContain('fork-admin-settings')
+    expect(serverIds({ ...NOBODY, permissions: [Permission.ManageAppSettings] })).toContain('fork-admin-settings')
+    expect(serverIds(SUPERUSER)).toContain('fork-admin-settings')
+  })
+
   it('drops a grouping row once every child behind it is hidden', () => {
     const server = visibleSettingsNav({ ...NOBODY, permissions: [Permission.ManageBookDock] }).find((group) => group.id === 'server')
     expect(server?.items.map((item) => item.id)).not.toContain('users-access')

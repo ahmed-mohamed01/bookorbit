@@ -1063,6 +1063,16 @@ book-move and scanner paths the slot and flag cascade together.
 
 ## Current conflict surface (semantic, `-w`)
 
+### Absorb settings sync hooks
+
+Measured with `git diff -w --numstat upstream/main`.
+
+| File                          | Lines | Hook                                                                              |
+| ----------------------------- | ----: | --------------------------------------------------------------------------------- |
+| `server/src/app.module.ts`    |   2/0 | `AbsorbSettingsSyncModule` import and list entry, beside `CoverThumbnailsModule`. |
+| `packages/types/src/index.ts` |   1/0 | `export * from "./absorb-settings-sync"`.                                         |
+| `client/src/locales/en.json`  |  25/0 | `absorbSettingsSync.*` block, as `coverThumbnails.*`; no other locale touched.    |
+
 ### 2026-12-06 upstream merge hooks
 
 Measured with `git diff -w --numstat upstream/main`. Before is HEAD against its merge base.
@@ -2485,6 +2495,43 @@ pass-through to `resolveSlotArtifact`), `metadata/lib/cover.ts` (`THUMBNAIL_JPEG
 `app.module.ts` (module registration), `packages/types/src/index.ts` (one export). Fork-owned files
 touched: `ForkSettings.vue` (the section), `fork-settings-nav.ts` (search keywords), `en.json`
 (`coverThumbnails.*`). The first two hooks are generic and good candidates to propose upstream.
+
+## Absorb settings sync overlay
+
+The Absorb app stores one JSON blob of app settings per user on BookOrbit so a user's phones share them.
+A server-wide switch (`app_settings.fork_absorb_settings_sync_enabled`, `'true'` or `'false'`, off when
+missing) gates it. The blob lives in upstream's `user_preferences` table under the category
+`absorb_settings`, through upstream's `UserPreferencesRepository` (`findByCategory`, `upsert`), so there
+is no schema change and no migration. Nothing upstream walks all categories (the only other reader,
+`server-font.repository.ts`, filters on its own category), so the extra category breaks nothing.
+
+API (global prefix `/api/v1`):
+
+- `GET /absorb-settings-sync` returns `{ settings, updatedAt }`; 404 with nothing stored; 403 with
+  `errorCode: ABSORB_SETTINGS_SYNC_DISABLED` while the switch is off (the filter passes `errorCode`
+  through, as for `API_KEY_READ_ONLY`).
+- `PUT /absorb-settings-sync` with `{ settings }` (upstream's `UpsertUserPreferenceDto`, so nested keys
+  pass the whitelist untouched and an empty object is refused) returns 204; same 403.
+- Admin, `manage_app_settings`: `GET` and `PATCH {enabled}` on `/absorb-settings-sync/admin` return
+  `{ enabled, users: [{ userId, username, name, updatedAt, bytes }] }` (one join, newest first, `bytes` from
+  `octet_length(data::text)`); `DELETE .../admin/users/:userId` returns 204; `DELETE .../admin/users` returns
+  `{ deleted }`. Writes log `[absorb_settings_sync.*]` start, end and fail and carry `@Auditable`
+  (`AppSettingsUpdate`, so no new audit enum value).
+
+**Settings › System › Fork settings › Absorb settings sync** (`manage_app_settings`; a fork page of its own,
+route `settings-fork-admin`, nav item `fork-admin-settings` after Manga & Light Novels, not on the Edition sync
+page): the switch, the users with stored settings
+(name or username, last updated, size) each with a confirmed Purge, a confirmed Purge all, and an empty state.
+
+**Owned (fork-only) files:** `server/src/modules/absorb-settings-sync/` (module, service, repository,
+controller, DTO, tests), `packages/types/src/absorb-settings-sync.ts`, `client/src/features/absorb-settings-sync/`.
+Fork-owned files touched: `ForkAdminSettings.vue` (new page, one section per fork feature), `fork-routes.ts`
+(route, in `forkWebSerialSettingsRoutes`), `fork-settings-nav.ts` (item, in `forkWebSerialSettingsNav`),
+`en.json` (`absorbSettingsSync.*`), `uncovered-routes.fork.json` (six routes). `ForkSettings.vue` is untouched.
+
+**Hooks in upstream files:** `server/src/app.module.ts` (one import, one list entry),
+`packages/types/src/index.ts` (one export). The module provides `UserPreferencesRepository` itself, as
+upstream's `UserPreferencesModule` does, because upstream does not export it.
 
 ## Book Knowledge overlay (in progress, branch `claude/book-knowledge-v2`)
 

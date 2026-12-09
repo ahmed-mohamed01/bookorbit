@@ -1,4 +1,4 @@
-import { FileAudio, GitFork, Headphones, RefreshCw, Globe } from '@lucide/vue'
+import { FileAudio, GitFork, SlidersHorizontal, Headphones, RefreshCw, Globe } from '@lucide/vue'
 import { Permission } from '@bookorbit/types'
 import type { SettingsNavItem } from './settings-nav'
 
@@ -61,6 +61,15 @@ export const forkWebSerialSettingsNav: SettingsNavItem[] = [
     descriptionKey: 'settings.nav.descriptions.webSerials',
     icon: Globe,
     keywords: 'web serials manga novel suwayomi lightnovel crawler lncrawl chapters volumes download',
+    isVisible: (context) => context.isSuperuser || context.permissions.includes(Permission.ManageAppSettings),
+  },
+  {
+    id: 'fork-admin-settings',
+    routeName: 'settings-fork-admin',
+    labelKey: 'absorbSettingsSync.page.title',
+    descriptionKey: 'absorbSettingsSync.page.description',
+    icon: SlidersHorizontal,
+    keywords: 'fork settings absorb settings sync devices purge',
     isVisible: (context) => context.isSuperuser || context.permissions.includes(Permission.ManageAppSettings),
   },
 ]

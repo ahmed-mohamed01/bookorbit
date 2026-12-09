@@ -62,6 +62,17 @@ export const forkWebSerialSettingsRoutes: RouteRecordRaw[] = [
       title: () => t('webSerials.admin.title'),
     },
   },
+  {
+    path: 'fork-settings',
+    name: 'settings-fork-admin',
+    component: () => import('@/features/settings/ForkAdminSettings.vue'),
+    meta: {
+      maxWidth: 'max-w-3xl',
+      requiredPermission: Permission.ManageAppSettings,
+      permissionFallback: 'settings-account-profile',
+      title: () => t('absorbSettingsSync.page.title'),
+    },
+  },
 ]
 
 export const forkLibraryRoutes: RouteRecordRaw[] = [

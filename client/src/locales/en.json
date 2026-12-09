@@ -21952,6 +21952,35 @@
       "runFailed": "Couldn't start the thumbnail run."
     }
   },
+  "absorbSettingsSync": {
+    "page": {
+      "title": "Fork settings",
+      "description": "Settings for features this fork adds"
+    },
+    "heading": "Absorb settings sync",
+    "enable": {
+      "title": "Let Absorb sync settings between devices",
+      "help": "Users of the Absorb app can store their app settings on this server so their devices share them."
+    },
+    "empty": "No one has stored settings yet.",
+    "userMeta": "Updated {when}, {size}",
+    "purge": "Purge",
+    "purgeAll": "Purge all",
+    "purgeUserDialog": {
+      "title": "Purge stored settings?",
+      "description": "This deletes the Absorb settings stored for {name}. Their devices keep their own copy and can store it again."
+    },
+    "purgeAllDialog": {
+      "title": "Purge everyone's stored settings?",
+      "description": "This deletes the Absorb settings stored for every user. Devices keep their own copy and can store it again."
+    },
+    "loadFailed": "Couldn't load the Absorb settings sync status.",
+    "staleFailed": "Couldn't refresh this list. It may be out of date.",
+    "toast": {
+      "saveFailed": "Couldn't save the Absorb settings sync switch.",
+      "purgeFailed": "Couldn't purge the stored settings."
+    }
+  },
   "setupOverview": {
     "title": "How this is set up",
     "navDescription": "Every flow BookOrbit runs for you, with your own settings on it. Nothing here changes anything.",

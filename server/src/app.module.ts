@@ -124,6 +124,7 @@ import { EditionSyncModule } from './modules/edition-sync/edition-sync.module';
 import { AudioConvertModule } from './modules/audio-convert/audio-convert.module';
 import { ForkJobReorderModule } from './modules/fork-job-reorder/fork-job-reorder.module';
 import { CoverThumbnailsModule } from './modules/cover-thumbnails/cover-thumbnails.module';
+import { AbsorbSettingsSyncModule } from './modules/absorb-settings-sync/absorb-settings-sync.module'; // Fork
 import { PageLocatorModule } from './modules/page-locator/page-locator.module';
 import { YearReviewModule } from './modules/year-review/year-review.module';
 import { VisualMatchModule } from './modules/visual-match/visual-match.module';
@@ -266,6 +267,7 @@ import { BulkRunsModule } from './modules/bulk-runs/bulk-runs.module';
     AudioConvertModule,
     ForkJobReorderModule,
     CoverThumbnailsModule,
+    AbsorbSettingsSyncModule, // Fork
     PageLocatorModule,
     YearReviewModule,
     VisualMatchModule,
