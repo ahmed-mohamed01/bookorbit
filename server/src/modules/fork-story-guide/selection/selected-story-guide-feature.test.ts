@@ -66,7 +66,6 @@ it('uses the plain upstream feature and schedules every step to update a Plus gu
   const selected = feature.forPipeline();
   expect(Object.getPrototypeOf(selected)).toBe(StoryGuideFeature.prototype);
   expect(selected.pipeline).toBe(upstreamName);
-  expect(selected.modelChoices).toBeUndefined();
   expect(selected.coverageOf).toBeUndefined();
   const reuse = { kind: 'update' as const, models: {}, artifact: { pipeline: fullName, generation: 1, models: null } };
   expect(selected.stepsToRun(reuse)).toEqual(upstreamSteps);

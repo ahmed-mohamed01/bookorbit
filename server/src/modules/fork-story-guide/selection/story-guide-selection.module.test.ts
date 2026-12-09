@@ -90,11 +90,6 @@ describe('storyGuideSelectionProviders', () => {
     expect(feature.pipeline).toMatch(/\.w[a-zA-Z0-9]{15}\.ca\d+\.p27$/);
     expect(feature.pipeline.length).toBeLessThanOrEqual(40);
     const queuedPlus = feature.forPipeline();
-    const models = { fast: { connectionId: 1, model: 'm', effort: 'high' as const }, careful: { connectionId: 2, model: 'n' } };
-    expect(queuedPlus.modelChoices?.(models)).toEqual({
-      fast: { ...models.fast, effort: 'minimal' },
-      careful: { ...models.careful, effort: 'minimal' },
-    });
     await settings.update({ pipeline: 'plus', cards: false });
     expect(feature.pipeline).not.toBe(queuedPlus.pipeline);
     expect(feature.steps.map(({ id }) => id)).not.toContain('cards');
@@ -109,8 +104,6 @@ describe('storyGuideSelectionProviders', () => {
     expect(setValue).toHaveBeenCalledWith('ai.fork.story-guide', '{"pipeline":"upstream","cards":false}');
     expect(feature.pipeline).toBe(pipeline.select().name);
     expect(pipeline.select().kind).toBe('upstream');
-    expect(feature.modelChoices(models)).toBe(models);
-    expect(feature.forPipeline(queuedPlus.pipeline).modelChoices?.(models)).toEqual(queuedPlus.modelChoices?.(models));
     expect(feature.forPipeline(queuedPlus.pipeline).steps.map(({ id }) => id)).toContain('cards');
     await module.close();
   });

@@ -115,13 +115,11 @@ export class AiJobRunner {
   private async prepare(row: AiJobRow, owner: string, feature: AiFeature): Promise<AiJobModels> {
     if (!(await this.ports.settings.get(feature.id)).enabled) throw new AiJobPause('off');
     const slots = slotsOf(feature);
-    const recorded = row.models ?? {};
-    let models = feature.modelChoices?.(recorded) ?? recorded;
+    let models: AiJobModels = row.models ?? {};
     if (slots.some((slot) => !models[slot])) {
       const resolved = await this.ports.slots.resolve(feature.id, slots);
       if (resolved.missing.length > 0) throw new AiJobPause('slot-empty');
-      const choices = { ...models, ...resolved.models };
-      models = feature.modelChoices?.(choices) ?? choices;
+      models = { ...models, ...resolved.models };
       if (!(await this.jobs.setModels(row.id, owner, models))) throw new AiRunStopped();
       await this.activity.record(row.id, 'info', null, 'models_recorded', modelSummary(models));
     }

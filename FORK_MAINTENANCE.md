@@ -283,7 +283,7 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
   | Row | Commit                                             | Overlap                       | Verdict              | Reason                                                                                                                                         |
   | --- | -------------------------------------------------- | ----------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
   | T1  | `709cd0a3f`, `9f59146e3`                           | Story guide sharing           | Keep                 | Re-seat the fork pipeline, estimator and feature overrides. Read build stats on the basis artifact. The web tab uses upstream sharing actions. |
-  | T2  | `42f85086f`, `d76495c90`                           | AI quota                      | Wrap                 | Keep runner grouping, model choices and coverage. Book Knowledge maps quota to HTTP 503.                                                       |
+  | T2  | `42f85086f`, `d76495c90`                           | AI quota                      | Wrap                 | Keep runner grouping and coverage. Book Knowledge maps quota to HTTP 503.                                                                      |
   | T3  | `3c798fa2f`                                        | App info                      | Replace              | Use upstream app info and its update-check state in both workspaces.                                                                           |
   | T4  | `1666c87ed`                                        | Book changes                  | Replace              | Delete the fork smart-scope count cache. Announce fork writes outside upstream relays.                                                         |
   | T5  | `2a9e736b3`                                        | Work counts                   | Keep                 | Watchlist author monitoring reads the count through upstream entityCount. The palette retains fork rows.                                       |
@@ -1091,7 +1091,7 @@ Measured with `git diff -w --numstat upstream/main`. Before is HEAD against its 
 | `server/src/modules/series/series.service.ts`                       |       13/0 |       11/0 | Only `findOwnedVolumes` remains.                                                                                                  |
 | `server/src/modules/book/audiobook-ebook-progress-sync.service.ts`  |      99/16 |     100/16 | Overlay source resolver, timing index and fork clock beside upstream's generated timeline; cache key from `generatedTimelineKey`. |
 | `server/src/modules/read-aloud/read-aloud.module.ts`                |        1/0 |        1/1 | Fork worker exports beside upstream's `ReadAloudService`.                                                                         |
-| `server/src/modules/ai-jobs/ai-jobs.service.ts`                     |        4/3 |        4/3 | `forPipeline` beside upstream's `firstBuildId`.                                                                                   |
+| `server/src/modules/ai-jobs/ai-jobs.service.ts`                     |        4/3 |        2/2 | `forPipeline` beside upstream's `firstBuildId`.                                                                                   |
 | `pnpm-workspace.yaml`                                               |        2/0 |        2/0 | Align patch beside upstream's epub and ghost-story patches.                                                                       |
 | `server/src/modules/edition-sync/edition-sync-read-aloud-hashes.ts` | fork-owned | fork-owned | Writes upstream's `read_aloud_jobs.input.sourceHashes`; recheck every merge.                                                      |
 
@@ -1314,12 +1314,9 @@ Batch 2 adds the following line replacements. Counts are relative to the end of 
 
 ### Story Guide Plus narrator, card and request fixes
 
-| Upstream file                                              | Added | Removed | Hook                                                                                                       |
-| ---------------------------------------------------------- | ----: | ------: | ---------------------------------------------------------------------------------------------------------- |
-| None                                                       |     0 |       0 | Split narrator decisions and full-card line recovery live in the Plus overlay.                             |
-| `server/src/modules/ai-jobs/ai-job-runner.service.ts`      |     4 |       2 | Apply the optional feature model choices to recorded and newly resolved slots before execution and timing. |
-| `server/src/modules/ai-jobs/ai-jobs.service.ts`            |     2 |       1 | Apply the same model choices for current slot estimates.                                                   |
-| `server/src/modules/ai-jobs/ai-job-runner.service.test.ts` |    15 |       0 | Verify feature effort replaces both explicit and automatic slot effort.                                    |
+| Upstream file | Added | Removed | Hook                                                                           |
+| ------------- | ----: | ------: | ------------------------------------------------------------------------------ |
+| None          |     0 |       0 | Split narrator decisions and full-card line recovery live in the Plus overlay. |
 
 ### Story Guide Plus main-line series
 
@@ -2729,7 +2726,7 @@ fall back to the current selection. A queued Book Knowledge job starts the selec
 matching Book Knowledge unit cache and stores the concrete pipeline name with the finished artifact.
 
 The upstream factory, estimator and feature serve the upstream path directly. Plus retains its
-step versions, saved-mode lookup, model choices, series state, cut estimation and coverage. Build
+step versions, saved-mode lookup, series state, cut estimation and coverage. Build
 stats are recorded for both pipelines. When a legacy job publishes under a new name, the stored
 artifact supplies the pipeline for build stats and series publication. The optional coverage hook lets Plus lower engine coverage
 for cut builds. Existing format 1 Book Knowledge guides stay readable and show as outdated. The
@@ -2956,10 +2953,14 @@ people prompt. The accepted line makes the existing portrait rules eligible. Pro
 opening prose are withheld for full characters, and dated facts stay in the card. People guard
 is version 7 and profiles is version 29 (upstream + 25).
 
-Plus pins both slots' effort to `minimal` through the optional AI feature model choices hook,
-preserving the recorded connection and model. The same choices drive estimates, execution and
-timings. Plus wraps every model step, including reused upstream requests, and adds the larger
-of 4,096 tokens or the answer budget as reasoning headroom. Review reserves that extra room in
+Plus asks for effort `minimal` on every request. Upstream's client sends a slot's chosen level
+instead. A slot left on Automatic gets the model's own default on most providers: OpenRouter schema
+requests send no reasoning field unless the level was chosen, and Anthropic rejects `minimal`, so
+upstream retries without it. Pick an explicit level for Plus slots (GLM: Minimal or Low). The model
+choices hook that pinned `minimal` over the slot's level was removed on 2026-12-08: it hid the
+admin's setting and failed every Plus build on providers without `minimal`, such as Anthropic.
+Plus wraps every model step, including reused upstream requests, and adds 4,096 tokens of
+reasoning headroom to the answer budget. Review reserves that extra room in
 its input batching and people cards declare a 14,000-token answer budget for full batches.
 Every Plus model step gains one version. Assembly is upstream + 20. The pipeline is
 `x1.v030c04070e030608050t030204.ca20.p22` with world cards and
