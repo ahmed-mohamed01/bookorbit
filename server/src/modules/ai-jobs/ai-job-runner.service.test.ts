@@ -47,21 +47,6 @@ describe('AiJobRunner', () => {
     expect(h.saves.find((save) => save.step === 'names')).toBeDefined();
   });
 
-  it.each(['high', undefined] as const)("uses a feature's model choices over slot effort %s", async (effort) => {
-    const h = createRunnerHarness();
-    const recorded = { fast: { connectionId: 9, model: 'old-fast', effort }, careful: { connectionId: 9, model: 'old-careful', effort } };
-    Object.assign(h.feature, {
-      modelChoices: () => ({ fast: { ...recorded.fast, effort: 'minimal' }, careful: { ...recorded.careful, effort: 'minimal' } }),
-    });
-    const outcome = await h.run(h.job(2, { models: recorded }));
-    expect(h.client.calls.map((call) => [call.use?.model, call.use?.effort])).toEqual([
-      ['old-fast', 'minimal'],
-      ['old-fast', 'minimal'],
-      ['old-careful', 'minimal'],
-    ]);
-    expect(outcome).toMatchObject({ kind: 'completed', timings: [{ effort: 'minimal' }, { effort: 'minimal' }] });
-  });
-
   it('reports progress per step', async () => {
     const h = createRunnerHarness();
     await h.run(h.job(3));

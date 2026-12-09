@@ -1,18 +1,8 @@
-import type { AiJobModels } from '@bookorbit/types';
 import type { AiStep } from '../../ai-jobs/ai-feature';
 import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
 
 const PLUS_EFFORT = 'minimal' as const;
 const PLUS_REASONING_HEADROOM = 4096;
-
-export function plusModelChoices(models: AiJobModels): AiJobModels {
-  const { fast, careful } = models;
-  return {
-    ...models,
-    ...(fast && { fast: { ...fast, effort: PLUS_EFFORT } }),
-    ...(careful && { careful: { ...careful, effort: PLUS_EFFORT } }),
-  };
-}
 
 function plusOutputTokens(answerBudget: number): number {
   return answerBudget + PLUS_REASONING_HEADROOM;

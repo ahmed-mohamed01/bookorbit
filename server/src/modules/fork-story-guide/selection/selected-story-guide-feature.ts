@@ -1,4 +1,4 @@
-import type { AiJobEstimate, AiJobModels, AiJobSubjectRef, ForkStoryGuideBuildStats } from '@bookorbit/types';
+import type { AiJobEstimate, AiJobSubjectRef, ForkStoryGuideBuildStats } from '@bookorbit/types';
 
 import type { AiJobRow } from '../../../db/schema';
 import type { AiArtifactInfo } from '../../ai-jobs/ai-artifact.repository';
@@ -7,7 +7,6 @@ import type { AiJobsService } from '../../ai-jobs/ai-jobs.service';
 import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
 import type { SeriesStateService } from '../plus/series/series-state.service';
 import type { StoryGuideBuildStatsService } from '../build-stats/story-guide-build-stats.service';
-import { plusModelChoices } from '../plus/plus-model-requests';
 import type { StoryGuideEstimator } from '../../story-guides/story-guide-estimator.service';
 import { StoryGuideFeature } from '../../story-guides/story-guide.feature';
 import { PlusStoryGuideFeature } from './plus-story-guide-feature';
@@ -16,7 +15,6 @@ import type { SelectedStoryGuidePipeline } from './selected-story-guide-pipeline
 declare module '../../ai-jobs/ai-feature' {
   interface AiFeature<Subject extends AiSubject, Artifact> {
     forPipeline?(name?: string): AiFeature<Subject, Artifact>;
-    modelChoices?(models: AiJobModels): AiJobModels;
     /** Fork hook the worker calls once a completed job's artifact and step timings are saved. */
     published?(row: AiJobRow): Promise<void>;
   }
@@ -70,12 +68,11 @@ export class SelectedStoryGuideFeature extends StoryGuideFeature {
     });
   }
 
-  forPipeline(name?: string): StoryGuideFeature & Pick<AiFeature, 'modelChoices' | 'coverageOf'> {
+  forPipeline(name?: string): StoryGuideFeature & Pick<AiFeature, 'coverageOf'> {
     const pipeline = this.selection.select(name);
     const [texts, repository, settings, books, estimator] = this.shared;
     if (pipeline.kind === 'upstream') return new StoryGuideFeature(texts, repository, settings, books, this.upstreamEstimator, pipeline);
-    const feature = new PlusSeriesStoryGuideFeature([texts, repository, settings, books, estimator, pipeline], pipeline.name, this.series);
-    return Object.assign(feature, { modelChoices: plusModelChoices });
+    return new PlusSeriesStoryGuideFeature([texts, repository, settings, books, estimator, pipeline], pipeline.name, this.series);
   }
 
   override stepsToRun(reuse: Pick<AiEstimateReuse, 'kind' | 'models' | 'artifact'>): string[] {
@@ -92,10 +89,6 @@ export class SelectedStoryGuideFeature extends StoryGuideFeature {
 
   coverageOf(artifact: unknown): number {
     return this.forPipeline().coverageOf?.(artifact) ?? 1;
-  }
-
-  modelChoices(models: AiJobModels): AiJobModels {
-    return this.selection.select().kind === 'upstream' ? models : plusModelChoices(models);
   }
 
   async published(row: AiJobRow): Promise<void> {
