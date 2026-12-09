@@ -1,12 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import type { MonitoredReleaseItem, MonitoredWork } from '@bookorbit/types'
 import { chunk, bulkRequestPreview, isMissing, isReleased, releaseItemHasFormatToGet, sweptRowWorkIds } from './bulk-select'
-import { TODAY, workFixture } from '../testing/work-fixture'
+import { TODAY, audioOnlyEbookRelease, workFixture } from '../testing/work-fixture'
 
 const missing = workFixture({ id: 'missing' })
 const owned = workFixture({ id: 'owned', ownedFormats: ['ebook'] })
 const requested = workFixture({ id: 'requested', requestIds: { ebook: 1 }, requestStatuses: { ebook: 'downloading' } })
-const audioOnly = workFixture({ id: 'audio-only', ebookReleaseDate: null, ebookDatePrecision: null })
+const audioOnly = workFixture({
+  id: 'audio-only',
+  ebookReleaseDate: null,
+  ebookDatePrecision: null,
+  formatReleases: { ebook: audioOnlyEbookRelease() },
+})
+function classifiedLateEbook() {
+  const release = audioOnlyEbookRelease()
+  return { ...release, pattern: release.pattern && { ...release.pattern, class: 'unknown' as const, basis: 'none' as const } }
+}
 const upcoming = workFixture({ id: 'upcoming', ebookReleaseDate: '2999-01-01', audioReleaseDate: '2999-01-01' })
 
 describe('bulkRequestPreview', () => {
@@ -44,12 +53,37 @@ describe('bulkRequestPreview', () => {
       ebookDatePrecision: null,
       formatReleases: { ebook: probeRelease('expected', '2026-01-13') },
     })
-    const unlistedEbook = workFixture({ id: 'unlisted-ebook', formatReleases: { ebook: probeRelease('unlisted', null) } })
+    const audioOnlyEbook = workFixture({ id: 'audio-only-ebook', formatReleases: { ebook: audioOnlyEbookRelease() } })
 
-    const preview = bulkRequestPreview([expectedEbook, unlistedEbook], 'ebook', TODAY)
+    const preview = bulkRequestPreview([expectedEbook, audioOnlyEbook], 'ebook', TODAY)
 
     expect(preview.ebooks).toBe(1)
     expect(preview.skipped.no_ebook).toBe(1)
+  })
+
+  it('still requests an ebook that is only late, not audio-only', () => {
+    const late = workFixture({
+      id: 'late-ebook',
+      ebookReleaseDate: null,
+      ebookDatePrecision: null,
+      formatReleases: { ebook: classifiedLateEbook() },
+    })
+
+    const preview = bulkRequestPreview([late], 'ebook', TODAY)
+
+    expect(preview.ebooks).toBe(1)
+    expect(preview.skipped.no_ebook).toBe(0)
+  })
+
+  it('skips an ebook the probe has not classified yet when only the audiobook is dated', () => {
+    const unclassified = workFixture({
+      id: 'unclassified-ebook',
+      ebookReleaseDate: null,
+      ebookDatePrecision: null,
+      formatReleases: { ebook: { ...audioOnlyEbookRelease(), pattern: null } },
+    })
+
+    expect(bulkRequestPreview([unclassified], 'ebook', TODAY).skipped.no_ebook).toBe(1)
   })
 
   it('counts an upcoming format as requestable, as the server does', () => {

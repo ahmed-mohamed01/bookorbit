@@ -20147,7 +20147,41 @@
       "hideReleasesFormat": "Hide {format} releases",
       "requestStatus": "{format} request:",
       "collapse": "Collapse",
-      "expand": "Expand"
+      "expand": "Expand",
+      "pattern": {
+        "label": "{format} release estimate",
+        "expectedShort": "~{date}",
+        "expected": "{format} expected around {date}.",
+        "expectedOverdue": "{format} was expected around {date} and is now overdue.",
+        "expectedWindow": "{format} expected around {date} ({from} to {to}).",
+        "expectedWindowOverdue": "{format} was expected around {date} ({from} to {to}) and is now overdue.",
+        "printEdition": "{format} expected around {date}, the date of the print edition.",
+        "printEditionOverdue": "{format} was expected around {date}, the date of the print edition, and is now overdue.",
+        "series": {
+          "sameDay": "This series usually releases both formats together ({share} of {sample, plural, one {# book} other {# books}}).",
+          "ebookFirst": "In this series the audiobook usually follows the ebook ({share} of {sample, plural, one {# book} other {# books}}).",
+          "audioFirst": "In this series the ebook usually follows the audiobook ({share} of {sample, plural, one {# book} other {# books}}).",
+          "ebookFirstGap": "In this series the audiobook usually comes {gap} after the ebook ({share} of {sample, plural, one {# book} other {# books}}).",
+          "audioFirstGap": "In this series the ebook usually comes {gap} after the audiobook ({share} of {sample, plural, one {# book} other {# books}})."
+        },
+        "author": {
+          "sameDay": "This author usually releases both formats together ({share} of {sample, plural, one {# book} other {# books}}).",
+          "ebookFirst": "This author's audiobooks usually follow the ebook ({share} of {sample, plural, one {# book} other {# books}}).",
+          "audioFirst": "This author's ebooks usually follow the audiobook ({share} of {sample, plural, one {# book} other {# books}}).",
+          "ebookFirstGap": "This author's audiobooks usually come {gap} after the ebook ({share} of {sample, plural, one {# book} other {# books}}).",
+          "audioFirstGap": "This author's ebooks usually come {gap} after the audiobook ({share} of {sample, plural, one {# book} other {# books}})."
+        },
+        "gapWeeks": "about {count, plural, one {# week} other {# weeks}}",
+        "gapMonths": "about {count, plural, one {# month} other {# months}}",
+        "gapYears": "about {count, plural, one {a year} other {# years}}",
+        "audioOnly": "Audible Original: no ebook or print edition listed so far.",
+        "notListed": "Not listed yet.",
+        "notListedChecked": "Not listed yet, last checked {when}.",
+        "notConfirmed": "Not confirmed yet: no store listing confirms this date for this format.",
+        "notConfirmedChecked": "Not confirmed yet: no store listing confirms this date for this format, last checked {when}.",
+        "lookUp": "Click the date to look it up or set your own.",
+        "nextCheck": "Next check {when}."
+      }
     },
     "filters": {
       "title": "Filters",

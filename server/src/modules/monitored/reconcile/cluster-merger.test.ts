@@ -310,4 +310,14 @@ describe('mergeSeriesMemberships alias collapse', () => {
 
     expect(merged.ratings).toEqual({ goodreads: { average: 4.4, count: 900 } });
   });
+
+  it('marks the work an Audible Original when an Audible edition in the cluster is one', () => {
+    const original = mergeCluster(cluster(observation('hardcover'), observation('audible', { audioProgram: 'audible_original' })), '2026-12-09');
+    const plain = mergeCluster(cluster(observation('hardcover'), observation('audible')), '2026-12-09');
+    const notAudible = mergeCluster(cluster(observation('hardcover', { audioProgram: 'audible_original' })), '2026-12-09');
+
+    expect(original.audioProgram).toBe('audible_original');
+    expect(plain.audioProgram).toBeUndefined();
+    expect(notAudible.audioProgram).toBeUndefined();
+  });
 });

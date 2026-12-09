@@ -346,6 +346,9 @@ function handleCheckLibrary() {
             <MonitoredSlotDates
               :format="format"
               :row="row"
+              :release="work.formatReleases?.[format]"
+              :owned="state.owned.value"
+              :other-date="state.patternOtherDate.value"
               :label="state.chipLabel.value"
               :open="datesOpen"
               :can-manage="canManage"
@@ -540,8 +543,7 @@ function handleCheckLibrary() {
           <template v-for="(holder, index) in sharedWith" :key="holder.workId">
             <RouterLink :to="holderRoute(holder)" class="font-medium text-foreground underline-offset-2 hover:underline">{{
               holder.title
-            }}</RouterLink
-            ><span v-if="index < sharedWith.length - 1">,</span>
+            }}</RouterLink><span v-if="index < sharedWith.length - 1">,</span>
           </template>
         </p>
       </template>

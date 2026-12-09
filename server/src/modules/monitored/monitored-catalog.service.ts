@@ -943,6 +943,7 @@ export class MonitoredCatalogService {
       audioDatePrecision: work.audioDatePrecision,
       coverUrl: work.cover,
       audioCoverUrl: work.audioCover ?? null,
+      ...(work.audioProgram ? { audioProgram: work.audioProgram } : {}),
       description: work.description,
       verdict: result.verdict,
       flags: result.flags,

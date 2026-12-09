@@ -3,12 +3,13 @@ import { and, asc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { alias, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { MONITORED_FORMATS } from '@bookorbit/types';
-import type { MonitoredDatePrecision, MonitoredFormat } from '@bookorbit/types';
+import type { MonitoredAudioProgram, MonitoredDatePrecision, MonitoredFormat, MonitoredReleasePattern } from '@bookorbit/types';
 
 import { DB } from '../../db';
 import * as dbSchema from '../../db/schema';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { nextProbeCheckAt } from './release-probe/probe-decision';
+import { AUTHOR_HISTORY_PAIRS, HISTORY_YEARS, SERIES_HISTORY_PAIRS, type ReleaseHistoryRow } from './release-probe/release-pattern';
 import type { ProbeDecision, ProbeRowSnapshot, ProbeSnapshot, ProbeSuggestion } from './release-probe/release-probe.types';
 import { releaseDateRange } from './release-window';
 import { activeWorkCondition, releaseRangeOverlapsSql, visibleWorkCondition } from './monitored-work-conditions';
@@ -28,6 +29,8 @@ export interface ReleaseProbeWorkRef {
 export interface ReleaseProbeWork extends ReleaseProbeWorkRef {
   authorName: string;
   title: string;
+  seriesName: string | null;
+  audioProgram: MonitoredAudioProgram | null;
   ebookReleaseDate: string | null;
   ebookDatePrecision: MonitoredDatePrecision | null;
   audioReleaseDate: string | null;
@@ -40,7 +43,17 @@ export interface ReleaseProbeWork extends ReleaseProbeWorkRef {
 }
 
 export type ReleaseProbeOutcome = Partial<
-  Record<MonitoredFormat, { decision: ProbeDecision; nextCheckAt: Date; rescheduleOnly?: boolean; suggested?: ProbeSuggestion } | null>
+  Record<
+    MonitoredFormat,
+    {
+      decision: ProbeDecision;
+      nextCheckAt: Date;
+      rescheduleOnly?: boolean;
+      suggested?: ProbeSuggestion;
+      /** Left out by a caller that does not classify, which keeps whatever pattern the row holds. */
+      pattern?: MonitoredReleasePattern | null;
+    } | null
+  >
 >;
 
 export interface SaveReleaseProbeOutcomeResult {
@@ -50,6 +63,9 @@ export interface SaveReleaseProbeOutcomeResult {
 }
 
 const FORMATS_PER_WORK = 2;
+// One more than each basis uses, so leaving out the work being classified still leaves a full basis.
+const HISTORY_SERIES_ROWS = SERIES_HISTORY_PAIRS + 1;
+const HISTORY_AUTHOR_ROWS = AUTHOR_HISTORY_PAIRS + 1;
 const FORMATS = MONITORED_FORMATS;
 const LEDGER_RESET_TOLERANCE_DAYS = 14;
 
@@ -105,6 +121,21 @@ function userDateBaseline(kept: AnyPgColumn, replaced: AnyPgColumn): SQL {
     when ${table.status} = 'dated' and ${table.source} is not null and ${table.releaseDate} is not null then ${replaced}
     else null
   end`;
+}
+
+/** The stored shape of a release pattern; a null pattern clears every column. */
+function patternColumns(pattern: MonitoredReleasePattern | null, now: Date) {
+  return {
+    patternClass: pattern?.class ?? null,
+    patternBasis: pattern?.basis ?? null,
+    patternSample: pattern?.sample ?? null,
+    patternShare: pattern?.share ?? null,
+    expectedDate: pattern?.expectedDate ?? null,
+    expectedPrecision: pattern?.expectedPrecision ?? null,
+    expectedFrom: pattern?.expectedFrom ?? null,
+    expectedTo: pattern?.expectedTo ?? null,
+    patternComputedAt: pattern ? now : null,
+  };
 }
 
 /** Row-ordered selection costs one index walk instead of sorting the whole due set, so it over-reads and folds the formats back together here. */
@@ -511,6 +542,7 @@ export class MonitoredReleaseProbeStore {
           attempts: 0,
           lastErrorClass: null,
           ...(value.decision.source === 'user' ? { checkedAt: now } : {}),
+          ...(value.pattern !== undefined ? patternColumns(value.pattern, now) : {}),
         })
         .where(and(eq(schema.authorCatalogWorkReleases.workId, workId), eq(schema.authorCatalogWorkReleases.format, format)));
       if (value.suggested) await this.saveSuggestion(tx, workId, format, value.suggested, now);
@@ -553,6 +585,7 @@ export class MonitoredReleaseProbeStore {
           nextCheckAt: value.nextCheckAt,
           attempts: 0,
           lastErrorClass: null,
+          ...patternColumns(value.pattern ?? null, now),
         })),
       )
       .onConflictDoUpdate({
@@ -567,7 +600,18 @@ export class MonitoredReleaseProbeStore {
               // automatic check had found.
               autoChangedAt: null,
             }
-          : replacedColumns,
+          : {
+              ...replacedColumns,
+              patternClass: sql`excluded.pattern_class`,
+              patternBasis: sql`excluded.pattern_basis`,
+              patternSample: sql`excluded.pattern_sample`,
+              patternShare: sql`excluded.pattern_share`,
+              expectedDate: sql`excluded.expected_date`,
+              expectedPrecision: sql`excluded.expected_precision`,
+              expectedFrom: sql`excluded.expected_from`,
+              expectedTo: sql`excluded.expected_to`,
+              patternComputedAt: sql`excluded.pattern_computed_at`,
+            },
       });
   }
 
@@ -729,6 +773,64 @@ export class MonitoredReleaseProbeStore {
     });
   }
 
+  /**
+   * The paired history of a batch of monitors in one bounded read: per monitor only the most recent
+   * pairs of each series and of the author come back, one copy per book, never another owner's rows.
+   */
+  async findReleaseHistory(monitorIds: string[], today: string): Promise<ReleaseHistoryRow[]> {
+    if (!monitorIds.length) return [];
+    const earliest = `${Number(today.slice(0, 4)) - HISTORY_YEARS}${today.slice(4)}`;
+    const result = await this.db.execute(sql`
+      with pairs as (
+        select work.id as work_id,
+          work.monitor_author_id,
+          work.title,
+          work.series_name,
+          work.series_index,
+          work.ebook_release_date,
+          work.audio_release_date,
+          work.flags,
+          least(work.ebook_release_date, work.audio_release_date) as lead_date,
+          case
+            when work.series_name is not null and work.series_index is not null then 's:' || lower(work.series_name) || '#' || work.series_index
+            else 't:' || lower(work.title)
+          end as dedupe_key
+        from ${schema.authorCatalogWorks} as work
+        where work.monitor_author_id = any(array(select jsonb_array_elements_text(${JSON.stringify(monitorIds)}::jsonb)))
+          and work.ebook_release_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          and work.audio_release_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          and work.ebook_release_date <= ${today}
+          and work.audio_release_date <= ${today}
+          and least(work.ebook_release_date, work.audio_release_date) >= ${earliest}
+          and work.kind is null
+          and not (work.flags @> '["foreign_language"]'::jsonb)
+          and not (work.flags @> '["placeholder"]'::jsonb)
+      ), deduped as (
+        select pairs.*,
+          row_number() over (partition by monitor_author_id, dedupe_key order by lead_date desc, work_id) as copy_rank
+        from pairs
+      ), ranked as (
+        select deduped.*,
+          row_number() over (partition by monitor_author_id order by lead_date desc, work_id) as author_rank,
+          row_number() over (partition by monitor_author_id, lower(series_name) order by lead_date desc, work_id) as series_rank
+        from deduped
+        where copy_rank = 1
+      )
+      select work_id as "workId",
+        monitor_author_id as "monitorAuthorId",
+        title,
+        series_name as "seriesName",
+        series_index as "seriesIndex",
+        ebook_release_date as "ebookReleaseDate",
+        audio_release_date as "audioReleaseDate",
+        flags
+      from ranked
+      where author_rank <= ${HISTORY_AUTHOR_ROWS}
+        or (series_name is not null and series_rank <= ${HISTORY_SERIES_ROWS})
+    `);
+    return (result.rows as Array<Omit<ReleaseHistoryRow, 'kind'>>).map((row) => ({ ...row, kind: null }));
+  }
+
   async findForWorks(workIds: string[]): Promise<ReleaseProbeRow[]> {
     if (!workIds.length) return [];
     return this.db.select().from(schema.authorCatalogWorkReleases).where(inArray(schema.authorCatalogWorkReleases.workId, workIds));
@@ -748,6 +850,8 @@ export class MonitoredReleaseProbeStore {
           ownerUserId: schema.monitoredAuthors.ownerUserId,
           authorName: schema.monitoredAuthors.authorName,
           title: schema.authorCatalogWorks.title,
+          seriesName: schema.authorCatalogWorks.seriesName,
+          audioProgram: schema.authorCatalogWorks.audioProgram,
           ebookReleaseDate: schema.authorCatalogWorks.ebookReleaseDate,
           ebookDatePrecision: schema.authorCatalogWorks.ebookDatePrecision,
           audioReleaseDate: schema.authorCatalogWorks.audioReleaseDate,

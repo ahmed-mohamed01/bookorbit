@@ -285,6 +285,9 @@ export function mergeCluster(cluster: WorkCluster, today: string): MergedWork {
     cover: cover.value,
     coverSource: cover.source,
     audioCover: firstValue(observations, ['audible'], (observation) => observation.cover).value,
+    ...(observations.some((observation) => observation.source === 'audible' && observation.audioProgram === 'audible_original')
+      ? { audioProgram: 'audible_original' as const }
+      : {}),
     description,
     hasDesc: observations.some((observation) => observation.hasDesc),
     sources,

@@ -3,6 +3,8 @@ import {
   MONITORED_FORMATS,
   MONITORED_MARK_KINDS,
   MONITORED_RELEASE_DATE_SOURCES,
+  MONITORED_RELEASE_PATTERN_BASES,
+  MONITORED_RELEASE_PATTERN_CLASSES,
   MONITORED_RELEASE_PROBE_STATUSES,
   MONITORED_WORK_KINDS,
   MONITORED_WORK_STATES,
@@ -72,6 +74,66 @@ describe('monitored CHECK SQL matches shared constants', () => {
     expect(checkValues(authorCatalogWorkReleases, 'author_catalog_work_releases_source_chk').sort()).toEqual(
       [...MONITORED_RELEASE_DATE_SOURCES].sort(),
     );
+  });
+});
+
+describe('release pattern columns', () => {
+  const patternColumns = [
+    ['pattern_class', 'varchar(12)'],
+    ['pattern_basis', 'varchar(20)'],
+    ['pattern_sample', 'smallint'],
+    ['pattern_share', 'smallint'],
+    ['expected_date', 'varchar(10)'],
+    ['expected_precision', 'varchar(5)'],
+    ['expected_from', 'varchar(10)'],
+    ['expected_to', 'varchar(10)'],
+    ['pattern_computed_at', 'timestamp with time zone'],
+  ];
+
+  it('accepts exactly the declared pattern classes and bases on both schema copies', () => {
+    expect(checkValues(authorCatalogWorkReleases, 'author_catalog_work_releases_pattern_class_chk').sort()).toEqual(
+      [...MONITORED_RELEASE_PATTERN_CLASSES].sort(),
+    );
+    expect(checkValues(authorCatalogWorkReleases, 'author_catalog_work_releases_pattern_basis_chk').sort()).toEqual(
+      [...MONITORED_RELEASE_PATTERN_BASES].sort(),
+    );
+    for (const [name, values] of [
+      ['author_catalog_work_releases_pattern_class_chk', MONITORED_RELEASE_PATTERN_CLASSES],
+      ['author_catalog_work_releases_pattern_basis_chk', MONITORED_RELEASE_PATTERN_BASES],
+    ] as const) {
+      const guardAt = MONITORED_SCHEMA_SQL.indexOf(`WHERE conname = '${name}'`);
+      const block = MONITORED_SCHEMA_SQL.slice(guardAt, MONITORED_SCHEMA_SQL.indexOf('END $$;', guardAt));
+      expect(guardAt).toBeGreaterThan(0);
+      expect(
+        [...block.matchAll(/'([a-z_]+)'/g)]
+          .map((match) => match[1])
+          .slice(1)
+          .sort(),
+      ).toEqual([...values].sort());
+    }
+  });
+
+  it('adds the nullable pattern columns to existing release rows on both schema copies', () => {
+    const config = getTableConfig(authorCatalogWorkReleases);
+    for (const [name, type] of patternColumns) {
+      expect(config.columns.find((column) => column.name === name)?.notNull).toBe(false);
+      expect(MONITORED_SCHEMA_SQL).toContain(`ADD COLUMN IF NOT EXISTS "${name}" ${type}`);
+    }
+  });
+
+  it('spreads each unclassified row whose cadence can change over three days, and never touches a classified one', () => {
+    expect(MONITORED_SCHEMA_SQL).toContain(
+      `UPDATE "author_catalog_work_releases" SET "next_check_at" = least("next_check_at", now() + random() * interval '3 days') WHERE "pattern_class" IS NULL AND ("status" = 'unlisted' OR ("status" = 'expected' AND "release_date" IS NULL)) AND "next_check_at" > now();`,
+    );
+    expect(MONITORED_SCHEMA_SQL).not.toContain('SET "next_check_at" = now()');
+    expect(MONITORED_SCHEMA_SQL.indexOf('WHERE "pattern_class" IS NULL AND ("status" = \'unlisted\'')).toBeGreaterThan(
+      MONITORED_SCHEMA_SQL.indexOf('ADD COLUMN IF NOT EXISTS "pattern_class"'),
+    );
+  });
+
+  it('adds the nullable Audible program column to catalog works on both schema copies', () => {
+    expect(getTableConfig(authorCatalogWorks).columns.find((column) => column.name === 'audio_program')?.notNull).toBe(false);
+    expect(MONITORED_SCHEMA_SQL).toContain('ALTER TABLE "author_catalog_works" ADD COLUMN IF NOT EXISTS "audio_program" varchar(20);');
   });
 });
 

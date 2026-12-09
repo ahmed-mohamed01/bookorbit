@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildHardcoverEvidence, mapHardcoverProbeBook } from './hardcover-edition-evidence';
+import { buildHardcoverEvidence, editionFormatOf, mapHardcoverProbeBook } from './hardcover-edition-evidence';
 import type { HardcoverProbeBook } from './release-probe.types';
 
 const edition = (values: Partial<HardcoverProbeBook['editions'][number]>): HardcoverProbeBook['editions'][number] => ({
@@ -39,7 +39,7 @@ describe('buildHardcoverEvidence', () => {
       strength: 'strong',
       seeds: ['B0H8T5TBBS', 'B0H8SY9QMX'],
     });
-    expect(evidence.physical).toEqual({ count: 0, seeds: [] });
+    expect(evidence.physical).toEqual({ count: 0, date: null, precision: null, seeds: [] });
   });
 
   it('seeds the Amazon walk from a physical edition ISBN without dating it', () => {
@@ -52,7 +52,7 @@ describe('buildHardcoverEvidence', () => {
       TODAY,
     );
 
-    expect(evidence.physical).toEqual({ count: 1, seeds: ['0356513017'] });
+    expect(evidence.physical).toEqual({ count: 1, date: null, precision: null, seeds: ['0356513017'] });
     expect(evidence.ebook.count).toBe(0);
     expect(evidence.audiobook.count).toBe(0);
   });
@@ -154,7 +154,7 @@ describe('buildHardcoverEvidence', () => {
 
     expect(evidence.ebook.count).toBe(0);
     expect(evidence.audiobook.count).toBe(1);
-    expect(evidence.physical).toEqual({ count: 1, seeds: ['123456789X'] });
+    expect(evidence.physical).toEqual({ count: 1, date: '2026-09-01', precision: 'day', seeds: ['123456789X'] });
   });
 
   it('keeps the evidence of a work whose editions are all German', () => {
@@ -213,7 +213,10 @@ describe('buildHardcoverEvidence', () => {
       releaseDate: '2027-01-02',
       editions: [
         {
+          id: null,
           readingFormatId: 4,
+          editionFormat: null,
+          publisherName: null,
           releaseDate: '2027-01-02',
           asin: null,
           isbn13: null,
@@ -223,5 +226,96 @@ describe('buildHardcoverEvidence', () => {
         },
       ],
     });
+  });
+
+  it('maps the edition id, format text and publisher', () => {
+    const [mapped] = mapHardcoverProbeBook({
+      slug: 'book',
+      release_date: null,
+      editions: [
+        {
+          id: 42,
+          reading_format_id: 1,
+          edition_format: 'Kindle Edition',
+          publisher: { name: 'Saga Press' },
+          release_date: '2027-01-05',
+          asin: 'B0KINDLE01',
+          isbn_13: null,
+          isbn_10: null,
+          users_count: 30,
+          language: null,
+        },
+      ],
+    }).editions;
+
+    expect(mapped).toMatchObject({ id: 42, editionFormat: 'Kindle Edition', publisherName: 'Saga Press' });
+    expect(mapped).not.toHaveProperty('createdAt');
+  });
+});
+
+describe('editionFormatOf', () => {
+  it.each([
+    [1, 'Kindle Edition', 'ebook'],
+    [1, 'ebook', 'ebook'],
+    [1, 'E-book', 'ebook'],
+    [1, 'EPUB', 'ebook'],
+    [1, 'Nook', 'ebook'],
+    [1, 'Kobo eBook', 'ebook'],
+    [1, 'Hardcover', 'physical'],
+    [1, null, 'physical'],
+    [2, 'Kindle Edition', 'audiobook'],
+    [4, 'Paperback', 'ebook'],
+    [null, 'Kindle Edition', undefined],
+  ] as const)('reads id %s with format text %s as %s', (readingFormatId, editionFormat, expected) => {
+    expect(editionFormatOf({ readingFormatId, editionFormat })).toBe(expected);
+  });
+
+  it('dates The Infinite Extent ebook from a Kindle edition Hardcover filed as print', () => {
+    const evidence = buildHardcoverEvidence(
+      {
+        slug: 'the-infinite-extent',
+        releaseDate: '2026-09-10',
+        editions: [
+          edition({ readingFormatId: 2, releaseDate: '2026-09-10', asin: 'B0H8T5TBBS', usersCount: 164, publisherName: 'Audible Originals' }),
+          edition({ id: 7, readingFormatId: 1, editionFormat: 'Kindle', releaseDate: '2027-01-05', usersCount: 30 }),
+        ],
+      },
+      '2026-12-09',
+    );
+
+    expect(evidence.ebook).toMatchObject({ count: 1, date: '2027-01-05', precision: 'day', strength: 'strong' });
+    expect(evidence.physical).toEqual({ count: 0, date: null, precision: null, seeds: [] });
+    expect(evidence.audibleOriginal).toBe(true);
+  });
+
+  it('dates the physical evidence from the earliest strong print edition only', () => {
+    const evidence = buildHardcoverEvidence(
+      {
+        slug: 'print-first',
+        releaseDate: '2027-01-05',
+        editions: [
+          edition({ readingFormatId: 1, releaseDate: '2026-12-01' }),
+          edition({ readingFormatId: 1, releaseDate: '2027-02-01', isbn13: '9781668000001' }),
+          edition({ readingFormatId: 1, releaseDate: '2027-01-05', isbn13: '9781668000002' }),
+        ],
+      },
+      '2026-12-09',
+    );
+
+    expect(evidence.physical).toMatchObject({ count: 3, date: '2027-01-05', precision: 'day' });
+    expect(evidence.audibleOriginal).toBe(false);
+  });
+
+  it('does not take an Audible Originals publisher on a print edition as an Original', () => {
+    const evidence = buildHardcoverEvidence(
+      {
+        slug: 'print-only',
+        releaseDate: null,
+        editions: [edition({ readingFormatId: 1, publisherName: 'Audible Originals' })],
+      },
+      '2026-12-09',
+    );
+
+    expect(evidence.audibleOriginal).toBe(false);
   });
 });

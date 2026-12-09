@@ -4,7 +4,8 @@ import type { ProviderConfigurations } from '@bookorbit/types';
 
 import { ProviderThrottleError } from '../metadata-fetch/provider-throttle.error';
 import { MonitoredReleaseProbeService } from './monitored-release-probe.service';
-import type { ReleaseProbeRow, ReleaseProbeWork } from './monitored-release-probe-store.service';
+import type { ReleaseProbeOutcome, ReleaseProbeRow, ReleaseProbeWork } from './monitored-release-probe-store.service';
+import type { ReleaseHistoryRow } from './release-probe/release-pattern';
 
 function config(patch: Partial<ProviderConfigurations['amazon']> = {}): ProviderConfigurations {
   return {
@@ -38,6 +39,15 @@ function release(format: ReleaseProbeRow['format'], patch: Partial<ReleaseProbeR
     nextCheckAt: new Date('2026-09-18T00:00:00.000Z'),
     attempts: 0,
     lastErrorClass: null,
+    patternClass: null,
+    patternBasis: null,
+    patternSample: null,
+    patternShare: null,
+    expectedDate: null,
+    expectedPrecision: null,
+    expectedFrom: null,
+    expectedTo: null,
+    patternComputedAt: null,
     ...patch,
   };
 }
@@ -49,6 +59,8 @@ function work(patch: Partial<ReleaseProbeWork> = {}): ReleaseProbeWork {
     ownerUserId: 1,
     authorName: 'James S. A. Corey',
     title: 'The Infinite Extent',
+    seriesName: null,
+    audioProgram: null,
     ebookReleaseDate: '2026-09-10',
     ebookDatePrecision: 'day',
     audioReleaseDate: '2026-09-10',
@@ -88,10 +100,12 @@ function harness(
     hardcoverError?: unknown;
     appleResult?: { releaseDate: string; trackId: number } | null;
     appleError?: unknown;
+    history?: ReleaseHistoryRow[];
   } = {},
 ) {
   const works = options.works ?? [work()];
   const store = {
+    findReleaseHistory: vi.fn().mockResolvedValue(options.history ?? []),
     findDueWorks: vi.fn().mockResolvedValue(works),
     findPendingWorksForMonitor: vi.fn().mockResolvedValue(works),
     findWork: vi.fn().mockResolvedValue(works[0] ?? null),
@@ -289,8 +303,24 @@ describe('MonitoredReleaseProbeService', () => {
       today: now.toISOString().slice(0, 10),
       apple: { tick: 0, owner: 0 },
       amazon: { tick: 0, owner: 0 },
-      stats: { hardcoverQueries: 0, appleRequests: 0, amazonPages: 0, dated: 0, expected: 0, unlisted: 0, suggested: 0, ledgerResets: 0, failed: 0 },
+      stats: {
+        hardcoverQueries: 0,
+        appleRequests: 0,
+        amazonPages: 0,
+        dated: 0,
+        expected: 0,
+        unlisted: 0,
+        suggested: 0,
+        ledgerResets: 0,
+        failed: 0,
+        patternSameDay: 0,
+        patternEbookFirst: 0,
+        patternAudioFirst: 0,
+        patternAudioOnly: 0,
+        burst: 0,
+      },
       disabled: false,
+      history: new Map(),
     }));
 
     await service.runScheduledProbe();
@@ -306,8 +336,24 @@ describe('MonitoredReleaseProbeService', () => {
       today: now.toISOString().slice(0, 10),
       apple: { tick: 0, owner: 0 },
       amazon: { tick: 0, owner: 0 },
-      stats: { hardcoverQueries: 0, appleRequests: 0, amazonPages: 0, dated: 0, expected: 0, unlisted: 0, suggested: 0, ledgerResets: 0, failed: 0 },
+      stats: {
+        hardcoverQueries: 0,
+        appleRequests: 0,
+        amazonPages: 0,
+        dated: 0,
+        expected: 0,
+        unlisted: 0,
+        suggested: 0,
+        ledgerResets: 0,
+        failed: 0,
+        patternSameDay: 0,
+        patternEbookFirst: 0,
+        patternAudioFirst: 0,
+        patternAudioOnly: 0,
+        burst: 0,
+      },
       disabled: false,
+      history: new Map(),
     }));
 
     await service.runScheduledProbe();
@@ -674,8 +720,24 @@ describe('MonitoredReleaseProbeService', () => {
       today: now.toISOString().slice(0, 10),
       apple: { tick: 0, owner: 0 },
       amazon: { tick: 1, owner: 1 },
-      stats: { hardcoverQueries: 0, appleRequests: 0, amazonPages: 0, dated: 0, expected: 0, unlisted: 0, suggested: 0, ledgerResets: 0, failed: 0 },
+      stats: {
+        hardcoverQueries: 0,
+        appleRequests: 0,
+        amazonPages: 0,
+        dated: 0,
+        expected: 0,
+        unlisted: 0,
+        suggested: 0,
+        ledgerResets: 0,
+        failed: 0,
+        patternSameDay: 0,
+        patternEbookFirst: 0,
+        patternAudioFirst: 0,
+        patternAudioOnly: 0,
+        burst: 0,
+      },
       disabled: false,
+      history: new Map(),
     };
 
     const evidence = await Reflect.apply(
@@ -707,8 +769,24 @@ describe('MonitoredReleaseProbeService', () => {
       today: now.toISOString().slice(0, 10),
       apple: { tick: 0, owner: 0 },
       amazon: { tick: 2, owner: 2 },
-      stats: { hardcoverQueries: 0, appleRequests: 0, amazonPages: 0, dated: 0, expected: 0, unlisted: 0, suggested: 0, ledgerResets: 0, failed: 0 },
+      stats: {
+        hardcoverQueries: 0,
+        appleRequests: 0,
+        amazonPages: 0,
+        dated: 0,
+        expected: 0,
+        unlisted: 0,
+        suggested: 0,
+        ledgerResets: 0,
+        failed: 0,
+        patternSameDay: 0,
+        patternEbookFirst: 0,
+        patternAudioFirst: 0,
+        patternAudioOnly: 0,
+        burst: 0,
+      },
       disabled: false,
+      history: new Map(),
     };
 
     const evidence = await Reflect.apply(
@@ -995,8 +1073,24 @@ describe('MonitoredReleaseProbeService', () => {
       today: now.toISOString().slice(0, 10),
       apple: { tick: 0, owner: 0 },
       amazon: { tick: 0, owner: 0 },
-      stats: { hardcoverQueries: 0, appleRequests: 0, amazonPages: 0, dated: 0, expected: 0, unlisted: 0, suggested: 0, ledgerResets: 0, failed: 0 },
+      stats: {
+        hardcoverQueries: 0,
+        appleRequests: 0,
+        amazonPages: 0,
+        dated: 0,
+        expected: 0,
+        unlisted: 0,
+        suggested: 0,
+        ledgerResets: 0,
+        failed: 0,
+        patternSameDay: 0,
+        patternEbookFirst: 0,
+        patternAudioFirst: 0,
+        patternAudioOnly: 0,
+        burst: 0,
+      },
       disabled: false,
+      history: new Map(),
     }));
 
     await service.runScheduledProbe();
@@ -1354,5 +1448,238 @@ describe('MonitoredReleaseProbeService user dates', () => {
     ).rejects.toMatchObject({ status: 409, message: 'The release date probe is turned off' });
 
     expect(store.saveOutcome).not.toHaveBeenCalled();
+  });
+});
+
+describe('MonitoredReleaseProbeService release patterns', () => {
+  const HOUR = 3_600_000;
+  const DAY = 86_400_000;
+
+  function efHistory(monitorAuthorId = 'monitor-1'): ReleaseHistoryRow[] {
+    return [
+      ['14', '2023-01-10', '2023-01-10'],
+      ['15', '2023-07-11', '2023-07-11'],
+      ['16', '2024-01-09', '2024-01-09'],
+      ['17', '2024-07-09', '2024-07-09'],
+      ['18', '2025-01-07', '2025-02-04'],
+      ['19', '2025-07-08', '2025-07-10'],
+    ].map(([index, ebook, audio]) => ({
+      workId: `${monitorAuthorId}:ef-${index}`,
+      monitorAuthorId,
+      title: `Expeditionary Force ${index}`,
+      seriesName: 'Expeditionary Force',
+      seriesIndex: index,
+      ebookReleaseDate: ebook,
+      audioReleaseDate: audio,
+      kind: null,
+      flags: [],
+    }));
+  }
+
+  function lastRide(patch: Partial<ReleaseProbeWork> = {}): ReleaseProbeWork {
+    return work({
+      id: 'last-ride',
+      title: 'Last Ride',
+      authorName: 'Craig Alanson',
+      seriesName: 'Expeditionary Force',
+      ebookReleaseDate: null,
+      ebookDatePrecision: null,
+      audioReleaseDate: '2026-12-08',
+      audioDatePrecision: 'day',
+      hardcoverSlug: 'last-ride',
+      releases: [release('ebook', { workId: 'last-ride' }), release('audiobook', { workId: 'last-ride' })],
+      ...patch,
+    });
+  }
+
+  const audibleEdition = { reading_format_id: 2, release_date: '2026-12-08', asin: 'B0LASTRIDE', users_count: 12 };
+
+  function saved(store: { saveOutcome: { mock: { calls: unknown[][] } } }): { outcome: ReleaseProbeOutcome; now: Date } {
+    const [, outcome, now] = store.saveOutcome.mock.calls[0] as [unknown, ReleaseProbeOutcome, Date];
+    return { outcome, now };
+  }
+
+  async function atTime<T>(at: string, run: () => Promise<T>): Promise<T> {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(at));
+    try {
+      return await run();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it('expects the Last Ride ebook on the audio release day and looks again in 6 hours', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const { service, store } = harness({
+      works: [lastRide()],
+      hardcoverResult: [hardcoverBook('last-ride', [audibleEdition])],
+      history: efHistory(),
+    });
+
+    await atTime('2026-12-08T14:38:00.000Z', () => service.runScheduledProbe());
+
+    expect(store.findReleaseHistory).toHaveBeenCalledOnce();
+    expect(store.findReleaseHistory).toHaveBeenCalledWith(['monitor-1'], '2026-12-08');
+    const { outcome, now } = saved(store);
+    const ebook = outcome.ebook!;
+    expect(ebook.decision).toMatchObject({ status: 'unlisted', releaseDate: null, overlay: 'clear' });
+    expect(ebook.pattern).toEqual({
+      class: 'same_day',
+      basis: 'series',
+      sample: 6,
+      share: 5,
+      expectedDate: '2026-12-08',
+      expectedPrecision: 'day',
+      expectedFrom: '2026-12-08',
+      expectedTo: '2026-12-08',
+    });
+    expect(ebook.nextCheckAt.getTime() - now.getTime()).toBe(6 * HOUR);
+    expect(log).toHaveBeenCalledWith(
+      '[monitored.release_probe.pattern] [end] workId="last-ride" format=ebook class=same_day basis=series sample=6 - release pattern changed',
+    );
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('patternSameDay=1 patternEbookFirst=0 patternAudioFirst=0 patternAudioOnly=0 burst=1'));
+    log.mockRestore();
+  });
+
+  it('dates the Last Ride ebook from the Kindle edition and reads the class off the work', async () => {
+    const { service, store } = harness({
+      works: [lastRide()],
+      hardcoverResult: [
+        hardcoverBook('last-ride', [audibleEdition, { reading_format_id: 4, release_date: '2026-12-08', asin: 'B0KINDLE01', users_count: 0 }]),
+      ],
+      history: efHistory(),
+    });
+
+    await atTime('2026-12-08T22:00:00.000Z', () => service.runScheduledProbe());
+
+    const ebook = saved(store).outcome.ebook!;
+    expect(ebook.decision).toMatchObject({ status: 'dated', releaseDate: '2026-12-08', source: 'hardcover_edition' });
+    expect(ebook.pattern).toMatchObject({ class: 'same_day', basis: 'observed', expectedDate: null });
+  });
+
+  it('logs a pattern once and stays quiet while the stored row already carries it', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const stored = lastRide({
+      releases: [
+        release('ebook', { workId: 'last-ride', status: 'unlisted', source: 'hardcover_edition', patternClass: 'same_day', patternBasis: 'series' }),
+        release('audiobook', { workId: 'last-ride', status: 'dated', source: 'audible', releaseDate: '2026-12-08', datePrecision: 'day' }),
+      ],
+    });
+    const { service } = harness({ works: [stored], hardcoverResult: [hardcoverBook('last-ride', [audibleEdition])], history: efHistory() });
+
+    await atTime('2026-12-08T14:38:00.000Z', () => service.runScheduledProbe());
+
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('format=ebook class=same_day'));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('format=audiobook class=same_day basis=series'));
+    log.mockRestore();
+  });
+
+  it('keeps an Audible Original ebook audio only and checks it daily inside the sibling window', async () => {
+    const exoplanet = lastRide({
+      id: 'exoplanet',
+      title: 'Exoplanet',
+      seriesName: null,
+      audioProgram: 'audible_original',
+      audioReleaseDate: '2026-11-05',
+      hardcoverSlug: 'exoplanet',
+      releases: [release('ebook', { workId: 'exoplanet' }), release('audiobook', { workId: 'exoplanet' })],
+    });
+    const { service, store } = harness({
+      works: [exoplanet],
+      hardcoverResult: [hardcoverBook('exoplanet', [{ ...audibleEdition, release_date: '2026-11-05' }])],
+      history: efHistory(),
+    });
+
+    await atTime('2026-11-10T09:00:00.000Z', () => service.runScheduledProbe());
+
+    const { outcome, now } = saved(store);
+    const ebook = outcome.ebook!;
+    expect(ebook.pattern).toMatchObject({ class: 'audio_only', basis: 'audible_original', expectedDate: null });
+    expect(ebook.nextCheckAt.getTime() - now.getTime()).toBe(DAY);
+  });
+
+  it('pulls the ebook of an owned audiobook into the daily window from the catalog date', async () => {
+    const owned = lastRide({
+      ownedFormats: ['audiobook'],
+      audioReleaseDate: '2026-12-01',
+      releases: [release('ebook', { workId: 'last-ride' })],
+    });
+    const { service, store } = harness({ works: [owned], hardcoverResult: [hardcoverBook('last-ride', [audibleEdition])], history: efHistory() });
+
+    await atTime('2026-12-09T09:00:00.000Z', () => service.runScheduledProbe());
+
+    const { outcome, now } = saved(store);
+    const ebook = outcome.ebook!;
+    expect(outcome.audiobook).toBeNull();
+    expect(ebook.pattern).toMatchObject({ class: 'same_day', basis: 'series', expectedDate: '2026-12-01' });
+    expect(ebook.nextCheckAt.getTime() - now.getTime()).toBe(DAY);
+  });
+
+  it('dates The Infinite Extent ebook from its misfiled Kindle edition over the catalog date', async () => {
+    const extent = work({
+      audioProgram: 'audible_original',
+      ebookReleaseDate: '2027-01-10',
+      ebookDatePrecision: 'day',
+      audioReleaseDate: '2026-09-10',
+      audioDatePrecision: 'day',
+    });
+    const { service, store } = harness({
+      works: [extent],
+      hardcoverResult: [
+        hardcoverBook('the-infinite-extent', [
+          { reading_format_id: 2, release_date: '2026-09-10', asin: 'B0H8T5TBBS', users_count: 164, publisher: { name: 'Audible Originals' } },
+          { id: 7, reading_format_id: 1, edition_format: 'Kindle', release_date: '2027-01-05', users_count: 30 },
+        ]),
+      ],
+    });
+
+    await atTime('2026-12-09T09:00:00.000Z', () => service.runScheduledProbe());
+
+    const ebook = saved(store).outcome.ebook!;
+    expect(ebook.decision).toMatchObject({ status: 'dated', releaseDate: '2027-01-05', source: 'hardcover_edition' });
+    expect(ebook.pattern).toMatchObject({ class: 'audio_first', basis: 'observed' });
+  });
+
+  it('reads the history of every monitor in the batch in one query', async () => {
+    const other = lastRide({ id: 'other', monitorAuthorId: 'monitor-2', ownerUserId: 2, hardcoverSlug: 'last-ride' });
+    const { service, store } = harness({
+      works: [lastRide(), other],
+      hardcoverResult: [hardcoverBook('last-ride', [audibleEdition])],
+      history: [...efHistory(), ...efHistory('monitor-2')],
+    });
+
+    await atTime('2026-12-08T14:38:00.000Z', () => service.runScheduledProbe());
+
+    expect(store.findReleaseHistory).toHaveBeenCalledOnce();
+    expect(store.findReleaseHistory).toHaveBeenCalledWith(['monitor-1', 'monitor-2'], '2026-12-08');
+    expect(store.saveOutcome).toHaveBeenCalledTimes(2);
+  });
+
+  it('still decides and stores a work when the history read fails', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service, store } = harness({ works: [lastRide()], hardcoverResult: [hardcoverBook('last-ride', [audibleEdition])] });
+    store.findReleaseHistory.mockRejectedValue(new Error('connection "reset"'));
+
+    await atTime('2026-12-08T14:38:00.000Z', () => service.runScheduledProbe());
+
+    const ebook = saved(store).outcome.ebook!;
+    expect(ebook.pattern).toMatchObject({ class: 'unknown', basis: 'none' });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[monitored.release_probe.history] [fail] monitors=1'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('error="connection \\"reset\\""'));
+    warn.mockRestore();
+  });
+
+  it('reads the history for an on-demand refresh of one work', async () => {
+    const { service, store } = harness({
+      works: [lastRide()],
+      hardcoverResult: [hardcoverBook('last-ride', [audibleEdition])],
+      history: efHistory(),
+    });
+
+    await atTime('2026-12-08T14:38:00.000Z', () => service.refreshWork({ id: 'monitor-1', ownerUserId: 1 }, 'last-ride'));
+
+    expect(store.findReleaseHistory).toHaveBeenCalledWith(['monitor-1'], '2026-12-08');
+    expect(saved(store).outcome.ebook?.pattern).toMatchObject({ class: 'same_day' });
   });
 });

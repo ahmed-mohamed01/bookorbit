@@ -124,6 +124,15 @@ function releaseRow(patch: Partial<ReleaseRow> = {}) {
     nextCheckAt: new Date('2026-09-25T00:00:00.000Z'),
     attempts: 0,
     lastErrorClass: null,
+    patternClass: null as ReleaseRow['patternClass'],
+    patternBasis: null as ReleaseRow['patternBasis'],
+    patternSample: null as ReleaseRow['patternSample'],
+    patternShare: null as ReleaseRow['patternShare'],
+    expectedDate: null as ReleaseRow['expectedDate'],
+    expectedPrecision: null as ReleaseRow['expectedPrecision'],
+    expectedFrom: null as ReleaseRow['expectedFrom'],
+    expectedTo: null as ReleaseRow['expectedTo'],
+    patternComputedAt: null as ReleaseRow['patternComputedAt'],
     ...patch,
   };
 }
@@ -298,6 +307,53 @@ describe('MonitoredStoreService work composition', () => {
         previousReleaseDate: '2026-10-06',
         previousPrecision: 'day',
         suggested: null,
+        pattern: null,
+        nextCheckAt: '2026-09-25T00:00:00.000Z',
+      },
+    });
+  });
+
+  it('reads the stored release pattern back as a guess beside the probe row', () => {
+    const result = Reflect.apply((store as unknown as { composeWork: (...args: unknown[]) => unknown }).composeWork, store, [
+      workRow(),
+      [],
+      undefined,
+      null,
+      true,
+      new Map(),
+      [
+        releaseRow({
+          status: 'unlisted',
+          releaseDate: null,
+          datePrecision: null,
+          source: null,
+          patternClass: 'same_day',
+          patternBasis: 'series',
+          patternSample: 6,
+          patternShare: 5,
+          expectedDate: '2026-12-08',
+          expectedPrecision: 'day',
+          expectedFrom: '2026-12-08',
+          expectedTo: '2026-12-08',
+          patternComputedAt: new Date('2026-12-08T14:38:00.000Z'),
+          nextCheckAt: new Date('2026-12-08T20:38:00.000Z'),
+        }),
+      ],
+    ]) as MonitoredWork;
+
+    expect(result.formatReleases?.ebook).toMatchObject({
+      status: 'unlisted',
+      releaseDate: null,
+      nextCheckAt: '2026-12-08T20:38:00.000Z',
+      pattern: {
+        class: 'same_day',
+        basis: 'series',
+        sample: 6,
+        share: 5,
+        expectedDate: '2026-12-08',
+        expectedPrecision: 'day',
+        expectedFrom: '2026-12-08',
+        expectedTo: '2026-12-08',
       },
     });
   });
@@ -547,6 +603,26 @@ describe('MonitoredStoreService viewer-aware composition', () => {
     expect(composed[0].work.requestStatuses).toEqual({ ebook: 'downloading' });
   });
 
+  it.each([
+    [true, '2026-09-25T00:00:00.000Z'],
+    [false, null],
+  ] as const)('reads the probe setting once per request and, with the probe on=%s, sends nextCheckAt %s', async (enabled, nextCheckAt) => {
+    const first = workRow();
+    const second = workRow({ id: 'monitor-1:hardcover:2' });
+    const releases = [releaseRow(), releaseRow({ format: 'audiobook' }), releaseRow({ workId: 'monitor-1:hardcover:2' })];
+    const db = queuedSelectDb([[], [], releases]);
+    const settings = { getMonitoredSettings: vi.fn().mockResolvedValue({ releaseProbeEnabled: enabled }) };
+    const store = new MonitoredStoreService(db as never, libraries as never, undefined, settings as never);
+
+    const composed = await composeWorks(store, [first, second]);
+
+    expect(settings.getMonitoredSettings).toHaveBeenCalledTimes(1);
+    const formatReleases = composed.map((item) => item.work.formatReleases as Record<string, { nextCheckAt: string | null }>);
+    expect(formatReleases[0].ebook.nextCheckAt).toBe(nextCheckAt);
+    expect(formatReleases[0].audiobook.nextCheckAt).toBe(nextCheckAt);
+    expect(formatReleases[1].ebook.nextCheckAt).toBe(nextCheckAt);
+  });
+
   it('projects an available request match into the library-owned work state', async () => {
     const db = queuedSelectDb([[], overlays, [], [{ id: 17, status: 'available', matchedBookId: 30 }]]);
     const store = new MonitoredStoreService(db as never, libraries as never);
@@ -681,6 +757,41 @@ describe('MonitoredStoreService catalog overlay', () => {
     expect(statements[14]).toContain('insert into "author_catalog_work_releases"');
     expect(statements[15]).toContain('set ebook_release_date = null');
     expect(statements[16]).toContain('set audio_release_date = null');
+  });
+
+  it('persists the Audible Original flag of a catalog work and refreshes it on conflict', async () => {
+    const tracked = catalogDb();
+    const store = new MonitoredStoreService(tracked.db as never, {} as never);
+    vi.spyOn(store as never, 'ownerOf').mockResolvedValue(1 as never);
+    const row = workRow({ matchedBookId: null, matchedEbookBookId: null, matchedAudioBookId: null, ownedFormats: [] });
+    const base = {
+      ...row,
+      kind: row.kind ?? undefined,
+      monitorState: 'monitoring' as const,
+      matchedBookIds: {},
+      monitorFormats: {},
+      requestIds: {},
+    };
+
+    await store.saveCatalog('monitor-1', {
+      fetchedAt: '2026-12-09T00:00:00.000Z',
+      works: [
+        { ...base, id: 'exoplanet', providerWorkIds: { audible: 'B0EXOPLAN1' }, audioProgram: 'audible_original' },
+        { ...base, id: 'last-ride', providerWorkIds: { audible: 'B0LASTRIDE' } },
+      ],
+    });
+
+    const workInsert = tracked.tx.insert.mock.results.find((result) =>
+      (result.value as { values: ReturnType<typeof vi.fn> }).values.mock.calls.some(([values]) =>
+        [values].flat().some((value) => (value as Record<string, unknown>).id === 'exoplanet'),
+      ),
+    )?.value as { values: ReturnType<typeof vi.fn>; onConflictDoUpdate: ReturnType<typeof vi.fn> };
+    expect(workInsert.values.mock.calls[0]?.[0]).toEqual([
+      expect.objectContaining({ id: 'exoplanet', audioProgram: 'audible_original' }),
+      expect.objectContaining({ id: 'last-ride', audioProgram: null }),
+    ]);
+    const set = (workInsert.onConflictDoUpdate.mock.calls[0]?.[0] as { set: Record<string, SQL> }).set;
+    expect(rendered(set.audioProgram)).toBe('excluded.audio_program');
   });
 
   it('only records request ids and choices when clearing a null catalog', async () => {

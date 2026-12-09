@@ -3,11 +3,21 @@ import type { MonitoredFormat } from '@bookorbit/types';
 import { isbn10FromIsbn13 } from '../../../common/text-match/isbn-normalize';
 import { isPublishedDateKey } from '../../../common/utils/published-date.utils';
 import type { HardcoverEditionsProbeBook } from '../providers/hardcover-catalog.types';
-import type { EditionEvidence, HardcoverEvidence, HardcoverProbeBook, HardcoverProbeEdition } from './release-probe.types';
+import type { EditionEvidence, HardcoverEvidence, HardcoverProbeBook, HardcoverProbeEdition, PhysicalEditionEvidence } from './release-probe.types';
 
 export type EditionFormat = MonitoredFormat | 'physical';
 
 const FORMAT_BY_ID: Record<number, EditionFormat | undefined> = { 1: 'physical', 2: 'audiobook', 4: 'ebook' };
+
+const EBOOK_EDITION_FORMAT = /\b(kindle|e-?book|epub|nook|kobo)\b/i;
+
+const AUDIBLE_ORIGINALS_PUBLISHER = /^audible originals?\b/i;
+
+/** Hardcover files some Kindle editions as print; their own format text is the better witness. */
+export function editionFormatOf(edition: Pick<HardcoverProbeEdition, 'readingFormatId' | 'editionFormat'>): EditionFormat | undefined {
+  if (edition.readingFormatId === 1 && edition.editionFormat && EBOOK_EDITION_FORMAT.test(edition.editionFormat)) return 'ebook';
+  return FORMAT_BY_ID[edition.readingFormatId ?? -1];
+}
 
 const FAR_FUTURE_DAYS = 548;
 
@@ -41,9 +51,7 @@ export function dominantLanguage(book: HardcoverProbeBook): string | null {
 
 export function editionsForFormat(format: EditionFormat, book: HardcoverProbeBook, language: string | null): HardcoverProbeEdition[] {
   return book.editions.filter(
-    (edition) =>
-      FORMAT_BY_ID[edition.readingFormatId ?? -1] === format &&
-      (language === null || edition.languageCode === null || edition.languageCode === language),
+    (edition) => editionFormatOf(edition) === format && (language === null || edition.languageCode === null || edition.languageCode === language),
   );
 }
 
@@ -61,14 +69,25 @@ function seedsFrom(editions: HardcoverProbeEdition[]): string[] {
   return seeds;
 }
 
+function preciseEditions(editions: HardcoverProbeEdition[]): HardcoverProbeEdition[] {
+  return editions
+    .filter((edition) => edition.releaseDate !== null && isPublishedDateKey(edition.releaseDate) && !isPlaceholderDate(edition.releaseDate))
+    .sort((a, b) => a.releaseDate!.localeCompare(b.releaseDate!));
+}
+
+/** Only a print edition somebody can buy or has shelved is dated, so a placeholder never becomes an ebook guess. */
+function physicalEvidence(book: HardcoverProbeBook, today: string, language: string | null): PhysicalEditionEvidence {
+  const editions = editionsForFormat('physical', book, language);
+  const strong = preciseEditions(editions).find((edition) => isStrongEdition(edition, today));
+  return { count: editions.length, date: strong?.releaseDate ?? null, precision: strong ? 'day' : null, seeds: seedsFrom(editions) };
+}
+
 function evidenceFor(format: MonitoredFormat, book: HardcoverProbeBook, today: string, language: string | null): EditionEvidence {
   const editions = editionsForFormat(format, book, language);
   const seeds = seedsFrom(editions);
 
   const dated = editions.filter((edition) => edition.releaseDate !== null);
-  const precise = dated
-    .filter((edition) => isPublishedDateKey(edition.releaseDate!) && !isPlaceholderDate(edition.releaseDate!))
-    .sort((a, b) => a.releaseDate!.localeCompare(b.releaseDate!));
+  const precise = preciseEditions(dated);
   if (precise.length > 0) {
     // A zero-user placeholder dated earlier must not mask a real edition, so the earliest edition
     // that somebody can actually buy or has shelved wins over the earliest edition overall.
@@ -91,11 +110,13 @@ function evidenceFor(format: MonitoredFormat, book: HardcoverProbeBook, today: s
 
 export function buildHardcoverEvidence(book: HardcoverProbeBook, today: string): HardcoverEvidence {
   const language = dominantLanguage(book);
-  const physical = editionsForFormat('physical', book, language);
   return {
     ebook: evidenceFor('ebook', book, today, language),
     audiobook: evidenceFor('audiobook', book, today, language),
-    physical: { count: physical.length, seeds: seedsFrom(physical) },
+    physical: physicalEvidence(book, today, language),
+    audibleOriginal: editionsForFormat('audiobook', book, language).some((edition) =>
+      AUDIBLE_ORIGINALS_PUBLISHER.test(edition.publisherName?.trim() ?? ''),
+    ),
   };
 }
 
@@ -104,7 +125,10 @@ export function mapHardcoverProbeBook(raw: HardcoverEditionsProbeBook): Hardcove
     slug: raw.slug,
     releaseDate: raw.release_date,
     editions: raw.editions.map((edition): HardcoverProbeEdition => ({
+      id: edition.id ?? null,
       readingFormatId: edition.reading_format_id,
+      editionFormat: edition.edition_format ?? null,
+      publisherName: edition.publisher?.name ?? null,
       releaseDate: edition.release_date,
       asin: edition.asin,
       isbn13: edition.isbn_13,

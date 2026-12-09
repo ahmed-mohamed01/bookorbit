@@ -16,6 +16,8 @@ import { slotRequestKind, type SlotRequestKind } from '../lib/slot-request'
 import { useFormatStatusText } from './useFormatStatusText'
 import { useMonitoredDateLabel } from './useMonitoredDateLabel'
 import { useMonitoredRequestProgress } from './useMonitoredRequestProgress'
+import { useReleasePatternCopy } from './useReleasePatternCopy'
+import { otherFormatListedDate } from '../lib/release-pattern-copy'
 import { parseMonitoredDate } from '../lib/release-date'
 
 export interface FormatSlotInput {
@@ -50,6 +52,7 @@ export function useFormatSlotState(props: FormatSlotInput, onFiled: (requestId: 
   const { t, d } = useI18n()
   const dateLabel = useMonitoredDateLabel('short')
   const { releaseLine } = useFormatStatusText()
+  const describePattern = useReleasePatternCopy()
 
   const formatName = computed(() => t(`monitored.formats.${props.format}`))
   const formatLower = computed(() => formatName.value.toLowerCase())
@@ -129,7 +132,15 @@ export function useFormatSlotState(props: FormatSlotInput, onFiled: (requestId: 
   /** The Request button is on offer: the same rule the slot's button and its ask-for-approval link share. */
   const requestOffered = computed(() => canRequest.value && (requestKind.value === null || requestKind.value === 'failed'))
 
-  const chipLabel = computed(() => releaseLine(props.work, props.format) ?? t('monitored.slot.notAnnounced'))
+  const patternOtherDate = computed(() => otherFormatListedDate(props.work, props.format))
+
+  // A pattern guess fills the line only when no source gives a date, and stays muted like any hint.
+  const chipLabel = computed(
+    () =>
+      releaseLine(props.work, props.format) ??
+      describePattern(props.work.formatReleases?.[props.format], props.format, owned.value)?.expectedLabel ??
+      t('monitored.slot.notAnnounced'),
+  )
 
   const statKind = computed(() => (edition.value ? formatKeyCode(edition.value.key) : null))
   const fileCount = computed(() => edition.value?.files.length ?? 0)
@@ -192,6 +203,7 @@ export function useFormatSlotState(props: FormatSlotInput, onFiled: (requestId: 
     canRequest,
     requestOffered,
     chipLabel,
+    patternOtherDate,
     statKind,
     fileCount,
     contentPaths,

@@ -11,6 +11,7 @@ import type {
   HardcoverAuthorContributionsResponse,
   HardcoverEditionsBySlugsResponse,
   HardcoverEditionsProbeBook,
+  HardcoverProbeEditionRow,
 } from './hardcover-catalog.types';
 
 const SEARCH_AUTHORS_QUERY = `
@@ -72,7 +73,10 @@ const FETCH_AUTHOR_CONTRIBUTIONS_QUERY = `
 `;
 
 const PROBE_EDITION_FIELDS = `
+  id
   reading_format_id
+  edition_format
+  publisher { name }
   release_date
   asin
   isbn_13
@@ -80,6 +84,17 @@ const PROBE_EDITION_FIELDS = `
   users_count
   language { code2 }
 `;
+
+/** A recent print edition can come back in both print slices, so each edition is kept once by id. */
+function distinctEditions(editions: HardcoverProbeEditionRow[]): HardcoverProbeEditionRow[] {
+  const seen = new Set<number>();
+  return editions.filter((edition) => {
+    if (edition.id == null) return true;
+    if (seen.has(edition.id)) return false;
+    seen.add(edition.id);
+    return true;
+  });
+}
 
 const EDITIONS_BY_SLUGS_QUERY = `
   query EditionsBySlugs($slugs: [String!]!) {
@@ -93,6 +108,9 @@ const EDITIONS_BY_SLUGS_QUERY = `
         ${PROBE_EDITION_FIELDS}
       }
       print_editions: editions(where: { reading_format_id: { _eq: 1 } }, order_by: { users_count: desc }, limit: 15) {
+        ${PROBE_EDITION_FIELDS}
+      }
+      recent_print_editions: editions(where: { reading_format_id: { _eq: 1 } }, order_by: { created_at: desc }, limit: 5) {
         ${PROBE_EDITION_FIELDS}
       }
     }
@@ -191,7 +209,12 @@ export class HardcoverCatalogClient {
     return (body?.data?.books ?? []).map((book) => ({
       slug: book.slug,
       release_date: book.release_date,
-      editions: [...(book.ebook_editions ?? []), ...(book.audio_editions ?? []), ...(book.print_editions ?? [])],
+      editions: distinctEditions([
+        ...(book.ebook_editions ?? []),
+        ...(book.audio_editions ?? []),
+        ...(book.print_editions ?? []),
+        ...(book.recent_print_editions ?? []),
+      ]),
     }));
   }
 }

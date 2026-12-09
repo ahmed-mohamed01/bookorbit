@@ -1847,6 +1847,18 @@ is active and is a superuser or holds `BookRequestAccess`. The owner is reloaded
 later, so a permission revoked between announce and fan-out stops the request. The only ungated
 submitters are the controller routes, which carry `@RequirePermission(Permission.BookRequestAccess)`.
 
+**Release patterns.** The release probe classifies each work as same-day, ebook-first, audio-first or
+audio-only so far (spec: `docs/specs/release-pattern-classifier.md`). The class comes from the work's own
+dates, a dated print edition, the Audible Original flag (`author_catalog_works.audio_program`, from
+`program_participation` / `OR_ORIG_` SKU in `product_attrs`), or the monitor's own series and author
+history, read in one bounded query per probe batch. It drives a guessed expected date and the recheck
+cadence (daily for 28 days around the sibling format's release, every 6 hours around a same-day release)
+and defines `monitoredWorkIsAudiobookOnly`. The guess lives in its own `pattern_*` / `expected_*` columns
+on `author_catalog_work_releases` and never reaches `release_date`, the catalog columns, the overlay or
+the ledger. Hardcover edition evidence also reads `edition_format`, so a Kindle edition misfiled as print
+counts as an ebook. All code is fork-owned. The one upstream file touched is `client/src/locales/en.json`,
+which gains the `monitored.slot.pattern.*` keys (additive, inside the fork's `monitored` block).
+
 ## Web Serials overlay
 
 Web Serials checks the target library before the engine fetch and again before streaming into app-data staging.

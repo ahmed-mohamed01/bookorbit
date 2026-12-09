@@ -1,4 +1,4 @@
-import type { MonitoredWork } from '@bookorbit/types'
+import type { MonitoredFormatRelease, MonitoredWork } from '@bookorbit/types'
 
 export const TODAY = '2026-10-15'
 
@@ -26,5 +26,30 @@ export function workFixture(overrides: Partial<MonitoredWork> = {}): MonitoredWo
     ownedFormats: [],
     requestIds: {},
     ...overrides,
+  }
+}
+
+/** An ebook the probe checked and found unlisted, on a work its release pattern calls audio-only so far. */
+export function audioOnlyEbookRelease(): MonitoredFormatRelease {
+  return {
+    status: 'unlisted',
+    releaseDate: null,
+    precision: null,
+    source: null,
+    checkedAt: null,
+    dateChangedAt: null,
+    previousReleaseDate: null,
+    previousPrecision: null,
+    suggested: null,
+    pattern: {
+      class: 'audio_only',
+      basis: 'audible_original',
+      sample: null,
+      share: null,
+      expectedDate: null,
+      expectedPrecision: null,
+      expectedFrom: null,
+      expectedTo: null,
+    },
   }
 }

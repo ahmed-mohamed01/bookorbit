@@ -130,6 +130,28 @@ describe('mapAudibleObservations', () => {
   });
 });
 
+describe('mapAudibleObservations Audible Originals', () => {
+  it('marks an Original by its program participation or its OR_ORIG_ sku', () => {
+    const [byProgram, bySku] = mapAudibleObservations([
+      { asin: 'B0EXOPLAN1', title: 'Exoplanet', program_participation: 'Audible Original', format_type: 'original_recording' },
+      { asin: 'B0EXTENT01', title: 'The Infinite Extent', sku: 'OR_ORIG_002347' },
+    ]);
+
+    expect(byProgram?.audioProgram).toBe('audible_original');
+    expect(bySku?.audioProgram).toBe('audible_original');
+  });
+
+  it('does not take an original recording or a publisher audiobook for an Original', () => {
+    const [lecture, lastRide] = mapAudibleObservations([
+      { asin: 'B0LECTURE1', title: 'The Search for Exoplanets', sku: 'BK_TCCO_000418', format_type: 'original_recording' },
+      { asin: 'B0LASTRIDE', title: 'Last Ride', sku: 'BK_PODM_012345', format_type: 'unabridged' },
+    ]);
+
+    expect(lecture).not.toHaveProperty('audioProgram');
+    expect(lastRide).not.toHaveProperty('audioProgram');
+  });
+});
+
 describe('mapAudibleObservations ratings', () => {
   it('keeps the overall average and rating count', () => {
     const [mapped] = mapAudibleObservations([

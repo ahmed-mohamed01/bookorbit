@@ -24,7 +24,12 @@ const MAX_PAGES = 10;
 const PAGE_SIZE = 50;
 const PAGE_DELAY_MS = 400;
 
-type BibliographyAudibleProduct = AudibleProduct & { issue_date?: string };
+type BibliographyAudibleProduct = AudibleProduct & { issue_date?: string; program_participation?: string; sku?: string };
+
+/** A Great Courses lecture is also an original recording, so format_type alone does not make an Original. */
+export function isAudibleOriginal(product: { program_participation?: string; sku?: string }): boolean {
+  return product.program_participation === 'Audible Original' || (product.sku?.startsWith('OR_ORIG_') ?? false);
+}
 
 export function filterAudibleProductsByAuthor(products: AudibleProduct[], authorName: string): AudibleProduct[] {
   const target = authorKey(authorName);
@@ -80,6 +85,7 @@ export function mapAudibleObservations(rawRows: unknown[]): Observation[] {
         isbn10: null,
         isbn13: null,
         asin: product.asin,
+        ...(isAudibleOriginal(product) ? { audioProgram: 'audible_original' as const } : {}),
         raw: product,
       },
     ];
