@@ -1,7 +1,13 @@
 import { BadGatewayException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { MONITORED_FORMATS } from '@bookorbit/types';
-import type { MonitoredAuthorConfig, MonitoredDatePrecision, MonitoredFormat, ProviderConfigurations } from '@bookorbit/types';
+import type {
+  MonitoredAuthorConfig,
+  MonitoredDatePrecision,
+  MonitoredFormat,
+  MonitoredReleasePattern,
+  ProviderConfigurations,
+} from '@bookorbit/types';
 
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { ProviderThrottleError } from '../metadata-fetch/provider-throttle.error';
@@ -21,7 +27,8 @@ import type { AmazonProductPage } from './release-probe/amazon-format-family';
 import { AmazonProductPageClient } from './release-probe/amazon-product-page.client';
 import { AppleBooksClient, appleCountryForAmazonDomain } from './release-probe/apple-books.client';
 import { buildHardcoverEvidence, mapHardcoverProbeBook } from './release-probe/hardcover-edition-evidence';
-import { decideFormat, nextProbeCheckAt } from './release-probe/probe-decision';
+import { decideFormat, inSameDayBurst, nextProbeCheckAt } from './release-probe/probe-decision';
+import { classifyReleasePattern, summarizeReleaseHistory, type ReleaseHistoryRow, type ReleasePatterns } from './release-probe/release-pattern';
 import type { AmazonEvidence, HardcoverEvidence, ProbeDecision, ProbeSnapshot, ProbeSuggestion } from './release-probe/release-probe.types';
 
 export const PROBE_CRON = '0 15 * * * *';
@@ -50,6 +57,11 @@ interface ProbeStats {
   suggested: number;
   ledgerResets: number;
   failed: number;
+  patternSameDay: number;
+  patternEbookFirst: number;
+  patternAudioFirst: number;
+  patternAudioOnly: number;
+  burst: number;
 }
 
 /** A tick-wide allowance plus the share of it the owner being processed may spend. */
@@ -65,6 +77,8 @@ interface ProbeRun {
   amazon: ProbeBudget;
   stats: ProbeStats;
   disabled: boolean;
+  /** Paired release history per monitor, read once for the whole run. */
+  history: Map<string, ReleaseHistoryRow[]>;
 }
 
 interface StickyEvidenceResult {
@@ -83,15 +97,32 @@ interface GatheredEvidence {
   appleConsulted: boolean;
   amazonConsulted: boolean;
   appleDeferred: boolean;
+  amazonEvidence: AmazonEvidence | undefined;
 }
 
 interface AssembledOutcome {
   outcome: ReleaseProbeOutcome;
   suggestedFormats: Set<MonitoredFormat>;
+  burstFormats: Set<MonitoredFormat>;
 }
 
 function emptyStats(): ProbeStats {
-  return { hardcoverQueries: 0, appleRequests: 0, amazonPages: 0, dated: 0, expected: 0, unlisted: 0, suggested: 0, ledgerResets: 0, failed: 0 };
+  return {
+    hardcoverQueries: 0,
+    appleRequests: 0,
+    amazonPages: 0,
+    dated: 0,
+    expected: 0,
+    unlisted: 0,
+    suggested: 0,
+    ledgerResets: 0,
+    failed: 0,
+    patternSameDay: 0,
+    patternEbookFirst: 0,
+    patternAudioFirst: 0,
+    patternAudioOnly: 0,
+    burst: 0,
+  };
 }
 
 function budgetAvailable(budget: ProbeBudget): boolean {
@@ -157,6 +188,12 @@ function suggestionFrom(decision: ProbeDecision | null | undefined): ProbeSugges
     : null;
 }
 
+/** A format already in the library has no decision, so its catalog date stands in for it. */
+function ownedDateFor(work: ReleaseProbeWork, format: MonitoredFormat): string | null {
+  if (!work.ownedFormats.includes(format)) return null;
+  return format === 'ebook' ? work.ebookReleaseDate : work.audioReleaseDate;
+}
+
 function distinct(values: Array<string | null>): string[] {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
 }
@@ -197,6 +234,7 @@ export class MonitoredReleaseProbeService {
       const works = await this.store.findDueWorks(run.now, WORKS_PER_TICK);
       if (!works.length) return;
       worksCount = works.length;
+      await this.ensureHistory(run, works);
       const byOwner = new Map<number, ReleaseProbeWork[]>();
       for (const work of works) byOwner.set(work.ownerUserId, [...(byOwner.get(work.ownerUserId) ?? []), work]);
       ownersCount = byOwner.size;
@@ -235,7 +273,7 @@ export class MonitoredReleaseProbeService {
         }
       }
       this.logger.log(
-        `[monitored.release_probe.sweep] [end] durationMs=${Date.now() - startedAt} works=${worksCount} hardcoverQueries=${run.stats.hardcoverQueries} appleRequests=${run.stats.appleRequests} amazonPages=${run.stats.amazonPages} dated=${run.stats.dated} expected=${run.stats.expected} unlisted=${run.stats.unlisted} suggested=${run.stats.suggested} ledgerResets=${run.stats.ledgerResets} failed=${run.stats.failed} - release probe sweep completed`,
+        `[monitored.release_probe.sweep] [end] durationMs=${Date.now() - startedAt} works=${worksCount} hardcoverQueries=${run.stats.hardcoverQueries} appleRequests=${run.stats.appleRequests} amazonPages=${run.stats.amazonPages} dated=${run.stats.dated} expected=${run.stats.expected} unlisted=${run.stats.unlisted} suggested=${run.stats.suggested} ledgerResets=${run.stats.ledgerResets} failed=${run.stats.failed} patternSameDay=${run.stats.patternSameDay} patternEbookFirst=${run.stats.patternEbookFirst} patternAudioFirst=${run.stats.patternAudioFirst} patternAudioOnly=${run.stats.patternAudioOnly} burst=${run.stats.burst} - release probe sweep completed`,
       );
     } catch (error) {
       const { errorClass, message } = errorDetails(error);
@@ -276,6 +314,7 @@ export class MonitoredReleaseProbeService {
         amazon: { tick: WORK_REFRESH_AMAZON_PAGES, owner: WORK_REFRESH_AMAZON_PAGES },
         stats: emptyStats(),
         disabled: false,
+        history: new Map(),
       };
       this.logger.log(
         `[monitored.release_probe.work_refresh] [start] workId="${sanitizeLogValue(workId)}" userId=${monitor.ownerUserId} - on-demand release probe started`,
@@ -351,6 +390,7 @@ export class MonitoredReleaseProbeService {
       amazon: { tick: externalTiers ? AMAZON_PAGES_PER_TICK : 0, owner: 0 },
       stats: emptyStats(),
       disabled: false,
+      history: new Map(),
     };
   }
 
@@ -362,6 +402,7 @@ export class MonitoredReleaseProbeService {
     options: ProbeWorkOptions,
   ): Promise<void> {
     const startedAt = Date.now();
+    await this.ensureHistory(run, works);
     const hardcoverBySlug = new Map<string, HardcoverEvidence>();
     const slugs = distinct(works.map((work) => work.hardcoverSlug));
     try {
@@ -429,6 +470,7 @@ export class MonitoredReleaseProbeService {
     run: ProbeRun,
     options: ProbeWorkOptions,
   ): Promise<void> {
+    await this.ensureHistory(run, [work]);
     const gathered = await this.gatherEvidence(work, hardcover, config, run, options);
     const automatic = gathered.decisions;
     const sticky = this.applyStickyEvidence(work, automatic, run.now, {
@@ -436,7 +478,20 @@ export class MonitoredReleaseProbeService {
       apple: gathered.appleConsulted,
       amazon: gathered.amazonConsulted,
     });
-    const assembled = this.assembleOutcome(work, automatic, sticky, run, gathered.appleDeferred, options);
+    const patterns = classifyReleasePattern({
+      decisions: sticky.decisions,
+      ownedDates: { ebook: ownedDateFor(work, 'ebook'), audiobook: ownedDateFor(work, 'audiobook') },
+      audioProgram: work.audioProgram,
+      hardcover,
+      amazon: gathered.amazonEvidence,
+      history: summarizeReleaseHistory(
+        run.history.get(work.monitorAuthorId) ?? [],
+        { workId: work.id, monitorAuthorId: work.monitorAuthorId, seriesName: work.seriesName },
+        run.today,
+      ),
+      today: run.today,
+    });
+    const assembled = this.assembleOutcome(work, automatic, sticky, patterns, run, gathered.appleDeferred, options);
     if (!(await this.ensureProbeEnabled(run))) return;
     await this.recordOutcome(work, assembled, run);
   }
@@ -454,6 +509,7 @@ export class MonitoredReleaseProbeService {
       appleConsulted: false,
       amazonConsulted: false,
       appleDeferred: false,
+      amazonEvidence: undefined,
     };
     const afterApple = await this.gatherAppleEvidence(work, hardcover, config, run, options, initial);
     return this.gatherAmazonEvidence(work, hardcover, config, run, options, afterApple);
@@ -518,6 +574,7 @@ export class MonitoredReleaseProbeService {
             ...gathered,
             decisions: this.decideAll(work, hardcover, gathered.appleEvidence, evidence),
             amazonConsulted: true,
+            amazonEvidence: evidence,
           };
         }
       } catch (error) {
@@ -538,19 +595,22 @@ export class MonitoredReleaseProbeService {
     work: ReleaseProbeWork,
     automatic: Record<MonitoredFormat, ProbeDecision | null>,
     sticky: StickyEvidenceResult,
+    patterns: ReleasePatterns,
     run: ProbeRun,
     appleDeferred: boolean,
     options: ProbeWorkOptions,
   ): AssembledOutcome {
     const outcome: ReleaseProbeOutcome = {};
     const suggestedFormats = new Set<MonitoredFormat>();
+    const burstFormats = new Set<MonitoredFormat>();
     for (const format of FORMATS) {
-      const assembled = this.assembleFormatOutcome(work, format, automatic, sticky, run, appleDeferred, options);
+      const assembled = this.assembleFormatOutcome(work, format, automatic, sticky, patterns[format], run, appleDeferred, options);
       if (assembled === undefined) continue;
       outcome[format] = assembled.value;
       if (assembled.suggested) suggestedFormats.add(format);
+      if (assembled.burst) burstFormats.add(format);
     }
-    return { outcome, suggestedFormats };
+    return { outcome, suggestedFormats, burstFormats };
   }
 
   private assembleFormatOutcome(
@@ -558,31 +618,42 @@ export class MonitoredReleaseProbeService {
     format: MonitoredFormat,
     automatic: Record<MonitoredFormat, ProbeDecision | null>,
     sticky: StickyEvidenceResult,
+    pattern: MonitoredReleasePattern,
     run: ProbeRun,
     appleDeferred: boolean,
     options: ProbeWorkOptions,
-  ): { value: ReleaseProbeOutcome[MonitoredFormat]; suggested: boolean } | undefined {
+  ): { value: ReleaseProbeOutcome[MonitoredFormat]; suggested: boolean; burst: boolean } | undefined {
     const stored = rowFor(work, format);
     if (options.pendingOnly && stored?.status !== 'pending') return undefined;
     const decision = sticky.decisions[format];
-    if (!decision) return { value: null, suggested: false };
+    if (!decision) return { value: null, suggested: false, burst: false };
     // A row the owner dated is restated as it stands, so what it is watching - its cadence and its
     // suggestion - comes from the automatic decision the tiers just produced instead of the row.
     const watched = stored?.source === 'user' ? automatic : sticky.decisions;
     const cadence = watched[format] ?? decision;
-    const siblingDates = FORMATS.filter((candidate) => candidate !== format)
-      .map((candidate) => watched[candidate]?.releaseDate ?? null)
+    const siblings = FORMATS.filter((candidate) => candidate !== format);
+    const siblingDates = siblings
+      .map((candidate) => watched[candidate]?.releaseDate ?? ownedDateFor(work, candidate))
+      .filter((date): date is string => date !== null);
+    const siblingReleaseDates = siblings
+      .map((candidate) => (watched[candidate]?.status === 'dated' ? watched[candidate]?.releaseDate : ownedDateFor(work, candidate)) ?? null)
       .filter((date): date is string => date !== null);
     // An ebook that only missed Apple because the tier was spent or paused is asked again next
     // tick rather than waiting out the cadence for evidence that was never actually gathered.
     const retryDecision = stored?.source === 'user' ? automatic[format] : decision;
     const retrySoon = format === 'ebook' && appleDeferred && ['expected', 'unlisted'].includes(retryDecision?.status ?? '');
     const suggested = stored?.source === 'user' ? suggestionFrom(automatic[format]) : null;
+    const burst =
+      !retrySoon &&
+      ['expected', 'unlisted'].includes(cadence.status) &&
+      !cadence.releaseDate &&
+      inSameDayBurst(run.now, pattern, siblingReleaseDates);
     return {
       value: {
         decision,
         rescheduleOnly: sticky.rescheduleOnly.has(format),
         ...(suggested ? { suggested } : {}),
+        pattern,
         nextCheckAt: retrySoon
           ? new Date(Math.max(run.now.getTime() + APPLE_RETRY_MS, this.apple.pausedUntil()))
           : nextProbeCheckAt(run.now, {
@@ -591,11 +662,14 @@ export class MonitoredReleaseProbeService {
               precision: cadence.precision,
               source: cadence.source,
               siblingDates,
+              siblingReleaseDates,
               failed: false,
               attempts: 0,
+              pattern,
             }),
       },
       suggested: Boolean(suggested && suggested.releaseDate !== stored?.autoReleaseDate && suggested.releaseDate !== stored?.releaseDate),
+      burst,
     };
   }
 
@@ -610,6 +684,8 @@ export class MonitoredReleaseProbeService {
       if (decision?.status === 'unlisted') run.stats.unlisted++;
     }
     run.stats.suggested += saveResult.appliedFormats.filter((format) => assembled.suggestedFormats.has(format)).length;
+    run.stats.burst += saveResult.appliedFormats.filter((format) => assembled.burstFormats.has(format)).length;
+    this.recordPatterns(work, assembled.outcome, saveResult.appliedFormats, run);
     run.stats.ledgerResets += saveResult.ledgerResets;
     if (saveResult.ledgerResets > 0) {
       for (const format of FORMATS) {
@@ -622,6 +698,44 @@ export class MonitoredReleaseProbeService {
         }
       }
     }
+  }
+
+  private recordPatterns(work: ReleaseProbeWork, outcome: ReleaseProbeOutcome, appliedFormats: MonitoredFormat[], run: ProbeRun): void {
+    let counted = false;
+    for (const format of appliedFormats) {
+      const pattern = outcome[format]?.pattern;
+      if (!pattern) continue;
+      if (!counted) {
+        counted = true;
+        if (pattern.class === 'same_day') run.stats.patternSameDay++;
+        if (pattern.class === 'ebook_first') run.stats.patternEbookFirst++;
+        if (pattern.class === 'audio_first') run.stats.patternAudioFirst++;
+        if (pattern.class === 'audio_only') run.stats.patternAudioOnly++;
+      }
+      const stored = rowFor(work, format);
+      if (stored?.patternClass === pattern.class && stored.patternBasis === pattern.basis) continue;
+      this.logger.log(
+        `[monitored.release_probe.pattern] [end] workId="${sanitizeLogValue(work.id)}" format=${format} class=${pattern.class} basis=${pattern.basis} sample=${pattern.sample ?? 'none'} - release pattern changed`,
+      );
+    }
+  }
+
+  /** Reads the history of every monitor in the batch that the run has not read yet, in one query. */
+  private async ensureHistory(run: ProbeRun, works: ReleaseProbeWork[]): Promise<void> {
+    const missing = distinct(works.map((work) => work.monitorAuthorId)).filter((monitorId) => !run.history.has(monitorId));
+    if (!missing.length) return;
+    const startedAt = Date.now();
+    let rows: ReleaseHistoryRow[] = [];
+    try {
+      rows = await this.store.findReleaseHistory(missing, run.today);
+    } catch (error) {
+      const { errorClass, message } = errorDetails(error);
+      this.logger.warn(
+        `[monitored.release_probe.history] [fail] monitors=${missing.length} durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${sanitizeLogValue(message)}" - release history read failed`,
+      );
+    }
+    for (const monitorId of missing) run.history.set(monitorId, []);
+    for (const row of rows) run.history.get(row.monitorAuthorId)?.push(row);
   }
 
   private decideAll(

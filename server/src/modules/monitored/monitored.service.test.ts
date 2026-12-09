@@ -10,7 +10,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { MonitoredAuthorConfig, MonitoredWork } from '@bookorbit/types';
+import type { MonitoredAuthorConfig, MonitoredFormatRelease, MonitoredWork } from '@bookorbit/types';
 
 import type { RequestUser } from '../../common/types/request-user';
 import { ProviderThrottleError } from '../metadata-fetch/provider-throttle.error';
@@ -69,6 +69,30 @@ function work(patch: Partial<MonitoredWork> = {}): MonitoredWork {
     monitorFormats: {},
     requestIds: {},
     ...patch,
+  };
+}
+
+function audioOnlyEbookRelease(): MonitoredFormatRelease {
+  return {
+    status: 'unlisted',
+    releaseDate: null,
+    precision: null,
+    source: 'hardcover_edition',
+    checkedAt: null,
+    dateChangedAt: null,
+    previousReleaseDate: null,
+    previousPrecision: null,
+    suggested: null,
+    pattern: {
+      class: 'audio_only',
+      basis: 'audible_original',
+      sample: null,
+      share: null,
+      expectedDate: null,
+      expectedPrecision: null,
+      expectedFrom: null,
+      expectedTo: null,
+    },
   };
 }
 
@@ -322,7 +346,13 @@ describe('MonitoredService', () => {
 
   it('refuses an ebook request for an audiobook-only work', async () => {
     const submit = vi.fn();
-    const audioOnly = work({ ebookReleaseDate: null, ebookDatePrecision: null, audioReleaseDate: '2026-05-01', audioDatePrecision: 'day' });
+    const audioOnly = work({
+      ebookReleaseDate: null,
+      ebookDatePrecision: null,
+      audioReleaseDate: '2026-05-01',
+      audioDatePrecision: 'day',
+      formatReleases: { ebook: audioOnlyEbookRelease() },
+    });
     const store = { getWorkWithMonitor: vi.fn().mockResolvedValue({ monitor: author(), work: audioOnly }) };
 
     await expect(service(store, { submit }).requestFromWork(viewer, audioOnly.id, { format: 'ebook' })).rejects.toBeInstanceOf(BadRequestException);
@@ -399,7 +429,12 @@ describe('MonitoredService', () => {
   it('classifies skipped, missing, and forbidden works without submitting them', async () => {
     const owned = work({ id: 'owned', ownedFormats: ['ebook'] });
     const active = work({ id: 'active', requestStatuses: { ebook: 'downloading' } });
-    const audioOnly = work({ id: 'audio-only', ebookReleaseDate: null, ebookDatePrecision: null });
+    const audioOnly = work({
+      id: 'audio-only',
+      ebookReleaseDate: null,
+      ebookDatePrecision: null,
+      formatReleases: { ebook: audioOnlyEbookRelease() },
+    });
     const foreign = work({ id: 'foreign' });
     const getWorksWithMonitors = vi.fn().mockResolvedValue(
       new Map([

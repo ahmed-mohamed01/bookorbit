@@ -229,11 +229,17 @@ export function monitoredBulkSkipReason(work: MonitoredWork, format: MonitoredFo
 }
 
 /**
- * Only the audiobook has a date. Read through the probe like the panel does: enrolment moves an
- * ebook hint off the column, so the column alone would call a work with an expected ebook audio-only.
+ * Audio-only so far: the release pattern says so, the ebook was checked and found unlisted, and no
+ * source dates it. An ebook that is merely late, such as one listed a few hours after the audio
+ * release, never counts. Until the probe has classified the ebook, the older rule holds: only the
+ * audiobook has a date.
  */
 export function monitoredWorkIsAudiobookOnly(work: MonitoredWork): boolean {
-  return monitoredFormatReleaseDate(work, "ebook").date == null && monitoredFormatReleaseDate(work, "audiobook").date != null;
+  const ebook = work.formatReleases?.ebook;
+  if (ebook?.pattern == null) {
+    return monitoredFormatReleaseDate(work, "ebook").date == null && monitoredFormatReleaseDate(work, "audiobook").date != null;
+  }
+  return ebook.pattern.class === "audio_only" && ebook.status === "unlisted" && monitoredFormatReleaseDate(work, "ebook").date == null;
 }
 
 export interface MonitoredBulkRequestPayload {
@@ -334,6 +340,9 @@ export type MonitoredReleaseTiming = (typeof MONITORED_RELEASE_TIMINGS)[number];
 
 export type MonitoredDatePrecision = "day" | "month" | "year";
 
+export const MONITORED_AUDIO_PROGRAMS = ["audible_original"] as const;
+export type MonitoredAudioProgram = (typeof MONITORED_AUDIO_PROGRAMS)[number];
+
 /**
  * What the release probe knows about one format of a work.
  * - pending: enrolled, not checked yet.
@@ -348,6 +357,32 @@ export type MonitoredReleaseProbeStatus = (typeof MONITORED_RELEASE_PROBE_STATUS
 /** `user` is a date the owner picked by hand; the probe never overrides it until it is cleared. */
 export const MONITORED_RELEASE_DATE_SOURCES = ["hardcover_edition", "apple", "amazon", "amazon_search", "audible", "user"] as const;
 export type MonitoredReleaseDateSource = (typeof MONITORED_RELEASE_DATE_SOURCES)[number];
+
+/** How the two formats of one work relate in time. */
+export const MONITORED_RELEASE_PATTERN_CLASSES = ["same_day", "ebook_first", "audio_first", "audio_only", "unknown"] as const;
+export type MonitoredReleasePatternClass = (typeof MONITORED_RELEASE_PATTERN_CLASSES)[number];
+
+/** What a release pattern was read from: the work itself, its editions, or its series or author history. */
+export const MONITORED_RELEASE_PATTERN_BASES = ["observed", "print_edition", "audible_original", "series", "author", "mixed", "none"] as const;
+export type MonitoredReleasePatternBasis = (typeof MONITORED_RELEASE_PATTERN_BASES)[number];
+
+/**
+ * The release pattern of a work as seen from one format. The expected date is a guess for a format
+ * nothing lists yet: it never counts as a release date, never moves a format to missing and never
+ * triggers a request.
+ */
+export interface MonitoredReleasePattern {
+  class: MonitoredReleasePatternClass;
+  basis: MonitoredReleasePatternBasis;
+  /** Pairs of the history the class was read from, null unless the basis is a history. */
+  sample: number | null;
+  /** Pairs in the winning class. */
+  share: number | null;
+  expectedDate: string | null;
+  expectedPrecision: MonitoredDatePrecision | null;
+  expectedFrom: string | null;
+  expectedTo: string | null;
+}
 
 export interface MonitoredFormatRelease {
   status: MonitoredReleaseProbeStatus;
@@ -367,6 +402,10 @@ export interface MonitoredFormatRelease {
    * choice and that disagrees with it. Null once the owner sets or confirms a date again.
    */
   suggested: MonitoredSuggestedReleaseDate | null;
+  /** The work's release pattern with this format's expected date; null until the probe classifies it. */
+  pattern?: MonitoredReleasePattern | null;
+  /** When the probe next looks at this format (ISO), null when it has no check planned. */
+  nextCheckAt?: string | null;
 }
 
 export interface MonitoredSuggestedReleaseDate {
@@ -478,6 +517,8 @@ export interface MonitoredWork {
   coverUrl: string | null;
   /** Audible's audiobook cover, when the catalog saw one; [coverUrl] is the book's. */
   audioCoverUrl?: string | null;
+  /** Set when Audible lists the audiobook as an Audible Original. */
+  audioProgram?: MonitoredAudioProgram | null;
   description: string | null;
   verdict: MonitoredWorkVerdict;
   flags: MonitoredWorkFlag[];

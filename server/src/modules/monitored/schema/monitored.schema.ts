@@ -15,6 +15,7 @@ import {
   varchar,
 } from 'drizzle-orm/pg-core';
 import type {
+  MonitoredAudioProgram,
   MonitoredDatePrecision,
   MonitoredFetchState,
   MonitoredFetchErrorKind,
@@ -22,6 +23,8 @@ import type {
   MonitoredMarkKind,
   MonitoredMatchDecision,
   MonitoredReleaseDateSource,
+  MonitoredReleasePatternBasis,
+  MonitoredReleasePatternClass,
   MonitoredReleaseProbeStatus,
   MonitoredSeriesMembership,
   MonitoredWorkFlag,
@@ -143,6 +146,7 @@ export const authorCatalogWorks = pgTable(
     audioDatePrecision: varchar('audio_date_precision', { length: 5 }).$type<MonitoredDatePrecision>(),
     coverUrl: text('cover_url'),
     audioCoverUrl: text('audio_cover_url'),
+    audioProgram: varchar('audio_program', { length: 20 }).$type<MonitoredAudioProgram>(),
     description: text('description'),
     verdict: varchar('verdict', { length: 10 }).$type<MonitoredWorkVerdict>().notNull(),
     flags: jsonb('flags').$type<MonitoredWorkFlag[]>().notNull().default([]),
@@ -220,6 +224,15 @@ export const authorCatalogWorkReleases = pgTable(
     nextCheckAt: timestamp('next_check_at', { withTimezone: true }).notNull(),
     attempts: integer('attempts').notNull().default(0),
     lastErrorClass: varchar('last_error_class', { length: 100 }),
+    patternClass: varchar('pattern_class', { length: 12 }).$type<MonitoredReleasePatternClass>(),
+    patternBasis: varchar('pattern_basis', { length: 20 }).$type<MonitoredReleasePatternBasis>(),
+    patternSample: smallint('pattern_sample'),
+    patternShare: smallint('pattern_share'),
+    expectedDate: varchar('expected_date', { length: 10 }),
+    expectedPrecision: varchar('expected_precision', { length: 5 }).$type<MonitoredDatePrecision>(),
+    expectedFrom: varchar('expected_from', { length: 10 }),
+    expectedTo: varchar('expected_to', { length: 10 }),
+    patternComputedAt: timestamp('pattern_computed_at', { withTimezone: true }),
   },
   (t) => [
     primaryKey({ columns: [t.workId, t.format] }),
@@ -231,6 +244,14 @@ export const authorCatalogWorkReleases = pgTable(
     check(
       'author_catalog_work_releases_source_chk',
       sql`${t.source} is null or ${t.source} in ('hardcover_edition', 'apple', 'amazon', 'amazon_search', 'audible', 'user')`,
+    ),
+    check(
+      'author_catalog_work_releases_pattern_class_chk',
+      sql`${t.patternClass} is null or ${t.patternClass} in ('same_day', 'ebook_first', 'audio_first', 'audio_only', 'unknown')`,
+    ),
+    check(
+      'author_catalog_work_releases_pattern_basis_chk',
+      sql`${t.patternBasis} is null or ${t.patternBasis} in ('observed', 'print_edition', 'audible_original', 'series', 'author', 'mixed', 'none')`,
     ),
   ],
 );

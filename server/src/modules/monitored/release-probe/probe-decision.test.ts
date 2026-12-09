@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { decideFormat, nextProbeCheckAt } from './probe-decision';
+import { decideFormat, inSameDayBurst, nextProbeCheckAt, type ProbeCadencePattern } from './probe-decision';
 import type { HardcoverEvidence, ProbeDecisionInput } from './release-probe.types';
 
 const emptyEvidence = (): HardcoverEvidence => ({
   ebook: { count: 0, date: null, precision: null, strength: null, seeds: [] },
   audiobook: { count: 0, date: null, precision: null, strength: null, seeds: [] },
-  physical: { count: 0, seeds: [] },
+  physical: { count: 0, date: null, precision: null, seeds: [] },
+  audibleOriginal: false,
 });
 
 const input = (values: Partial<ProbeDecisionInput> = {}): ProbeDecisionInput => ({
@@ -245,5 +246,110 @@ describe('nextProbeCheckAt', () => {
         attempts: 0,
       }),
     ).toEqual(plusDays(30));
+  });
+});
+
+describe('nextProbeCheckAt with a release pattern', () => {
+  const HOUR = 3_600_000;
+  const DAY = 86_400_000;
+  const unlisted = (pattern: ProbeCadencePattern | null, siblingReleaseDates: string[], siblingDates = siblingReleaseDates) => ({
+    status: 'unlisted' as const,
+    releaseDate: null,
+    precision: null,
+    source: 'hardcover_edition' as const,
+    siblingDates,
+    siblingReleaseDates,
+    failed: false,
+    attempts: 0,
+    pattern,
+  });
+  const after = (now: Date, next: Date) => next.getTime() - now.getTime();
+  const sameDay: ProbeCadencePattern = { class: 'same_day', expectedFrom: '2026-12-08', expectedTo: '2026-12-08' };
+  const audioOnly: ProbeCadencePattern = { class: 'audio_only', expectedFrom: null, expectedTo: null };
+  const chrysalis10: ProbeCadencePattern = { class: 'ebook_first', expectedFrom: '2027-03-09', expectedTo: '2027-07-21' };
+  const chrysalis8: ProbeCadencePattern = { class: 'ebook_first', expectedFrom: '2026-07-14', expectedTo: '2026-11-25' };
+
+  it('checks a same-day ebook every 6 hours on the Last Ride release day instead of in 3 days', () => {
+    const now = new Date('2026-12-08T14:38:00.000Z');
+    expect(after(now, nextProbeCheckAt(now, unlisted(sameDay, ['2026-12-08'])))).toBe(6 * HOUR);
+    expect(after(now, nextProbeCheckAt(now, unlisted(null, [], ['2026-12-08'])))).toBe(3 * DAY);
+  });
+
+  it.each([
+    ['2026-12-07T00:00:00.000Z', 6 * HOUR],
+    ['2026-12-06T23:59:00.000Z', DAY],
+    ['2026-12-10T23:59:00.000Z', 6 * HOUR],
+    ['2026-12-11T00:00:00.000Z', DAY],
+  ])('runs the same-day burst from 24 h before to 72 h after the sibling release (%s)', (at, expected) => {
+    const now = new Date(at);
+    expect(after(now, nextProbeCheckAt(now, unlisted(sameDay, ['2026-12-08'])))).toBe(expected);
+  });
+
+  it("checks an audio-only ebook daily inside the sibling window and by today's rule once it closes", () => {
+    const inside = new Date('2026-11-10T09:00:00.000Z');
+    const closed = new Date('2026-12-09T09:00:00.000Z');
+    expect(after(inside, nextProbeCheckAt(inside, unlisted(audioOnly, ['2026-11-05'])))).toBe(DAY);
+    expect(after(closed, nextProbeCheckAt(closed, unlisted(audioOnly, ['2026-11-05'])))).toBe(3 * DAY);
+  });
+
+  it.each([
+    ['2026-11-02T09:00:00.000Z', DAY],
+    ['2026-11-01T09:00:00.000Z', 3 * DAY],
+    ['2026-12-02T09:00:00.000Z', DAY],
+    ['2026-12-03T09:00:00.000Z', 3 * DAY],
+  ])('opens the sibling window 3 days before and closes it 28 days after the release (%s)', (at, expected) => {
+    const now = new Date(at);
+    expect(after(now, nextProbeCheckAt(now, unlisted(null, ['2026-11-05'])))).toBe(expected);
+  });
+
+  it("checks Cruelty's Antidote's audiobook weekly until a week before its window, then every 2 days", () => {
+    const december = new Date('2026-12-09T09:00:00.000Z');
+    const march = new Date('2027-03-05T09:00:00.000Z');
+    expect(after(december, nextProbeCheckAt(december, unlisted(chrysalis10, ['2026-11-11'])))).toBe(7 * DAY);
+    expect(after(march, nextProbeCheckAt(march, unlisted(chrysalis10, ['2026-11-11'])))).toBe(2 * DAY);
+  });
+
+  it('checks Chrysalis 8 weekly once its window has passed, and monthly half a year later', () => {
+    const december = new Date('2026-12-09T09:00:00.000Z');
+    const later = new Date('2027-06-01T09:00:00.000Z');
+    expect(after(december, nextProbeCheckAt(december, unlisted(chrysalis8, ['2026-03-18'])))).toBe(7 * DAY);
+    expect(after(later, nextProbeCheckAt(later, unlisted(chrysalis8, ['2026-03-18'])))).toBe(30 * DAY);
+  });
+
+  it.each([
+    ['2027-01-20T09:00:00.000Z', 3 * DAY],
+    ['2027-03-01T09:00:00.000Z', 7 * DAY],
+    ['2027-07-01T09:00:00.000Z', 30 * DAY],
+  ])('slows a same-day format down after its expected window (%s)', (at, expected) => {
+    const now = new Date(at);
+    expect(after(now, nextProbeCheckAt(now, unlisted(sameDay, ['2026-12-08'])))).toBe(expected);
+  });
+
+  it('pulls an ebook into the daily window from an owned audiobook catalog date', () => {
+    const now = new Date('2026-12-09T09:00:00.000Z');
+    expect(after(now, nextProbeCheckAt(now, unlisted(null, ['2026-12-01'])))).toBe(DAY);
+  });
+
+  it('keeps hint dates out of the sibling window', () => {
+    const now = new Date('2026-12-09T09:00:00.000Z');
+    expect(after(now, nextProbeCheckAt(now, unlisted(sameDay, [], ['2026-12-08'])))).toBe(3 * DAY);
+  });
+
+  it('leaves a dated format on the dated cadence whatever its pattern', () => {
+    const now = new Date('2026-12-08T14:38:00.000Z');
+    const next = nextProbeCheckAt(now, {
+      ...unlisted(sameDay, ['2026-12-08']),
+      status: 'dated',
+      releaseDate: '2026-12-08',
+      precision: 'day',
+    });
+    expect(after(now, next)).toBe(DAY);
+  });
+
+  it('reports the burst only for a same-day pattern', () => {
+    const now = new Date('2026-12-08T14:38:00.000Z');
+    expect(inSameDayBurst(now, sameDay, ['2026-12-08'])).toBe(true);
+    expect(inSameDayBurst(now, chrysalis10, ['2026-12-08'])).toBe(false);
+    expect(inSameDayBurst(now, null, ['2026-12-08'])).toBe(false);
   });
 });

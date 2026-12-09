@@ -1,4 +1,4 @@
-import type { MonitoredDatePrecision, MonitoredWorkFlag, MonitoredWorkVerdict } from '@bookorbit/types';
+import type { MonitoredAudioProgram, MonitoredDatePrecision, MonitoredWorkFlag, MonitoredWorkVerdict } from '@bookorbit/types';
 
 export type ObservationSource = 'hardcover' | 'goodreads' | 'audible';
 export type ObservationFormat = 'ebook' | 'audiobook' | 'unknown';
@@ -38,6 +38,8 @@ export interface Observation {
   isbn10: string | null;
   isbn13: string | null;
   asin: string | null;
+  /** Only an Audible observation sets it. */
+  audioProgram?: MonitoredAudioProgram | null;
   raw: unknown;
 }
 
@@ -64,6 +66,7 @@ export interface MergedWork {
   coverSource: ObservationSource | null;
   /** Audible's art for the audiobook edition, kept apart from [cover], which never takes it. */
   audioCover?: string | null;
+  audioProgram?: MonitoredAudioProgram | null;
   description: string | null;
   hasDesc: boolean;
   sources: ObservationSource[];

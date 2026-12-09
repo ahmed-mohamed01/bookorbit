@@ -28,6 +28,8 @@ function work(): ReleaseProbeWork {
     ownerUserId: 7,
     authorName: 'Author',
     title: 'Work',
+    seriesName: null,
+    audioProgram: null,
     ebookReleaseDate: '2027-01-10',
     ebookDatePrecision: 'day',
     audioReleaseDate: '2026-09-10',
@@ -340,6 +342,50 @@ describe('findChangedProbeFormats', () => {
   });
 });
 
+describe('MonitoredReleaseProbeStore release history', () => {
+  it('reads every monitor of a batch in one bounded, deduplicated, rank-limited query', async () => {
+    const rows = [
+      {
+        workId: 'ef-19',
+        monitorAuthorId: 'monitor-1',
+        title: 'Match Point',
+        seriesName: 'Expeditionary Force',
+        seriesIndex: '19',
+        ebookReleaseDate: '2025-07-08',
+        audioReleaseDate: '2025-07-10',
+        flags: [],
+      },
+    ];
+    const execute = vi.fn().mockResolvedValue({ rows });
+    const store = new MonitoredReleaseProbeStore({ execute } as never);
+
+    await expect(store.findReleaseHistory(['monitor-1', 'monitor-2'], '2026-12-09')).resolves.toEqual([{ ...rows[0], kind: null }]);
+
+    expect(execute).toHaveBeenCalledOnce();
+    const statement = execute.mock.calls[0]?.[0] as SQL;
+    const query = rendered(statement);
+    expect(query).toContain('from "author_catalog_works" as work');
+    expect(query).toContain('work.monitor_author_id = any(array(select jsonb_array_elements_text(');
+    expect(query).toContain("work.ebook_release_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'");
+    expect(query).toContain("work.audio_release_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'");
+    expect(query).toContain('work.kind is null');
+    expect(query).toContain(`not (work.flags @> '["foreign_language"]'::jsonb)`);
+    expect(query).toContain(`not (work.flags @> '["placeholder"]'::jsonb)`);
+    expect(query).toContain('partition by monitor_author_id, dedupe_key');
+    expect(query).toContain('partition by monitor_author_id, lower(series_name)');
+    expect(query).toContain('where copy_rank = 1');
+    expect(boundValues(statement)).toEqual([JSON.stringify(['monitor-1', 'monitor-2']), '2026-12-09', '2026-12-09', '2020-12-09', 11, 7]);
+  });
+
+  it('does not query without monitors', async () => {
+    const execute = vi.fn();
+    const store = new MonitoredReleaseProbeStore({ execute } as never);
+
+    await expect(store.findReleaseHistory([], '2026-12-09')).resolves.toEqual([]);
+    expect(execute).not.toHaveBeenCalled();
+  });
+});
+
 describe('MonitoredReleaseProbeStore outcomes', () => {
   function outcomeDb(ledgerRows = 0, lockedRows: Array<Record<string, unknown>> = []) {
     const deleteWhere = vi.fn().mockResolvedValue({ rowCount: ledgerRows });
@@ -516,6 +562,103 @@ describe('MonitoredReleaseProbeStore outcomes', () => {
     expect(baseline).toContain('else null');
     expect(rendered(set.autoDatePrecision as SQL)).toContain('is not null then "author_catalog_work_releases"."date_precision"');
     expect(rendered(set.autoSource as SQL)).toContain('is not null then "author_catalog_work_releases"."source"');
+  });
+
+  it('stores a pattern guess beside the row without letting it reach the release date, the overlay or the ledger', async () => {
+    const mocks = outcomeDb(3);
+    const store = new MonitoredReleaseProbeStore(mocks.db as never);
+    const now = new Date('2026-12-08T14:38:00.000Z');
+    const pattern = {
+      class: 'same_day' as const,
+      basis: 'series' as const,
+      sample: 6,
+      share: 5,
+      expectedDate: '2026-12-08',
+      expectedPrecision: 'day' as const,
+      expectedFrom: '2026-12-08',
+      expectedTo: '2026-12-08',
+    };
+    const outcome: ReleaseProbeOutcome = {
+      ebook: {
+        decision: { status: 'unlisted', releaseDate: null, precision: null, source: 'hardcover_edition', asin: null, overlay: 'clear' },
+        nextCheckAt: new Date('2026-12-08T20:38:00.000Z'),
+        pattern,
+      },
+    };
+
+    await expect(store.saveOutcome(work(), outcome, now)).resolves.toMatchObject({ ledgerResets: 0 });
+
+    expect(mocks.values).toHaveBeenCalledWith([
+      expect.objectContaining({
+        status: 'unlisted',
+        releaseDate: null,
+        datePrecision: null,
+        patternClass: 'same_day',
+        patternBasis: 'series',
+        patternSample: 6,
+        patternShare: 5,
+        expectedDate: '2026-12-08',
+        expectedPrecision: 'day',
+        expectedFrom: '2026-12-08',
+        expectedTo: '2026-12-08',
+        patternComputedAt: now,
+      }),
+    ]);
+    const set = conflictSet(mocks.onConflictDoUpdate);
+    expect(rendered(set.releaseDate as SQL)).toBe('excluded.release_date');
+    expect(rendered(set.expectedDate as SQL)).toBe('excluded.expected_date');
+    expect(rendered(set.patternClass as SQL)).toBe('excluded.pattern_class');
+    expect(mocks.set).toHaveBeenCalledWith({ ebookReleaseDate: null, ebookDatePrecision: null });
+    expect(mocks.deleteFn).not.toHaveBeenCalled();
+  });
+
+  it('restates the pattern on a rescheduled row and leaves it alone when the caller does not classify', async () => {
+    const mocks = outcomeDb();
+    const store = new MonitoredReleaseProbeStore(mocks.db as never);
+    const now = new Date('2026-12-09T09:00:00.000Z');
+    const decision = {
+      status: 'dated' as const,
+      releaseDate: '2027-02-10',
+      precision: 'day' as const,
+      source: 'user' as const,
+      asin: null,
+      overlay: 'set' as const,
+    };
+    const pattern = {
+      class: 'audio_only' as const,
+      basis: 'audible_original' as const,
+      sample: null,
+      share: null,
+      expectedDate: null,
+      expectedPrecision: null,
+      expectedFrom: null,
+      expectedTo: null,
+    };
+
+    await store.saveOutcome(work(), { ebook: { decision, nextCheckAt: now, rescheduleOnly: true, pattern } }, now);
+
+    expect(mocks.set).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ patternClass: 'audio_only', patternBasis: 'audible_original', patternComputedAt: now }),
+    );
+    expect(mocks.set).toHaveBeenNthCalledWith(1, expect.not.objectContaining({ releaseDate: expect.anything() }));
+  });
+
+  it('keeps the stored pattern when the owner sets a date', async () => {
+    const mocks = outcomeDb();
+    const store = new MonitoredReleaseProbeStore(mocks.db as never);
+    const decision = {
+      status: 'dated' as const,
+      releaseDate: '2027-02-10',
+      precision: 'day' as const,
+      source: 'user' as const,
+      asin: null,
+      overlay: 'set' as const,
+    };
+
+    await store.saveOutcome(work(), { ebook: { decision, nextCheckAt: new Date('2026-12-10T00:00:00.000Z') } }, new Date('2026-12-09T00:00:00.000Z'));
+
+    expect(Object.keys(conflictSet(mocks.onConflictDoUpdate)).filter((key) => key.startsWith('pattern') || key.startsWith('expected'))).toEqual([]);
   });
 
   it('leaves the automatic columns out of a probe replacement entirely', async () => {

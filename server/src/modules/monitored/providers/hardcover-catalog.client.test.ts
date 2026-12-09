@@ -93,6 +93,36 @@ describe('HardcoverCatalogClient', () => {
     expect(request.query).not.toContain('limit: 40');
   });
 
+  it('asks for the newest print editions and keeps an edition seen in two slices once', async () => {
+    const kindle = {
+      id: 7,
+      reading_format_id: 1,
+      edition_format: 'Kindle',
+      publisher: { name: 'Saga Press' },
+      release_date: '2027-01-05',
+      asin: null,
+      isbn_13: null,
+      isbn_10: null,
+      users_count: 30,
+      language: null,
+    };
+    const hardback = { ...kindle, id: 8, edition_format: 'Hardcover', users_count: 2 };
+    const books = [{ slug: 'the-infinite-extent', release_date: null, print_editions: [kindle, hardback], recent_print_editions: [kindle] }];
+    const mockFetch = vi.mocked(fetchWithThrottleModule.fetchWithThrottle);
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve({ data: { books } }) } as Response);
+
+    await expect(client.fetchEditionsBySlugs(['the-infinite-extent'], apiKey)).resolves.toEqual([
+      { slug: 'the-infinite-extent', release_date: null, editions: [kindle, hardback] },
+    ]);
+    const request = JSON.parse(mockFetch.mock.calls[0][1]?.body as string) as { query: string };
+    expect(request.query).toContain(
+      'recent_print_editions: editions(where: { reading_format_id: { _eq: 1 } }, order_by: { created_at: desc }, limit: 5)',
+    );
+    expect(request.query).not.toContain('_ilike');
+    for (const field of ['id', 'edition_format', 'publisher { name }']) expect(request.query).toContain(field);
+    expect(request.query).not.toMatch(/^\s*created_at\s*$/m);
+  });
+
   it('keeps a book whose format windows are absent', async () => {
     const mockFetch = vi.mocked(fetchWithThrottleModule.fetchWithThrottle);
     mockFetch.mockResolvedValue({

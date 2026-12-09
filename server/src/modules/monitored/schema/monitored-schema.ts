@@ -843,4 +843,31 @@ CREATE INDEX IF NOT EXISTS "monitored_authors_fetch_owner_idx" ON "monitored_aut
 CREATE INDEX IF NOT EXISTS "monitored_authors_fetch_finish_idx" ON "monitored_authors" ("owner_user_id",(coalesce("fetch_error_at", "last_refreshed_at")),"id" COLLATE "C");
 --> statement-breakpoint
 ALTER TABLE "author_catalog_works" ADD COLUMN IF NOT EXISTS "audio_cover_url" text;
+--> statement-breakpoint
+ALTER TABLE "author_catalog_works" ADD COLUMN IF NOT EXISTS "audio_program" varchar(20);
+--> statement-breakpoint
+ALTER TABLE "author_catalog_work_releases"
+	ADD COLUMN IF NOT EXISTS "pattern_class" varchar(12),
+	ADD COLUMN IF NOT EXISTS "pattern_basis" varchar(20),
+	ADD COLUMN IF NOT EXISTS "pattern_sample" smallint,
+	ADD COLUMN IF NOT EXISTS "pattern_share" smallint,
+	ADD COLUMN IF NOT EXISTS "expected_date" varchar(10),
+	ADD COLUMN IF NOT EXISTS "expected_precision" varchar(5),
+	ADD COLUMN IF NOT EXISTS "expected_from" varchar(10),
+	ADD COLUMN IF NOT EXISTS "expected_to" varchar(10),
+	ADD COLUMN IF NOT EXISTS "pattern_computed_at" timestamp with time zone;
+--> statement-breakpoint
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'author_catalog_work_releases_pattern_class_chk') THEN
+  ALTER TABLE "author_catalog_work_releases" ADD CONSTRAINT "author_catalog_work_releases_pattern_class_chk" CHECK ("pattern_class" is null or "pattern_class" in ('same_day', 'ebook_first', 'audio_first', 'audio_only', 'unknown'));
+ END IF;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'author_catalog_work_releases_pattern_basis_chk') THEN
+  ALTER TABLE "author_catalog_work_releases" ADD CONSTRAINT "author_catalog_work_releases_pattern_basis_chk" CHECK ("pattern_basis" is null or "pattern_basis" in ('observed', 'print_edition', 'audible_original', 'series', 'author', 'mixed', 'none'));
+ END IF;
+END $$;
+--> statement-breakpoint
+UPDATE "author_catalog_work_releases" SET "next_check_at" = least("next_check_at", now() + random() * interval '3 days') WHERE "pattern_class" IS NULL AND ("status" = 'unlisted' OR ("status" = 'expected' AND "release_date" IS NULL)) AND "next_check_at" > now();
 `;

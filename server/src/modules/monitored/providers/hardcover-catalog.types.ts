@@ -45,7 +45,10 @@ export interface HardcoverAuthorContribution {
 }
 
 export interface HardcoverProbeEditionRow {
+  id?: number | null;
   reading_format_id: number | null;
+  edition_format?: string | null;
+  publisher?: { name: string | null } | null;
   release_date: string | null;
   asin: string | null;
   isbn_13: string | null;
@@ -67,6 +70,8 @@ export interface HardcoverEditionsProbeBookSlices {
   ebook_editions?: HardcoverProbeEditionRow[] | null;
   audio_editions?: HardcoverProbeEditionRow[] | null;
   print_editions?: HardcoverProbeEditionRow[] | null;
+  /** Newest print-id editions, so a fresh Kindle edition filed under print is not cut off by users_count. */
+  recent_print_editions?: HardcoverProbeEditionRow[] | null;
 }
 
 export interface HardcoverEditionsBySlugsResponse {

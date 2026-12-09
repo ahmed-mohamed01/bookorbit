@@ -1,7 +1,10 @@
 import type { MonitoredDatePrecision, MonitoredFormat, MonitoredReleaseDateSource, MonitoredReleaseProbeStatus } from '@bookorbit/types';
 
 export interface HardcoverProbeEdition {
+  id?: number | null;
   readingFormatId: number | null;
+  editionFormat?: string | null;
+  publisherName?: string | null;
   releaseDate: string | null;
   asin: string | null;
   isbn13: string | null;
@@ -26,10 +29,13 @@ export interface EditionEvidence {
 
 /**
  * A physical edition never earns a decision of its own - a hardback cannot be downloaded - but it
- * still gates the ebook audio-first rule and carries the identifiers the Amazon walk starts from.
+ * still gates the ebook audio-first rule, carries the identifiers the Amazon walk starts from, and
+ * its date is the release pattern's best guess for an ebook nothing lists yet.
  */
 export interface PhysicalEditionEvidence {
   count: number;
+  date: string | null;
+  precision: MonitoredDatePrecision | null;
   seeds: string[];
 }
 
@@ -37,6 +43,8 @@ export interface HardcoverEvidence {
   ebook: EditionEvidence;
   audiobook: EditionEvidence;
   physical: PhysicalEditionEvidence;
+  /** An audiobook edition published by Audible Originals, for when Audible itself is not consulted. */
+  audibleOriginal: boolean;
 }
 
 export type AmazonEvidence =

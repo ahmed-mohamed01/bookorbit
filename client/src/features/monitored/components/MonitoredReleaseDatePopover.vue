@@ -26,6 +26,8 @@ const props = defineProps<{
   source: MonitoredReleaseDateSource | null
   /** Where the shown date came from and how fresh it is; hover-only on the row, so the open panel repeats it for touch. */
   details: string[]
+  /** Why a date is guessed for a format nothing lists yet, read-only; the owner's answer is Set date. */
+  basis?: string | null
   /** A listing that disagrees with the owner's own date; answering it either way settles the alert. */
   suggestion: MonitoredReleaseDateSuggestion | null
   state: MonitoredReleaseDateState
@@ -181,6 +183,7 @@ function handleClear() {
             <p v-if="details.length" data-testid="release-date-details" class="mt-0.5 text-xs text-foreground">
               <span v-for="line in details" :key="line" class="block">{{ line }}</span>
             </p>
+            <p v-if="basis" data-testid="release-date-basis" class="mt-0.5 text-xs text-foreground">{{ basis }}</p>
             <p class="mt-0.5 text-xs text-muted-foreground">{{ t('monitored.panel.releaseDates.subtitle') }}</p>
           </div>
 

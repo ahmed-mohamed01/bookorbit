@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { MonitoredBulkRequestFormat, MonitoredWork } from '@bookorbit/types'
 import type { SourceGroup } from '../composables/useRequestSources'
-import { workFixture } from '../testing/work-fixture'
+import { audioOnlyEbookRelease, workFixture } from '../testing/work-fixture'
 import MonitoredSelectionBar from './MonitoredSelectionBar.vue'
 
 const passthrough = { template: '<div><slot /></div>' }
@@ -11,7 +11,7 @@ const works = [
   workFixture({ id: 'open' }),
   workFixture({ id: 'owned', ownedFormats: ['ebook'] }),
   workFixture({ id: 'requested', requestIds: { ebook: 1 }, requestStatuses: { ebook: 'downloading' } }),
-  workFixture({ id: 'audio-only', ebookReleaseDate: null, ebookDatePrecision: null }),
+  workFixture({ id: 'audio-only', ebookReleaseDate: null, ebookDatePrecision: null, formatReleases: { ebook: audioOnlyEbookRelease() } }),
 ]
 
 function group(format: 'ebook' | 'audiobook', ticked: number[]): SourceGroup {

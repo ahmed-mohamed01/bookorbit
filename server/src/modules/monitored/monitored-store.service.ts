@@ -64,6 +64,7 @@ import { DB } from '../../db';
 import * as dbSchema from '../../db/schema';
 import { books as upstreamBooks } from '../../db/schema';
 import { LibraryService } from '../library/library.service';
+import { MonitoredSettingsService } from './monitored-settings.service';
 import * as schema from './schema/monitored.schema';
 import type { AuthorCatalogWorkRow, MonitoredAuthorRow, MonitoredAuthorWorkRow, MonitoredMatchOverrideRow } from './schema/monitored.schema';
 
@@ -304,6 +305,7 @@ export class MonitoredStoreService implements OnModuleDestroy {
     @Inject(DB) private readonly db: Db,
     private readonly libraries: LibraryService,
     @Optional() private readonly jobChanges?: JobChangesService,
+    @Optional() private readonly settings?: MonitoredSettingsService,
   ) {}
 
   async findMissingTables(tableNames: readonly string[]): Promise<string[]> {
@@ -1643,6 +1645,7 @@ export class MonitoredStoreService implements OnModuleDestroy {
                 audioDatePrecision: sql`excluded.audio_date_precision`,
                 coverUrl: sql`excluded.cover_url`,
                 audioCoverUrl: sql`excluded.audio_cover_url`,
+                audioProgram: sql`excluded.audio_program`,
                 description: sql`excluded.description`,
                 verdict: sql`excluded.verdict`,
                 flags: sql`excluded.flags`,
@@ -2255,10 +2258,11 @@ export class MonitoredStoreService implements OnModuleDestroy {
     ];
     // Only the accessible-book read depends on the requests, so the ownership read runs beside them
     // rather than behind: a works page is a hot path and this keeps it at two waits, not three.
-    const [requestRows, ownedMonitorIds, possibleBooks] = await Promise.all([
+    const [requestRows, ownedMonitorIds, possibleBooks, releaseProbeEnabled] = await Promise.all([
       this.requestProjections(requestIds),
       this.ownedMonitorIds(rows, viewer),
       this.possibleMatchBooks(rows),
+      releases.length && this.settings ? this.settings.getMonitoredSettings().then((settings) => settings.releaseProbeEnabled) : true,
     ]);
     const requestMap = new Map(requestRows.map((request) => [request.id, request]));
     const requestedBookIds = requestRows.map((request) => request.matchedBookId).filter((id): id is number => id != null);
@@ -2279,6 +2283,7 @@ export class MonitoredStoreService implements OnModuleDestroy {
             requestMap,
             releaseMap.get(row.id) ?? [],
             possibleBooks,
+            releaseProbeEnabled,
           ),
         },
       ];
@@ -2305,6 +2310,7 @@ export class MonitoredStoreService implements OnModuleDestroy {
     requests = new Map<number, RequestProjection>(),
     releases: Array<typeof schema.authorCatalogWorkReleases.$inferSelect> = [],
     possibleBooks = new Map<number, MonitoredPossibleMatch>(),
+    releaseProbeEnabled = true,
   ): MonitoredWork {
     const ebookRequest = overlay?.ebookRequestId == null ? undefined : requests.get(overlay.ebookRequestId);
     const audiobookRequest = overlay?.audiobookRequestId == null ? undefined : requests.get(overlay.audiobookRequestId);
@@ -2378,6 +2384,20 @@ export class MonitoredStoreService implements OnModuleDestroy {
                     previousReleaseDate: showDateHistory ? release.previousReleaseDate : null,
                     previousPrecision: showDateHistory ? release.previousDatePrecision : null,
                     suggested,
+                    pattern: release.patternClass
+                      ? {
+                          class: release.patternClass,
+                          basis: release.patternBasis ?? 'none',
+                          sample: release.patternSample,
+                          share: release.patternShare,
+                          expectedDate: release.expectedDate,
+                          expectedPrecision: release.expectedPrecision,
+                          expectedFrom: release.expectedFrom,
+                          expectedTo: release.expectedTo,
+                        }
+                      : null,
+                    // A planned check the probe will not run is not worth showing.
+                    nextCheckAt: releaseProbeEnabled ? release.nextCheckAt.toISOString() : null,
                   },
                 ];
               }),
@@ -2386,6 +2406,7 @@ export class MonitoredStoreService implements OnModuleDestroy {
         : {}),
       coverUrl: row.coverUrl,
       audioCoverUrl: row.audioCoverUrl ?? null,
+      ...(row.audioProgram ? { audioProgram: row.audioProgram } : {}),
       description: row.description,
       verdict: row.verdict,
       flags: row.flags,
@@ -2551,6 +2572,7 @@ export class MonitoredStoreService implements OnModuleDestroy {
       audioDatePrecision: work.audioDatePrecision,
       coverUrl: work.coverUrl,
       audioCoverUrl: work.audioCoverUrl ?? null,
+      audioProgram: work.audioProgram ?? null,
       description: work.description,
       verdict: work.verdict,
       flags: work.flags,
