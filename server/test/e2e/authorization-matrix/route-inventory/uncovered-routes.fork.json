@@ -14,6 +14,8 @@
   "DELETE /web-serials/novel/:matchId/draft/:seriesRequestId",
   "GET /absorb-settings-sync",
   "GET /absorb-settings-sync/admin",
+  "GET /absorb-settings-sync/versions",
+  "GET /absorb-settings-sync/versions/:id",
   "GET /admin/book-requests/batch/:id/units",
   "GET /app-settings/story-guide",
   "GET /audio-convert/books/:bookId/convert",

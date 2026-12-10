@@ -109,6 +109,15 @@ async function handlePurgeAll(): Promise<void> {
                 })
               }}
             </p>
+            <p class="mt-0.5 text-xs break-words text-muted-foreground">
+              {{
+                t('absorbSettingsSync.historyMeta', {
+                  count: user.versions,
+                  size: formatBytes(user.totalBytes),
+                  device: user.lastDevice ?? t('absorbSettingsSync.unknownDevice'),
+                })
+              }}
+            </p>
           </div>
           <Button
             size="sm"

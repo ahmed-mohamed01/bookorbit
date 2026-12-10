@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { DbModule } from '../../db/db.module';
 import { AppSettingsModule } from '../app-settings/app-settings.module';
 import { UserPreferencesRepository } from '../user-preferences/user-preferences.repository';
+import { AbsorbSettingsSyncSchemaBootstrapService } from './absorb-settings-sync-schema-bootstrap.service';
 import { AbsorbSettingsSyncAdminController, AbsorbSettingsSyncController } from './absorb-settings-sync.controller';
 import { AbsorbSettingsSyncRepository } from './absorb-settings-sync.repository';
 import { AbsorbSettingsSyncService } from './absorb-settings-sync.service';
@@ -11,6 +12,6 @@ import { AbsorbSettingsSyncService } from './absorb-settings-sync.service';
 @Module({
   imports: [AppSettingsModule, DbModule],
   controllers: [AbsorbSettingsSyncController, AbsorbSettingsSyncAdminController],
-  providers: [UserPreferencesRepository, AbsorbSettingsSyncRepository, AbsorbSettingsSyncService],
+  providers: [UserPreferencesRepository, AbsorbSettingsSyncRepository, AbsorbSettingsSyncService, AbsorbSettingsSyncSchemaBootstrapService],
 })
 export class AbsorbSettingsSyncModule {}

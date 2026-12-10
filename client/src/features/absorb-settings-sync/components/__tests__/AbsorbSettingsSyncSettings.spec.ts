@@ -19,13 +19,32 @@ vi.mock('../../api/absorb-settings-sync', () => ({
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn<(message: string) => void>(), error: mocks.toastError } }))
 
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
+import { formatBytes } from '@/lib/formatting'
 import AbsorbSettingsSyncSettings from '../AbsorbSettingsSyncSettings.vue'
 
 const WITH_USERS: AbsorbSettingsSyncAdminState = {
   enabled: true,
   users: [
-    { userId: 2, username: 'sam', name: 'Sam Reader', updatedAt: new Date(Date.now() - 3_600_000).toISOString(), bytes: 2048 },
-    { userId: 3, username: 'kim', name: null, updatedAt: new Date(Date.now() - 7_200_000).toISOString(), bytes: 300 },
+    {
+      userId: 2,
+      username: 'sam',
+      name: 'Sam Reader',
+      updatedAt: new Date(Date.now() - 3_600_000).toISOString(),
+      bytes: 2048,
+      versions: 2,
+      totalBytes: 4096,
+      lastDevice: 'Sam’s iPad',
+    },
+    {
+      userId: 3,
+      username: 'kim',
+      name: null,
+      updatedAt: new Date(Date.now() - 7_200_000).toISOString(),
+      bytes: 300,
+      versions: 1,
+      totalBytes: 300,
+      lastDevice: null,
+    },
   ],
 }
 
@@ -45,7 +64,7 @@ describe('AbsorbSettingsSyncSettings', () => {
     mocks.fetchState.mockResolvedValue(WITH_USERS)
   })
 
-  it('shows the switch and each user with a name or username and a size', async () => {
+  it('shows the switch, latest copy size, and backup history for each user', async () => {
     const wrapper = await mountSection()
 
     expect(wrapper.get('[data-testid="absorb-settings-sync-toggle"]').attributes('aria-checked')).toBe('true')
@@ -53,7 +72,9 @@ describe('AbsorbSettingsSyncSettings', () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]!.text()).toContain('Sam Reader')
     expect(rows[0]!.text()).toContain('2 kB')
+    expect(rows[0]!.text()).toContain('2 copies · 4 kB · last from Sam’s iPad')
     expect(rows[1]!.text()).toContain('kim')
+    expect(rows[1]!.text()).toContain(`1 copy · ${formatBytes(300)} · last from unknown device`)
   })
 
   it('says when no one has stored settings', async () => {

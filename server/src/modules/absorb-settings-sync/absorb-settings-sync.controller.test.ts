@@ -15,6 +15,8 @@ function service() {
   return {
     get: vi.fn().mockResolvedValue({ settings: { a: 1 }, updatedAt: 'x' }),
     put: vi.fn().mockResolvedValue(undefined),
+    listVersions: vi.fn().mockResolvedValue({ versions: [] }),
+    getVersion: vi.fn().mockResolvedValue({ settings: { b: 2 }, updatedAt: 'x' }),
     getAdminState: vi.fn().mockResolvedValue({ enabled: true, users: [] }),
     setEnabled: vi.fn().mockResolvedValue({ enabled: false, users: [] }),
     purgeUser: vi.fn().mockResolvedValue(undefined),
@@ -30,15 +32,19 @@ describe('AbsorbSettingsSyncController', () => {
 
     await controller.get(user);
     await controller.put({ settings: { b: 2 } }, user);
+    await controller.listVersions(user);
+    await controller.getVersion(12, user);
 
     expect(svc.get).toHaveBeenCalledWith(3);
     expect(svc.put).toHaveBeenCalledWith(3, { b: 2 });
+    expect(svc.listVersions).toHaveBeenCalledWith(3);
+    expect(svc.getVersion).toHaveBeenCalledWith(3, 12);
   });
 
   it('keeps nested keys through the global validation pipe', async () => {
     const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
     const metadata: ArgumentMetadata = { type: 'body', metatype: UpsertUserPreferenceDto };
-    const body = { settings: { theme: 'dark', player: { speed: 1.5, deep: { list: [1, { x: 'y' }] } } } };
+    const body = { settings: { theme: 'dark', device: { name: 'Phone', platform: 'iOS' }, player: { speed: 1.5, deep: { list: [1, { x: 'y' }] } } } };
 
     const result = (await pipe.transform(structuredClone(body), metadata)) as UpsertUserPreferenceDto;
 

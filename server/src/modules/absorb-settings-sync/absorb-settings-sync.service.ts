@@ -1,7 +1,9 @@
-import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import type { AbsorbSettingsSyncAdminState, AbsorbSettingsSyncDocument } from '@bookorbit/types';
+import { ForbiddenException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
+import type { AbsorbSettingsSyncAdminState, AbsorbSettingsSyncDocument, AbsorbSettingsSyncVersionList } from '@bookorbit/types';
+import { DrizzleQueryError } from 'drizzle-orm';
 
 import type { RequestUser } from '../../common/types/request-user';
+import { postgresErrorCode } from '../../common/utils/db-error.utils';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { AppSettingsService } from '../app-settings/app-settings.service';
 import { UserPreferencesRepository } from '../user-preferences/user-preferences.repository';
@@ -34,7 +36,23 @@ export class AbsorbSettingsSyncService {
 
   async put(userId: number, settings: Record<string, unknown>): Promise<void> {
     await this.assertEnabled();
-    await this.preferences.upsert(userId, ABSORB_SETTINGS_CATEGORY, settings);
+    await this.logged('absorb_settings_sync.put', `userId=${userId}`, async () => {
+      const { bytes, pruned } = await this.repository.saveVersion(userId, settings);
+      return `bytes=${bytes} pruned=${pruned}`;
+    });
+  }
+
+  async listVersions(userId: number): Promise<AbsorbSettingsSyncVersionList> {
+    await this.assertEnabled();
+    const rows = await this.repository.listVersions(userId);
+    return { versions: rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() })) };
+  }
+
+  async getVersion(userId: number, id: number): Promise<AbsorbSettingsSyncDocument> {
+    await this.assertEnabled();
+    const row = id > 0 && id <= 2_147_483_647 ? await this.repository.findVersion(userId, id) : undefined;
+    if (!row) throw new NotFoundException('No such Absorb settings version');
+    return { settings: row.settings, updatedAt: row.createdAt.toISOString() };
   }
 
   async getAdminState(): Promise<AbsorbSettingsSyncAdminState> {
@@ -78,12 +96,18 @@ export class AbsorbSettingsSyncService {
       const outcome = await run();
       this.logger.log(`[${event}] [end] ${ids} durationMs=${Date.now() - startedAt} ${outcome} - completed`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message =
+        error instanceof DrizzleQueryError
+          ? `Database query failed (SQLSTATE ${postgresErrorCode(error) ?? 'unknown'})`
+          : error instanceof Error
+            ? error.message
+            : String(error);
       const errorClass = error instanceof Error ? error.constructor.name : typeof error;
       this.logger.error(
         `[${event}] [fail] ${ids} durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${sanitizeLogValue(message)}" - failed`,
       );
-      throw error;
+      // Drizzle includes bound settings values in its error, which the global exception filter logs.
+      throw error instanceof DrizzleQueryError ? new InternalServerErrorException() : error;
     }
   }
 }

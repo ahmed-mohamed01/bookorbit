@@ -1071,7 +1071,8 @@ Measured with `git diff -w --numstat upstream/main`.
 | ----------------------------- | ----: | --------------------------------------------------------------------------------- |
 | `server/src/app.module.ts`    |   2/0 | `AbsorbSettingsSyncModule` import and list entry, beside `CoverThumbnailsModule`. |
 | `packages/types/src/index.ts` |   1/0 | `export * from "./absorb-settings-sync"`.                                         |
-| `client/src/locales/en.json`  |  25/0 | `absorbSettingsSync.*` block, as `coverThumbnails.*`; no other locale touched.    |
+| `client/src/locales/en.json`  |  31/0 | `absorbSettingsSync.*` block, including two history labels.                       |
+| `uncovered-routes.fork.json`  |   8/0 | Fork-only inventory entries for the sync, version and admin routes.               |
 
 ### 2026-12-06 upstream merge hooks
 
@@ -2513,12 +2514,22 @@ touched: `ForkSettings.vue` (the section), `fork-settings-nav.ts` (search keywor
 
 ## Absorb settings sync overlay
 
-The Absorb app stores one JSON blob of app settings per user on BookOrbit so a user's phones share them.
+The Absorb app stores a latest copy and a history of app settings per user on BookOrbit.
 A server-wide switch (`app_settings.fork_absorb_settings_sync_enabled`, `'true'` or `'false'`, off when
-missing) gates it. The blob lives in upstream's `user_preferences` table under the category
-`absorb_settings`, through upstream's `UserPreferencesRepository` (`findByCategory`, `upsert`), so there
-is no schema change and no migration. Nothing upstream walks all categories (the only other reader,
-`server-font.repository.ts`, filters on its own category), so the extra category breaks nothing.
+missing) gates user access. The latest copy lives in upstream's `user_preferences` table under the
+category `absorb_settings`, through upstream's `UserPreferencesRepository` (`findByCategory`, `upsert`).
+The fork's `absorb_settings_versions` table uses module-local Drizzle declarations and idempotent
+embedded SQL at application bootstrap. It is outside the upstream schema barrel and migration ledger.
+The foreign key cascades when a user is deleted. The index orders each user's history by creation time
+and ID, both descending.
+
+Each upload updates the latest copy, inserts a version and prunes retained versions in one transaction.
+The user row lock serializes each user's uploads and individual purge. A shared advisory lock for
+those operations and an exclusive lock for Purge all coordinate the two stores. Retention combines
+the 20 newest uploads from the past 24 hours, the newest per UTC calendar day across 30 days including
+today, and the newest overall. It then drops the oldest retained versions over 10 MiB, preserving the
+newest even when that copy exceeds the cap. Version sizes count UTF-8 JSON bytes. Existing latest
+copies remain readable and get their first history entry on the next upload.
 
 API (global prefix `/api/v1`):
 
@@ -2526,27 +2537,38 @@ API (global prefix `/api/v1`):
   `errorCode: ABSORB_SETTINGS_SYNC_DISABLED` while the switch is off (the filter passes `errorCode`
   through, as for `API_KEY_READ_ONLY`).
 - `PUT /absorb-settings-sync` with `{ settings }` (upstream's `UpsertUserPreferenceDto`, so nested keys
-  pass the whitelist untouched and an empty object is refused) returns 204; same 403.
+  pass the whitelist untouched and an empty object is refused) returns 204; same 403. The backup
+  records `settings.device.name` and `settings.device.platform` as trimmed strings up to 100 characters,
+  and `settings.appVersion` when it is a string. Missing or unusable labels are null.
+- `GET /absorb-settings-sync/versions` returns `{ versions: [{ id, createdAt, deviceName,
+devicePlatform, appVersion, bytes }] }`, newest first and scoped to the caller.
+  `GET /absorb-settings-sync/versions/:id` returns `{ settings, updatedAt }`, using the version's
+  creation time, or 404 for a missing or foreign ID. Both return the same 403 while disabled.
 - Admin, `manage_app_settings`: `GET` and `PATCH {enabled}` on `/absorb-settings-sync/admin` return
-  `{ enabled, users: [{ userId, username, name, updatedAt, bytes }] }` (one join, newest first, `bytes` from
-  `octet_length(data::text)`); `DELETE .../admin/users/:userId` returns 204; `DELETE .../admin/users` returns
-  `{ deleted }`. Writes log `[absorb_settings_sync.*]` start, end and fail and carry `@Auditable`
-  (`AppSettingsUpdate`, so no new audit enum value).
+  `{ enabled, users: [{ userId, username, name, updatedAt, bytes, versions, totalBytes, lastDevice }] }`
+  (newest latest copy first, latest `bytes` from `octet_length(data::text)`, history totals and newest
+  device from a lateral join). `DELETE .../admin/users/:userId` returns 204.
+  `DELETE .../admin/users` returns `{ deleted }`, counting removed latest copies. Both purge latest
+  copies and history. Writes log `[absorb_settings_sync.*]` start, end and fail. Admin writes carry
+  `@Auditable` (`AppSettingsUpdate`).
 
 **Settings › System › Fork settings › Absorb settings sync** (`manage_app_settings`; a fork page of its own,
 route `settings-fork-admin`, nav item `fork-admin-settings` after Manga & Light Novels, not on the Edition sync
 page): the switch, the users with stored settings
-(name or username, last updated, size) each with a confirmed Purge, a confirmed Purge all, and an empty state.
+(name or username, last updated, latest size, retained copy count and total size, and newest device),
+with a confirmed Purge per user, a confirmed Purge all, and an empty state.
 
 **Owned (fork-only) files:** `server/src/modules/absorb-settings-sync/` (module, service, repository,
-controller, DTO, tests), `packages/types/src/absorb-settings-sync.ts`, `client/src/features/absorb-settings-sync/`.
+controller, DTO, tests, retention, and version schema and bootstrap), `packages/types/src/absorb-settings-sync.ts`,
+`client/src/features/absorb-settings-sync/`.
 Fork-owned files touched: `ForkAdminSettings.vue` (new page, one section per fork feature), `fork-routes.ts`
 (route, in `forkWebSerialSettingsRoutes`), `fork-settings-nav.ts` (item, in `forkWebSerialSettingsNav`),
-`en.json` (`absorbSettingsSync.*`), `uncovered-routes.fork.json` (six routes). `ForkSettings.vue` is untouched.
+`uncovered-routes.fork.json` (eight routes).
 
 **Hooks in upstream files:** `server/src/app.module.ts` (one import, one list entry),
-`packages/types/src/index.ts` (one export). The module provides `UserPreferencesRepository` itself, as
-upstream's `UserPreferencesModule` does, because upstream does not export it.
+`packages/types/src/index.ts` (one export), and `client/src/locales/en.json` (the feature's English strings).
+The module provides `UserPreferencesRepository` itself, as upstream's `UserPreferencesModule` does,
+and uses a transaction-bound instance for uploads.
 
 ## Book Knowledge overlay (in progress, branch `claude/book-knowledge-v2`)
 

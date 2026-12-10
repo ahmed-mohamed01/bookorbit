@@ -5,12 +5,28 @@ export interface AbsorbSettingsSyncDocument {
   updatedAt: string;
 }
 
+export interface AbsorbSettingsSyncVersion {
+  id: number;
+  createdAt: string;
+  deviceName: string | null;
+  devicePlatform: string | null;
+  appVersion: string | null;
+  bytes: number;
+}
+
+export interface AbsorbSettingsSyncVersionList {
+  versions: AbsorbSettingsSyncVersion[];
+}
+
 export interface AbsorbSettingsSyncUser {
   userId: number;
   username: string;
   name: string | null;
   updatedAt: string;
   bytes: number;
+  versions: number;
+  totalBytes: number;
+  lastDevice: string | null;
 }
 
 export interface AbsorbSettingsSyncAdminState {

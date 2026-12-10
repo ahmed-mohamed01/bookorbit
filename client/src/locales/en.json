@@ -21998,6 +21998,8 @@
     },
     "empty": "No one has stored settings yet.",
     "userMeta": "Updated {when}, {size}",
+    "historyMeta": "{count, plural, one {# copy} other {# copies}} · {size} · last from {device}",
+    "unknownDevice": "unknown device",
     "purge": "Purge",
     "purgeAll": "Purge all",
     "purgeUserDialog": {

@@ -22,12 +22,14 @@ function build(enabled: string | null) {
   let saved: { data: Record<string, unknown>; updatedAt: Date } | null = null;
   const preferences = {
     findByCategory: vi.fn(() => Promise.resolve(saved ? { ...saved } : undefined)),
-    upsert: vi.fn((_userId: number, _category: string, data: Record<string, unknown>) => {
-      saved = { data, updatedAt: new Date('2026-12-01T10:00:00Z') };
-      return Promise.resolve();
-    }),
   };
   const repository = {
+    saveVersion: vi.fn((_userId: number, data: Record<string, unknown>) => {
+      saved = { data, updatedAt: new Date('2026-12-01T10:00:00Z') };
+      return Promise.resolve({ bytes: 120, pruned: 0 });
+    }),
+    listVersions: vi.fn(),
+    findVersion: vi.fn(),
     listStored: vi.fn(),
     deleteAll: vi.fn().mockResolvedValue(3),
     deleteForUser: vi.fn().mockResolvedValue(1),
@@ -47,16 +49,17 @@ describe('AbsorbSettingsSyncService', () => {
   });
 
   it('refuses reads and writes with the disabled code while the switch is off', async () => {
-    const { service, preferences } = build('false');
+    const { service, preferences, repository } = build('false');
 
-    const read = await service.get(5).catch((e: unknown) => e);
-    const write = await service.put(5, { a: 1 }).catch((e: unknown) => e);
-
-    for (const error of [read, write]) {
+    for (const request of [service.get(5), service.put(5, { a: 1 }), service.listVersions(5), service.getVersion(5, 42)]) {
+      const error = await request.catch((e: unknown) => e);
       expect(error).toBeInstanceOf(ForbiddenException);
       expect((error as ForbiddenException).getResponse()).toMatchObject({ errorCode: ABSORB_SETTINGS_SYNC_DISABLED_CODE });
     }
-    expect(preferences.upsert).not.toHaveBeenCalled();
+    expect(preferences.findByCategory).not.toHaveBeenCalled();
+    expect(repository.saveVersion).not.toHaveBeenCalled();
+    expect(repository.listVersions).not.toHaveBeenCalled();
+    expect(repository.findVersion).not.toHaveBeenCalled();
   });
 
   it('answers 404 when the user has nothing stored', async () => {
@@ -65,23 +68,47 @@ describe('AbsorbSettingsSyncService', () => {
   });
 
   it('round trips a nested settings object without changing it', async () => {
-    const { service, preferences } = build('true');
+    const { service, repository } = build('true');
     const settings = { theme: 'dark', player: { speed: 1.25, skips: [10, 30], nested: { deep: { flag: true } } } };
 
     await service.put(5, settings);
     const document = await service.get(5);
 
-    expect(preferences.upsert).toHaveBeenCalledWith(5, 'absorb_settings', settings);
+    expect(repository.saveVersion).toHaveBeenCalledWith(5, settings);
     expect(document).toEqual({ settings, updatedAt: '2026-12-01T10:00:00.000Z' });
+  });
+
+  it('lists version metadata for the caller with ISO timestamps', async () => {
+    const { service, repository } = build('true');
+    const metadata = { id: 11, deviceName: 'Phone', devicePlatform: 'iOS', appVersion: '1.2.3', bytes: 100 };
+    repository.listVersions.mockImplementation((userId: number) =>
+      Promise.resolve(userId === 5 ? [{ ...metadata, createdAt: new Date('2026-12-01T10:00:00Z') }] : []),
+    );
+
+    await expect(service.listVersions(5)).resolves.toEqual({ versions: [{ ...metadata, createdAt: '2026-12-01T10:00:00.000Z' }] });
+    await expect(service.listVersions(6)).resolves.toEqual({ versions: [] });
+  });
+
+  it('returns the version to its owner and 404 for the same ID to another user', async () => {
+    const { service, repository } = build('true');
+    repository.findVersion.mockImplementation((userId: number, id: number) =>
+      Promise.resolve(userId === 5 && id === 42 ? { settings: { theme: 'dark' }, createdAt: new Date('2026-12-01T10:00:00Z') } : undefined),
+    );
+
+    await expect(service.getVersion(5, 42)).resolves.toEqual({ settings: { theme: 'dark' }, updatedAt: '2026-12-01T10:00:00.000Z' });
+    await expect(service.getVersion(6, 42)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.getVersion(5, 2_147_483_648)).rejects.toBeInstanceOf(NotFoundException);
+    expect(repository.findVersion).toHaveBeenCalledTimes(2);
   });
 
   it('lists stored users with ISO dates and reports the switch', async () => {
     const { service, repository } = build('true');
-    repository.listStored.mockResolvedValue([{ userId: 2, username: 'sam', name: 'Sam', updatedAt: new Date('2026-12-02T00:00:00Z'), bytes: 120 }]);
+    const user = { userId: 2, username: 'sam', name: 'Sam', bytes: 120, versions: 2, totalBytes: 250, lastDevice: 'Phone' };
+    repository.listStored.mockResolvedValue([{ ...user, updatedAt: new Date('2026-12-02T00:00:00Z') }]);
 
     await expect(service.getAdminState()).resolves.toEqual({
       enabled: true,
-      users: [{ userId: 2, username: 'sam', name: 'Sam', updatedAt: '2026-12-02T00:00:00.000Z', bytes: 120 }],
+      users: [{ ...user, updatedAt: '2026-12-02T00:00:00.000Z' }],
     });
   });
 
