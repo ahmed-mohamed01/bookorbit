@@ -56,6 +56,11 @@ export class MonitoredFetchCoordinator implements OnApplicationBootstrap, OnModu
     return true;
   }
 
+  /** A refresh pressed while a scheduled fetch is still queued makes that fetch count as the refresh. */
+  promoteToRefresh(monitorId: string): void {
+    if (this.triggers.has(monitorId)) this.triggers.set(monitorId, 'refresh');
+  }
+
   enqueueInserted(monitorId: string): void {
     if (this.stopped) return;
     this.triggers.set(monitorId, 'create');

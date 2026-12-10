@@ -75,7 +75,7 @@ describe('bulkRequestPreview', () => {
     expect(preview.skipped.no_ebook).toBe(0)
   })
 
-  it('skips an ebook the probe has not classified yet when only the audiobook is dated', () => {
+  it('requests an ebook the probe has not classified yet, even when only the audiobook is dated', () => {
     const unclassified = workFixture({
       id: 'unclassified-ebook',
       ebookReleaseDate: null,
@@ -83,7 +83,9 @@ describe('bulkRequestPreview', () => {
       formatReleases: { ebook: { ...audioOnlyEbookRelease(), pattern: null } },
     })
 
-    expect(bulkRequestPreview([unclassified], 'ebook', TODAY).skipped.no_ebook).toBe(1)
+    const preview = bulkRequestPreview([unclassified], 'ebook', TODAY)
+    expect(preview.ebooks).toBe(1)
+    expect(preview.skipped.no_ebook).toBe(0)
   })
 
   it('counts an upcoming format as requestable, as the server does', () => {

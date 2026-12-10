@@ -108,6 +108,7 @@ function harness(
     findReleaseHistory: vi.fn().mockResolvedValue(options.history ?? []),
     findDueWorks: vi.fn().mockResolvedValue(works),
     findPendingWorksForMonitor: vi.fn().mockResolvedValue(works),
+    findUndatedWorksForMonitor: vi.fn().mockResolvedValue(works),
     findWork: vi.fn().mockResolvedValue(works[0] ?? null),
     enrol: vi.fn().mockResolvedValue(works.length * 2),
     prune: vi.fn().mockResolvedValue(undefined),
@@ -611,6 +612,24 @@ describe('MonitoredReleaseProbeService', () => {
     await service.enrolAndProbe({ id: 'monitor-1', ownerUserId: 1 } as never, config());
 
     expect(Object.keys(store.saveOutcome.mock.calls[0]?.[1])).toEqual(['audiobook']);
+  });
+
+  it('looks again at an unlisted ebook when the owner refreshed the author', async () => {
+    const probeWork = work({
+      releases: [
+        release('ebook', { status: 'unlisted' }),
+        release('audiobook', { status: 'dated', releaseDate: '2026-12-08', datePrecision: 'day', source: 'audible' }),
+      ],
+    });
+    const { service, store, apple, amazon } = harness({ works: [probeWork] });
+
+    await service.enrolAndProbe({ id: 'monitor-1', ownerUserId: 1 } as never, config({ enabled: true, cookie: 'cookie' }), true);
+
+    expect(store.findUndatedWorksForMonitor).toHaveBeenCalledWith('monitor-1', 50);
+    expect(store.findPendingWorksForMonitor).not.toHaveBeenCalled();
+    expect(Object.keys(store.saveOutcome.mock.calls[0]?.[1])).toContain('ebook');
+    expect(apple.searchEbook).not.toHaveBeenCalled();
+    expect(amazon.fetchProductPage).not.toHaveBeenCalled();
   });
 
   it('does not enrol during refresh when disabled', async () => {

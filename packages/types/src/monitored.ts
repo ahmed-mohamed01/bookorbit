@@ -217,8 +217,8 @@ export type MonitoredBulkSkipReason = (typeof MONITORED_BULK_SKIP_REASONS)[numbe
 
 /**
  * The one rule both the selection bar's preview and the bulk endpoint apply, so the bar never
- * promises a request the server then skips. An audiobook-only work has no ebook to ask for, the
- * same refusal the single request endpoint makes.
+ * promises a request the server then skips. An audiobook-only work has no ebook to ask for. A single
+ * work request still files one: asking for that one work is the owner's call.
  */
 export function monitoredBulkSkipReason(work: MonitoredWork, format: MonitoredFormat, todayUtc: string): MonitoredBulkSkipReason | null {
   const status = monitoredFormatStatus(work, format, todayUtc);
@@ -231,14 +231,11 @@ export function monitoredBulkSkipReason(work: MonitoredWork, format: MonitoredFo
 /**
  * Audio-only so far: the release pattern says so, the ebook was checked and found unlisted, and no
  * source dates it. An ebook that is merely late, such as one listed a few hours after the audio
- * release, never counts. Until the probe has classified the ebook, the older rule holds: only the
- * audiobook has a date.
+ * release, never counts, and neither does one the probe has not classified yet.
  */
 export function monitoredWorkIsAudiobookOnly(work: MonitoredWork): boolean {
   const ebook = work.formatReleases?.ebook;
-  if (ebook?.pattern == null) {
-    return monitoredFormatReleaseDate(work, "ebook").date == null && monitoredFormatReleaseDate(work, "audiobook").date != null;
-  }
+  if (ebook?.pattern == null) return false;
   return ebook.pattern.class === "audio_only" && ebook.status === "unlisted" && monitoredFormatReleaseDate(work, "ebook").date == null;
 }
 

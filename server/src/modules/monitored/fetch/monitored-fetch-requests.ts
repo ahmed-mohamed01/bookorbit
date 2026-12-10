@@ -12,4 +12,5 @@ export interface MonitoredFetchRequests {
   enqueueInserted(monitorId: string): void;
   cancel(monitorId: string): void;
   clearRetry(monitorId: string): void;
+  promoteToRefresh(monitorId: string): void;
 }

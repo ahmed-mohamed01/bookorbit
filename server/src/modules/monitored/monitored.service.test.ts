@@ -151,7 +151,13 @@ function service(store: Record<string, unknown>, bookRequests: Record<string, un
     (deps.releaseProbe ?? { enrolAndProbe: vi.fn().mockResolvedValue(undefined) }) as never,
     (deps.releaseDateLookup ?? { lookup: vi.fn().mockResolvedValue({ format: 'ebook', candidates: [], unavailable: [] }) }) as never,
     { findByIdWithPermissions: vi.fn().mockResolvedValue(viewer) } as never,
-    (deps.coordinator ?? { request: vi.fn().mockResolvedValue(true), enqueueInserted: vi.fn(), clearRetry: vi.fn(), cancel: vi.fn() }) as never,
+    (deps.coordinator ?? {
+      request: vi.fn().mockResolvedValue(true),
+      enqueueInserted: vi.fn(),
+      clearRetry: vi.fn(),
+      cancel: vi.fn(),
+      promoteToRefresh: vi.fn(),
+    }) as never,
   );
 }
 
@@ -344,8 +350,8 @@ describe('MonitoredService', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it('refuses an ebook request for an audiobook-only work', async () => {
-    const submit = vi.fn();
+  it('files an ebook request for a work classified audio-only, because the owner asked for this one', async () => {
+    const submitWorkRequest = vi.fn().mockResolvedValue(work());
     const audioOnly = work({
       ebookReleaseDate: null,
       ebookDatePrecision: null,
@@ -355,8 +361,8 @@ describe('MonitoredService', () => {
     });
     const store = { getWorkWithMonitor: vi.fn().mockResolvedValue({ monitor: author(), work: audioOnly }) };
 
-    await expect(service(store, { submit }).requestFromWork(viewer, audioOnly.id, { format: 'ebook' })).rejects.toBeInstanceOf(BadRequestException);
-    expect(submit).not.toHaveBeenCalled();
+    await service(store, {}, { autoRequests: { submitWorkRequest } }).requestFromWork(viewer, audioOnly.id, { format: 'ebook' });
+    expect(submitWorkRequest).toHaveBeenCalledWith(viewer, expect.anything(), audioOnly, 'ebook', undefined);
   });
 
   it('accepts an ebook request when the ebook date lives only on its probe row', async () => {
@@ -2207,7 +2213,13 @@ describe('fetch follow-ups', () => {
 
 describe('background fetch entry points', () => {
   function entryHarness(monitor = author()) {
-    const coordinator = { request: vi.fn().mockResolvedValue(true), enqueueInserted: vi.fn(), clearRetry: vi.fn(), cancel: vi.fn() };
+    const coordinator = {
+      request: vi.fn().mockResolvedValue(true),
+      enqueueInserted: vi.fn(),
+      clearRetry: vi.fn(),
+      cancel: vi.fn(),
+      promoteToRefresh: vi.fn(),
+    };
     const fetchCatalog = vi.fn(() => new Promise(() => {}));
     const store = {
       hasAuthorNamed: vi.fn().mockResolvedValue(false),
@@ -2248,10 +2260,11 @@ describe('background fetch entry points', () => {
     await expect(h.instance.refreshAuthor('monitor-1', viewer)).rejects.toMatchObject({ status: 429 });
     expect(h.coordinator.request).not.toHaveBeenCalled();
   });
-  it('returns queued items without requesting again', async () => {
+  it('returns queued items without requesting again, marking the queued fetch as a refresh', async () => {
     const h = entryHarness(author({ fetch: { state: 'queued', errorKind: null, errorAt: null, retryAt: null } }));
     expect(await h.instance.refreshAuthor('monitor-1', viewer)).toMatchObject({ fetch: { state: 'queued' } });
     expect(h.coordinator.request).not.toHaveBeenCalled();
+    expect(h.coordinator.promoteToRefresh).toHaveBeenCalledWith('monitor-1');
   });
   it('clears retries on pause', async () => {
     const h = entryHarness();
@@ -2332,6 +2345,16 @@ describe('background fetch follow-up ordering and enrichment', () => {
     expect(h.probe.mock.invocationCallOrder[0]).toBeLessThan(h.store.updateAuthorFields.mock.invocationCallOrder[0]);
     expect(h.store.updateAuthorFields.mock.invocationCallOrder[0]).toBeLessThan(h.fanOut.mock.invocationCallOrder[0]);
     expect(h.fanOut.mock.invocationCallOrder[0]).toBeLessThan(h.checkMonitor.mock.invocationCallOrder[0]);
+  });
+  it.each([
+    ['refresh', true],
+    ['sync', false],
+    ['create', false],
+    ['retry', false],
+  ] as const)('rechecks undated formats only on a manual refresh (%s)', async (trigger, recheckUndated) => {
+    const h = harness();
+    await h.instance.runFetchFollowUps('monitor-1', trigger);
+    expect(h.probe).toHaveBeenCalledWith(h.monitor, expect.anything(), recheckUndated);
   });
   it('does not enrich a newly created local author twice', async () => {
     const h = harness({ hasPhoto: false, description: null });

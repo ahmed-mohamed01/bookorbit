@@ -133,7 +133,6 @@ export class MonitoredFetchJobService {
       );
       return { outcome: 'failed', retryAt: signal.aborted ? null : written.retryAt };
     }
-    await this.emit(monitorId, ownerId, signal);
     if (!signal.aborted) {
       try {
         await this.monitored().runFetchFollowUps(monitorId, trigger);
@@ -143,6 +142,9 @@ export class MonitoredFetchJobService {
         );
       }
     }
+    // After the follow-ups, not before: they date releases and file requests, and an open page that
+    // settles on the idle event would otherwise show the catalog without them.
+    await this.emit(monitorId, ownerId, signal);
     this.logger.log(`[monitored.author.fetch] [end] ${fields} durationMs=${Date.now() - startedAt} works=${works} - author fetch completed`);
     return { outcome: 'succeeded', retryAt: null };
   }

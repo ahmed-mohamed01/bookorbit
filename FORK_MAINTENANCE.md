@@ -1863,8 +1863,14 @@ cadence (daily for 28 days around the sibling format's release, every 6 hours ar
 and defines `monitoredWorkIsAudiobookOnly`. The guess lives in its own `pattern_*` / `expected_*` columns
 on `author_catalog_work_releases` and never reaches `release_date`, the catalog columns, the overlay or
 the ledger. Hardcover edition evidence also reads `edition_format`, so a Kindle edition misfiled as print
-counts as an ebook. All code is fork-owned. The one upstream file touched is `client/src/locales/en.json`,
-which gains the `monitored.slot.pattern.*` keys (additive, inside the fork's `monitored` block).
+counts as an ebook. A format the probe has not classified yet is never audiobook-only, and a single
+work request never refuses an ebook; only bulk requests skip audio-only works. The scheduled probe checks
+up to 100 works an hour. A manual author refresh also rechecks that author's undated formats (Hardcover
+only, up to 50 works, newest first) instead of waiting for each row's turn; a refresh pressed while a
+scheduled fetch is still queued upgrades it, and the fetch job sends its idle event after the follow-ups
+rather than before, so a page settling on that event shows the new dates. Undated ebooks it rechecks get Apple on the next sweep. All code is fork-owned. The one upstream
+file touched is `client/src/locales/en.json`, which gains the `monitored.slot.pattern.*` keys (additive,
+inside the fork's `monitored` block).
 
 ## Web Serials overlay
 

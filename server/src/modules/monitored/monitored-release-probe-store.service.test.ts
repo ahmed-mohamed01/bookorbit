@@ -269,6 +269,23 @@ describe('MonitoredReleaseProbeStore SQL', () => {
     expect(rendered(condition)).toContain('user_visibility');
   });
 
+  it('selects every format still without a date for a manual refresh', async () => {
+    const tracked = selectionDb();
+    const store = new MonitoredReleaseProbeStore(tracked as never);
+
+    await store.findUndatedWorksForMonitor('monitor-1', 50);
+
+    expect(tracked.builder.limit).toHaveBeenCalledWith(100);
+    const condition = tracked.builder.where.mock.calls[0]?.[0] as SQL;
+    const query = new PgDialect().sqlToQuery(condition);
+    expect(query.sql).toContain('"author_catalog_work_releases"."release_date" is null');
+    expect(query.params).toEqual(expect.arrayContaining(['monitor-1', 'pending', 'unlisted', 'expected']));
+    const order = tracked.builder.orderBy.mock.calls[0] as SQL[];
+    expect(rendered(order[1] as SQL)).toContain(
+      'greatest("author_catalog_works"."ebook_release_date", "author_catalog_works"."audio_release_date") desc nulls last',
+    );
+  });
+
   it('updates failure backoff without changing status and stays bounded by work id', async () => {
     const rows = [{ workId: 'work-1', format: 'ebook', attempts: 2 }];
     const selectBuilder: Record<string, ReturnType<typeof vi.fn>> = {};

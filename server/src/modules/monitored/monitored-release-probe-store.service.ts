@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, asc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { alias, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { MONITORED_FORMATS } from '@bookorbit/types';
@@ -434,6 +434,26 @@ export class MonitoredReleaseProbeStore {
   }
 
   async findPendingWorksForMonitor(monitorId: string, limit: number): Promise<ReleaseProbeWork[]> {
+    return this.findMonitorWorks(monitorId, limit, eq(schema.authorCatalogWorkReleases.status, 'pending'));
+  }
+
+  /** Every format still without a date, which a manual author refresh is asked to look up again. */
+  async findUndatedWorksForMonitor(monitorId: string, limit: number): Promise<ReleaseProbeWork[]> {
+    const releases = schema.authorCatalogWorkReleases;
+    return this.findMonitorWorks(
+      monitorId,
+      limit,
+      or(inArray(releases.status, ['pending', 'unlisted']), and(eq(releases.status, 'expected'), isNull(releases.releaseDate)))!,
+      // Newest books first, where an edition is most likely to have appeared since the last check.
+      [
+        sql`${releases.status} = 'pending' desc`,
+        sql`greatest(${schema.authorCatalogWorks.ebookReleaseDate}, ${schema.authorCatalogWorks.audioReleaseDate}) desc nulls last`,
+        sql`${schema.authorCatalogWorks.releaseYear} desc nulls last`,
+      ],
+    );
+  }
+
+  private async findMonitorWorks(monitorId: string, limit: number, statusCondition: SQL, priority: SQL[] = []): Promise<ReleaseProbeWork[]> {
     const active = activeWorkCondition(visibleWorkCondition());
     const refs = await this.db
       .select({ workId: schema.authorCatalogWorkReleases.workId })
@@ -445,11 +465,11 @@ export class MonitoredReleaseProbeStore {
         and(
           eq(schema.authorCatalogWorkReleases.monitorAuthorId, monitorId),
           inArray(schema.authorCatalogWorkReleases.format, FORMATS),
-          eq(schema.authorCatalogWorkReleases.status, 'pending'),
+          statusCondition,
           active,
         ),
       )
-      .orderBy(asc(schema.authorCatalogWorkReleases.nextCheckAt), asc(schema.authorCatalogWorkReleases.workId))
+      .orderBy(...priority, asc(schema.authorCatalogWorkReleases.nextCheckAt), asc(schema.authorCatalogWorkReleases.workId))
       .limit(limit * FORMATS_PER_WORK);
     return this.loadWorks(
       firstDistinct(

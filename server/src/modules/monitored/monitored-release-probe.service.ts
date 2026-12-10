@@ -32,7 +32,7 @@ import { classifyReleasePattern, summarizeReleaseHistory, type ReleaseHistoryRow
 import type { AmazonEvidence, HardcoverEvidence, ProbeDecision, ProbeSnapshot, ProbeSuggestion } from './release-probe/release-probe.types';
 
 export const PROBE_CRON = '0 15 * * * *';
-export const WORKS_PER_TICK = 40;
+export const WORKS_PER_TICK = 100;
 export const REFRESH_PASS_LIMIT = 50;
 export const HARDCOVER_SLUGS_PER_QUERY = 50;
 export const APPLE_REQUESTS_PER_TICK = 15;
@@ -285,14 +285,21 @@ export class MonitoredReleaseProbeService {
     }
   }
 
-  async enrolAndProbe(monitor: MonitoredAuthorConfig, config: ProviderConfigurations): Promise<void> {
+  /**
+   * After a catalog fetch, newly enrolled formats get their first look. A refresh the owner asked
+   * for also looks again at every format still without a date, so an edition listed since the last
+   * scheduled check shows up without waiting for that row's turn.
+   */
+  async enrolAndProbe(monitor: MonitoredAuthorConfig, config: ProviderConfigurations, recheckUndated = false): Promise<void> {
     const { releaseProbeEnabled } = await this.settings.getMonitoredSettings();
     if (!releaseProbeEnabled) return;
     const now = new Date();
     await this.store.prune(monitor.id);
-    const works = await this.store.findPendingWorksForMonitor(monitor.id, REFRESH_PASS_LIMIT);
+    const works = recheckUndated
+      ? await this.store.findUndatedWorksForMonitor(monitor.id, REFRESH_PASS_LIMIT)
+      : await this.store.findPendingWorksForMonitor(monitor.id, REFRESH_PASS_LIMIT);
     if (!works.length || !isHardcoverConfigured(config)) return;
-    await this.processOwner(monitor.ownerUserId, works, config, this.newRun(now, false), { pendingOnly: true, onDemand: false });
+    await this.processOwner(monitor.ownerUserId, works, config, this.newRun(now, false), { pendingOnly: !recheckUndated, onDemand: false });
   }
 
   /**

@@ -110,20 +110,14 @@ describe('monitoredWorkIsAudiobookOnly', () => {
     expect(monitoredWorkIsAudiobookOnly(work({ ebook: classified, audiobook: audioDated('2026-12-01') }))).toBe(false);
   });
 
-  it('falls back to the older rule while the probe has not classified the ebook yet', () => {
+  it('is false while the probe has not classified the ebook yet, as Last Ride was on the first deploy', () => {
     const unclassified = release({ pattern: null });
     const withoutPattern = release({});
     delete withoutPattern.pattern;
-    expect(monitoredWorkIsAudiobookOnly(work({ ebook: unclassified, audiobook: audioDated('2026-12-01') }))).toBe(true);
-    expect(monitoredWorkIsAudiobookOnly(work({ ebook: withoutPattern, audiobook: audioDated('2026-12-01') }))).toBe(true);
-    expect(monitoredWorkIsAudiobookOnly(work(undefined, { audioReleaseDate: '2026-12-01', audioDatePrecision: 'day' }))).toBe(true);
-    expect(monitoredBulkSkipReason(work({ ebook: unclassified, audiobook: audioDated('2026-12-01') }), 'ebook', TODAY)).toBe('no_ebook');
-  });
-
-  it('keeps the older rule false when the unclassified ebook has a date or the audiobook has none', () => {
-    const datedEbook = release({ status: 'dated', releaseDate: '2026-12-01', precision: 'day', pattern: null });
-    expect(monitoredWorkIsAudiobookOnly(work({ ebook: datedEbook, audiobook: audioDated('2026-12-01') }))).toBe(false);
-    expect(monitoredWorkIsAudiobookOnly(work({ ebook: release({ pattern: null }) }))).toBe(false);
+    expect(monitoredWorkIsAudiobookOnly(work({ ebook: unclassified, audiobook: audioDated('2026-12-08') }))).toBe(false);
+    expect(monitoredWorkIsAudiobookOnly(work({ ebook: withoutPattern, audiobook: audioDated('2026-12-08') }))).toBe(false);
+    expect(monitoredWorkIsAudiobookOnly(work(undefined, { audioReleaseDate: '2026-12-08', audioDatePrecision: 'day' }))).toBe(false);
+    expect(monitoredBulkSkipReason(work({ ebook: unclassified, audiobook: audioDated('2026-12-08') }), 'ebook', TODAY)).toBeNull();
   });
 
   it('is false while the ebook is still pending, and once the owner gives it a date', () => {

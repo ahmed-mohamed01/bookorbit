@@ -19,7 +19,6 @@ import {
   isWorkVisible,
   monitoredBulkFormats,
   monitoredBulkSkipReason,
-  monitoredWorkIsAudiobookOnly,
   monitoredWorkReleaseDate,
   MONITORED_FORMATS,
   MONITORED_STATUS_FILTER_BY_FORMAT_STATUS,
@@ -438,6 +437,8 @@ export class MonitoredService {
         throw new HttpException('Monitored author was refreshed a moment ago; try again shortly', HttpStatus.TOO_MANY_REQUESTS);
       }
       await this.coordinator.request(id, 'refresh');
+    } else {
+      this.coordinator.promoteToRefresh(id);
     }
     const current = await this.getWritableAuthor(id, user);
     const [aggregates, metadata] = await Promise.all([
@@ -474,7 +475,9 @@ export class MonitoredService {
         );
       }
     };
-    await step('release_probe', async () => this.releaseProbe.enrolAndProbe(monitor, await this.providerConfigs.forUser(owner.id)));
+    await step('release_probe', async () =>
+      this.releaseProbe.enrolAndProbe(monitor, await this.providerConfigs.forUser(owner.id), trigger === 'refresh'),
+    );
     const beforeLocalAuthor = await this.store.getMonitorForFetch(monitorId);
     if (!beforeLocalAuthor) return;
     await step('local_author', async () => {
@@ -986,9 +989,6 @@ export class MonitoredService {
     const entry = await this.store.getWorkWithMonitor(workId);
     if (!entry) throw new NotFoundException('Monitored work not found');
     if (entry.monitor.ownerUserId !== user.id) throw new ForbiddenException('No access to this monitored work');
-    if (payload.format === 'ebook' && monitoredWorkIsAudiobookOnly(entry.work)) {
-      throw new BadRequestException('This work is audiobook-only and cannot be requested as an ebook');
-    }
     return this.autoRequests.submitWorkRequest(
       user,
       entry.monitor,

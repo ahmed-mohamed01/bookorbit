@@ -122,6 +122,27 @@ describe('MonitoredFetchCoordinator', () => {
     expect(h.job.run).toHaveBeenCalledWith('sync', 'sync', expect.any(AbortSignal));
     h.coordinator.onModuleDestroy();
   });
+  it('runs a queued scheduled fetch as a refresh once the owner presses refresh', async () => {
+    const h = await harness();
+    const release: Array<() => void> = [];
+    h.job.run.mockImplementation((id: string) => {
+      if (id !== 'sync') return new Promise((resolve) => release.push(() => resolve({ outcome: 'succeeded', retryAt: null })));
+      return { outcome: 'succeeded', retryAt: null };
+    });
+    for (const id of ['busy-1', 'busy-2', 'sync']) h.add(id, 'idle');
+    await h.coordinator.request('busy-1', 'sync');
+    await h.coordinator.request('busy-2', 'sync');
+    await h.coordinator.request('sync', 'sync');
+    await flush();
+    expect(h.job.run).not.toHaveBeenCalledWith('sync', expect.anything(), expect.anything());
+    h.coordinator.promoteToRefresh('sync');
+    h.coordinator.promoteToRefresh('unknown');
+    for (const done of release) done();
+    await flush();
+    expect(h.job.run).toHaveBeenCalledWith('sync', 'refresh', expect.any(AbortSignal));
+    expect(h.job.run).not.toHaveBeenCalledWith('unknown', expect.anything(), expect.anything());
+    h.coordinator.onModuleDestroy();
+  });
   it('restores a future retry and immediately requests an overdue retry', async () => {
     vi.useFakeTimers();
     const h = await harness();

@@ -75,7 +75,7 @@ describe('MonitoredFetchJobService', () => {
     expect(h.store.finishFetchSucceeded).not.toHaveBeenCalled();
     expect(h.catalog.fetchCatalog).not.toHaveBeenCalled();
   });
-  it('claims, emits, saves success, emits idle and then runs follow-ups', async () => {
+  it('claims, emits, saves success, runs follow-ups and then emits idle', async () => {
     const h = await harness();
     expect(await h.job.run('a', 'create', new AbortController().signal)).toEqual({ outcome: 'succeeded', retryAt: null });
     expect(h.store.claimFetch).toHaveBeenCalledWith('a');
@@ -86,7 +86,7 @@ describe('MonitoredFetchJobService', () => {
     });
     expect(h.gateway.emitFetch).toHaveBeenCalledTimes(2);
     expect(h.gateway.emitFetch.mock.invocationCallOrder[0]).toBeLessThan(h.catalog.fetchCatalog.mock.invocationCallOrder[0]);
-    expect(h.gateway.emitFetch.mock.invocationCallOrder[1]).toBeLessThan(h.service.runFetchFollowUps.mock.invocationCallOrder[0]);
+    expect(h.gateway.emitFetch.mock.invocationCallOrder[1]).toBeGreaterThan(h.service.runFetchFollowUps.mock.invocationCallOrder[0]);
   });
   it('skips an unclaimed row', async () => {
     const h = await harness();
