@@ -1063,6 +1063,14 @@ book-move and scanner paths the slot and flag cascade together.
 
 ## Current conflict surface (semantic, `-w`)
 
+### Late completion sweep hooks
+
+Measured with `git diff -w --numstat upstream/main`.
+
+| File                                                     | Before | After | Hook                                                                  |
+| -------------------------------------------------------- | -----: | ----: | --------------------------------------------------------------------- |
+| `server/src/modules/book-request/book-request.module.ts` |   56/5 |  58/5 | `LateCompletionSweepService` import and provider beside the watchdog. |
+
 ### Absorb settings sync hooks
 
 Measured with `git diff -w --numstat upstream/main`.
@@ -1927,6 +1935,30 @@ into the medium's default folder (`RequestAutomationSettingsService.defaultFolde
 back to the library's first folder, as upstream's request import does. Units resolve that default by
 their own medium: an audiobook unit of a mixed batch takes the audiobook folder, every other unit the
 request's medium.
+
+## Late completion sweep overlay
+
+Upstream's poll only asks a client about live attempts, and failing an attempt leaves its torrent in
+the client. A transfer the poll gave up on (a qBittorrent `error` or `missingFiles` state, a tracker
+rejection, the 12-hour stall watchdog) that then resumed and finished was never seen again, and its
+release counted as already tried, so no retry grabbed it.
+
+`fulfillment/late-completion-sweep.service.ts` runs every ten minutes. It reads up to 100 attempts
+grabbed in the last seven days with a client and a client key, no `failureCode` (so nothing a person
+removed or discarded), no `completedAt`, no Book Dock row and progress below 100 (so never an attempt
+the poll saw finish, an import that failed on its own, or a cloud download that failed while
+staging), whose request is still `failed`. The window runs from `grabbedAt`, which a revive does not
+move, so an attempt is a candidate for seven days at most. Stage-capable clients (TorBox) are skipped:
+they report a download finished before BookOrbit fetches it and keep reporting it after a fetch
+failed. It asks each other client once for their status and, for each one the client reports
+`completed`, `reviveFailedAttempt` moves the request and the attempt back to `downloading` in one
+transaction. The upstream poll then sees it completed and imports it as usual. The revive is
+conditional on both rows still being `failed` and rolls back on a unique violation, so a request that
+was re-grabbed, cancelled or deduplicated in the meantime is left alone. One attempt per request is
+revived. The queries live in `book-request-download-fork.repository.ts`.
+
+Not covered: upstream's retry runs on every failure, so when it grabs another release the request is
+no longer `failed` and a late finish of the first torrent is not picked up.
 
 ## Story guide content route for Absorb
 

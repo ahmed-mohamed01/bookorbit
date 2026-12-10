@@ -1,10 +1,11 @@
-import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lt, notInArray, sql, TransactionRollbackError } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { UNSETTLED_BOOK_REQUEST_DOWNLOAD_STATUSES } from '@bookorbit/types';
 import type { BookRequestDownloadStatus } from '@bookorbit/types';
 
+import { isUniqueViolation } from '../../../common/utils/db-error.utils';
 import * as schema from '../../../db/schema';
-import { bookRequestDownloads, type BookRequestDownloadRow } from '../../../db/schema';
+import { bookRequestDownloads, bookRequests, type BookRequestDownloadRow } from '../../../db/schema';
 import { bookRequestDownloadExtension } from '../schema/book-request-download-extension.schema';
 import { bookRequestDownloadFileCount } from '../schema/book-request-download-file-count.schema';
 
@@ -91,5 +92,64 @@ export class BookRequestDownloadForkRepository {
       )
       .limit(1);
     return row;
+  }
+
+  /**
+   * Client-held attempts the poll gave up on while the transfer was still running, whose request is
+   * still failed. Excludes anything a person settled (`failureCode`) and anything the poll ever saw
+   * finish (`completedAt`, or progress at 100 for a cloud download that failed while staging), so an
+   * attempt that failed after its bytes arrived is never handed back. Bounded by when the attempt
+   * was grabbed, which a revive does not move, so no attempt stays a candidate for ever.
+   */
+  async findLateCompletionCandidates(grabbedSince: Date, limit: number): Promise<BookRequestDownloadRow[]> {
+    const rows = await this.db
+      .select({ download: bookRequestDownloads })
+      .from(bookRequestDownloads)
+      .innerJoin(bookRequests, eq(bookRequests.id, bookRequestDownloads.requestId))
+      .where(
+        and(
+          eq(bookRequestDownloads.status, 'failed'),
+          isNull(bookRequestDownloads.failureCode),
+          isNull(bookRequestDownloads.completedAt),
+          isNull(bookRequestDownloads.bookDockFileId),
+          isNotNull(bookRequestDownloads.downloadClientId),
+          isNotNull(bookRequestDownloads.clientKey),
+          notInArray(bookRequestDownloads.source, ['direct_url', 'upload']),
+          lt(bookRequestDownloads.progressPercent, 100),
+          sql`coalesce(${bookRequestDownloads.grabbedAt}, ${bookRequestDownloads.createdAt}) >= ${grabbedSince}`,
+          eq(bookRequests.status, 'failed'),
+        ),
+      )
+      .orderBy(desc(bookRequestDownloads.id))
+      .limit(limit);
+    return rows.map((row) => row.download);
+  }
+
+  /**
+   * Puts a failed attempt and its failed request back in flight, together or not at all, so the
+   * poll picks the attempt up again. False when either moved on in the meantime, or when another
+   * live attempt or request now holds the same torrent or work.
+   */
+  async reviveFailedAttempt(downloadId: number, requestId: number): Promise<boolean> {
+    try {
+      return await this.db.transaction(async (tx) => {
+        const [request] = await tx
+          .update(bookRequests)
+          .set({ status: 'downloading', statusReason: null, failureCode: null, failureMeta: null })
+          .where(and(eq(bookRequests.id, requestId), eq(bookRequests.status, 'failed')))
+          .returning({ id: bookRequests.id });
+        if (!request) return false;
+        const [download] = await tx
+          .update(bookRequestDownloads)
+          .set({ status: 'downloading', errorMessage: null, lastProgressAt: new Date() })
+          .where(and(eq(bookRequestDownloads.id, downloadId), eq(bookRequestDownloads.status, 'failed'), isNull(bookRequestDownloads.failureCode)))
+          .returning({ id: bookRequestDownloads.id });
+        if (!download) tx.rollback();
+        return true;
+      });
+    } catch (error) {
+      if (isUniqueViolation(error) || error instanceof TransactionRollbackError) return false;
+      throw error;
+    }
   }
 }

@@ -49,3 +49,23 @@ describe('BookRequestDownloadForkRepository.existsOtherForClientKey', () => {
     expect(queries.at(-1)?.params).toEqual(expect.arrayContaining(['importing', 'needs_review']));
   });
 });
+
+describe('BookRequestDownloadForkRepository.findLateCompletionCandidates', () => {
+  it('only reads client-held attempts that failed before completing, while their request is still failed', async () => {
+    const { db, queries } = createCapturingDb();
+
+    await new BookRequestDownloadForkRepository(db as never).findLateCompletionCandidates(new Date('2026-12-01T00:00:00Z'), 100);
+
+    const sql = queries.at(-1)?.sql ?? '';
+    expect(sql).toContain('"book_request_downloads"."failure_code" is null');
+    expect(sql).toContain('"book_request_downloads"."completed_at" is null');
+    expect(sql).toContain('"book_request_downloads"."book_dock_file_id" is null');
+    expect(sql).toContain('"book_request_downloads"."download_client_id" is not null');
+    expect(sql).toContain('"book_request_downloads"."source" not in');
+    expect(sql).toContain('"book_requests"."status" = $');
+    expect(sql).toContain('"book_request_downloads"."progress_percent" < $');
+    expect(sql).toContain('coalesce("book_request_downloads"."grabbed_at", "book_request_downloads"."created_at") >= $');
+    expect(sql).not.toContain('"updated_at" >=');
+    expect(queries.at(-1)?.params).toEqual(expect.arrayContaining(['failed', 'direct_url', 'upload', 100]));
+  });
+});
