@@ -5,11 +5,13 @@ import type { MonitoredAuthorConfig, MonitoredFormat, MonitoredWork } from '@boo
 
 import type { RequestUser } from '../../common/types/request-user';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
+import { BookRequestCompanionLinkService } from '../book-request/book-request-companion-link.service';
 import { BookRequestService } from '../book-request/book-request.service';
 import { MonitoredStoreService } from './monitored-store.service';
 import { releaseDateRange } from './release-window';
 
 type AutoRequestOptions = { autoGrab?: boolean; deferAutomation?: boolean; sourceIds?: number[] | null };
+type FormatOptions = (format: MonitoredFormat) => AutoRequestOptions | undefined;
 type FanOutResult = { created: number; skipped: number; failed: number };
 type Candidate = { work: MonitoredWork; format: MonitoredFormat; releaseStart: string };
 
@@ -94,6 +96,66 @@ export async function submitThrottled<C extends { format: MonitoredFormat }, T>(
   return outcomes;
 }
 
+/**
+ * `submitThrottled` with a work's due formats handed over together, so both formats of one work can
+ * be filed as one pair rather than as two unrelated requests racing each other. `submit` settles
+ * each member on its own, so one format refused still leaves the other filed. Outcomes come back
+ * per format, in the shape the callers already count and report, and a destination refusal stops
+ * that format for the rest of the pass as it does there.
+ */
+export async function submitThrottledByWork<C extends { format: MonitoredFormat; work: { id: string } }, T>(
+  candidates: C[],
+  submit: (members: C[], deferred: boolean) => Promise<PromiseSettledResult<T>[]>,
+): Promise<ThrottledSubmitOutcome<C, T>[]> {
+  const byWork = new Map<string, C[]>();
+  for (const candidate of candidates) {
+    const members = byWork.get(candidate.work.id);
+    if (members) members.push(candidate);
+    else byWork.set(candidate.work.id, [candidate]);
+  }
+  const stoppedFormats = new Set<MonitoredFormat>();
+  let offset = 0;
+  const groups = [...byWork.values()].map((members) => {
+    const group = { format: members[0]!.format, members, offset };
+    offset += members.length;
+    return group;
+  });
+  const settled = await submitThrottled(groups, async ({ members, offset: start }): Promise<ThrottledSubmitOutcome<C, T>[]> => {
+    const live = members.filter((member) => !stoppedFormats.has(member.format));
+    // Counted per request rather than per work, so a pass of pairs starts no more searches at once than one of singles.
+    const deferred = start + members.length > FAN_OUT_CONCURRENCY;
+    const results: PromiseSettledResult<T>[] =
+      live.length === 0 ? [] : await submit(live, deferred).catch((reason: unknown) => live.map(() => ({ status: 'rejected' as const, reason })));
+    return members.map((candidate) => {
+      const result = results[live.indexOf(candidate)];
+      if (!result) return { candidate, status: 'stopped' };
+      if (result.status === 'fulfilled') return { candidate, status: 'fulfilled', value: result.value };
+      const destinationRefusal = isDestinationRefusal(result.reason);
+      if (destinationRefusal) stoppedFormats.add(candidate.format);
+      return { candidate, status: 'rejected', reason: result.reason, destinationRefusal };
+    });
+  });
+  return settled.flatMap((outcome) => (outcome.status === 'fulfilled' ? outcome.value : []));
+}
+
+function otherFormat(format: MonitoredFormat): MonitoredFormat {
+  return format === 'ebook' ? 'audiobook' : 'ebook';
+}
+
+function sameSources(left: AutoRequestOptions | undefined, right: AutoRequestOptions | undefined): boolean {
+  const a = left?.sourceIds;
+  const b = right?.sourceIds;
+  // `undefined` leaves a joined request's sources alone and `null` clears them, so the two differ.
+  if (a == null || b == null) return a === b;
+  return a.length === b.length && a.every((id, index) => id === b[index]);
+}
+
+function isTargetBookRefusal(error: unknown): boolean {
+  if (!(error instanceof BadRequestException)) return false;
+  const response = error.getResponse();
+  return typeof response === 'object' && response !== null && 'errorCode' in response && String(response.errorCode).startsWith('SUBMIT_TARGET_BOOK_');
+}
+
 @Injectable()
 export class MonitoredAutoRequestService {
   private readonly logger = new Logger(MonitoredAutoRequestService.name);
@@ -101,8 +163,100 @@ export class MonitoredAutoRequestService {
   constructor(
     private readonly bookRequests: BookRequestService,
     private readonly store: MonitoredStoreService,
+    private readonly companionLinks: BookRequestCompanionLinkService,
   ) {}
 
+  /**
+   * Files the formats of one work that are due together, settling each format on its own. Both at
+   * once become one ebook and audiobook pair, the same as asking for "both" on the request form, so
+   * they land as one book. A pair is refused as a whole, so a refused pair falls back to one format
+   * at a time, each seeing the request the one before it filed; that keeps a format whose
+   * destination is broken from holding back the other one.
+   */
+  async submitWork(
+    user: RequestUser,
+    monitor: MonitoredAuthorConfig,
+    work: MonitoredWork,
+    formats: readonly MonitoredFormat[],
+    optionsFor: FormatOptions = () => undefined,
+  ): Promise<PromiseSettledResult<MonitoredWork>[]> {
+    if (new Set(formats).size === 2 && sameSources(optionsFor('ebook'), optionsFor('audiobook'))) {
+      const startedAt = Date.now();
+      let requestIds: Record<MonitoredFormat, number> | null = null;
+      try {
+        requestIds = await this.submitWorkPair(user, monitor, work, { ...optionsFor('ebook'), ...optionsFor('audiobook') });
+      } catch (error) {
+        const errorClass = error instanceof Error ? error.name : 'Error';
+        const message = sanitizeLogValue(error instanceof Error ? error.message : String(error));
+        this.logger.warn(
+          `[monitored.autorequest.pair] [fail] workId="${sanitizeLogValue(work.id)}" durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${message}" - pair refused, filing each format on its own`,
+        );
+      }
+      if (requestIds !== null) {
+        // Outside the fallback: the pair exists by now, so a failed write is reported, not refiled.
+        const persisted = await this.persistRequestIds(work, requestIds, user).then(
+          (value): PromiseSettledResult<MonitoredWork> => ({ status: 'fulfilled', value }),
+          (reason: unknown): PromiseSettledResult<MonitoredWork> => ({ status: 'rejected', reason }),
+        );
+        return formats.map(() => persisted);
+      }
+    }
+    const results: PromiseSettledResult<MonitoredWork>[] = [];
+    let current = work;
+    for (const format of formats) {
+      try {
+        current = await this.submitWorkRequest(user, monitor, current, format, optionsFor(format));
+        results.push({ status: 'fulfilled', value: current });
+      } catch (reason) {
+        results.push({ status: 'rejected', reason });
+      }
+    }
+    return results;
+  }
+
+  private async submitWorkPair(
+    user: RequestUser,
+    monitor: MonitoredAuthorConfig,
+    work: MonitoredWork,
+    opts: AutoRequestOptions,
+  ): Promise<Record<MonitoredFormat, number>> {
+    const half = (format: MonitoredFormat) => ({
+      ...(monitor.formats[format].libraryId ? { targetLibraryId: monitor.formats[format].libraryId } : {}),
+      ...(monitor.formats[format].folderId ? { targetFolderId: monitor.formats[format].folderId } : {}),
+    });
+    const result = await this.bookRequests.submitPair(
+      { ...this.workFields(monitor, work, opts), ebook: half('ebook'), audiobook: half('audiobook') },
+      user,
+    );
+    return { ebook: result.ebook.request.id, audiobook: result.audiobook.request.id };
+  }
+
+  private workFields(monitor: MonitoredAuthorConfig, work: MonitoredWork, opts: AutoRequestOptions) {
+    const seriesIndexValue = work.seriesIndex == null ? Number.NaN : Number.parseFloat(work.seriesIndex);
+    return {
+      userId: monitor.ownerUserId,
+      title: work.title,
+      ...(work.subtitle ? { subtitle: work.subtitle } : {}),
+      authors: [monitor.authorName],
+      ...(work.seriesName ? { seriesName: work.seriesName } : {}),
+      ...(Number.isInteger(seriesIndexValue) && seriesIndexValue >= 0 ? { seriesIndex: seriesIndexValue } : {}),
+      ...(work.releaseYear ? { publishedYear: work.releaseYear } : {}),
+      ...(work.coverUrl ? { coverUrl: work.coverUrl } : {}),
+      providerKey: 'hardcover',
+      providerId: work.providerWorkIds.hardcover,
+      ...(opts.autoGrab !== undefined ? { autoGrab: opts.autoGrab } : {}),
+      ...(opts.sourceIds !== undefined ? { sourceIds: opts.sourceIds } : {}),
+      ...(opts.deferAutomation !== undefined ? { deferAutomation: opts.deferAutomation } : {}),
+    };
+  }
+
+  /**
+   * Files one format of a work. When the other format is already a library book in the library this
+   * format is configured for, the request is pointed at that book, the same as requesting the
+   * missing format from the book's page, so the files join it rather than landing as a second book.
+   * When the other format is still on its way, the two requests are paired so whichever lands second
+   * joins the first.
+   */
   async submitWorkRequest(
     user: RequestUser,
     monitor: MonitoredAuthorConfig,
@@ -111,29 +265,68 @@ export class MonitoredAutoRequestService {
     opts: AutoRequestOptions = {},
   ): Promise<MonitoredWork> {
     const formatConfig = monitor.formats[format];
-    const seriesIndexValue = work.seriesIndex == null ? Number.NaN : Number.parseFloat(work.seriesIndex);
-    const result = await this.bookRequests.submit(
-      {
-        userId: monitor.ownerUserId,
-        title: work.title,
-        mediaKind: format,
-        ...(work.subtitle ? { subtitle: work.subtitle } : {}),
-        authors: [monitor.authorName],
-        ...(work.seriesName ? { seriesName: work.seriesName } : {}),
-        ...(Number.isInteger(seriesIndexValue) && seriesIndexValue >= 0 ? { seriesIndex: seriesIndexValue } : {}),
-        ...(work.releaseYear ? { publishedYear: work.releaseYear } : {}),
-        ...(work.coverUrl ? { coverUrl: work.coverUrl } : {}),
-        providerKey: 'hardcover',
-        providerId: work.providerWorkIds.hardcover,
-        ...(formatConfig.libraryId ? { targetLibraryId: formatConfig.libraryId } : {}),
-        ...(formatConfig.folderId ? { targetFolderId: formatConfig.folderId } : {}),
-        ...(opts.autoGrab !== undefined ? { autoGrab: opts.autoGrab } : {}),
-        ...(opts.sourceIds !== undefined ? { sourceIds: opts.sourceIds } : {}),
-        ...(opts.deferAutomation !== undefined ? { deferAutomation: opts.deferAutomation } : {}),
-      },
-      user,
-    );
-    const patch = { requestIds: { [format]: result.request.id } };
+    const other = otherFormat(format);
+    const partnerId = work.requestIds[other] ?? null;
+    const ownedBookId = await this.joinableBook(work, other, partnerId, formatConfig.libraryId ?? null);
+    const dto = {
+      ...this.workFields(monitor, work, opts),
+      mediaKind: format,
+      ...(formatConfig.libraryId ? { targetLibraryId: formatConfig.libraryId } : {}),
+      ...(formatConfig.folderId ? { targetFolderId: formatConfig.folderId } : {}),
+    };
+    let result;
+    try {
+      result = await this.bookRequests.submit(ownedBookId === null ? dto : { ...dto, targetBookId: ownedBookId }, user);
+    } catch (error) {
+      // A book this person cannot reach, or that gained the format meanwhile, is not worth losing the request over.
+      if (ownedBookId === null || !isTargetBookRefusal(error)) throw error;
+      result = await this.bookRequests.submit(dto, user);
+    }
+
+    if (ownedBookId === null && partnerId !== null) await this.linkPartner(work, format, result.request.id, partnerId);
+    return this.persistRequestIds(work, { [format]: result.request.id }, user);
+  }
+
+  /**
+   * The library book holding the other format, if this format may join it. The work's match is
+   * refreshed on its own schedule, so a partner request that has already landed is asked as well.
+   */
+  private async joinableBook(
+    work: MonitoredWork,
+    other: MonitoredFormat,
+    partnerId: number | null,
+    libraryId: number | null,
+  ): Promise<number | null> {
+    const bookId = work.matchedBookIds?.[other] ?? (partnerId === null ? null : await this.companionLinks.findLandedBook(partnerId));
+    if (bookId == null) return null;
+    return (await this.companionLinks.canJoin(bookId, libraryId)) ? bookId : null;
+  }
+
+  private async linkPartner(work: MonitoredWork, format: MonitoredFormat, requestId: number, partnerId: number): Promise<void> {
+    const startedAt = Date.now();
+    try {
+      const linked = await this.companionLinks.linkToLivePartner(requestId, partnerId);
+      if (!linked) {
+        this.logger.log(
+          `[monitored.autorequest.pair] [end] workId="${sanitizeLogValue(work.id)}" format=${format} requestId=${requestId} partnerId=${partnerId} linked=false - the other format's request is settled or paired elsewhere, so this one was left unpaired`,
+        );
+      }
+    } catch (error) {
+      // Unpaired, the request still downloads; it may just land as a book of its own.
+      const errorClass = error instanceof Error ? error.name : 'Error';
+      const message = sanitizeLogValue(error instanceof Error ? error.message : String(error));
+      this.logger.warn(
+        `[monitored.autorequest.pair] [fail] workId="${sanitizeLogValue(work.id)}" format=${format} requestId=${requestId} partnerId=${partnerId} durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${message}" - could not pair the request with the other format`,
+      );
+    }
+  }
+
+  private async persistRequestIds(
+    work: MonitoredWork,
+    requestIds: Partial<Record<MonitoredFormat, number>>,
+    user: RequestUser,
+  ): Promise<MonitoredWork> {
+    const patch = { requestIds };
     try {
       return await this.store.updateWorkUserState(work.id, patch, user);
     } catch {
@@ -145,8 +338,11 @@ export class MonitoredAutoRequestService {
       } catch (error) {
         const errorClass = error instanceof Error ? error.name : 'Error';
         const message = sanitizeLogValue(error instanceof Error ? error.message : String(error));
+        const ids = Object.entries(requestIds)
+          .map(([format, id]) => `${format}RequestId=${id}`)
+          .join(' ');
         this.logger.warn(
-          `[monitored.autorequest.persist] [fail] workId="${sanitizeLogValue(work.id)}" format=${format} requestId=${result.request.id} errorClass=${errorClass} error="${message}" - request id not persisted to monitored work`,
+          `[monitored.autorequest.persist] [fail] workId="${sanitizeLogValue(work.id)}" ${ids} errorClass=${errorClass} error="${message}" - request id not persisted to monitored work`,
         );
         throw error;
       }
@@ -185,12 +381,15 @@ export class MonitoredAutoRequestService {
     let created = 0;
     let failed = 0;
     try {
-      const outcomes = await submitThrottled(candidates, (candidate, deferred) =>
-        this.submitWorkRequest(user, monitor, candidate.work, candidate.format, {
+      const outcomes = await submitThrottledByWork(candidates, (members, deferred) =>
+        this.submitWork(
+          user,
+          monitor,
+          members[0]!.work,
+          members.map((member) => member.format),
           // The auto_grab override feeds findDueForResearch even when instance auto-search is off; operators disable monitoring to stop that spend.
-          autoGrab: true,
-          ...(deferred ? { deferAutomation: true } : {}),
-        }),
+          () => ({ autoGrab: true, ...(deferred ? { deferAutomation: true } : {}) }),
+        ),
       );
       const refusalLogged = new Set<MonitoredFormat>();
       for (const outcome of outcomes) {

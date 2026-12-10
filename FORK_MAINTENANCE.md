@@ -1063,13 +1063,13 @@ book-move and scanner paths the slot and flag cascade together.
 
 ## Current conflict surface (semantic, `-w`)
 
-### Late completion sweep hooks
+### Late completion sweep and Watchlist pairing hooks
 
 Measured with `git diff -w --numstat upstream/main`.
 
-| File                                                     | Before | After | Hook                                                                  |
-| -------------------------------------------------------- | -----: | ----: | --------------------------------------------------------------------- |
-| `server/src/modules/book-request/book-request.module.ts` |   56/5 |  58/5 | `LateCompletionSweepService` import and provider beside the watchdog. |
+| File                                                     | Before | After | Hook                                                                                                                                                   |
+| -------------------------------------------------------- | -----: | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server/src/modules/book-request/book-request.module.ts` |   56/5 |  61/5 | `LateCompletionSweepService` import and provider beside the watchdog; `BookRequestCompanionLinkService` import, provider and export for the Watchlist. |
 
 ### Absorb settings sync hooks
 
@@ -1880,6 +1880,31 @@ scheduled fetch is still queued upgrades it, and the fetch job sends its idle ev
 rather than before, so a page settling on that event shows the new dates. Undated ebooks it rechecks get Apple on the next sweep. All code is fork-owned. The one upstream
 file touched is `client/src/locales/en.json`, which gains the `monitored.slot.pattern.*` keys (additive,
 inside the fork's `monitored` block).
+
+### One book per work across formats
+
+The Watchlist files the formats of a work into one book record, the way the request form's "both" and
+a book page's Request button do. `monitored-autorequest.service.ts` owns all of it:
+
+- Backfill (`fanOut`), the release watcher and bulk request group their candidates by work
+  (`submitThrottledByWork`), so the two formats of a work that are due in the same pass reach
+  `submitWork` together. With the same sources they go through upstream's `submitPair`, which links
+  the two requests as companions. A refused pair falls back to one format at a time, and each format
+  is settled and reported on its own, so a broken destination for one format still files the other
+  and stops only that format for the rest of the pass. Deferral still counts requests, so a pass of
+  pairs starts no more searches at once than a pass of singles.
+- A single format whose other format is already a library book (`matchedBookIds`, or the book the
+  other format's request landed as when the work's match has not caught up) is submitted with that
+  book as `targetBookId`, upstream's request-from-book-page path, but only when the book is in the
+  library configured for this format (any library when none is). A `SUBMIT_TARGET_BOOK_*` refusal
+  files it again without the book.
+- A single format whose other format has a request on the work but no library book yet is paired with
+  that request after submit, through the fork-owned `BookRequestCompanionLinkService`, which wraps
+  upstream's `linkCompanions` and only links to a live partner. Upstream's `RequestCompanionService`
+  then lands whichever arrives second in the first one's book.
+
+Both formats must target the same library: upstream never joins a book across libraries unless the
+request names the book.
 
 ## Web Serials overlay
 

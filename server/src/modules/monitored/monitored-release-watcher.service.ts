@@ -1,12 +1,12 @@
 import { isEligibleMonitoredUser } from './monitored-user.utils';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import type { MonitoredAuthorConfig, MonitoredWork } from '@bookorbit/types';
+import type { MonitoredAuthorConfig, MonitoredFormat, MonitoredWork } from '@bookorbit/types';
 
 import type { RequestUser } from '../../common/types/request-user';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { UserService } from '../user/user.service';
-import { isAutoFormat, isRequestable, MonitoredAutoRequestService, submitThrottled } from './monitored-autorequest.service';
+import { isAutoFormat, isRequestable, MonitoredAutoRequestService, submitThrottledByWork } from './monitored-autorequest.service';
 import { MonitoredReleaseNotifier } from './monitored-release-notifier.service';
 import { MonitoredStoreService, type MonitoredDueRelease } from './monitored-store.service';
 import { releaseDueDay } from './release-window';
@@ -267,20 +267,26 @@ export class MonitoredReleaseWatcher {
       const work = works.get(release.workId);
       return work && isRequestable(work, release.format) && isAutoFormat(monitor, work, release.format) ? [{ work, format: release.format }] : [];
     });
-    const outcomes = await submitThrottled(candidates, async ({ work, format }, deferred) => {
+    // Both formats of a work released together are filed as one pair, so they land as one book.
+    const outcomes = await submitThrottledByWork(candidates, async (members, deferred) => {
+      const { work } = members[0]!;
+      const formats = members.map((member) => member.format);
       const startedAt = Date.now();
-      const ids = `monitorId="${sanitizeLogValue(monitor.id)}" userId=${monitor.ownerUserId} workId="${sanitizeLogValue(work.id)}" format=${format}`;
-      this.logger.log(`[monitored.release.request] [start] ${ids} - release request started`);
-      try {
-        const updated = await this.autoRequests.submitWorkRequest(owner, monitor, work, format, { autoGrab: true, deferAutomation: deferred });
+      const ids = (format: MonitoredFormat) =>
+        `monitorId="${sanitizeLogValue(monitor.id)}" userId=${monitor.ownerUserId} workId="${sanitizeLogValue(work.id)}" format=${format}`;
+      for (const format of formats) this.logger.log(`[monitored.release.request] [start] ${ids(format)} - release request started`);
+      const results = await this.autoRequests.submitWork(owner, monitor, work, formats, () => ({ autoGrab: true, deferAutomation: deferred }));
+      results.forEach((result, index) => {
+        const format = formats[index]!;
+        if (result.status === 'rejected') {
+          this.logRequestFailure(monitor, { workId: work.id, format }, startedAt, result.reason);
+          return;
+        }
         this.logger.log(
-          `[monitored.release.request] [end] ${ids} requestId=${updated.requestIds[format] ?? null} deferred=${deferred} durationMs=${Date.now() - startedAt} - release request filed`,
+          `[monitored.release.request] [end] ${ids(format)} requestId=${result.value.requestIds[format] ?? null} deferred=${deferred} durationMs=${Date.now() - startedAt} - release request filed`,
         );
-        return updated;
-      } catch (error) {
-        this.logRequestFailure(monitor, { workId: work.id, format }, startedAt, error);
-        throw error;
-      }
+      });
+      return results;
     });
 
     let requested = 0;

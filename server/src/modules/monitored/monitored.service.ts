@@ -79,7 +79,7 @@ import { HardcoverCatalogClient } from './providers/hardcover-catalog.client';
 import type { HardcoverAuthorSearchDocument } from './providers/hardcover-catalog.types';
 import { LibraryService } from '../library/library.service';
 import { MonitoredCatalogService, normalizeMonitoredName, type WorkAvailabilityGroup } from './monitored-catalog.service';
-import { MonitoredAutoRequestService, submitThrottled } from './monitored-autorequest.service';
+import { MonitoredAutoRequestService, submitThrottledByWork } from './monitored-autorequest.service';
 import { MonitoredProviderConfigService } from './monitored-provider-config.service';
 import { MonitoredReleaseWatcher } from './monitored-release-watcher.service';
 import { UserService } from '../user/user.service';
@@ -1039,12 +1039,18 @@ export class MonitoredService {
         }
       }
 
-      const outcomes = await submitThrottled(candidates, (candidate, deferred) =>
-        this.autoRequests.submitWorkRequest(user, candidate.monitor, candidate.work, candidate.format, {
-          ...(payload.autoDownload !== undefined ? { autoGrab: payload.autoDownload } : {}),
-          sourceIds: payload.sources?.[candidate.format],
-          ...(deferred ? { deferAutomation: true } : {}),
-        }),
+      const outcomes = await submitThrottledByWork(candidates, (members, deferred) =>
+        this.autoRequests.submitWork(
+          user,
+          members[0]!.monitor,
+          members[0]!.work,
+          members.map((member) => member.format),
+          (format) => ({
+            ...(payload.autoDownload !== undefined ? { autoGrab: payload.autoDownload } : {}),
+            sourceIds: payload.sources?.[format],
+            ...(deferred ? { deferAutomation: true } : {}),
+          }),
+        ),
       );
       const requestedWorks = new Map<string, MonitoredWork>();
       const refusalLogged = new Set<MonitoredFormat>();

@@ -97,6 +97,7 @@ import { RequestCompanionService } from './fulfillment/request-companion.service
 import { RequestVerificationService } from './fulfillment/request-verification.service';
 import { RequestWatchdogService } from './fulfillment/request-watchdog.service';
 import { LateCompletionSweepService } from './fulfillment/late-completion-sweep.service';
+import { BookRequestCompanionLinkService } from './book-request-companion-link.service';
 import { ShelfmarkSchemaBootstrapService } from './shelfmark/shelfmark-schema-bootstrap.service';
 
 /**
@@ -235,11 +236,13 @@ import { ShelfmarkSchemaBootstrapService } from './shelfmark/shelfmark-schema-bo
     DownloadMonitorService,
     RequestWatchdogService,
     LateCompletionSweepService,
+    BookRequestCompanionLinkService,
   ],
   exports: [
     BatchUnitFilingService,
     BookRequestBatchService,
     BookRequestService,
+    BookRequestCompanionLinkService,
     BookRequestSourcesService,
     RequestFulfillmentService,
     IndexerSearchService,

@@ -111,7 +111,24 @@ function harness(options: { due?: MonitoredDueRelease[]; stamp?: Date | null; us
       .mockImplementation((_user, _monitor, target: MonitoredWork, format: 'ebook' | 'audiobook') =>
         Promise.resolve({ ...target, requestIds: { ...target.requestIds, [format]: nextRequestId++ } }),
       ),
+    submitWork: vi.fn(),
   };
+  // One format at a time over the stub, so assertions about each filed format keep working.
+  autoRequests.submitWork.mockImplementation(
+    async (user: unknown, monitor: unknown, work: MonitoredWork, formats: string[], optionsFor: (format: string) => unknown) => {
+      const results: PromiseSettledResult<MonitoredWork>[] = [];
+      let current = work;
+      for (const format of formats) {
+        try {
+          current = (await autoRequests.submitWorkRequest(user, monitor, current, format, optionsFor(format))) as MonitoredWork;
+          results.push({ status: 'fulfilled', value: current });
+        } catch (reason) {
+          results.push({ status: 'rejected', reason });
+        }
+      }
+      return results;
+    },
+  );
   const watcher = new MonitoredReleaseWatcher(store as never, notifier as never, users as never, autoRequests as never);
   return { watcher, store, notifier, users, autoRequests };
 }

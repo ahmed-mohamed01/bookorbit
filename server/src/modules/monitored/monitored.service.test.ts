@@ -124,8 +124,34 @@ function listArtworkDeps(): ServiceDeps {
   };
 }
 
+/** Stands in for `submitWork` over a stubbed `submitWorkRequest`, one format at a time, so per-format assertions keep working. */
+function withSubmitWork<T extends Record<string, unknown>>(stub: T): T {
+  if ('submitWork' in stub || typeof stub.submitWorkRequest !== 'function') return stub;
+  const submitWorkRequest = stub.submitWorkRequest as (...args: unknown[]) => Promise<MonitoredWork>;
+  return {
+    ...stub,
+    submitWork: vi.fn(
+      async (user: unknown, monitor: unknown, work: MonitoredWork, formats: string[], optionsFor: (format: string) => unknown = () => undefined) => {
+        const results: PromiseSettledResult<MonitoredWork>[] = [];
+        let current = work;
+        for (const format of formats) {
+          try {
+            current = await submitWorkRequest(user, monitor, current, format, optionsFor(format));
+            results.push({ status: 'fulfilled', value: current });
+          } catch (reason) {
+            results.push({ status: 'rejected', reason });
+          }
+        }
+        return results;
+      },
+    ),
+  };
+}
+
 function service(store: Record<string, unknown>, bookRequests: Record<string, unknown> = {}, deps: ServiceDeps = {}): MonitoredService {
-  const autoRequests = deps.autoRequests ?? new MonitoredAutoRequestService(bookRequests as never, store as never);
+  const autoRequests = deps.autoRequests
+    ? withSubmitWork(deps.autoRequests)
+    : new MonitoredAutoRequestService(bookRequests as never, store as never, {} as never);
   return new MonitoredService(
     { invalidateSummary: vi.fn(), ...store } as never,
     // Every read path asks the catalog to heal stale availability first, so the collaborator has to
@@ -467,7 +493,7 @@ describe('MonitoredService', () => {
     expect(submitWorkRequest).not.toHaveBeenCalled();
   });
 
-  it('expands both formats in order, passes autoDownload, defers after the first chunk, and keeps the latest returned work', async () => {
+  it('expands both formats in order, passes autoDownload, defers by request count, and keeps the latest returned work', async () => {
     const monitoredAuthor = author();
     const first = work({ id: 'work-1' });
     const second = work({ id: 'work-2' });
@@ -497,10 +523,15 @@ describe('MonitoredService', () => {
       { workId: second.id, format: 'audiobook', outcome: 'requested' },
     ]);
     expect(submitWorkRequest).toHaveBeenCalledTimes(4);
-    expect(submitWorkRequest.mock.calls.slice(0, 3).map((call) => call[4])).toEqual([{ autoGrab: false }, { autoGrab: false }, { autoGrab: false }]);
-    expect(submitWorkRequest.mock.calls[3]?.[4]).toEqual({ autoGrab: false, deferAutomation: true });
+    // Deferral counts requests: the second work's two would make four at once, so both of them defer.
+    expect(submitWorkRequest.mock.calls.map((call) => [call[2].id, call[3], call[4]])).toEqual([
+      [first.id, 'ebook', { autoGrab: false }],
+      [second.id, 'ebook', { autoGrab: false, deferAutomation: true }],
+      [first.id, 'audiobook', { autoGrab: false }],
+      [second.id, 'audiobook', { autoGrab: false, deferAutomation: true }],
+    ]);
     expect(result.works).toHaveLength(2);
-    expect(result.works[0]?.requestIds).toEqual({ audiobook: 12 });
+    expect(result.works[0]?.requestIds).toEqual({ ebook: 11, audiobook: 13 });
   });
 
   it('validates bulk sources once and forwards each format selection, including undefined when omitted', async () => {
@@ -528,7 +559,10 @@ describe('MonitoredService', () => {
       [undefined, 'audiobook'],
     ]);
     expect(submitWorkRequest).toHaveBeenNthCalledWith(1, viewer, monitoredAuthor, monitoredWork, 'ebook', { sourceIds: [1] });
-    expect(submitWorkRequest).toHaveBeenNthCalledWith(2, viewer, monitoredAuthor, monitoredWork, 'audiobook', { sourceIds: undefined });
+    // Different sources per format cannot be one pair, so the audiobook follows the ebook and sees its request.
+    expect(submitWorkRequest).toHaveBeenNthCalledWith(2, viewer, monitoredAuthor, { ...monitoredWork, requestIds: { ebook: 11 } }, 'audiobook', {
+      sourceIds: undefined,
+    });
   });
 
   it('refuses a bulk source that does not carry the selected format before reading works', async () => {

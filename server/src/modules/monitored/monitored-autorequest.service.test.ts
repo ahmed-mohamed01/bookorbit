@@ -3,7 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MonitoredAuthorConfig, MonitoredWork } from '@bookorbit/types';
 
 import type { RequestUser } from '../../common/types/request-user';
-import { isAutoFormat, isDestinationRefusal, isRequestable, MonitoredAutoRequestService, submitThrottled } from './monitored-autorequest.service';
+import {
+  isAutoFormat,
+  isDestinationRefusal,
+  isRequestable,
+  MonitoredAutoRequestService,
+  submitThrottled,
+  submitThrottledByWork,
+} from './monitored-autorequest.service';
 
 const user = { id: 9, isSuperuser: true, active: true } as RequestUser;
 
@@ -55,17 +62,30 @@ function work(patch: Partial<MonitoredWork> = {}): MonitoredWork {
   };
 }
 
-function harness(works: MonitoredWork[], submit = vi.fn()) {
+function harness(works: MonitoredWork[], submit = vi.fn(), submitPair = vi.fn()) {
   let nextId = 100;
   if (!submit.getMockImplementation()) submit.mockImplementation(() => Promise.resolve({ request: { id: nextId++ } }));
+  if (!submitPair.getMockImplementation())
+    submitPair.mockImplementation(() => Promise.resolve({ ebook: { request: { id: nextId++ } }, audiobook: { request: { id: nextId++ } } }));
+  const linkToLivePartner = vi.fn().mockResolvedValue(true);
+  const findLandedBook = vi.fn().mockResolvedValue(null);
+  const canJoin = vi.fn().mockResolvedValue(true);
   const updateWorkUserState = vi.fn().mockImplementation((workId: string, patch: { requestIds: Record<string, number> }) => {
     const current = works.find((candidate) => candidate.id === workId)!;
     current.requestIds = { ...current.requestIds, ...patch.requestIds };
     return Promise.resolve(current);
   });
   return {
-    service: new MonitoredAutoRequestService({ submit } as never, { updateWorkUserState } as never),
+    service: new MonitoredAutoRequestService(
+      { submit, submitPair } as never,
+      { updateWorkUserState } as never,
+      { linkToLivePartner, findLandedBook, canJoin } as never,
+    ),
     submit,
+    submitPair,
+    linkToLivePartner,
+    findLandedBook,
+    canJoin,
     updateWorkUserState,
   };
 }
@@ -380,5 +400,252 @@ describe('per-work auto format gate', () => {
     const target = work({ autoDownload: { ebook: true, audiobook: true } });
     expect(isAutoFormat(configured, target, 'ebook')).toBe(false);
     expect(isAutoFormat(configured, target, 'audiobook')).toBe(false);
+  });
+});
+
+describe('one book per work across formats', () => {
+  const both = (patch: Partial<MonitoredAuthorConfig> = {}) =>
+    monitor({
+      formats: { ebook: { mode: 'auto-all', libraryId: 2, folderId: 3 }, audiobook: { mode: 'auto-all', libraryId: 2, folderId: 5 } },
+      ...patch,
+    });
+  const targetRefusal = () =>
+    new BadRequestException({ message: 'That book is not in a library you can reach', errorCode: 'SUBMIT_TARGET_BOOK_NOT_FOUND', statusCode: 400 });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-05T12:00:00.000Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('files both formats due together as one pair, each half to its own folder', async () => {
+    const works = [work({ audioReleaseDate: '2026-09-01', audioDatePrecision: 'day' })];
+    const { service, submit, submitPair, updateWorkUserState } = harness(works);
+
+    await expect(service.fanOut(both(), works, user)).resolves.toEqual({ created: 2, skipped: 0, failed: 0 });
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(submitPair).toHaveBeenCalledTimes(1);
+    expect(submitPair).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Test Work',
+        autoGrab: true,
+        ebook: { targetLibraryId: 2, targetFolderId: 3 },
+        audiobook: { targetLibraryId: 2, targetFolderId: 5 },
+      }),
+      user,
+    );
+    expect(submitPair.mock.calls[0]![0]).not.toHaveProperty('mediaKind');
+    expect(updateWorkUserState).toHaveBeenCalledWith('work-1', { requestIds: { ebook: 100, audiobook: 101 } }, user);
+  });
+
+  it('falls back to one format at a time when the pair is refused, so a refused format does not hold back the other', async () => {
+    const works = [work({ audioReleaseDate: '2026-09-01', audioDatePrecision: 'day' })];
+    const submit = vi
+      .fn()
+      .mockImplementation((dto: { mediaKind: string }) =>
+        dto.mediaKind === 'ebook' ? Promise.reject(new Error('ebook refused')) : Promise.resolve({ request: { id: 77 } }),
+      );
+    const submitPair = vi.fn().mockRejectedValue(new Error('pair refused'));
+    const { service } = harness(works, submit, submitPair);
+
+    const results = await service.submitWork(user, both(), works[0]!, ['ebook', 'audiobook']);
+
+    expect(results.map((result) => result.status)).toEqual(['rejected', 'fulfilled']);
+    expect(submit.mock.calls.map(([dto]) => (dto as { mediaKind: string }).mediaKind)).toEqual(['ebook', 'audiobook']);
+  });
+
+  it('does not pair formats whose chosen sources differ, and pairs the second with the first instead', async () => {
+    const works = [work({ audioReleaseDate: '2026-09-01', audioDatePrecision: 'day' })];
+    const { service, submit, submitPair, linkToLivePartner } = harness(works);
+
+    await service.submitWork(user, both(), works[0]!, ['ebook', 'audiobook'], (format) => ({ sourceIds: format === 'ebook' ? [1] : [2] }));
+
+    expect(submitPair).not.toHaveBeenCalled();
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(linkToLivePartner).toHaveBeenCalledWith(101, 100);
+  });
+
+  it('points a format at the library book that already holds the other format', async () => {
+    const works = [work({ matchedBookIds: { audiobook: 55 }, ownedFormats: ['audiobook'] })];
+    const { service, submit, linkToLivePartner } = harness(works);
+
+    await service.submitWorkRequest(user, both(), works[0]!, 'ebook');
+
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ mediaKind: 'ebook', targetBookId: 55, targetLibraryId: 2 }), user);
+    expect(linkToLivePartner).not.toHaveBeenCalled();
+  });
+
+  it('does not move a format out of its configured library to join the other format', async () => {
+    const works = [work({ matchedBookIds: { audiobook: 55 } })];
+    const { service, submit, canJoin } = harness(works);
+    canJoin.mockResolvedValue(false);
+
+    await service.submitWorkRequest(user, both(), works[0]!, 'ebook');
+
+    expect(canJoin).toHaveBeenCalledWith(55, 2);
+    expect(submit.mock.calls[0]![0]).not.toHaveProperty('targetBookId');
+    expect(submit.mock.calls[0]![0]).toMatchObject({ targetLibraryId: 2 });
+  });
+
+  it('joins the book the other format landed as before the work match catches up', async () => {
+    const works = [work({ requestIds: { audiobook: 41 } })];
+    const { service, submit, findLandedBook, linkToLivePartner } = harness(works);
+    findLandedBook.mockResolvedValue(66);
+
+    await service.submitWorkRequest(user, both(), works[0]!, 'ebook');
+
+    expect(findLandedBook).toHaveBeenCalledWith(41);
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ targetBookId: 66 }), user);
+    expect(linkToLivePartner).not.toHaveBeenCalled();
+  });
+
+  it('does not refile a pair whose request ids could not be saved', async () => {
+    const works = [work({ audioReleaseDate: '2026-09-01', audioDatePrecision: 'day' })];
+    const { service, submit, submitPair, updateWorkUserState } = harness(works);
+    updateWorkUserState.mockRejectedValue(new Error('db down'));
+
+    const results = await service.submitWork(user, both(), works[0]!, ['ebook', 'audiobook']);
+
+    expect(submitPair).toHaveBeenCalledTimes(1);
+    expect(submit).not.toHaveBeenCalled();
+    expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected']);
+  });
+
+  it('never pairs a list that names one format twice', async () => {
+    const works = [work()];
+    const { service, submitPair } = harness(works);
+
+    await service.submitWork(user, both(), works[0]!, ['ebook', 'ebook']);
+
+    expect(submitPair).not.toHaveBeenCalled();
+  });
+
+  it('does not pair formats when one leaves sources alone and the other clears them', async () => {
+    const works = [work({ audioReleaseDate: '2026-09-01', audioDatePrecision: 'day' })];
+    const { service, submitPair } = harness(works);
+
+    await service.submitWork(user, both(), works[0]!, ['ebook', 'audiobook'], (format) => (format === 'ebook' ? {} : { sourceIds: null }));
+
+    expect(submitPair).not.toHaveBeenCalled();
+  });
+
+  it('files the request on its own when the owned book cannot be joined', async () => {
+    const works = [work({ matchedBookIds: { audiobook: 55 } })];
+    const submit = vi
+      .fn()
+      .mockRejectedValueOnce(targetRefusal())
+      .mockResolvedValueOnce({ request: { id: 88 } });
+    const { service, updateWorkUserState } = harness(works, submit);
+
+    await service.submitWorkRequest(user, both(), works[0]!, 'ebook');
+
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(submit.mock.calls[1]![0]).not.toHaveProperty('targetBookId');
+    expect(updateWorkUserState).toHaveBeenCalledWith('work-1', { requestIds: { ebook: 88 } }, user);
+  });
+
+  it('does not retry without the book for a refusal that is not about the book', async () => {
+    const works = [work({ matchedBookIds: { audiobook: 55 } })];
+    const submit = vi.fn().mockRejectedValue(new Error('request service down'));
+    const { service } = harness(works, submit);
+
+    await expect(service.submitWorkRequest(user, both(), works[0]!, 'ebook')).rejects.toThrow('request service down');
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('pairs a format filed later with the request the other format already has', async () => {
+    const works = [work({ requestIds: { ebook: 41 } })];
+    const { service, linkToLivePartner } = harness(works);
+
+    await service.submitWorkRequest(user, both(), works[0]!, 'audiobook');
+
+    expect(linkToLivePartner).toHaveBeenCalledWith(100, 41);
+  });
+
+  it('keeps the request when pairing it fails', async () => {
+    const works = [work({ requestIds: { ebook: 41 } })];
+    const { service, linkToLivePartner, updateWorkUserState } = harness(works);
+    linkToLivePartner.mockRejectedValue(new Error('lock timeout'));
+
+    await expect(service.submitWorkRequest(user, both(), works[0]!, 'audiobook')).resolves.toMatchObject({
+      requestIds: { ebook: 41, audiobook: 100 },
+    });
+    expect(updateWorkUserState).toHaveBeenCalled();
+  });
+});
+
+describe('submitThrottledByWork', () => {
+  const refusal = () => new BadRequestException({ message: 'Pick a destination library', errorCode: 'SUBMIT_DESTINATION_REQUIRED', statusCode: 400 });
+
+  it('hands one work its formats together and reports each format on its own', async () => {
+    const candidates = [
+      { work: { id: 'a' }, format: 'ebook' as const },
+      { work: { id: 'b' }, format: 'ebook' as const },
+      { work: { id: 'a' }, format: 'audiobook' as const },
+    ];
+    const submit = vi.fn((members: typeof candidates) =>
+      Promise.resolve(members.map((member) => ({ status: 'fulfilled' as const, value: `${member.work.id}:${member.format}` }))),
+    );
+
+    const outcomes = await submitThrottledByWork(candidates, submit);
+
+    expect(submit.mock.calls.map(([members]) => members.map((member) => `${member.work.id}:${member.format}`))).toEqual([
+      ['a:ebook', 'a:audiobook'],
+      ['b:ebook'],
+    ]);
+    expect(outcomes.map((outcome) => (outcome.status === 'fulfilled' ? outcome.value : outcome.status))).toEqual([
+      'a:ebook',
+      'a:audiobook',
+      'b:ebook',
+    ]);
+  });
+
+  it('stops a refused destination format for later works without stopping the other format', async () => {
+    const candidates = ['a', 'b', 'c', 'd', 'e'].flatMap((id) => [
+      { work: { id }, format: 'ebook' as const },
+      { work: { id }, format: 'audiobook' as const },
+    ]);
+    const submit = vi.fn((members: typeof candidates) =>
+      Promise.resolve(
+        members.map((member) =>
+          member.format === 'ebook' ? { status: 'rejected' as const, reason: refusal() } : { status: 'fulfilled' as const, value: member.work.id },
+        ),
+      ),
+    );
+
+    const outcomes = await submitThrottledByWork(candidates, submit);
+
+    const ebook = outcomes.filter((outcome) => outcome.candidate.format === 'ebook').map((outcome) => outcome.status);
+    const audiobook = outcomes.filter((outcome) => outcome.candidate.format === 'audiobook').map((outcome) => outcome.status);
+    expect(ebook).toEqual(['rejected', 'rejected', 'rejected', 'stopped', 'stopped']);
+    expect(audiobook).toEqual(['fulfilled', 'fulfilled', 'fulfilled', 'fulfilled', 'fulfilled']);
+    expect(submit.mock.calls.slice(3).every(([members]) => members.every((member) => member.format === 'audiobook'))).toBe(true);
+  });
+
+  it('counts requests, not works, when deciding which ones defer their search', async () => {
+    const candidates = ['a', 'b', 'c'].flatMap((id) => [
+      { work: { id }, format: 'ebook' as const },
+      { work: { id }, format: 'audiobook' as const },
+    ]);
+    const submit = vi.fn((members: typeof candidates) => Promise.resolve(members.map(() => ({ status: 'fulfilled' as const, value: 1 }))));
+
+    await submitThrottledByWork(candidates, submit);
+
+    expect(submit.mock.calls.map(([, deferred]) => deferred)).toEqual([false, true, true]);
+  });
+
+  it('reports every member rejected when the submit itself throws', async () => {
+    const outcomes = await submitThrottledByWork(
+      [
+        { work: { id: 'a' }, format: 'ebook' as const },
+        { work: { id: 'a' }, format: 'audiobook' as const },
+      ],
+      () => Promise.reject(new Error('boom')),
+    );
+    expect(outcomes.map((outcome) => outcome.status)).toEqual(['rejected', 'rejected']);
   });
 });
