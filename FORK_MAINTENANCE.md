@@ -1075,12 +1075,13 @@ Measured with `git diff -w --numstat upstream/main`.
 
 Measured with `git diff -w --numstat upstream/main`.
 
-| File                          | Lines | Hook                                                                              |
-| ----------------------------- | ----: | --------------------------------------------------------------------------------- |
-| `server/src/app.module.ts`    |   2/0 | `AbsorbSettingsSyncModule` import and list entry, beside `CoverThumbnailsModule`. |
-| `packages/types/src/index.ts` |   1/0 | `export * from "./absorb-settings-sync"`.                                         |
-| `client/src/locales/en.json`  |  31/0 | `absorbSettingsSync.*` block, including two history labels.                       |
-| `uncovered-routes.fork.json`  |   8/0 | Fork-only inventory entries for the sync, version and admin routes.               |
+| File                              | Lines | Hook                                                                              |
+| --------------------------------- | ----: | --------------------------------------------------------------------------------- |
+| `server/src/app.module.ts`        |   2/0 | `AbsorbSettingsSyncModule` import and list entry, beside `CoverThumbnailsModule`. |
+| `packages/types/src/index.ts`     |   1/0 | `export * from "./absorb-settings-sync"`.                                         |
+| `client/src/locales/en.json`      |  31/0 | `absorbSettingsSync.*` block, including two history labels.                       |
+| `uncovered-routes.fork.json`      |   8/0 | Fork-only inventory entries for the sync, version and admin routes.               |
+| `architecture-boundaries.test.ts` |   1/0 | Allowlist entry for the schema bootstrap service, which injects `DB` directly.    |
 
 ### 2026-12-06 upstream merge hooks
 
