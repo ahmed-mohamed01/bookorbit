@@ -2,11 +2,14 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AbsorbSettingsSyncAdminState, AbsorbSettingsSyncPurgeResult, UpdateAbsorbSettingsSyncPayload } from '@bookorbit/types'
 
+import type { StoredCopy } from '../../api/my-copies'
+
 const mocks = vi.hoisted(() => ({
   fetchState: vi.fn<() => Promise<AbsorbSettingsSyncAdminState>>(),
   update: vi.fn<(payload: UpdateAbsorbSettingsSyncPayload) => Promise<AbsorbSettingsSyncAdminState>>(),
   purgeUser: vi.fn<(userId: number) => Promise<void>>(),
   purgeAll: vi.fn<() => Promise<AbsorbSettingsSyncPurgeResult>>(),
+  fetchMyCopies: vi.fn<() => Promise<StoredCopy[]>>(),
   toastError: vi.fn<(message: string) => void>(),
 }))
 
@@ -16,10 +19,22 @@ vi.mock('../../api/absorb-settings-sync', () => ({
   purgeAbsorbSettingsUser: mocks.purgeUser,
   purgeAbsorbSettingsAll: mocks.purgeAll,
 }))
+vi.mock('../../api/my-copies', () => ({
+  fetchMyCopies: mocks.fetchMyCopies,
+  exportMyCopy: vi.fn<() => Promise<void>>(),
+  deleteMyCopy: vi.fn<() => Promise<void>>(),
+  SettingsSyncDisabledError: class extends Error {},
+}))
+vi.mock('@/features/auth/composables/useAuth', async () => {
+  const { ref } = await import('vue')
+  return { useAuth: () => ({ user: ref({ id: 2 }) }) }
+})
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn<(message: string) => void>(), error: mocks.toastError } }))
 
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import { formatBytes } from '@/lib/formatting'
+import { SettingsSyncDisabledError } from '../../api/my-copies'
+import { useAbsorbSettingsSync } from '../../composables/useAbsorbSettingsSync'
 import AbsorbSettingsSyncSettings from '../AbsorbSettingsSyncSettings.vue'
 
 const WITH_USERS: AbsorbSettingsSyncAdminState = {
@@ -62,6 +77,53 @@ describe('AbsorbSettingsSyncSettings', () => {
   beforeEach(() => {
     Object.values(mocks).forEach((mock) => mock.mockReset())
     mocks.fetchState.mockResolvedValue(WITH_USERS)
+    mocks.fetchMyCopies.mockResolvedValue([])
+  })
+
+  it("lists the admin's own copies under their own name only", async () => {
+    const copy = { createdAt: WITH_USERS.users[0]!.updatedAt, deviceName: 'Pixel', devicePlatform: null, appVersion: null, bytes: 2048 }
+    mocks.fetchMyCopies.mockResolvedValue([
+      { ...copy, id: 8 },
+      { ...copy, id: 7 },
+    ])
+    const wrapper = await mountSection()
+
+    expect(wrapper.findAll('[data-testid="stored-copy-export"]')).toHaveLength(2)
+    const order = wrapper
+      .findAll('[data-testid="absorb-settings-sync-user"], [data-testid="stored-copy"]')
+      .map((row) => row.attributes('data-testid'))
+    expect(order).toEqual(['absorb-settings-sync-user', 'stored-copy', 'stored-copy', 'absorb-settings-sync-user'])
+  })
+
+  it('keeps the switch and Purge when only the copies fail to load', async () => {
+    mocks.fetchMyCopies.mockRejectedValue(new Error('HTTP 500'))
+    const wrapper = await mountSection()
+
+    expect(wrapper.find('[data-testid="absorb-settings-sync-toggle"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-testid="absorb-settings-sync-purge-user"]')).toHaveLength(2)
+    expect(wrapper.text()).toContain("Couldn't load your stored settings.")
+  })
+
+  it('drops a refresh that the switch overtook', async () => {
+    let answerRefresh!: (state: AbsorbSettingsSyncAdminState) => void
+    mocks.fetchState.mockReturnValueOnce(new Promise((resolve) => (answerRefresh = resolve)))
+    mocks.update.mockResolvedValue({ ...WITH_USERS, enabled: false })
+    const sync = useAbsorbSettingsSync()
+    const refresh = sync.load()
+    await sync.setEnabled(false)
+    answerRefresh(WITH_USERS)
+    await refresh
+
+    expect(sync.state.value?.enabled).toBe(false)
+  })
+
+  it('still loads the switch while sync is off and the copies are refused', async () => {
+    mocks.fetchState.mockResolvedValue({ ...WITH_USERS, enabled: false })
+    mocks.fetchMyCopies.mockRejectedValue(new SettingsSyncDisabledError())
+    const wrapper = await mountSection()
+
+    expect(wrapper.get('[data-testid="absorb-settings-sync-toggle"]').attributes('aria-checked')).toBe('false')
+    expect(wrapper.findAll('[data-testid="absorb-settings-sync-user"]')).toHaveLength(2)
   })
 
   it('shows the switch, latest copy size, and backup history for each user', async () => {
@@ -167,6 +229,6 @@ describe('AbsorbSettingsSyncSettings', () => {
     mocks.fetchState.mockRejectedValue(new Error('offline'))
     const wrapper = await mountSection()
 
-    expect(wrapper.text()).toContain("Couldn't load the Absorb settings sync status.")
+    expect(wrapper.text()).toContain("Couldn't load the Lectern settings sync status.")
   })
 })

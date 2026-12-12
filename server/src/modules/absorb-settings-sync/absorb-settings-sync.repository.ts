@@ -70,6 +70,25 @@ export class AbsorbSettingsSyncRepository {
     return row;
   }
 
+  /**
+   * The last stored version mirrors the latest copy devices sync from, so it is never deleted on its own.
+   * Found by ID, not time: uploads are serialized per user, and the clock can step back between two.
+   */
+  deleteVersion(userId: number, id: number): Promise<'deleted' | 'latest' | 'missing'> {
+    return this.db.transaction(async (tx) => {
+      await this.lockUserHistory(tx, userId);
+      const [newest] = await tx
+        .select({ id: absorbSettingsVersions.id })
+        .from(absorbSettingsVersions)
+        .where(eq(absorbSettingsVersions.userId, userId))
+        .orderBy(desc(absorbSettingsVersions.id))
+        .limit(1);
+      if (newest?.id === id) return 'latest';
+      const result = await tx.delete(absorbSettingsVersions).where(and(eq(absorbSettingsVersions.userId, userId), eq(absorbSettingsVersions.id, id)));
+      return result.rowCount ? 'deleted' : 'missing';
+    });
+  }
+
   listStored() {
     const { userPreferences, users } = schema;
     const history = this.db

@@ -1,10 +1,19 @@
 <script setup lang="ts">
-// Fork: Settings › System › Fork settings. Admin only; one section per fork feature.
+// Fork: Settings › Server › Fork settings. Open to every user; the admin sections check their own permission.
+import { computed } from 'vue'
+import { Permission } from '@bookorbit/types'
+
 import AbsorbSettingsSyncSettings from '@/features/absorb-settings-sync/components/AbsorbSettingsSyncSettings.vue'
+import MyStoredCopies from '@/features/absorb-settings-sync/components/MyStoredCopies.vue'
+import { usePermissions } from '@/features/auth/composables/usePermissions'
+
+const { hasPermission } = usePermissions()
+const isAdmin = computed(() => hasPermission(Permission.ManageAppSettings))
 </script>
 
 <template>
   <div class="space-y-8">
-    <AbsorbSettingsSyncSettings />
+    <AbsorbSettingsSyncSettings v-if="isAdmin" />
+    <MyStoredCopies v-else />
   </div>
 </template>

@@ -34,6 +34,12 @@ export class AbsorbSettingsSyncController {
     return this.sync.getVersion(user.id, id);
   }
 
+  @Delete('versions/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async deleteVersion(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser): Promise<void> {
+    await this.sync.deleteVersion(user.id, id);
+  }
+
   @Put()
   @HttpCode(HttpStatus.NO_CONTENT)
   async put(@Body() dto: UpsertUserPreferenceDto, @CurrentUser() user: RequestUser): Promise<void> {
@@ -55,7 +61,7 @@ export class AbsorbSettingsSyncAdminController {
   @Auditable({
     action: AuditAction.AppSettingsUpdate,
     resource: AuditResource.AppSettings,
-    description: 'Turned Absorb settings sync on or off',
+    description: 'Turned Lectern settings sync on or off',
   })
   update(@Body() dto: UpdateAbsorbSettingsSyncDto, @CurrentUser() user: RequestUser): Promise<AbsorbSettingsSyncAdminState> {
     return this.sync.setEnabled(user, dto.enabled);
@@ -66,7 +72,7 @@ export class AbsorbSettingsSyncAdminController {
   @Auditable({
     action: AuditAction.AppSettingsUpdate,
     resource: AuditResource.AppSettings,
-    description: "Purged one user's stored Absorb settings",
+    description: "Purged one user's stored Lectern settings",
   })
   async purgeUser(@Param('userId', ParseIntPipe) userId: number, @CurrentUser() user: RequestUser): Promise<void> {
     await this.sync.purgeUser(user, userId);
@@ -76,7 +82,7 @@ export class AbsorbSettingsSyncAdminController {
   @Auditable({
     action: AuditAction.AppSettingsUpdate,
     resource: AuditResource.AppSettings,
-    description: "Purged every user's stored Absorb settings",
+    description: "Purged every user's stored Lectern settings",
   })
   purgeAll(@CurrentUser() user: RequestUser): Promise<AbsorbSettingsSyncPurgeResult> {
     return this.sync.purgeAll(user);

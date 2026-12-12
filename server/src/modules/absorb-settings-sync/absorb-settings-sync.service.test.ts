@@ -1,4 +1,4 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { RequestUser } from '../../common/types/request-user';
@@ -30,6 +30,7 @@ function build(enabled: string | null) {
     }),
     listVersions: vi.fn(),
     findVersion: vi.fn(),
+    deleteVersion: vi.fn(),
     listStored: vi.fn(),
     deleteAll: vi.fn().mockResolvedValue(3),
     deleteForUser: vi.fn().mockResolvedValue(1),
@@ -51,7 +52,13 @@ describe('AbsorbSettingsSyncService', () => {
   it('refuses reads and writes with the disabled code while the switch is off', async () => {
     const { service, preferences, repository } = build('false');
 
-    for (const request of [service.get(5), service.put(5, { a: 1 }), service.listVersions(5), service.getVersion(5, 42)]) {
+    for (const request of [
+      service.get(5),
+      service.put(5, { a: 1 }),
+      service.listVersions(5),
+      service.getVersion(5, 42),
+      service.deleteVersion(5, 42),
+    ]) {
       const error = await request.catch((e: unknown) => e);
       expect(error).toBeInstanceOf(ForbiddenException);
       expect((error as ForbiddenException).getResponse()).toMatchObject({ errorCode: ABSORB_SETTINGS_SYNC_DISABLED_CODE });
@@ -60,6 +67,7 @@ describe('AbsorbSettingsSyncService', () => {
     expect(repository.saveVersion).not.toHaveBeenCalled();
     expect(repository.listVersions).not.toHaveBeenCalled();
     expect(repository.findVersion).not.toHaveBeenCalled();
+    expect(repository.deleteVersion).not.toHaveBeenCalled();
   });
 
   it('answers 404 when the user has nothing stored', async () => {
@@ -99,6 +107,22 @@ describe('AbsorbSettingsSyncService', () => {
     await expect(service.getVersion(6, 42)).rejects.toBeInstanceOf(NotFoundException);
     await expect(service.getVersion(5, 2_147_483_648)).rejects.toBeInstanceOf(NotFoundException);
     expect(repository.findVersion).toHaveBeenCalledTimes(2);
+  });
+
+  it('deletes an older copy, refuses the latest and answers 404 for a missing one', async () => {
+    const { service, repository } = build('true');
+
+    repository.deleteVersion.mockResolvedValueOnce('deleted');
+    await expect(service.deleteVersion(5, 42)).resolves.toBeUndefined();
+    expect(repository.deleteVersion).toHaveBeenCalledWith(5, 42);
+
+    repository.deleteVersion.mockResolvedValueOnce('latest');
+    await expect(service.deleteVersion(5, 43)).rejects.toBeInstanceOf(ConflictException);
+
+    repository.deleteVersion.mockResolvedValueOnce('missing');
+    await expect(service.deleteVersion(5, 44)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.deleteVersion(5, 2_147_483_648)).rejects.toBeInstanceOf(NotFoundException);
+    expect(repository.deleteVersion).toHaveBeenCalledTimes(3);
   });
 
   it('lists stored users with ISO dates and reports the switch', async () => {

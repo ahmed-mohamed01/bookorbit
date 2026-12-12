@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Fork: Settings › Fork › Absorb settings sync. Admin only.
+// Fork: Settings › Fork settings › Lectern settings sync. Admin only.
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
@@ -9,12 +9,16 @@ import type { AbsorbSettingsSyncUser } from '@bookorbit/types'
 import { Button } from '@/components/ui/button'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
+import { useAuth } from '@/features/auth/composables/useAuth'
 import { formatRelativeTimeFromNow } from '@/i18n/formatters'
 import { formatBytes } from '@/lib/formatting'
 import { useAbsorbSettingsSync } from '../composables/useAbsorbSettingsSync'
+import StoredCopyList from './StoredCopyList.vue'
 
 const { t } = useI18n()
-const { state, loading, loadFailed, acting, load, setEnabled, purgeUser, purgeAll } = useAbsorbSettingsSync()
+const { user: currentUser } = useAuth()
+const { state, mine, loading, loadFailed, acting, load, setEnabled, purgeUser, purgeAll } = useAbsorbSettingsSync()
+const { copies: myCopies, status: myCopiesStatus, busy: myCopiesBusy, load: loadMyCopies } = mine
 
 const userToPurge = ref<AbsorbSettingsSyncUser | null>(null)
 const confirmingPurgeAll = ref(false)
@@ -93,45 +97,49 @@ async function handlePurgeAll(): Promise<void> {
       </p>
 
       <template v-else>
-        <div
-          v-for="user in state.users"
-          :key="user.userId"
-          class="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-          data-testid="absorb-settings-sync-user"
-        >
-          <div class="min-w-0">
-            <p class="truncate text-sm">{{ user.name || user.username }}</p>
-            <p class="mt-0.5 text-xs text-muted-foreground">
-              {{
-                t('absorbSettingsSync.userMeta', {
-                  when: formatRelativeTimeFromNow(user.updatedAt, { smallestUnit: 'minute' }),
-                  size: formatBytes(user.bytes),
-                })
-              }}
-            </p>
-            <p class="mt-0.5 text-xs break-words text-muted-foreground">
-              {{
-                t('absorbSettingsSync.historyMeta', {
-                  count: user.versions,
-                  size: formatBytes(user.totalBytes),
-                  device: user.lastDevice ?? t('absorbSettingsSync.unknownDevice'),
-                })
-              }}
-            </p>
+        <template v-for="user in state.users" :key="user.userId">
+          <div class="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4" data-testid="absorb-settings-sync-user">
+            <div class="min-w-0">
+              <p class="truncate text-sm">{{ user.name || user.username }}</p>
+              <p class="mt-0.5 text-xs text-muted-foreground">
+                {{
+                  t('absorbSettingsSync.userMeta', {
+                    when: formatRelativeTimeFromNow(user.updatedAt, { smallestUnit: 'minute' }),
+                    size: formatBytes(user.bytes),
+                  })
+                }}
+              </p>
+              <p class="mt-0.5 text-xs break-words text-muted-foreground">
+                {{
+                  t('absorbSettingsSync.historyMeta', {
+                    count: user.versions,
+                    size: formatBytes(user.totalBytes),
+                    device: user.lastDevice ?? t('absorbSettingsSync.unknownDevice'),
+                  })
+                }}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              type="button"
+              class="shrink-0 self-start sm:self-center"
+              :disabled="acting"
+              data-testid="absorb-settings-sync-purge-user"
+              @click="askPurgeUser(user)"
+            >
+              <Trash2 class="size-3.5" aria-hidden="true" />
+              {{ t('absorbSettingsSync.purge') }}
+            </Button>
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            type="button"
-            class="shrink-0 self-start sm:self-center"
-            :disabled="acting"
-            data-testid="absorb-settings-sync-purge-user"
-            @click="askPurgeUser(user)"
-          >
-            <Trash2 class="size-3.5" aria-hidden="true" />
-            {{ t('absorbSettingsSync.purge') }}
-          </Button>
-        </div>
+          <template v-if="user.userId === currentUser?.id">
+            <div v-if="myCopiesStatus === 'failed'" class="flex flex-wrap items-center gap-3 px-4 py-3" role="alert">
+              <p class="text-sm text-destructive">{{ t('absorbSettingsSync.mine.loadFailed') }}</p>
+              <Button size="sm" variant="outline" type="button" :disabled="myCopiesBusy" @click="loadMyCopies">{{ t('common.retry') }}</Button>
+            </div>
+            <StoredCopyList v-else-if="myCopiesStatus === 'ready' && myCopies.length > 0" :copies="myCopies" :reload="load" class="sm:ps-4" />
+          </template>
+        </template>
 
         <div class="flex justify-end px-4 py-3">
           <Button size="sm" variant="outline" type="button" :disabled="acting" data-testid="absorb-settings-sync-purge-all" @click="askPurgeAll">

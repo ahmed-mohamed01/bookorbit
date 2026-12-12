@@ -21991,10 +21991,10 @@
       "title": "Fork settings",
       "description": "Settings for features this fork adds"
     },
-    "heading": "Absorb settings sync",
+    "heading": "Lectern settings sync",
     "enable": {
-      "title": "Let Absorb sync settings between devices",
-      "help": "Users of the Absorb app can store their app settings on this server so their devices share them."
+      "title": "Let Lectern sync settings between devices",
+      "help": "Users of the Lectern app can store their app settings on this server so their devices share them."
     },
     "empty": "No one has stored settings yet.",
     "userMeta": "Updated {when}, {size}",
@@ -22004,17 +22004,35 @@
     "purgeAll": "Purge all",
     "purgeUserDialog": {
       "title": "Purge stored settings?",
-      "description": "This deletes the Absorb settings stored for {name}. Their devices keep their own copy and can store it again."
+      "description": "This deletes the Lectern settings stored for {name}. Their devices keep their own copy and can store it again."
     },
     "purgeAllDialog": {
       "title": "Purge everyone's stored settings?",
-      "description": "This deletes the Absorb settings stored for every user. Devices keep their own copy and can store it again."
+      "description": "This deletes the Lectern settings stored for every user. Devices keep their own copy and can store it again."
     },
-    "loadFailed": "Couldn't load the Absorb settings sync status.",
+    "loadFailed": "Couldn't load the Lectern settings sync status.",
     "staleFailed": "Couldn't refresh this list. It may be out of date.",
     "toast": {
-      "saveFailed": "Couldn't save the Absorb settings sync switch.",
-      "purgeFailed": "Couldn't purge the stored settings."
+      "saveFailed": "Couldn't save the Lectern settings sync switch.",
+      "purgeFailed": "Couldn't purge the stored settings.",
+      "exportFailed": "Couldn't export this copy.",
+      "deleteFailed": "Couldn't delete this copy."
+    },
+    "export": "Export",
+    "exportCopy": "Export the copy from {when}",
+    "latest": "Latest",
+    "deleteCopy": "Delete the copy from {when}",
+    "deleteDialog": {
+      "title": "Delete this copy?",
+      "description": "The copy from {when} is removed from this server and can't be restored. Settings on your devices don't change.",
+      "confirm": "Delete"
+    },
+    "showAll": "Show all {count}",
+    "mine": {
+      "heading": "Your Lectern settings copies",
+      "empty": "You have no stored settings yet. Turn on settings sync in the Lectern app first.",
+      "disabled": "Settings sync is turned off on this server.",
+      "loadFailed": "Couldn't load your stored settings."
     }
   },
   "setupOverview": {

@@ -1079,7 +1079,10 @@ Measured with `git diff -w --numstat upstream/main`.
 | --------------------------------- | ----: | --------------------------------------------------------------------------------- |
 | `server/src/app.module.ts`        |   2/0 | `AbsorbSettingsSyncModule` import and list entry, beside `CoverThumbnailsModule`. |
 | `packages/types/src/index.ts`     |   1/0 | `export * from "./absorb-settings-sync"`.                                         |
-| `client/src/locales/en.json`      |  31/0 | `absorbSettingsSync.*` block, including two history labels.                       |
+| `client/src/locales/en.json`      |  49/0 | `absorbSettingsSync.*` block, including the export and own-copies strings.        |
+| `settings-nav.spec.ts`            |   1/1 | Plain users now see the Server group, for Fork settings.                          |
+| `SettingsNav.spec.ts`             |   2/2 | The same.                                                                         |
+| `SettingsSidebar.spec.ts`         |   2/2 | The same.                                                                         |
 | `uncovered-routes.fork.json`      |   8/0 | Fork-only inventory entries for the sync, version and admin routes.               |
 | `architecture-boundaries.test.ts` |   1/0 | Allowlist entry for the schema bootstrap service, which injects `DB` directly.    |
 
@@ -2572,7 +2575,7 @@ touched: `ForkSettings.vue` (the section), `fork-settings-nav.ts` (search keywor
 
 ## Absorb settings sync overlay
 
-The Absorb app stores a latest copy and a history of app settings per user on BookOrbit.
+The Lectern app (renamed from Absorb; code, routes and stored keys keep the old name) stores a latest copy and a history of app settings per user on BookOrbit.
 A server-wide switch (`app_settings.fork_absorb_settings_sync_enabled`, `'true'` or `'false'`, off when
 missing) gates user access. The latest copy lives in upstream's `user_preferences` table under the
 category `absorb_settings`, through upstream's `UserPreferencesRepository` (`findByCategory`, `upsert`).
@@ -2602,6 +2605,9 @@ API (global prefix `/api/v1`):
 devicePlatform, appVersion, bytes }] }`, newest first and scoped to the caller.
   `GET /absorb-settings-sync/versions/:id` returns `{ settings, updatedAt }`, using the version's
   creation time, or 404 for a missing or foreign ID. Both return the same 403 while disabled.
+- `DELETE /absorb-settings-sync/versions/:id` removes one of the caller's older versions: 204, 404 for a missing or
+  foreign ID, 409 for the newest, which mirrors the latest copy devices sync from, and the same 403.
+  It has no `@RequirePermission` on purpose: like the `PUT`, it only reaches the caller's own rows.
 - Admin, `manage_app_settings`: `GET` and `PATCH {enabled}` on `/absorb-settings-sync/admin` return
   `{ enabled, users: [{ userId, username, name, updatedAt, bytes, versions, totalBytes, lastDevice }] }`
   (newest latest copy first, latest `bytes` from `octet_length(data::text)`, history totals and newest
@@ -2610,21 +2616,35 @@ devicePlatform, appVersion, bytes }] }`, newest first and scoped to the caller.
   copies and history. Writes log `[absorb_settings_sync.*]` start, end and fail. Admin writes carry
   `@Auditable` (`AppSettingsUpdate`).
 
-**Settings › System › Fork settings › Absorb settings sync** (`manage_app_settings`; a fork page of its own,
+**Settings › Server › Fork settings › Lectern settings sync** (`manage_app_settings`; a fork page of its own,
 route `settings-fork-admin`, nav item `fork-admin-settings` after Manga & Light Novels, not on the Edition sync
 page): the switch, the users with stored settings
 (name or username, last updated, latest size, retained copy count and total size, and newest device),
-with a confirmed Purge per user, a confirmed Purge all, and an empty state.
+with a confirmed Purge per user, a confirmed Purge all, and an empty state. The page itself is open to every
+user; only this section needs the permission.
+
+**Own copies with Export and Delete**, on the same page: an admin sees them under their own name in the list, everyone else
+sees only them. Each retained copy, from `GET .../versions`, downloads as `lectern_backup_<date>_<time>.absorb`.
+Other users' contents are never served to an admin. A copy stored before the history table existed has no
+version row, so it comes from `GET /absorb-settings-sync`. A stored copy is the app's own backup
+(`BackupService.exportSettings`) reduced to the keys the app syncs (`SettingsSyncService._syncedKeys`), so the
+app's Backup & Restore takes it. Copies from app versions that sync Lectern's own settings (theme, corners,
+Home layout) hold them under `fork`, and the export keeps that key; older copies lack it. Logins, reader
+settings and other per-device choices are never in a copy. Export adds `createdAt` in local time, for the
+restore dialog, and `version` when missing, as the app refuses a file without one. It drops logins,
+one device's own state (`NEVER_EXPORTED` in `my-copies.ts`) and `settings.trustAllCerts`, which the app never
+syncs but a file restore applies.
 
 **Owned (fork-only) files:** `server/src/modules/absorb-settings-sync/` (module, service, repository,
 controller, DTO, tests, retention, and version schema and bootstrap), `packages/types/src/absorb-settings-sync.ts`,
 `client/src/features/absorb-settings-sync/`.
 Fork-owned files touched: `ForkAdminSettings.vue` (new page, one section per fork feature), `fork-routes.ts`
 (route, in `forkWebSerialSettingsRoutes`), `fork-settings-nav.ts` (item, in `forkWebSerialSettingsNav`),
-`uncovered-routes.fork.json` (eight routes).
+`uncovered-routes.fork.json` (nine routes).
 
 **Hooks in upstream files:** `server/src/app.module.ts` (one import, one list entry),
-`packages/types/src/index.ts` (one export), and `client/src/locales/en.json` (the feature's English strings).
+`packages/types/src/index.ts` (one export), `client/src/locales/en.json` (the feature's English strings), and the assertions in `settings-nav.spec.ts`,
+`SettingsNav.spec.ts` and `SettingsSidebar.spec.ts` that plain users now see the Server group.
 The module provides `UserPreferencesRepository` itself, as upstream's `UserPreferencesModule` does,
 and uses a transaction-bound instance for uploads.
 

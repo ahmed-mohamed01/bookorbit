@@ -69,7 +69,6 @@ export const forkWebSerialSettingsNav: SettingsNavItem[] = [
     labelKey: 'absorbSettingsSync.page.title',
     descriptionKey: 'absorbSettingsSync.page.description',
     icon: SlidersHorizontal,
-    keywords: 'fork settings absorb settings sync devices purge',
-    isVisible: (context) => context.isSuperuser || context.permissions.includes(Permission.ManageAppSettings),
+    keywords: 'fork settings absorb lectern settings sync devices purge export backup download',
   },
 ]

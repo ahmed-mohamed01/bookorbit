@@ -65,7 +65,7 @@ describe('settings navigation model', () => {
 
 describe('visibleSettingsNav', () => {
   it('drops groups with no reachable destination', () => {
-    expect(visibleSettingsNav(NOBODY).map((group) => group.id)).toEqual(['you', 'library'])
+    expect(visibleSettingsNav(NOBODY).map((group) => group.id)).toEqual(['you', 'library', 'server'])
     const library = visibleSettingsNav(NOBODY).find((group) => group.id === 'library')
     expect(library?.items.flatMap((item) => item.children?.map((child) => child.id) ?? [item.id])).toEqual(['metadata-reminders'])
   })
@@ -128,15 +128,13 @@ describe('visibleSettingsNav', () => {
     expect(accountsIds(SUPERUSER)).toContain('fork-settings')
   })
 
-  it('shows the fork settings page in the server group to settings admins only', () => {
+  it('shows the fork settings page in the server group to everyone', () => {
     const serverIds = (context: SettingsNavContext) =>
       visibleSettingsNav(context)
         .find((group) => group.id === 'server')
         ?.items.map((item) => item.id) ?? []
 
-    expect(serverIds(NOBODY)).not.toContain('fork-admin-settings')
-    expect(serverIds({ ...NOBODY, permissions: [Permission.EditionSync] })).not.toContain('fork-admin-settings')
-    expect(serverIds({ ...NOBODY, permissions: [Permission.ManageAppSettings] })).toContain('fork-admin-settings')
+    expect(serverIds(NOBODY)).toEqual(['fork-admin-settings'])
     expect(serverIds(SUPERUSER)).toContain('fork-admin-settings')
   })
 
