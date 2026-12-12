@@ -1,0 +1,96 @@
+==Winners and nominees==
+{| class="wikitable sortable" width="85%" style="margin: 1em auto 1em auto"
+|+ {{sronly|Winners and nominees}}
+! width="7%" scope="col"|Year
+! width="28%" scope="col"|Author
+! width="35%" scope="col"|Novel
+! width="26%" scope="col"|Publisher(s)/publication
+! width="4%" scope="col" class="unsortable"|Ref.
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="3" style="font-weight:normal;"| [[1974 in literature|1975]]
+| {{sortname|Patricia A.|McKillip}}* || {{sort|Forgotten Beasts of Eld|''[[The Forgotten Beasts of Eld]]''}} || [[Atheneum Books]]
+|align="center"| <ref name="Loc75"/>
+|-
+| {{sortname|H. Warner|Munn}} || ''[[Merlin's Ring]]'' || [[Ballantine Books]]
+|align="center"| <ref name="Loc75"/>
+|-
+| {{sortname|Poul|Anderson}} || {{sort|Midsummer Tempest|''[[A Midsummer Tempest]]''}} || [[Doubleday (publisher)|Doubleday]]
+|align="center"| <ref name="Loc75"/>
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="2" style="font-weight:normal;"| [[1975 in literature|1976]]
+| {{sortname|Richard|Matheson}}* || ''[[Bid Time Return]]'' || [[Viking Press]]
+|align="center"| <ref name="Loc76"/>
+|-
+| {{sortname|Stephen|King}} || ''[['Salem's Lot]]'' || [[Doubleday (publisher)|Doubleday]]
+|align="center"| <ref name="Loc76"/>
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="6" style="font-weight:normal;"| [[1976 in literature|1977]]
+| {{sortname|William|Kotzwinkle}}* || ''[[Doctor Rat (novel)|Doctor Rat]]'' || [[Alfred A. Knopf]]
+|align="center"| <ref name="Loc77"/>
+|-
+| {{sortname|John|Steinbeck}} || {{sort|Acts of King Arthur and His Noble Knights|''[[The Acts of King Arthur and His Noble Knights]]''}} || [[Farrar, Straus and Giroux]]
+|align="center"| <ref name="Loc77"/>
+|-
+| {{sortname|Karl Edward|Wagner}} || ''Dark Crusade'' || [[Hachette Book Group USA|Warner]]
+|align="center"| <ref name="Loc77"/>
+|-
+| {{sortname|Ramsey|Campbell}} || {{sort|Doll Who Ate His Mother|''The Doll Who Ate His Mother''}} || [[Bobbs-Merrill Company]]
+|align="center"| <ref name="Loc77"/>
+|-
+| {{sortname|Gordon R.|Dickson}} || {{sort|Dragon and the George|''[[The Dragon and the George]]''}} || [[Ballantine Books]]
+|align="center"| <ref name="Loc77"/>
+|-
+| {{sortname|Michael|Moorcock}} || {{sort|Sailor on the Seas of Fate|''[[The Sailor on the Seas of Fate]]''}} || [[Quartet]], [[DAW Books]]
+|align="center"| <ref name="Loc77"/>
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="6" style="font-weight:normal;"| [[2023 in literature|2024]]
+| {{sortname|Tananarive|Due}}*|| {{sort|Reformatory|''[[The Reformatory]]''}} || [[Simon & Schuster|Saga Press]]/[[Titan Publishing Group|Titan UK]]
+|align="center"| <ref name="Loc24" />
+|-
+| {{sortname|Catriona|Ward}} || ''Looking Glass Sound'' || Viper Books/[[Macmillan Publishers|Nightfire Books]]
+|align="center"| <ref name="Loc24" />
+|-
+| {{sortname|Yael|Goldstein-Love|nolink=1}} || {{sort|Possibilities|''The Possibilities''}} || [[Random House]]
+|align="center"| <ref name="Loc24" />
+|-
+| {{sortname|Wole|Talabi}} || ''[[Shigidi and the Brass Head of Obalufon]]'' || [[DAW Books]]/[[Victor Gollancz Ltd|Victor Gollancz]]
+|align="center"| <ref name="Loc24" />
+|-
+| {{sortname|Alix E.|Harrow}} || ''[[Starling House]]'' || [[Tor Books]]
+|align="center"| <ref name="Loc24" />
+|-
+| {{sortname|Martha|Wells}} || ''[[Witch King (novel)|Witch King]]'' || [[Tor.com|Tordotcom]]
+|align="center"| <ref name="Loc24" />
+|-style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="5" style="font-weight:normal;"| [[2024 in literature|2025]]
+|{{sortname|Robert Jackson|Bennett}}* || {{sort|Tainted Cup|''[[The Tainted Cup]]''}} || [[Del Rey Books]]/Hodderscape
+|align="center"| <ref name="Loc25" />
+|-
+|{{sortname|Yangsze|Choo}} || {{sort|Fox Wife|''[[The Fox Wife]]''}} || [[Henry Holt and Company]]/[[Quercus (publisher)|Quercus UK]]
+|align="center"| <ref name="Loc25" />
+|-
+|{{sortname|Kay|Chronister|nolink=1}} || {{sort|Bog Wife|''[[The Bog Wife]]''}} || [[Counterpoint (publisher)|Counterpoint]]/[[Titan Publishing Group|Titan UK]]
+|align="center"| <ref name="Loc25" />
+|-
+|{{sortname|Lev|Grossman}} || {{sort|Bright Sword|''[[The Bright Sword]]''}} || [[Viking Press]]/[[Del Rey Books|Del Rey UK]]
+|align="center"| <ref name="Loc25" />
+|-
+|{{sortname|Samantha|Mills|Samantha Mills (author)}} || {{sort|Wings Upon Her Back|''The Wings Upon Her Back''}} || [[Tachyon Publications]]
+|align="center"| <ref name="Loc25" />
+|-style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="5" style="font-weight:normal;"|[[2025 in literature|2026]]
+| {{sortname|M. R.|Carey}}* || ''[[Once Was Willem]]'' || [[Orbit Books]]
+| align="center" | <ref name="Loc26"/>
+|-
+| {{sortname|Martin|Cahill|nolink=1}} || ''Audition for the Fox'' || [[Tachyon Publications]]
+| align="center" | <ref name="Loc26"/>
+|-
+| {{sortname|Giovanni|De Feo|nolink=1}} || {{sort|Secret Market of the Dead|''The Secret Market of the Dead''}} || [[Saga Press]]
+| align="center" | <ref name="Loc26"/>
+|-
+| {{sortname|Alix E.|Harrow}} || {{sort|Everlasting|[[The Everlasting (novel)|''The Everlasting'']]}} || [[Tor Books]]
+| align="center" | <ref name="Loc26"/>
+|-
+| {{sortname|Pat|Murphy|dab=writer}} || {{sort|Adventures of Mary Darling|''The Adventures of Mary Darling''}} || [[Tachyon Publications]]
+| align="center" | <ref name="Loc26"/>
+|}

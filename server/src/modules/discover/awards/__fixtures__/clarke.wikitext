@@ -1,0 +1,136 @@
+==Winners and nominees==
+{| class="sortable wikitable" style="width:85%; margin:1em auto 1em auto;"
+|+ {{sronly|Winners and nominees}}
+|-
+! style="width:7%;" scope="col"|Year
+! style="width:25%;" scope="col"|Author
+! style="width:35%;" scope="col"|Novel
+! style="width:25%;" scope="col"|Publisher
+! style="width:7%;" scope="col" class="unsortable"|{{ref heading}}
+|- style="background:lightyellow;"
+! scope="rowgroup" rowspan="8" style="text-align:center; font-weight:normal;"| [[1986 in literature|1987]]
+| {{sortname|Margaret|Atwood}}* || ''{{sort|Handmaid's Tale|[[The Handmaid's Tale]]}}'' || [[McClelland & Stewart]]
+| style="text-align:center;"| <ref name="Loc87"/>
+|-
+| {{sortname|Bob|Shaw}} || ''{{sort|Ragged Astronauts|[[The Ragged Astronauts]]}}'' || [[Victor Gollancz Ltd]]
+| style="text-align:center;"| <ref name="Loc87"/>
+|-
+| {{sortname|Greg|Bear}} || ''[[Eon (novel)|Eon]]'' || [[Victor Gollancz Ltd]]
+| style="text-align:center;"| <ref name="Loc87"/>
+|-
+| {{sortname|Samuel R.|Delany}} || ''[[Stars in My Pocket Like Grains of Sand]]'' || [[Grafton (publisher)|Grafton]]
+| style="text-align:center;"| <ref name="Loc87"/>
+|-
+| {{sortname|Gwyneth|Jones|Gwyneth Jones (novelist)}} || ''[[Escape Plans]]'' || [[Allen & Unwin]]
+| style="text-align:center;"| <ref name="Loc87"/>
+|-
+| {{sortname|Kim Stanley|Robinson}} || ''{{sort|Memory of Whiteness|[[The Memory of Whiteness]]}}'' || Futura/Macdonald
+| style="text-align:center;"| <ref name="Loc87"/>
+|-
+| {{sortname|Josephine|Saxton|nolink=}}|| ''Queen of the States'' || {{sort|Women's Press|The Women's Press}}
+| style="text-align:center;"| <ref name="Loc87"/>
+|-
+| {{sortname|Lucius|Shepard}} || ''[[Green Eyes (novel)|Green Eyes]]'' || [[Chatto & Windus]]
+| style="text-align:center;"| <ref name="Loc87"/>
+|- style="background:lightyellow;"
+! scope="rowgroup" rowspan="7" style="text-align:center; font-weight:normal;"| [[1987 in literature|1988]]
+| {{sortname|George|Turner|George Turner (writer)}}* || ''{{sort|Sea and Summer|[[The Sea and Summer (novel)|The Sea and Summer]]}}'' || [[Faber and Faber]]
+| style="text-align:center;"| <ref name="Loc88"/>
+|-
+| {{sortname|Stanisław|Lem}} || ''[[Fiasco (novel)|Fiasco]]'' || [[André Deutsch|André Deutsch Publishing]]
+| style="text-align:center;"| <ref name="Loc88"/>
+|-
+| {{sortname|Michael|Bishop|Michael Bishop (author)}} || ''Ancient of Days'' || [[Grafton (publisher)|Grafton]]
+| style="text-align:center;"| <ref name="Loc88"/>
+|-
+| {{sortname|John|Crowley|John Crowley (author)}} || ''[[The Solitudes (novel)|Aegypt]]'' || [[Victor Gollancz Ltd]]
+| style="text-align:center;"| <ref name="Loc88"/>
+|-
+| {{sortname|Ken|Grimwood}} || ''[[Replay (Grimwood novel)|Replay]]'' || [[Grafton (publisher)|Grafton]]
+| style="text-align:center;"| <ref name="Loc88"/>
+|-
+| {{sortname|Keith|Roberts}} || ''[[Gráinne (novel)|Gráinne]]'' || Kerosina Books
+| style="text-align:center;"| <ref name="Loc88"/>
+|-
+| {{sortname|H. F.|Saint|nolink=1}} || ''[[Memoirs of an Invisible Man]]'' || [[Viking Press|Viking UK]]
+| style="text-align:center;"| <ref name="Loc88"/>
+|- style="background:lightyellow;"
+! scope="rowgroup" rowspan="7" style="text-align:center; font-weight:normal;"| [[1988 in literature|1989]]
+| {{sortname|Rachel|Pollack}}* || ''[[Unquenchable Fire]]'' || Century Publishing
+| style="text-align:center;"| <ref name="Loc89"/>
+|-
+| {{sortname|Brian|Stableford}} || ''Empire of Fear'' || [[Simon & Schuster|Simon & Schuster UK]]
+| style="text-align:center;"| <ref name="Loc89"/>
+|-
+| {{sortname|Michael|Bishop|Michael Bishop (author)}} || ''Philip K. Dick is Dead, Alas'' || [[Grafton (publisher)|Grafton]]
+| style="text-align:center;"| <ref name="Loc89"/>
+|-
+| {{sortname|Richard|Grant|Richard Grant (author)}} || ''Rumours of Spring'' || [[Bantam Books|Bantam UK]]
+| style="text-align:center;"| <ref name="Loc89"/>
+|-
+| {{sortname|Gwyneth|Jones|Gwyneth Jones (novelist)}} || ''Kairos'' || [[Allen & Unwin|Unwin Hyman]]
+| style="text-align:center;"| <ref name="Loc89"/>
+|-
+| {{sortname|Lucius|Shepard}} || ''[[Life During Wartime (novel)|Life During Wartime]]'' || [[Grafton (publisher)|Grafton]]
+| style="text-align:center;"| <ref name="Loc89"/>
+|-
+| {{sortname|Ian|Watson|Ian Watson (author)}} || ''Whores of Babylon'' || [[Grafton (publisher)|Grafton]]
+| style="text-align:center;"| <ref name="Loc89"/>
+|- style="background:lightyellow;"
+! scope="rowgroup" rowspan="6" style="text-align:center; font-weight:normal;" |[[2023 in literature|2024]]
+| {{sortname|Martin|MacInnes}}* || ''[[In Ascension]]'' || [[Atlantic Books]]
+| style="text-align:center;" | <ref name="Loc24" />
+|-
+| {{sortname|Nana Kwame|Adjei-Brenyah}} || ''[[Chain-Gang All-Stars]]'' || [[Harvill Secker]]
+| style="text-align:center;" | <ref name="Loc24" />
+|-
+| {{sortname|Isabel|Waidner}} || ''Corey Fah Does Social Mobility'' || [[Hamish Hamilton]]
+| style="text-align:center;"| <ref name="Loc24"/>
+|-
+| {{sortname|Ray|Nayler}} || {{sort|Mountain in the Sea|''The Mountain in the Sea''}} || [[Weidenfeld & Nicolson]]
+| style="text-align:center;"| <ref name="Loc24"/>
+|-
+| {{sortname|Emily|Tesh }} || ''[[Some Desperate Glory (novel)|Some Desperate Glory]]'' || [[Orbit Books]]
+| style="text-align:center;"| <ref name="Loc24"/>
+|-
+| {{sortname|Lavanya|Lakshminarayan|nolink=1}} || {{sort|Ten Percent Thief|''The Ten Percent Thief''}} || [[Solaris Books]]
+| style="text-align:center;"| <ref name="Loc24"/>
+|- style="background:lightyellow;"
+! scope="rowgroup" rowspan="6" style="text-align:center; font-weight:normal;" |[[2024 in literature|2025]]
+| {{sortname|Sierra|Greer}}* || ''[[Annie Bot]]'' || [[The Borough Press]]
+| style="text-align:center;"| <ref name="Loc25"/>
+|-
+| {{sortname|Ian|Green|nolink=1}} || ''Extremophile'' || [[Head of Zeus]]
+| style="text-align:center;"| <ref name="Loc25"/>
+|-
+| {{sortname|Kaliane|Bradley}} || {{sort|Ministry of Time|''[[The Ministry of Time (novel)|The Ministry of Time]]''}} || [[Sceptre (imprint)|Sceptre]]
+| style="text-align:center;" | <ref name="Loc25" />
+|-
+| {{sortname|Julia|Armfield}} || ''Private Rites'' || [[HarperCollins|Fourth Estate]]
+| style="text-align:center;" | <ref name="Loc25" />
+|-
+| {{sortname|Adrian|Tchaikovsky }} || ''[[Service Model]]'' || [[Tor Books]]
+| style="text-align:center;"| <ref name="Loc25"/>
+|-
+| {{sortname|Maud|Woolf|nolink=1}} || ''Thirteen Ways to Kill Lulabelle Rock'' || [[Angry Robot]]
+| style="text-align:center;"| <ref name="Loc25"/>
+|-style="background:lightyellow;"
+!rowspan=6 style=font-weight:normal|[[2025 in literature|2026]]
+|{{sortname|E. J.|Swift}}* || ''[[When There Are Wolves Again]]'' || Arcadia
+| style="text-align:center;"| <ref name="Loc26"/>
+|-
+|{{sortname|Matt|Dinniman}} || ''[[Dungeon Crawler Carl]]'' || [[Michael Joseph (publisher)|Michael Joseph]]
+| style="text-align:center;"| <ref name="Loc26"/>
+|-
+|{{sortname|Laila|Lalami}} || {{sort|Dream Hotel|''[[The Dream Hotel]]''}} || [[Bloomsbury Publishing|Bloomsbury Circus]]
+| style="text-align:center;"| <ref name="Loc26" />
+|-
+|{{sortname|Silvia|Park}} || ''[[Luminous (novel)|Luminous]]'' || [[Oneworld Publications|Magpie]]
+| style="text-align:center;"| <ref name="Loc26" />
+|-
+|[[qntm]]  || ''[[There Is No Antimemetics Division]]'' || [[Del Rey Books|Del Rey]]
+| style="text-align:center;"| <ref name="Loc26" />
+|-
+|{{sortname|Lorraine|Wilson|nolink=1}} || {{sort|Salt Oracle|''The Salt Oracle''}} || [[Solaris Books|Solaris]]
+| style="text-align:center;"| <ref name="Loc26" />
+|}

@@ -15,7 +15,7 @@ export class DiscoverSchemaBootstrap implements OnApplicationBootstrap {
   async onApplicationBootstrap(): Promise<void> {
     const startedAt = Date.now();
     try {
-      const missing = await findMissingTables(this.db, ['discover_provider_cache', 'discover_user_state', 'discover_dismissals']);
+      const missing = await findMissingTables(this.db, ['discover_provider_cache', 'discover_user_state', 'discover_dismissals', 'discover_awards']);
       await applySchemaStatements(this.db, splitSchemaStatements(DISCOVER_SCHEMA_SQL));
       if (missing.length) {
         this.logger.log(

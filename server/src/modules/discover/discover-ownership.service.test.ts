@@ -32,7 +32,7 @@ const item: BuiltItem = {
   year: null,
   description: null,
   language: null,
-  reason: { seedTitle: 'Seed', otherSeedCount: 0 },
+  reason: { kind: 'seeds', seedTitle: 'Seed', otherSeedCount: 0 },
 };
 
 const owned = { bookId: 7, title: 'Another edition', authors: [], audibleId: ' b012345678 ', formats: ['epub', 'm4b'] };

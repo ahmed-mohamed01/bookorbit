@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AudibleSimilarClient, DiscoverSourceError } from './audible-similar.client';
+import { AudibleSimilarClient } from './audible-similar.client';
+import { DiscoverSourceError } from './discover-source';
 import similar from './__fixtures__/similar.json';
 import series from './__fixtures__/series.json';
 

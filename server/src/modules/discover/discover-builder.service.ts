@@ -9,7 +9,8 @@ import { inStartedSeries, isShowable, primarySeries } from './pipeline/pick-filt
 import { buildSections, collectPicks, type BuiltSection, type Pick as DiscoverPick, type SeedList } from './pipeline/pick-scoring';
 import { knownBooks, selectSeeds, withinSeedCaps, type Seed } from './pipeline/seed-selection';
 import { authorToken, sameWork, workKey, type WorkRef } from './pipeline/work-identity';
-import { DiscoverSourceError, type DiscoverTitle } from './providers/audible-similar.client';
+import type { DiscoverTitle } from './providers/audible-similar.client';
+import { DiscoverSourceError } from './providers/discover-source';
 
 export type BuildResult =
   | { state: 'source_off' }

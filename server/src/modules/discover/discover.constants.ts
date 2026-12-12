@@ -10,7 +10,9 @@ export const AUDIBLE_PRODUCTS_BATCH_SIZE = 40;
 export const AUDIBLE_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
 export const AUDIBLE_REQUEST_SPACING_MS = 300;
 export const AUDIBLE_TITLE_RESPONSE_GROUPS = 'product_desc,product_attrs,contributors,media,series,rating';
+export const WIKIPEDIA_RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
 export const DISCOVER_MAX_BUILD_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const DISCOVER_IDLE_MS = 30 * 24 * 60 * 60 * 1000;
 export const DISCOVER_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 export const DISCOVER_DISMISSAL_GRACE_PERIOD_MS = 24 * 60 * 60 * 1000;
 

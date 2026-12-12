@@ -4,7 +4,8 @@ import type { DiscoverCache, DiscoverCacheKind } from './discover-cache';
 import { EXCLUDED_PICK_TITLE_PATTERN, FIRST_SERIES_INDEX } from './discover.constants';
 import type { Seed } from './pipeline/seed-selection';
 import { sameWork, stripBracketedParts, workHash } from './pipeline/work-identity';
-import { DiscoverSourceError, normalizeDiscoverAsin, type AudibleSimilarClient, type DiscoverTitle } from './providers/audible-similar.client';
+import { normalizeDiscoverAsin, type AudibleSimilarClient, type DiscoverTitle } from './providers/audible-similar.client';
+import { DiscoverSourceError } from './providers/discover-source';
 
 export class DiscoverTitlesService {
   constructor(

@@ -118,6 +118,7 @@ describe('buildSections', () => {
 
     hero.similar = [...filler(4), arcanum];
     expect(sectionsFor([well, hero])[0].items.find(({ title }) => title === arcanum.title)?.reason).toEqual({
+      kind: 'seeds',
       seedTitle: 'The Well of Ascension',
       otherSeedCount: 0,
     });
@@ -127,7 +128,7 @@ describe('buildSections', () => {
     const first = book('Best position');
     const late = book('Late repeated suggestion');
     const sections = sectionsFor([list(0, ...filler(4), first, late, first, late)]);
-    expect(sections[0].items.find(({ title }) => title === first.title)?.reason.otherSeedCount).toBe(0);
+    expect(sections[0].items.find(({ title }) => title === first.title)?.reason).toMatchObject({ otherSeedCount: 0 });
     expect(sections[0].items.map(({ title }) => title)).not.toContain(late.title);
   });
 
@@ -191,16 +192,16 @@ describe('buildSections', () => {
     const [forYou, because] = sectionsFor([source]);
     const shown = 'Mistborn: The Final Empire';
 
-    expect(forYou.items[0].reason.seedTitle).toBe(shown);
+    expect(forYou.items[0].reason).toMatchObject({ seedTitle: shown });
     expect(because).toMatchObject({ id: `because:${workKey(source.seed)}`, title: `Because you read ${shown}` });
-    expect(because.items.every(({ reason }) => reason.seedTitle === shown)).toBe(true);
+    expect(because.items.every(({ reason }) => reason.kind === 'seeds' && reason.seedTitle === shown)).toBe(true);
   });
 
   it('names the strongest single vote and counts the rest', () => {
     const shared = book('Shared');
     const lists = [list(0, ...filler(4), shared, shared), list(1, shared)];
     const [forYou] = sectionsFor(lists);
-    expect(forYou.items[0].reason).toEqual({ seedTitle: 'Seed 1', otherSeedCount: 1 });
+    expect(forYou.items[0].reason).toEqual({ kind: 'seeds', seedTitle: 'Seed 1', otherSeedCount: 1 });
   });
 
   it('names Operation Bounce House in its row even when All Systems Red voted more strongly for Kaiju', () => {
@@ -213,10 +214,11 @@ describe('buildSections', () => {
     bounceHouse.match.title = bounceHouse.seed.title = 'Operation Bounce House';
     const section = sectionsFor([allSystemsRed, bounceHouse]).find(({ title }) => title === 'Because you read Operation Bounce House');
     expect(section?.items.find(({ title }) => title === kaiju.title)?.reason).toEqual({
+      kind: 'seeds',
       seedTitle: bounceHouse.seed.title,
       otherSeedCount: 1,
     });
-    expect(section?.items.every(({ reason }) => reason.seedTitle === bounceHouse.seed.title)).toBe(true);
+    expect(section?.items.every(({ reason }) => reason.kind === 'seeds' && reason.seedTitle === bounceHouse.seed.title)).toBe(true);
   });
 
   it('caps John Scalzi at two picks in Operation Bounce House and checks the minimum after the cap', () => {

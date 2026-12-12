@@ -28,4 +28,13 @@ CREATE TABLE IF NOT EXISTS "discover_dismissals" (
   "created_at" timestamp with time zone NOT NULL DEFAULT now(),
   PRIMARY KEY ("user_id", "work_key")
 );
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_awards" (
+  "award_id" text PRIMARY KEY,
+  "year" integer,
+  "items" text,
+  "refreshed_at" timestamp with time zone,
+  "attempted_at" timestamp with time zone,
+  "due_at" timestamp with time zone NOT NULL
+);
 `;

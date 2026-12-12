@@ -186,6 +186,12 @@ export const SERVER_FEATURES = [
    * `hasStoryGuide` for a book that has one; and `story-guide` is a card overlay a person may turn on.
    */
   "story-guide-counts",
+  /**
+   * `GET /discover` returns rows of books picked for the reader and rows of recent award winners and
+   * nominees; `POST /discover/dismissals` hides a pick and `DELETE /discover/dismissals/:workKey` brings
+   * it back. Later servers may add section kinds, so a client skips any it does not know.
+   */
+  "discover", // Fork
 ] as const;
 
 export type ServerFeature = (typeof SERVER_FEATURES)[number];

@@ -1,0 +1,137 @@
+== Winners and nominees ==
+{| class="wikitable sortable" width="85%" style="margin: 1em auto 1em auto"
+|+ {{sronly|Winners and nominees}}
+|-
+! width="7%" scope="col"|Year
+! width="28%" scope="col"|Author
+! width="35%" scope="col"|Novel
+! width="26%" scope="col"|Publisher or publication
+! width="4%" scope="col" class="unsortable"|{{Ref heading}}
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="13" style="font-weight:normal;"| [[1965 in literature|1965]]
+| {{sortname|Frank|Herbert}}* || ''[[Dune (novel)|Dune]]'' || [[Chilton Company]]
+|align="center"| <ref name="Loc66"/>
+|-
+| {{sortname|Clifford D.|Simak}} || ''[[All Flesh is Grass (novel)|All Flesh is Grass]]'' || [[Doubleday (publisher)|Doubleday]]
+|align="center"| <ref name="Loc66"/>
+|-
+| {{sortname|Theodore L.|Thomas}}
+|rowspan="2"| {{sort|Clone|[[The Clone (novel)|''The Clone'']]}}
+|rowspan="2"| [[Berkley Books]]
+|rowspan="2" align="center"| <ref name="Loc66"/>
+|-
+| {{sortname|Kate|Wilhelm}}
+|-
+| {{sortname|Philip K.|Dick}} || ''[[Dr. Bloodmoney, or How We Got Along After the Bomb]]'' || [[Ace Books]]
+|align="center"| <ref name="Loc66"/>
+|-
+| {{sortname|James|White|James White (author)}} || {{sort|Escape Orbit|''[[The Escape Orbit]]''}} || [[Ace Books]]
+|align="center"| <ref name="Loc66"/>
+|-
+| {{sortname|Thomas M.|Disch}} || {{sort|Genocides|''[[The Genocides]]''}} || [[Berkley Books]]
+|align="center"| <ref name="Loc66"/>
+|-
+| {{sortname|William S.|Burroughs}} || ''[[Nova Express]]'' || [[Grove Press]]
+|align="center"| <ref name="Loc66"/>
+|-
+| {{sortname|Keith|Laumer}} || {{sort|Plague of Demons|''A Plague of Demons''}} || [[Berkley Books]]
+|align="center"| <ref name="Loc66"/>
+|-
+| {{sortname|Avram|Davidson}} || ''Rogue Dragon'' || [[Ace Books]]
+|align="center"| <ref name="Loc66"/>
+|-
+| {{sortname|G. C.|Edmondson}} || {{sort|Ship That Sailed the Time Stream|''The Ship That Sailed the Time Stream''}} || [[Ace Books]]
+|align="center"| <ref name="Loc66"/>
+|-
+| {{sortname|Poul|Anderson}} || {{sort|Star Fox|''[[The Star Fox]]''}} || [[Doubleday (publisher)|Doubleday]]
+|align="center"| <ref name="Loc66"/>
+|-
+| {{sortname|Philip K.|Dick}} || {{sort|Three Stigmata of Palmer Eldritch|''[[The Three Stigmata of Palmer Eldritch]]''}} || [[Doubleday (publisher)|Doubleday]]
+|align="center"| <ref name="Loc66"/>
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="3" style="font-weight:normal;"| [[1966 in literature|1966]]
+| {{sortname|Samuel R.|Delany}}* || ''[[Babel-17]]'' || [[Ace Books]]
+|align="center"| <ref name="Loc67"/>
+|- style="background:lightyellow;"
+| {{sortname|Daniel|Keyes}}* || ''[[Flowers for Algernon]]'' || [[Harcourt (publisher)|Harcourt]]
+|align="center"| <ref name="Loc67"/>
+|-
+| {{sortname|Robert A.|Heinlein}} || {{sort|Moon Is a Harsh Mistress|''[[The Moon Is a Harsh Mistress]]''}} || [[Putnam Publishing Group]]
+|align="center"| <ref name="Loc67"/>
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="5" style="font-weight:normal;"| [[1967 in literature|1967]]
+| {{sortname|Samuel R.|Delany}}* || {{sort|Einstein Intersection|''[[The Einstein Intersection]]''}} || [[Ace Books]]
+|align="center"| <ref name="Loc68"/>
+|-
+| {{sortname|Piers|Anthony}} || ''[[Chthon (novel)|Chthon]]'' || [[Ballantine Books]]
+|align="center"| <ref name="Loc68"/>
+|-
+| {{sortname|Hayden|Howard}} || {{sort|Eskimo Invasion|''The Eskimo Invasion''}} || [[Ballantine Books]]
+|align="center"| <ref name="Loc68"/>
+|-
+| {{sortname|Roger|Zelazny}} || ''[[Lord of Light]]'' || [[Doubleday (publisher)|Doubleday]]
+|align="center"| <ref name="Loc68"/>
+|-
+| {{sortname|Robert|Silverberg}} || ''[[Thorns (novel)|Thorns]]'' || [[Ballantine Books]]
+|align="center"| <ref name="Loc68"/>
+|-  style="background:lightyellow;"
+! scope="rowgroup" align="center" rowspan="6" style="font-weight:normal;| [[2023 in literature|2023]]
+| {{sortname|Vajra|Chandrasekera}}* || {{sort|Saint of Bright Doors|''[[The Saint of Bright Doors]]''}} || [[Tor.com|Tordotcom]]
+| align="center" | <ref name="Loc24"/>
+|-
+| {{sortname|S. L.|Huang}} || {{sort|Water Outlaws|''[[The Water Outlaws]]''}} || [[Tor.com|Tordotcom]], [[Solaris Books|Solaris UK]]
+| align="center" | <ref name="Loc24"/>
+|-
+| {{sortname|Ann|Leckie}} || ''[[Translation State]]'' || [[Orbit Books|Orbit US]], [[Orbit Books|Orbit UK]]
+| align="center" | <ref name="Loc24"/>
+|-
+| {{sortname|Annalee|Newitz}} || {{sort|Terraformers|''[[The Terraformers]]''}} || [[Tor.com|Tordotcom]], [[Orbit Books|Orbit UK]]
+| align="center" | <ref name="Loc24"/>
+|-
+| {{sortname|Wole|Talabi}} || ''[[Shigidi and the Brass Head of Obalufon]]'' || [[DAW Books]], [[Victor Gollancz Ltd|Gollancz]]
+| align="center" | <ref name="Loc24"/>
+|-
+| {{sortname|Martha|Wells}} || ''[[Witch King (novel)|Witch King]]'' || [[Tor.com|Tordotcom]]
+| align="center" | <ref name="Loc24"/>
+|-  style="background:lightyellow;"
+! scope="rowgroup" align="center" rowspan="6" style="font-weight:normal;| [[2024 in literature|2024]]
+| {{sortname|John|Wiswell}}* || ''[[Someone You Can Build a Nest In]]'' || [[DAW Books]], [[Quercus (publisher)|Arcadia]]
+| align="center" | <ref name="Loc25"/>
+|-
+| {{sortname|Kerstin|Hall}}|| ''Asunder'' || [[Tor.com|Tordotcom]]
+| align="center" | <ref name="Loc25"/>
+|-
+| {{sortname|Kelly|Link}} || {{sort|Book of Love|''The Book of Love''}} || [[Random House]], Ad Astra Press
+| align="center" | <ref name="Loc25"/>
+|-
+| {{sortname|Vajra|Chandrasekera}} || ''Rakesfall'' || [[Tor.com|Tordotcom]]
+| align="center" | <ref name="Loc25"/>
+|-
+| {{sortname|Yaroslav|Barsukov|nolink=1}} || ''Sleeping Worlds Have No Memory'' || Caezik SF & Fantasy
+| align="center" | <ref name="Loc25"/>
+|-
+|{{sortname|T.|Kingfisher|Ursula Vernon}} || {{sort|Sorceress Comes to Call|''[[A Sorceress Comes to Call]]''}} || [[Tor Books]], [[Titan Books]]
+| align="center" | <ref name="Loc25"/>
+|-style="background:lightyellow;"
+! scope="rowgroup" align="center" rowspan="7" style="font-weight:normal;|[[2025 in literature|2025]]
+| {{sortname|Stephen Graham|Jones}}* || {{sort|Buffalo Hunter Hunter|''[[The Buffalo Hunter Hunter]]''}} || [[Saga Press]], [[Titan Publishing Group|Titan UK]]
+| align="center" | <ref name="Loc26"/>
+|-
+| {{sortname|Daryl|Gregory}} || ''When We Were Real'' || [[Saga Press]]
+| align="center" | <ref name="Loc26"/>
+|-
+| {{sortname|R. F.|Kuang}} || ''[[Katabasis (novel)|Katabasis]]'' || [[Harper Voyager]]
+| align="center" | <ref name="Loc26"/>
+|-
+| {{sortname|Nnedi|Okorafor}} || ''[[Death of the Author (novel)|Death of the Author]]'' || [[William Morrow and Company]], [[Victor Gollancz]]
+| align="center" | <ref name="Loc26"/>
+|-
+| {{sortname|Emily|Tesh}} || {{sort|Incandescent|''The Incandescent''}} || [[Tor Books]], [[Orbit Books|Orbit UK]]
+| align="center" | <ref name="Loc26"/>
+|-
+| {{sortname|Natalia|Theodoridou}} || ''Sour Cherry'' || [[Tin House]], [[Headline Publishing Group|Wildfire]]
+| align="center" | <ref name="Loc26"/>
+|-
+| {{sortname|John|Wiswell}} || ''Wearing the Lion'' || [[DAW Books]], [[Arcadia Books]]
+| align="center" | <ref name="Loc26"/>
+|}

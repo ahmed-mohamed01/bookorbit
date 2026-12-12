@@ -10,7 +10,7 @@ import { DiscoverRefreshService } from './discover-refresh.service';
 import type { DiscoverReadingRepository } from './discover-reading.repository';
 import type { DiscoverStoreRepository } from './discover-store.repository';
 import { DISCOVER_CACHE_TTL_MS } from './discover.constants';
-import { DiscoverSourceError } from './providers/audible-similar.client';
+import { DiscoverSourceError } from './providers/discover-source';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

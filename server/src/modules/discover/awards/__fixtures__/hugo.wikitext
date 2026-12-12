@@ -1,0 +1,212 @@
+==Winners and finalists==
+{| class="wikitable sortable" width="85%" style="margin: 1em auto 1em auto"
+|+ {{sronly|Winners and finalists}}
+|-
+! width="7%" scope="col"|Year
+! width="28%" scope="col"|Author(s)
+! width="35%" scope="col"|Novel
+! width="26%" scope="col"|Publisher
+! width="4%" scope="col" class="unsortable"|Ref.
+|- style="background:lightyellow;" id="1953"
+!scope="row" align="center" style="font-weight:normal;"| [[1952 in literature|1953]]
+| {{sortname|Alfred|Bester}}* || {{sort|Demolished Man|''[[The Demolished Man]]''}} || ''[[Galaxy Science Fiction]]''
+|align="center"| <ref name="Hugo53"/>
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="2" style="font-weight:normal;"| [[1954 in literature|1955]]
+| {{sortname|Mark|Clifton}}*
+|rowspan="2"| ''[[They'd Rather Be Right]]'' (also known as ''The Forever Machine'')
+|rowspan="2"| ''[[Analog Science Fiction and Fact|Astounding Science-Fiction]]''
+|rowspan="2" align="center"| <ref name="Hugo55"/>
+|- style="background:lightyellow;"
+| {{sortname|Frank|Riley|Frank Riley (author)}}*
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="5" style="font-weight:normal;"| [[1955 in literature|1956]]
+| {{sortname|Robert A.|Heinlein}}* || ''[[Double Star]]'' || ''[[Analog Science Fiction and Fact|Astounding Science-Fiction]]''
+|align="center"| <ref name="Hugo56"/>
+|-
+| {{sortname|Eric Frank|Russell}} || ''Call Him Dead'' (also known as ''[[Three to Conquer]]'') || ''[[Analog Science Fiction and Fact|Astounding Science-Fiction]]''
+|align="center"| <ref name="Hugo56"/>
+|-
+| {{sortname|Isaac|Asimov}} || {{sort|End of Eternity|''[[The End of Eternity]]''}} || |[[Doubleday (publisher)|Doubleday]]
+|align="center"| <ref name="Hugo56"/>
+|-
+| {{sortname|Cyril M.|Kornbluth}} || ''[[Not This August]]'' || [[Doubleday (publisher)|Doubleday]]
+|align="center"| <ref name="Hugo56"/>
+|-
+| {{sortname|Leigh|Brackett}} || {{sort|Long Tomorrow|''[[The Long Tomorrow (novel)|The Long Tomorrow]]''}} || [[Doubleday (publisher)|Doubleday]]
+|align="center"| <ref name="Hugo56"/>
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="6" style="font-weight:normal;"| [[2023 in literature|2024]]
+| {{sortname|Emily|Tesh }}* || ''[[Some Desperate Glory (novel)|Some Desperate Glory]]'' || [[Tordotcom]]/[[Orbit Books]]
+|align="center"| <ref name="Hugo24" />
+|-
+| {{sortname|Shannon|Chakraborty}} || {{sort|Adventures of Amina al-Sirafi|''[[The Adventures of Amina al-Sirafi]]''}} || [[Harper Voyager]]
+|align="center"| <ref name="Hugo24" />
+|-
+| {{sortname|Vajra|Chandrasekera}} || {{sort|Saint of Bright Doors|''[[The Saint of Bright Doors]]''}} || [[Tordotcom]]
+|align="center"| <ref name="Hugo24" />
+|-
+| {{sortname|John|Scalzi}} || ''[[Starter Villain]]'' || [[Tor Books]]
+|align="center"| <ref name="Hugo24" />
+|-
+| {{sortname|Ann|Leckie}} || ''[[Translation State]]'' || [[Orbit Books]]
+|align="center"| <ref name="Hugo24" />
+|-
+| {{sortname|Martha|Wells}} || ''[[Witch King (novel)|Witch King]]'' || [[Tordotcom]]
+|align="center"| <ref name="Hugo24" />
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="6" style="font-weight:normal;"| [[2024 in literature|2025]]
+| {{sortname|Robert Jackson|Bennett}}* || {{sort|Tainted Cup|''[[The Tainted Cup]]''}} || [[Del Rey Books]]/Hodderscape
+|align="center"| <ref name="Hugo25" />
+|-
+| {{sortname|Adrian|Tchaikovsky}} || ''[[Alien Clay]]'' || [[Orbit Books]]/[[Tor UK]]
+|align="center"| <ref name="Hugo25" />
+|-
+| {{sortname|Kaliane|Bradley}} || {{sort|Ministry of Time|''[[The Ministry of Time (novel)|The Ministry of Time]]''}} || Avid Reader Press/Sceptre
+|align="center"| <ref name="Hugo25" />
+|-
+| {{sortname|Adrian|Tchaikovsky}} || ''[[Service Model (novel)|Service Model]]'' || [[Tordotcom]]
+|align="center"| <ref name="Hugo25" />
+|-
+| {{sortname|John|Wiswell}} || ''[[Someone You Can Build a Nest In]]'' || [[DAW Books]]
+|align="center"| <ref name="Hugo25" />
+|-
+| {{sortname|Ursula|Vernon}} (as T. Kingfisher) || {{sort|Sorceress Comes to Call|''[[A Sorceress Comes to Call]]''}} || [[Tor Books]]
+|align="center"| <ref name="Hugo25" />
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="6" style="font-weight:normal;"| [[2025 in literature|2026]]
+| {{sortname|Alix E.|Harrow}}* || {{sort|Everlasting|''[[The Everlasting (novel)|The Everlasting]]''}} || [[Tor Books]]
+|align="center"| <ref name="Hugo26" />
+|-
+| {{sortname|Robert Jackson|Bennett}} || {{sort|Drop of Corruption|''[[A Drop of Corruption]]''}} || [[Del Rey Books]]/Hodderscape
+|align="center"| <ref name="Hugo26" />
+|-
+| {{sortname|Nnedi|Okorafor}} || ''[[Death of the Author (novel)|Death of the Author]]'' || [[William Morrow and Company|William Morrow]]/[[Victor Gollancz Ltd]]
+|align="center"| <ref name="Hugo26" />
+|-
+| {{sortname|Adrian|Tchaikovsky}} || {{sort|Shroud|''[[Shroud (Tchaikovsky novel)|Shroud]]''}} || [[Tor Books]]
+|align="center"| <ref name="Hugo26" />
+|-
+| {{sortname|Emily|Tesh}} || {{sort|Incandescent|''The Incandescent''}} || [[Tor Books]]/[[Orbit Books]]
+|align="center"| <ref name="Hugo26" />
+|-
+| {{sortname|Antonia|Hodgson}} || {{sort|Raven Scholar|''[[The Raven Scholar]]''}} || [[Orbit Books]]/Hodderscape
+|align="center"| <ref name="Hugo26" />
+|}
+
+=== Retro-Hugos ===
+{| class="wikitable sortable" width="85%" style="margin: 1em auto 1em auto"
+|+ {{sronly|Retro Hugo winners and nominees}}
+|-
+! width="7%" scope="col"|Year
+! width="7%" scope="col"|Year awarded
+! width="21%" scope="col"|Author(s)
+! width="35%" scope="col"|Novel
+! width="26%" scope="col"|Publisher or publication
+! width="4%" scope="col" class="unsortable"|Ref.
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="5" style="font-weight:normal;"| [[1938 in literature|1939]]
+!align="center" rowspan="5" style="font-weight:normal;"| 2014
+| {{sortname|T. H.|White}}* || {{sort|Sword in the Stone|''[[The Sword in the Stone (novel)|The Sword in the Stone]]''}} || [[William Collins, Sons]]
+|align="center"| <ref name="Hugo39"/>
+|-
+| {{sortname|Edgar Rice|Burroughs}} || ''[[Carson of Venus]]'' || ''[[Argosy (magazine)|Argosy]]''
+|align="center"| <ref name="Hugo39"/>
+|-
+| {{sortname|E. E.|Smith}} || ''[[Galactic Patrol (novel)|Galactic Patrol]]'' || ''[[Analog Science Fiction and Fact|Astounding Stories]]''
+|align="center"| <ref name="Hugo39"/>
+|-
+| {{sortname|Jack|Williamson}} || {{sort|Legion of Time|''[[The Legion of Time]]''}} || ''[[Analog Science Fiction and Fact|Astounding Science-Fiction]]''
+|align="center"| <ref name="Hugo39"/>
+|-
+| {{sortname|C. S.|Lewis}} || ''[[Out of the Silent Planet]]'' || {{sort|Bodley Head|[[The Bodley Head]]}}
+|align="center"| <ref name="Hugo39"/>
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="5" style="font-weight:normal;"| [[1943 in literature|1941]]
+!align="center" rowspan="5" style="font-weight:normal;"| 2016
+| {{sortname|A. E. van|Vogt}}* || ''[[Slan]]'' || ''[[Analog Science Fiction and Fact|Astounding Science Fiction]]''
+|align="center"| <ref name="Hugo41"/>
+|-
+| {{sortname|E. E.|Smith}} || ''[[Gray Lensman]]'' || ''[[Analog Science Fiction and Fact|Astounding Science Fiction]]''
+|align="center"| <ref name="Hugo41"/>
+|-
+| {{sortname|T. H.|White}} || {{sort|Ill-Made Knight|''[[The Ill-Made Knight]]''}} || [[William Collins, Sons]]
+|align="center"| <ref name="Hugo41"/>
+|-
+| {{sortname|Karin|Boye}} || ''[[Kallocain]]'' || [[Bonnier Group|Bonniers]]
+|align="center"| <ref name="Hugo41"/>
+|-
+| {{sortname|Jack|Williamson}} || {{sort|Reign of Wizardry|''The Reign of Wizardry''}} || ''[[Unknown (magazine)|Unknown]]''
+|align="center"| <ref name="Hugo41"/>
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="6" style="font-weight:normal;"| [[1942 in literature|1943]]
+!align="center" rowspan="6" style="font-weight:normal;"| 2018
+| {{sortname|Robert A.|Heinlein}} (as Anson MacDonald)* || ''[[Beyond This Horizon]]'' || ''[[Analog Science Fiction and Fact|Astounding Science Fiction]]''
+|align="center"| <ref name="Hugo43"/>
+|-
+| {{sortname|Olaf|Stapledon}} || ''[[Darkness and the Light]]'' || [[Methuen Publishing]]
+|align="center"| <ref name="Hugo43"/>
+|-
+| {{sortname|Curt|Siodmak}} || ''[[Donovan's Brain]]'' || ''[[Black Mask (magazine)|Black Mask]]''
+|align="center"| <ref name="Hugo43"/>
+|-
+| {{sortname|Austin Tappan|Wright}} || ''[[Islandia (novel)|Islandia]]'' || [[Farrar & Rinehart]]
+|align="center"| <ref name="Hugo43"/>
+|-
+| {{sortname|E. E.|Smith}} || ''[[Second Stage Lensmen]]'' || ''[[Analog Science Fiction and Fact|Astounding Science Fiction]]''
+|align="center"| <ref name="Hugo43"/>
+|-
+| {{sortname|Dorothy|Macardle}} || {{sort|Uninvited|''The Uninvited''}} || [[Doubleday (publisher)|Doubleday]]
+|align="center"| <ref name="Hugo43"/>
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="5" style="font-weight:normal;"| [[1945 in literature|1946]]
+!align="center" rowspan="5" style="font-weight:normal;"| 1996
+| {{sortname|Isaac|Asimov}}* || ''{{sort|Mule|[[Foundation and Empire#The Mule|The Mule]]}}'' || ''[[Analog Science Fiction and Fact|Astounding Science-Fiction]]''
+|align="center"| <ref name="Hugo46"/>
+|-
+| {{sortname|A. E.|van Vogt}} || {{sort|World of Null-A|''[[The World of Null-A]]''}} || ''[[Analog Science Fiction and Fact|Astounding Science-Fiction]]''
+|align="center"| <ref name="Hugo46"/>
+|-
+| {{sortname|C. S.|Lewis}} || ''[[That Hideous Strength]]'' (also known as ''The Tortured Planet'') || [[The Bodley Head|John Lane]]
+|align="center"| <ref name="Hugo46"/>
+|-
+| {{sortname|Fritz|Leiber}} || ''[[Destiny Times Three]]'' || ''[[Analog Science Fiction and Fact|Astounding Science-Fiction]]''
+|align="center"| <ref name="Hugo46"/>
+|-
+| {{sortname|Edmond|Hamilton}} (as Brett Sterling) || ''Red Sun of Danger'' (also known as ''Danger Planet'') || ''[[Startling Stories]]''
+|align="center"| <ref name="Hugo46"/>
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="5" style="font-weight:normal;"| [[1950 in literature|1951]]
+!align="center" rowspan="5" style="font-weight:normal;"| 2001
+| {{sortname|Robert A.|Heinlein}}* || ''[[Farmer in the Sky]]'' || ''[[Boys' Life]]''
+|align="center"| <ref name="Hugo51"/>
+|-
+| {{sortname|Isaac|Asimov}} || ''[[Pebble in the Sky]]'' || [[Doubleday (publisher)|Doubleday]]
+|align="center"| <ref name="Hugo51"/>
+|-
+| {{sortname|C. S.|Lewis}} || {{sort|Lion, the Witch and the Wardrobe|''[[The Lion, the Witch and the Wardrobe]]''}} || [[Geoffrey Bles]]
+|align="center"| <ref name="Hugo51"/>
+|-
+| {{sortname|E. E.|Smith}} || ''[[First Lensman]]'' || [[Fantasy Press]]
+|align="center"| <ref name="Hugo51"/>
+|-
+| {{sortname|Jack|Vance}} || {{sort|Dying Earth|''[[The Dying Earth]]''}} || ''[[Hillman Periodicals]]''
+|align="center"| <ref name="Hugo51"/>
+|- style="background:lightyellow;"
+!scope="rowgroup" align="center" rowspan="5" style="font-weight:normal;"| [[1953 in literature|1954]]
+!align="center" rowspan="5" style="font-weight:normal;"| 2004
+| {{sortname|Ray|Bradbury}}* ||''[[Fahrenheit 451]]'' || [[Ballantine Books]]
+|align="center"| <ref name="Hugo54"/>
+|-
+| {{sortname|Arthur C.|Clarke}} || ''[[Childhood's End]]'' || [[Ballantine Books]]
+|align="center"| <ref name="Hugo54"/>
+|-
+| {{sortname|Hal|Clement}} || ''[[Mission of Gravity]]'' || ''[[Analog Science Fiction and Fact|Astounding Science-Fiction]]''
+|align="center"| <ref name="Hugo54"/>
+|-
+| {{sortname|Isaac|Asimov}} || {{sort|Caves of Steel|''[[The Caves of Steel]]''}} || ''[[Galaxy Science Fiction]]''
+|align="center"| <ref name="Hugo54"/>
+|-
+| {{sortname|Theodore|Sturgeon}} || ''[[More Than Human]]'' || [[Farrar, Straus and Giroux]]
+|align="center"| <ref name="Hugo54"/>
+|}

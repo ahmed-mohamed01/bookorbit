@@ -1,7 +1,11 @@
 import { EMPTY_CONTENT_FILTER_RULES } from '@bookorbit/types';
-import { describe, expect, it, vi } from 'vitest';
+import { Logger } from '@nestjs/common';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RequestUser } from '../../common/types/request-user';
+import { unmatchedAwardItem } from './awards/award-matcher.service';
+import type { AwardStoreRepository, StoredAward } from './awards/award-store.repository';
+import type { AwardId } from './awards/award.config';
 import type { DiscoverOwnershipService } from './discover-ownership.service';
 import type { DiscoverStoreRepository, DiscoverUserState } from './discover-store.repository';
 import { DiscoverService } from './discover.service';
@@ -22,9 +26,15 @@ const item: BuiltItem = {
   audibleId: null,
   isbn13: null,
   language: null,
-  reason: { seedTitle: 'The Seed', otherSeedCount: 0 },
+  reason: { kind: 'seeds', seedTitle: 'The Seed', otherSeedCount: 0 },
 };
 const section: BuiltSection = { id: 'for-you', kind: 'for_you', title: 'For you', items: [item] };
+
+function award(awardId: AwardId, year = 2026, overrides: Partial<BuiltItem> = {}): StoredAward {
+  const book = { title: `The ${awardId} winner`, authors: ['Award Author'], result: 'winner' as const };
+  return { awardId, year, items: [{ item: { ...unmatchedAwardItem(book), ...overrides }, matched: true }], refreshedAt: new Date() };
+}
+
 const format = { ownedBookId: null, requestId: null, requestStatus: null };
 
 function setup(overrides?: Partial<DiscoverUserState>) {
@@ -60,7 +70,8 @@ function setup(overrides?: Partial<DiscoverUserState>) {
       .fn<DiscoverOwnershipService['annotate']>()
       .mockImplementation((items) => Promise.resolve(items.map((pick) => ({ ...pick, ebook: format, audiobook: format })))),
   };
-  return { service: new DiscoverService(store, config, ownership), state, store, config, ownership };
+  const awards = { current: vi.fn<AwardStoreRepository['current']>().mockResolvedValue([]) };
+  return { service: new DiscoverService(store, config, ownership, awards), state, store, config, ownership, awards };
 }
 
 describe('DiscoverService', () => {
@@ -172,5 +183,103 @@ describe('DiscoverService', () => {
     const error = new Error('ownership failed');
     ownership.annotate.mockRejectedValueOnce(error);
     await expect(service.get(user)).rejects.toBe(error);
+  });
+});
+
+describe('DiscoverService award rows', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ['ready', {}, true],
+    ['needs_seeds', { state: 'needs_seeds' as const, sections: null }, true],
+    ['building', undefined, true],
+    ['source_off', {}, false],
+  ])('appear while personal picks are %s', async (personal, overrides, enabled) => {
+    const { service, config, awards, ownership } = setup(overrides);
+    config.getConfig.mockResolvedValue({ audible: { enabled } });
+    awards.current.mockResolvedValue([award('hugo')]);
+    const response = await service.get(user);
+    expect(response.personal).toBe(personal);
+    expect(response.sections.map(({ id }) => id)).toEqual(personal === 'ready' ? ['for-you', 'award:hugo'] : ['award:hugo']);
+    expect(ownership.annotate).toHaveBeenCalledOnce();
+  });
+
+  it('have the award, year and category as headings, without the stored match flag', async () => {
+    const { service, awards } = setup();
+    const [hugo, clarke] = [award('hugo'), award('clarke')];
+    awards.current.mockResolvedValue([hugo, clarke]);
+    const row = ({ items }: StoredAward) => items.map(({ item }) => ({ ...item, ebook: format, audiobook: format }));
+    expect((await service.get(user)).sections).toStrictEqual([
+      { id: 'award:hugo', kind: 'award', title: 'Hugo Award 2026', subtitle: 'Best Novel', items: row(hugo) },
+      { id: 'award:clarke', kind: 'award', title: 'Arthur C. Clarke Award 2026', items: row(clarke) },
+    ]);
+  });
+
+  it('come newest first by year, then month, then in the configured order', async () => {
+    const { service, awards } = setup();
+    awards.current.mockResolvedValue([
+      award('womens_prize'),
+      award('booker', 2025),
+      award('clarke'),
+      award('hugo'),
+      award('world_fantasy', 2025),
+      award('nebula'),
+    ]);
+    expect((await service.get(user)).sections.map(({ id }) => id)).toEqual([
+      'award:hugo',
+      'award:nebula',
+      'award:clarke',
+      'award:womens_prize',
+      'award:world_fantasy',
+      'award:booker',
+    ]);
+  });
+
+  it('are read only if refreshed in the last 30 days', async () => {
+    const { service, awards, store } = setup();
+    await service.get(user);
+    const viewedAt = store.markViewed.mock.calls[0][1];
+    expect(awards.current).toHaveBeenCalledExactlyOnceWith(new Date(viewedAt.getTime() - 30 * 24 * 60 * 60 * 1000));
+  });
+
+  it('keep a dismissed book', async () => {
+    const { service, awards } = setup({});
+    const { title, authors } = item;
+    awards.current.mockResolvedValue([award('hugo', 2026, { title, authors, workKey: item.workKey })]);
+    await service.dismiss(user, { title, authors });
+    expect((await service.get(user)).sections).toMatchObject([{ id: 'award:hugo', items: [{ workKey: item.workKey }] }]);
+  });
+
+  it('share one ownership call with the personal rows, each keeping its own reason and Audible ID', async () => {
+    const { service, awards, ownership } = setup({ sections: [{ ...section, items: [{ ...item, audibleId: 'B000000001' }] }] });
+    const { title, authors, workKey: key } = item;
+    awards.current.mockResolvedValue([
+      award('hugo', 2026, { title, authors, workKey: key, audibleId: 'B000000002' }),
+      award('nebula', 2026, { title, authors, workKey: key, audibleId: 'B000000001' }),
+    ]);
+    const { sections } = await service.get(user);
+    expect(ownership.annotate).toHaveBeenCalledOnce();
+    expect(sections.flatMap(({ items }) => items.map(({ audibleId, reason }) => [audibleId, reason.kind]))).toEqual([
+      ['B000000001', 'seeds'],
+      ['B000000002', 'award'],
+      ['B000000001', 'award'],
+    ]);
+  });
+
+  it('drop books the user may not see, and then empty rows', async () => {
+    const { service, awards, ownership } = setup();
+    awards.current.mockResolvedValue([award('hugo'), award('nebula')]);
+    ownership.annotate.mockImplementation((items) =>
+      Promise.resolve(items.filter(({ title }) => title.includes('nebula')).map((pick) => ({ ...pick, ebook: format, audiobook: format }))),
+    );
+    expect((await service.get(user)).sections.map(({ id }) => id)).toEqual(['award:nebula']);
+  });
+
+  it('leave the personal rows working when they cannot be read', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service, awards } = setup({});
+    awards.current.mockRejectedValue(new Error('Database unavailable'));
+    await expect(service.get(user)).resolves.toMatchObject({ personal: 'ready', sections: [{ id: 'for-you' }] });
+    expect(warn).toHaveBeenCalledOnce();
   });
 });

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryDiscoverCache } from './discover-cache';
 import { DiscoverTitlesService } from './discover-titles.service';
 import type { Seed } from './pipeline/seed-selection';
-import { DiscoverSourceError, type DiscoverTitle } from './providers/audible-similar.client';
+import type { DiscoverTitle } from './providers/audible-similar.client';
+import { DiscoverSourceError } from './providers/discover-source';
 
 const ASIN = 'B003P2WO5E';
 const DOMAIN = 'co.uk';

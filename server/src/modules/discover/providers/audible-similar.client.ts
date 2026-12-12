@@ -1,12 +1,9 @@
 import { parseSeriesIndex } from '@bookorbit/types';
 import { Injectable, Logger } from '@nestjs/common';
 
-import { readBoundedText, ResponseTooLargeError } from '../../../common/utils/bounded-response';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { audibleApiOrigin, normalizeAudibleDomain } from '../../../common/utils/metadata-provider-hosts.utils';
 import { parsePublishedDateKey, publishedYearFromDateKey } from '../../../common/utils/published-date.utils';
-import { fetchWithThrottle } from '../../metadata-fetch/fetch-with-throttle';
-import { ProviderThrottleError } from '../../metadata-fetch/provider-throttle.error';
 import { PROVIDER_TIMEOUT_MS } from '../../metadata-fetch/providers/provider-constants';
 import { buildRequestSignal, stripHtml } from '../../metadata-fetch/providers/provider-utils';
 import {
@@ -18,6 +15,9 @@ import {
   AUDIBLE_SIMILAR_LIMIT,
   AUDIBLE_TITLE_RESPONSE_GROUPS,
 } from '../discover.constants';
+import { asRecord, DiscoverSourceError, fetchSourceJson, toSourceError } from './discover-source';
+
+const SOURCE = 'Audible catalog';
 
 export interface DiscoverTitle {
   asin: string;
@@ -34,17 +34,6 @@ export interface DiscoverTitle {
   ratingCount: number;
 }
 
-export class DiscoverSourceError extends Error {
-  override readonly name = 'DiscoverSourceError';
-
-  constructor(
-    message: string,
-    readonly scope: 'source' | 'lookup',
-  ) {
-    super(message);
-  }
-}
-
 export function normalizeDiscoverAsin(value: unknown): string | null {
   const asin = typeof value === 'string' ? value.trim().toUpperCase() : '';
   return AUDIBLE_ASIN_PATTERN.test(asin) ? asin : null;
@@ -56,27 +45,8 @@ function requireAsin(value: string): string {
   return asin;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-}
-
 function asList(value: unknown): unknown[] | undefined {
   return Array.isArray(value) ? value : undefined;
-}
-
-function parseResponseBody(text: string): Record<string, unknown> | undefined {
-  try {
-    return asRecord(JSON.parse(text));
-  } catch {
-    throw new DiscoverSourceError('Audible catalog response contains invalid JSON', 'lookup');
-  }
-}
-
-function classifyFailure(error: unknown): DiscoverSourceError {
-  if (error instanceof DiscoverSourceError) return error;
-  if (error instanceof ResponseTooLargeError) return new DiscoverSourceError('Audible catalog response exceeds the size limit', 'lookup');
-  if (error instanceof ProviderThrottleError) return new DiscoverSourceError('Audible catalog returned HTTP 429', 'source');
-  return new DiscoverSourceError('Audible catalog request failed', 'source');
 }
 
 function nonEmptyString(value: unknown): string | null {
@@ -199,15 +169,9 @@ export class AudibleSimilarClient {
     const fields = `domain=${domain} operation=${operation}`;
     this.logger.debug(`[discover.audible] [start] ${fields} - Audible request started`);
     try {
-      const requestSignal = buildRequestSignal(PROVIDER_TIMEOUT_MS.SCRAPE, signal);
-      requestSignal.throwIfAborted();
-      const response = await fetchWithThrottle(url, { signal: requestSignal });
-      if (!response.ok) {
-        void response.body?.cancel().catch(() => undefined);
-        throw new DiscoverSourceError(`Audible catalog returned HTTP ${response.status}`, response.status >= 500 ? 'source' : 'lookup');
-      }
-
-      const body = parseResponseBody(await readBoundedText(response, AUDIBLE_RESPONSE_MAX_BYTES));
+      const body = await fetchSourceJson(SOURCE, url, AUDIBLE_RESPONSE_MAX_BYTES, {
+        signal: buildRequestSignal(PROVIDER_TIMEOUT_MS.SCRAPE, signal),
+      });
       const list = asList(
         operation === 'series' ? asRecord(body?.product)?.relationships : body?.[operation === 'similar' ? 'similar_products' : 'products'],
       );
@@ -216,7 +180,7 @@ export class AudibleSimilarClient {
       this.logger.debug(`[discover.audible] [end] ${fields} durationMs=${Date.now() - started} entries=${list.length} - Audible request completed`);
       return list;
     } catch (error) {
-      const failure = classifyFailure(error);
+      const failure = toSourceError(SOURCE, error);
       this.logger.warn(
         `[discover.audible] [fail] ${fields} durationMs=${Date.now() - started} errorClass=${failure.name} error="${sanitizeLogValue(failure.message)}" - Audible request failed`,
       );

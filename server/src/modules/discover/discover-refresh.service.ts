@@ -12,13 +12,12 @@ import {
 import { DiscoverBuilderService } from './discover-builder.service';
 import { DiscoverReadingRepository } from './discover-reading.repository';
 import { DiscoverStoreRepository } from './discover-store.repository';
-import { DISCOVER_CACHE_TTL_MS, DISCOVER_DISMISSAL_GRACE_PERIOD_MS } from './discover.constants';
-import { DiscoverSourceError } from './providers/audible-similar.client';
+import { DISCOVER_CACHE_TTL_MS, DISCOVER_DISMISSAL_GRACE_PERIOD_MS, DISCOVER_IDLE_MS } from './discover.constants';
+import { DiscoverSourceError } from './providers/discover-source';
 
 const MINUTE_MS = 60_000;
 const RETRY_MS = 60 * MINUTE_MS;
 const SOURCE_FAILURE_RETRY_OFFSET_MS = 5 * MINUTE_MS;
-const IDLE_MS = 30 * 24 * RETRY_MS;
 const MAX_CLAIMS = 5;
 
 @Injectable()
@@ -74,7 +73,7 @@ export class DiscoverRefreshService implements OnModuleInit, OnModuleDestroy {
       for (const [index, userId] of users.entries()) {
         const attemptAt = Date.now();
         try {
-          if (await this.refreshUser(userId, new Date(attemptAt - IDLE_MS))) saved++;
+          if (await this.refreshUser(userId, new Date(attemptAt - DISCOVER_IDLE_MS))) saved++;
           else skipped++;
         } catch (error) {
           failed++;

@@ -1067,16 +1067,17 @@ book-move and scanner paths the slot and flag cascade together.
 
 Measured with `git diff -w --numstat upstream/main`.
 
-| File                             | Before |  After | Hook                                       |
-| -------------------------------- | -----: | -----: | ------------------------------------------ |
-| `packages/types/src/index.ts`    |   15/3 |   16/3 | Re-exports the Discover response contract. |
-| `server/src/app.module.ts`       |   22/0 |   24/0 | Imports and registers `DiscoverModule`.    |
-| `scripts/e2e/suite-registry.mjs` | 28/112 | 30/112 | Imports and registers the Discover suite.  |
+| File                             | Before |  After | Hook                                        |
+| -------------------------------- | -----: | -----: | ------------------------------------------- |
+| `packages/types/src/index.ts`    |   15/3 |   16/3 | Re-exports the Discover response contract.  |
+| `packages/types/src/app-info.ts` |   2/16 |   6/14 | Advertises `discover` in `SERVER_FEATURES`. |
+| `server/src/app.module.ts`       |   22/0 |   24/0 | Imports and registers `DiscoverModule`.     |
+| `scripts/e2e/suite-registry.mjs` | 28/112 | 30/112 | Imports and registers the Discover suite.   |
 
 The API, Audible lookups, cache, filtering, scoring, per-user build, refresh scheduler, ownership
-annotation, dismissal aging, preview and table bootstrap live in fork-owned files. Discover uses
-the existing global guards and the services exported by the achievement, library, metadata preferences
-and book request modules. Its routes are recorded in the fork authorization inventory gap
+annotation, dismissal aging, award rows, preview and table bootstrap live in fork-owned files. Discover
+uses the existing global guards and the services exported by the achievement, library, metadata fetch,
+metadata preferences and book request modules. Its routes are recorded in the fork authorization inventory gap
 (`server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json`).
 Lookup failure handling, retry ordering and dismissal scheduling live in the fork-owned module.
 
@@ -1962,13 +1963,14 @@ database copy without provider settings. The command can also list user IDs and 
 counts from the same catalog, status and rating tables. Pick output lists each voting voice and
 its seeds' Audible suggestion positions.
 
-`DiscoverModule` boots three fork-owned tables from idempotent SQL in `discover/schema/`.
+`DiscoverModule` boots four fork-owned tables from idempotent SQL in `discover/schema/`.
 
 | Table                     | Contents                                                                                  |
 | ------------------------- | ----------------------------------------------------------------------------------------- |
 | `discover_provider_cache` | JSON text keyed by lookup kind, domain and key. Reads enforce the 14-day TTL.             |
 | `discover_user_state`     | State, sections as JSON text, generation, attempt, due and last-view timestamps per user. |
 | `discover_dismissals`     | Title, authors and creation time keyed by user and server-computed work key.              |
+| `discover_awards`         | Year, books as JSON text, refresh, attempt and due timestamps per award, for all users.   |
 
 The user foreign keys cascade on deletion. The API uses the current signed-in user on all routes.
 
@@ -2007,14 +2009,44 @@ in at least one format. Request annotation uses the request search permission an
 availability service in batches of up to 50 format queries, independently of library ownership.
 If request availability fails, the response keeps picks and ownership with empty request fields.
 
+Award rows follow the personal rows in every `personal` state, one per award, newest first by year,
+then by the month the award is given. They hold the latest result with a winner and at least three
+books, winner first. Dismissals do not hide award books, the ownership rules above apply, and a row
+not refreshed for 30 days is hidden. A failure reading them leaves the personal rows.
+
+| File in `discover/awards/`  | Job                                                                            |
+| --------------------------- | ------------------------------------------------------------------------------ |
+| `award.config.ts`           | The six awards: Hugo, Nebula, Clarke, World Fantasy, Booker and Women's Prize. |
+| `wikipedia.client.ts`       | Fetches one page's wikitext.                                                   |
+| `wikitext-table.ts`         | Reads wikitext tables into plain cells.                                        |
+| `award-parser.ts`           | Finds the latest complete result.                                              |
+| `award-matcher.service.ts`  | Adds a cover, IDs and description from the metadata providers.                 |
+| `award-store.repository.ts` | Claims and saves rows in `discover_awards`.                                    |
+| `award-refresh.service.ts`  | Runs the schedule.                                                             |
+
+The results come from `en.wikipedia.org`, the one host Discover adds. It gets page names and a generic
+client name. The enabled metadata providers get titles and authors. A candidate in another language
+is skipped, and only ISBNs starting 978-0, 978-1 or 979-8 are taken, since these awards are for books
+published in English.
+
+Each minute a job claims at most one due award with a one-hour lease and `for update skip locked`, so
+several server instances never refresh the same one. It claims nothing unless someone opened Discover
+in the last 30 days. An award is due again in a week, in a day while a book is unmatched, and in six
+hours after a failure. A failed fetch, an incomplete page, a result older than the saved one and one
+dated after this year all leave the saved row alone. Matched books keep their match and take their
+title, authors and result from the page; only new books and those without a match or a cover are searched. `app-info`
+advertises `discover` in `features`, and clients skip section kinds they do not know.
+
 From `server/`, list readers with `npx tsx --env-file-if-exists=.env src/scripts/preview-discover.ts`
 or append a user ID to preview picks. Append `--audible-domain=com` to supply a catalog domain
 when previewing a copy without provider settings. The preview uses Audible for catalog lookups.
+Use `--awards` alone to print the latest book award results read from Wikipedia and their metadata
+matches. It reads provider settings from the database, bypasses the metadata cache and writes nothing.
 
 From the repository root, run `pnpm run e2e:run -- discover` against the dedicated PostgreSQL test
 database. The suite in `server/test/discover.e2e-spec.ts` uses `server/test/e2e/app-harness.ts`, stubs
-the Discover Audible client and calls `DiscoverRefreshService.refreshDue()` directly. The interval
-and purge job are disabled in test mode.
+the Discover Audible client, seeds award rows and calls `DiscoverRefreshService.refreshDue()` directly.
+The intervals and purge job are disabled in test mode.
 
 ## Web Serials overlay
 

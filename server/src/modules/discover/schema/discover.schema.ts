@@ -1,6 +1,7 @@
 import { index, integer, jsonb, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core';
 
 import { users } from '../../../db/schema';
+import type { AwardId } from '../awards/award.config';
 import type { BuildResult } from '../discover-builder.service';
 import type { DiscoverCacheKind } from '../discover-cache';
 
@@ -45,3 +46,12 @@ export const discoverDismissals = pgTable(
   },
   (table) => [primaryKey({ columns: [table.userId, table.workKey] })],
 );
+
+export const discoverAwards = pgTable('discover_awards', {
+  awardId: text('award_id').$type<AwardId>().primaryKey(),
+  year: integer('year'),
+  items: text('items'),
+  refreshedAt: timestamp('refreshed_at', { withTimezone: true }),
+  attemptedAt: timestamp('attempted_at', { withTimezone: true }),
+  dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
+});

@@ -1,0 +1,360 @@
+== Winners, shortlists and longlists ==
+{|class="sortable wikitable" width=%100
+!Year
+!Award
+!'''Author'''
+!''Title''
+!Publisher
+!Judges
+|-
+!rowspan=6 |1969
+|style="background:#FAEB86; white-space:nowrap; color:black" |Winner
+|style="background:#FAEB86; white-space:nowrap; color:black" |{{sortname|P. H.|Newby|link=P. H. Newby}}
+|style="background:#FAEB86; white-space:nowrap; color:black" |''[[Something to Answer For]]''
+|style="background:#FAEB86; white-space:nowrap; color:black" |[[Faber & Faber]]
+|rowspan=6 |
+*[[W. L. Webb]] (chair)<ref>Webb was literary editor of ''[[The Guardian]]'' and a fellow of [[Nuffield College, Oxford]]. Merritt Moseley (ed.), ''Booker Prize Novels, 1969–2005'', Dictionary of Literary Biography volume 326 (Detroit: [[Gale (publisher)|Thomson Gale]],  2006), p. 3.</ref>
+*[[David Farrer]]
+*[[Frank Kermode]]
+*[[Stephen Spender]]
+*[[Dame Rebecca West]]
+|-
+|rowspan=5 |Shortlist
+|{{sortname|Barry|England|link=Barry England}}
+|''[[Figures in a Landscape]]''
+|[[Jonathan Cape]]
+|-
+|{{sortname|Nicholas|Mosley|link=Nicholas Mosley}}
+|''[[Impossible Object (novel)|Impossible Object]]''
+|[[Hodder & Stoughton]]
+|-
+|{{sortname|Iris|Murdoch|link=Iris Murdoch}}
+|''[[The Nice and the Good]]''
+|[[Chatto & Windus]]
+|-
+|{{sortname|Muriel|Spark|link=Muriel Spark}}
+|''[[The Public Image]]''
+|[[Macmillan Publishers|Macmillan]]
+|-
+|{{sortname|Gordon|Williams|link=Gordon Williams (writer)}}
+|''[[From Scenes Like These|From Scenes like These]]''
+|[[Secker & Warburg]]
+|-
+!rowspan=6 |1970
+|style="background:#FAEB86; white-space:nowrap; color:black" |Winner
+|style="background:#FAEB86; white-space:nowrap; color:black" |{{sortname|Bernice|Rubens|link=Bernice Rubens}}
+|style="background:#FAEB86; white-space:nowrap; color:black" |''[[The Elected Member]]''
+|style="background:#FAEB86; white-space:nowrap; color:black" |[[Eyre & Spottiswoode]]
+|rowspan=6 |
+*[[David R. Holloway|David Holloway]] (chair)<ref>Holloway was literary editor of ''[[The Daily Telegraph]]''. Merritt Moseley (ed.), ''Booker Prize Novels, 1969–2005'', Dictionary of Literary Biography volume 326 (Detroit: [[Gale (publisher)|Thomson Gale]],  2006), p. 12.</ref>
+*[[Antonia Fraser]]
+*[[Ross Higgins]]
+*[[Richard Hoggart]]
+*[[Dame Rebecca West]]
+|-
+|rowspan=5 |Shortlist
+|{{sortname|A. L.|Barker|link=A. L. Barker}}
+|''[[John Brown's Body (novel)|John Brown's Body]]''
+|[[Hogarth Press|Hogarth]]
+|-
+|{{sortname|Elizabeth|Bowen|link=Elizabeth Bowen}}
+|''[[Eva Trout (novel)|Eva Trout]]''
+|Jonathan Cape
+|-
+|{{sortname|Iris|Murdoch|link=Iris Murdoch}}
+|''[[Bruno's Dream]]''
+|Chatto & Windus
+|-
+|{{sortname|William|Trevor|link=William Trevor}}
+|''[[Mrs. Eckdorf in O'Neill's Hotel]]''
+|[[Bodley Head]]
+|-
+|{{sortname|Terence|Wheeler|link=Terence Wheeler}}
+|''[[The Conjunction]]''
+|[[Angus & Robertson]]
+|-
+!rowspan=22 |1970{{efn|1=Awarded in 2010 as the [[Lost Man Booker Prize]]{{efn|"...&nbsp;in 1971, just two years after it began, the Booker Prize ceased to be awarded retrospectively and became – as it is today – a prize for the best novel of the year of publication. At the same time the award moved from April to November and, as a result, a wealth of fiction published for much of 1970 fell through the net and was never considered for the prize." See {{cite web|url=http://www.themanbookerprize.com/news/stories/1412|title=Lost Man Booker Prize shortlist announced|work=bookerprize.com|url-status=dead|archive-url=https://web.archive.org/web/20101202172644/http://themanbookerprize.com/news/stories/1412|archive-date=2 December 2010|df=dmy-all}}}}}}<ref>{{Cite web |title=The Lost Man Booker {{!}} The Booker Prizes |url=https://thebookerprizes.com/the-lost-man-booker |access-date=2022-12-16 |website=thebookerprizes.com |language=en |archive-date=16 December 2022 |archive-url=https://web.archive.org/web/20221216164713/https://thebookerprizes.com/the-lost-man-booker |url-status=live }}</ref>
+|style="background:#FAEB86; white-space:nowrap; color:black" |Winner
+|style="background:#FAEB86; white-space:nowrap; color:black" |{{sortname|J. G.|Farrell|link=J. G. Farrell}}
+|style="background:#FAEB86;white-space:nowrap" |''[[Troubles (novel)|Troubles]]''
+|style="background:#FAEB86; white-space:nowrap; color:black" |[[Weidenfeld & Nicolson]]
+|rowspan=22 |
+*[[Rachel Cooke]]
+*[[Katie Derham]]
+*[[Tobias Hill]]
+|-
+|rowspan=5 |Shortlist
+|{{sortname|Nina|Bawden|link=Nina Bawden}}
+|''[[The Birds on the Trees]]''
+|[[Virago Press|Virago]]
+|-
+|{{sortname|Shirley|Hazzard|link=Shirley Hazzard}}
+|''[[The Bay of Noon]]''
+|[[Macmillan Publishers|Macmillan]]
+|-
+|{{sortname|Mary|Renault|link=Mary Renault}}
+|''[[Fire from Heaven]]''
+|[[Longman]]
+|-
+|{{sortname|Muriel|Spark|link=Muriel Spark}}
+|''[[The Driver's Seat (novel)|The Driver's Seat]]''
+|[[Macmillan Publishers|Macmillan]]
+|-
+|{{sortname|Patrick|White|link=Patrick White}}
+|''[[The Vivisector]]''
+|[[Jonathan Cape]]
+|-
+|rowspan=16 |Longlist<ref>{{Cite news |date=2010-02-01 |title=Lost Man Booker prize longlist to award best omitted novels of 1970 |url=http://www.theguardian.com/books/2010/feb/01/lost-man-booker-longlist-1970 |first=Sam |last=Jones |access-date=2022-10-18 |newspaper=The Guardian |language=en |archive-date=19 October 2022 |archive-url=https://web.archive.org/web/20221019024324/https://www.theguardian.com/books/2010/feb/01/lost-man-booker-longlist-1970 |url-status=live }}</ref>
+|{{sortname|Brian|Aldiss|link=Brian Aldiss}}
+|''[[The Hand-Reared Boy]]''
+|Weidenfeld & Nicolson
+|-
+|{{sortname|H. E.|Bates|link=H. E. Bates}}
+|''[[A Little Of What You Fancy?|A Little of What You Fancy?]]''
+|Michael Joseph
+|-
+|{{sortname|Melvyn|Bragg|link=Melvyn Bragg}}
+|''[[A Place in England]]''
+|[[Secker & Warburg]]
+|-
+|{{sortname|Christy|Brown|link=Christy Brown}}
+|''[[Down All the Days]]''
+|Secker & Warburg
+|-
+|{{sortname|Len|Deighton|link=Len Deighton}}
+|''[[Bomber (novel)|Bomber]]''
+|Jonathan Cape
+|-
+|{{sortname|Elaine|Feinstein|link=Elaine Feinstein}}
+|''The Circle''
+|Hutchinson
+|-
+|{{sortname|Reginald|Hill|link=Reginald Hill}}
+|''[[A Clubbable Woman]]''
+|HarperCollins
+|-
+|{{sortname|Susan|Hill|link=Susan Hill}}
+|''[[I'm the King of the Castle]]''
+|Hamish Hamilton
+|-
+|{{sortname|Francis|King|dab=novelist}}
+|''A Domestic Animal''
+|Longman
+|-
+|{{sortname|Margaret|Laurence|link=Margaret Laurence}}
+|''The Fire-Dwellers''
+|Macmillan
+|-
+
+|{{sortname|David|Lodge|link=David Lodge (author)}}
+|''[[Out of the Shelter]]''
+|Macmillan
+|-
+|{{sortname|Iris|Murdoch|link=Iris Murdoch}}
+|''[[A Fairly Honourable Defeat]]''
+|Chatto & Windus
+|-
+|{{sortname|Shiva|Naipaul|link=Shiva Naipaul}}
+|''[[Fireflies (novel)|Fireflies]]''
+|André Deutsch
+|-
+|{{sortname|Patrick|O'Brian|link=Patrick O'Brian}}
+|''[[Master and Commander]]''
+|Collins
+|-
+|{{sortname|Joe|Orton|link=Joe Orton}}
+|''Head to Toe''
+|Methuen
+|-
+|{{sortname|Ruth|Rendell|link=Ruth Rendell}}
+|''[[A Guilty Thing Surprised]]''
+|Hutchinson
+|-
+!rowspan=13 |[[2024 Booker Prize|2024]]
+|style="background:#FAEB86; white-space:nowrap; color:black" |Winner<ref>{{cite web|url=https://www.theguardian.com/books/2024/nov/12/orbital-by-samantha-harvey-wins-booker-prize-2024|title=Samantha Harvey's 'beautiful and ambitious' Orbital wins Booker Prize|website=[[The Guardian]]|last1=Creamer|first1=Ella|date=12 November 2024|accessdate=12 November 2024}}</ref>
+|style="background:#FAEB86; white-space:nowrap; color:black" |[[Samantha Harvey]]
+|style="background:#FAEB86; white-space:nowrap; color:black" |''[[Orbital (novel)|Orbital]]''
+|style="background:#FAEB86; white-space:nowrap; color:black" |Jonathan Cape
+|rowspan=13|
+*[[Edmund de Waal]] (chair)
+*[[Sara Collins]]
+*[[Justine Jordan]]
+*[[Yiyun Li]]
+*[[Nitin Sawhney]]
+|-
+|rowspan=5|Shortlist<ref>{{cite news |last=Creamer |first=Ella |date=16 September 2024 |title=Percival Everett and Rachel Kushner make the 2024 Booker prize shortlist |url=https://www.theguardian.com/books/2024/sep/16/percival-everett-and-rachel-kushner-make-the-2024-booker-prize-shortlist |newspaper=The Guardian}}</ref>
+|[[Percival Everett]]
+|''[[James (novel)|James]]''
+|Mantle
+|-
+|[[Rachel Kushner]]
+|''[[Creation Lake]]''
+|Jonathan Cape
+|-
+|[[Anne Michaels]]
+|''[[Held (novel)|Held]]''
+|Bloomsbury
+|-
+|[[Yael van der Wouden]]
+|''[[The Safekeep]]''
+|Viking
+|-
+|[[Charlotte Wood]]
+|''[[Stone Yard Devotional]]''
+|Sceptre
+|-
+|rowspan=7 |Longlist<ref>{{Cite news |last=Creamer |first=Ella |date=2024-07-30 |title=Three British novelists make Booker 2024 longlist among 'cohort of global voices' |url=https://www.theguardian.com/books/article/2024/jul/30/three-british-novelists-make-booker-2024-longlist-among-cohort-of-global-voices |access-date=2024-07-30 |work=The Guardian}}</ref>
+|[[Colin Barrett (author)|Colin Barrett]]
+|''Wild Houses''
+|Jonathan Cape
+|-
+|[[Rita Bullwinkel]]
+|''Headshot''
+|Daunt Books Originals
+|-
+|[[Hisham Matar]]
+|''[[My Friends (Matar novel)|My Friends]]''
+|Viking
+|-
+|[[Claire Messud]]
+|''[[This Strange Eventful History]]''
+|Fleet
+|-
+|[[Tommy Orange]]
+|''[[Wandering Stars (Orange novel)|Wandering Stars]]''
+|Harvill Secker
+|-
+|[[Sarah Perry]]
+|''Enlightenment''
+|Jonathan Cape
+|-
+|[[Richard Powers]]
+|''[[Playground (novel)|Playground]]''
+|Hutchinson Heinemann
+|-
+!rowspan=13 |[[2025 Booker Prize|2025]]
+|style="background:#FAEB86; white-space:nowrap; color:black" |Winner<ref>{{cite web|url=https://www.cbc.ca/books/david-szalay-flesh-shortlisted-booker-prize-2025-9.6939462|title=Montreal-born David Szalay becomes first Canadian to win Booker Prize since 2019|website=[[CBC Books]]|last1=Beirne|first1=Luke|date=10 November 2025|accessdate=10 November 2025}}</ref>
+|style="background:#FAEB86; white-space:nowrap; color:black" |[[David Szalay]]
+|style="background:#FAEB86; white-space:nowrap; color:black" |''[[Flesh (Szalay novel)|Flesh]]''
+|style="background:#FAEB86; white-space:nowrap; color:black" |Jonathan Cape
+|rowspan=13 |
+*[[Roddy Doyle]] (chair)
+*[[Ayobami Adebayo|Ayọ̀bámi Adébáyọ̀]]
+*[[Sarah Jessica Parker]]
+*[[Chris Power]]
+*[[Kiley Reid]]
+|-
+|rowspan=5 |Shortlist<ref>{{Cite web |date=23 September 2025 |title=Everything you need to know about the Booker Prize 2025 shortlist |url=https://thebookerprizes.com/the-booker-library/features/everything-you-need-to-know-about-the-booker-prize-2025-shortlist |access-date=23 September 2025 |website=The Booker Prizes}}</ref>
+|[[Susan Choi]]
+|''[[Flashlight (novel)|Flashlight]]''
+|Jonathan Cape
+|-
+|[[Kiran Desai]]
+|''[[The Loneliness of Sonia and Sunny]]''
+|Hamish Hamilton
+|-
+|[[Katie Kitamura]]
+|''[[Audition (Kitamura novel)|Audition]]''
+|Fern Press
+|-
+|[[Benjamin Markovits|Ben Markovits]]
+|''[[The Rest of Our Lives]]''
+|Faber
+|-
+|[[Andrew Miller (novelist)|Andrew Miller]]
+|''[[The Land in Winter]]''
+|Sceptre
+|-
+|rowspan=7 |Longlist<ref>{{cite web |date=30 July 2025 |title=Everything you need to know about the Booker Prize 2025 longlist |url=https://thebookerprizes.com/everything-you-need-to-know-about-the-booker-prize-2025-longlist |publisher=The Booker Prizes}}</ref>
+|[[Claire Adam]]
+|''[[Love Forms]]''
+|Faber
+|-
+|[[Tash Aw]]
+|''[[The South (Tash Aw novel)|The South]]''
+|4th Estate
+|-
+|[[Natasha Brown (author)|Natasha Brown]]
+|''[[Universality (novel)|Universality]]''
+|Faber
+|-
+|[[Jonathan Buckley (writer)|Jonathan Buckley]]
+|''[[One Boat]]''
+|Fitzcarraldo Editions
+|-
+|[[Maria Reva]]
+|''[[Endling (2025 novel)|Endling]]''
+|Virago/Little, Brown
+|-
+|[[Benjamin Wood (writer)|Benjamin Wood]]
+|''[[Seascraper (novel)|Seascraper]]''
+|Viking
+|-
+|[[Ledia Xhoga]]
+|''[[Misinterpretation (novel)|Misinterpretation]]''
+|Daunt Books Originals
+|-
+! rowspan="13" |[[2026 Booker Prize|2026]]
+|style="background:#FAEB86; white-space:nowrap; color:black" |Winner<ref>{{Cite web |date=9 November 2026 |title=Everything you need to know about The End of Everything by M. John Harrison, winner of the Booker Prize 2026 |url=https://thebookerprizes.com/the-booker-library/features/everything-you-need-to-know-about-the-end-of-everything-booker-prize-2026-winner |publisher=The Booker Prizes}}</ref>
+|style="background:#FAEB86; white-space:nowrap; color:black" |[[M. John Harrison]]
+|style="background:#FAEB86; white-space:nowrap; color:black" |''[[The End of Everything (Harrison novel)|The End of Everything ]]''
+|style="background:#FAEB86; white-space:nowrap; color:black" |[[Serpent's Tail]]
+| rowspan="13" |
+* [[Mary Beard (classicist)|Mary Beard]] (chair)
+* [[Raymond Antrobus]]
+* [[Jarvis Cocker]]
+* [[Patricia Lockwood]]
+* [[Rebecca Liu]]
+|-
+| rowspan="5" |Shortlist<ref>{{Cite web |last=Schaub |first=Michael |date=September 23, 2026 |title=Shortlist for 2026 Booker Prize Revealed |url=https://www.kirkusreviews.com/news-and-features/articles/shortlist-for-2026-booker-prize-revealed/ |access-date=2026-09-24 |website=Kirkus Reviews |language=en}}</ref>
+| [[Marlon James (novelist)|Marlon James]]
+| ''[[The Disappearers]]''
+| [[Hamish Hamilton]]
+|-
+| [[Luke Kennard (poet)|Luke Kennard]]
+| ''[[Black Bag (novel)|Black Bag]]''
+| [[John Murray (publishing house)|John Murray]]
+|-
+| [[Rebecca Perry]]
+| ''[[May We Feed the King]]''
+| [[Granta]]
+|-
+| [[Elizabeth Strout]]
+| ''[[The Things We Never Say]]''
+| [[Viking Press]]
+|-
+| [[Douglas Stuart (writer)|Douglas Stuart]]
+| ''[[John of John]]''
+| Picador
+|-
+|rowspan=7 |Longlist<ref>{{cite web |date=28 July 2026 |title=The Booker Prize 2026
+|url=https://thebookerprizes.com/the-booker-library/prize-years/2026|publisher=The Booker Prizes}}</ref>
+| [[Chloe Aridjis]]
+| ''[[The Shadow of the Object]]''
+| [[Chatto & Windus]]
+|-
+|  [[Emma Cline]]
+| ''[[Switzy]]''
+| Chatto & Windus
+|-
+| [[Makenna Goodman]]
+| ''[[Helen of Nowhere]]''
+| [[Fitzcarraldo Editions]]
+|-
+| [[Kenan Orhan]]
+| ''The Renovation''
+| Hamish Hamilton
+|-
+| [[Gwendoline Riley]]
+| ''[[The Palm House]]''
+| Picador
+|-
+| [[Djamel White]]
+| ''[[All Them Dogs]]''
+| John Murray
+|-
+| [[Missouri Williams]]
+| ''[[The Vivisectors]]''
+| [[HarperCollins#Adult|4th Estate]]
+|-
+|}

@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiscoverBuilderService } from './discover-builder.service';
 import type { ReadingRow, Seed } from './pipeline/seed-selection';
-import { DiscoverSourceError, type DiscoverTitle } from './providers/audible-similar.client';
+import type { DiscoverTitle } from './providers/audible-similar.client';
+import { DiscoverSourceError } from './providers/discover-source';
 
 const domain = 'co.uk';
 const umbrella = { asin: 'B000000100', name: 'The Cosmere', index: null };

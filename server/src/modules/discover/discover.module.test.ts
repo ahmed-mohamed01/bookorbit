@@ -13,9 +13,12 @@ import { BookRequestModule } from '../book-request/book-request.module';
 import { BookRequestService } from '../book-request/book-request.service';
 import { LibraryModule } from '../library/library.module';
 import { LibraryService } from '../library/library.service';
+import { MetadataFetchModule } from '../metadata-fetch/metadata-fetch.module';
+import { MetadataFetchService } from '../metadata-fetch/metadata-fetch.service';
 import { MetadataHttpProviderService } from '../metadata-http-provider/metadata-http-provider.service';
 import { MetadataPreferencesService } from '../metadata-preferences/metadata-preferences.service';
 import { ProviderConfigService } from '../metadata-preferences/provider-config.service';
+import { AwardRefreshService } from './awards/award-refresh.service';
 import { DiscoverBuilderService } from './discover-builder.service';
 import { DiscoverOwnershipService } from './discover-ownership.service';
 import { DiscoverRefreshService } from './discover-refresh.service';
@@ -33,6 +36,9 @@ class StubBookRequestModule {}
 @Module({ providers: [{ provide: LibraryService, useValue: { findAccessibleLibraryIds: vi.fn() } }], exports: [LibraryService] })
 class StubLibraryModule {}
 
+@Module({ providers: [{ provide: MetadataFetchService, useValue: { search: vi.fn() } }], exports: [MetadataFetchService] })
+class StubMetadataFetchModule {}
+
 describe('DiscoverModule', () => {
   it('boots with a stub DB and wires the persistent cache into the title service', async () => {
     const execute = vi.fn<(statement: SQL) => Promise<{ rows: { name: string }[] }>>().mockResolvedValue({ rows: [] });
@@ -45,6 +51,8 @@ describe('DiscoverModule', () => {
       .useModule(StubBookRequestModule)
       .overrideModule(LibraryModule)
       .useModule(StubLibraryModule)
+      .overrideModule(MetadataFetchModule)
+      .useModule(StubMetadataFetchModule)
       .overrideProvider(DB)
       .useValue({ execute })
       .compile();
@@ -56,9 +64,10 @@ describe('DiscoverModule', () => {
       expect(module.get(DiscoverBuilderService)).toBeInstanceOf(DiscoverBuilderService);
       expect(module.get(DiscoverRefreshService)).toBeInstanceOf(DiscoverRefreshService);
       expect(module.get(DiscoverOwnershipService)).toBeInstanceOf(DiscoverOwnershipService);
+      expect(module.get(AwardRefreshService)).toBeInstanceOf(AwardRefreshService);
       const statements = execute.mock.calls.map(([query]) => new PgDialect().sqlToQuery(query));
-      expect(statements[0].params).toEqual(['discover_provider_cache', 'discover_user_state', 'discover_dismissals']);
-      expect(statements.slice(1).filter(({ sql }) => sql.startsWith('CREATE TABLE IF NOT EXISTS'))).toHaveLength(3);
+      expect(statements[0].params).toEqual(['discover_provider_cache', 'discover_user_state', 'discover_dismissals', 'discover_awards']);
+      expect(statements.slice(1).filter(({ sql }) => sql.startsWith('CREATE TABLE IF NOT EXISTS'))).toHaveLength(4);
 
       const cached = vi.spyOn(module.get(DiscoverStoreRepository), 'get').mockResolvedValue([]);
       const fetch = vi.spyOn(module.get(AudibleSimilarClient), 'similar').mockRejectedValue(new Error('Unexpected provider request'));

@@ -5,7 +5,12 @@ import { DbModule } from '../../db/db.module';
 import { AchievementModule } from '../achievement/achievement.module';
 import { BookRequestModule } from '../book-request/book-request.module';
 import { LibraryModule } from '../library/library.module';
+import { MetadataFetchModule } from '../metadata-fetch/metadata-fetch.module';
 import { MetadataPreferencesModule } from '../metadata-preferences/metadata-preferences.module';
+import { AwardMatcherService } from './awards/award-matcher.service';
+import { AwardRefreshService } from './awards/award-refresh.service';
+import { AwardStoreRepository } from './awards/award-store.repository';
+import { WikipediaClient } from './awards/wikipedia.client';
 import { DiscoverBuilderService } from './discover-builder.service';
 import { DiscoverOwnershipRepository } from './discover-ownership.repository';
 import { DiscoverOwnershipService } from './discover-ownership.service';
@@ -19,7 +24,7 @@ import { AudibleSimilarClient } from './providers/audible-similar.client';
 import { DiscoverSchemaBootstrap } from './schema/discover-schema-bootstrap';
 
 @Module({
-  imports: [DbModule, AchievementModule, BookRequestModule, CommonModule, LibraryModule, MetadataPreferencesModule],
+  imports: [DbModule, AchievementModule, BookRequestModule, CommonModule, LibraryModule, MetadataFetchModule, MetadataPreferencesModule],
   controllers: [DiscoverController],
   providers: [
     DiscoverService,
@@ -31,6 +36,10 @@ import { DiscoverSchemaBootstrap } from './schema/discover-schema-bootstrap';
     DiscoverOwnershipRepository,
     DiscoverOwnershipService,
     AudibleSimilarClient,
+    WikipediaClient,
+    AwardMatcherService,
+    AwardStoreRepository,
+    AwardRefreshService,
     {
       provide: DiscoverTitlesService,
       inject: [AudibleSimilarClient, DiscoverStoreRepository],

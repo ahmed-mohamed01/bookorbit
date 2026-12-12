@@ -1,12 +1,9 @@
 import type { BookRequestStatus } from "./book-request";
 
 export type DiscoverPersonalState = "ready" | "building" | "needs_seeds" | "source_off";
-export type DiscoverSectionKind = "for_you" | "because_you_read";
+export type DiscoverSectionKind = "for_you" | "because_you_read" | "award";
 
-export interface DiscoverReason {
-  seedTitle: string;
-  otherSeedCount: number;
-}
+export type DiscoverReason = { kind: "seeds"; seedTitle: string; otherSeedCount: number } | { kind: "award"; result: "winner" | "nominee" };
 
 export interface DiscoverFormatState {
   ownedBookId: number | null;

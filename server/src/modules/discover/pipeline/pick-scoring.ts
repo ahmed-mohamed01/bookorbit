@@ -174,7 +174,7 @@ function buildItem({ title, voiceCount }: RankedPick, seedTitle: string): BuiltI
     audibleId: title.asin,
     isbn13: null,
     language: title.language,
-    reason: { seedTitle: shownTitle(seedTitle), otherSeedCount: voiceCount - 1 },
+    reason: { kind: 'seeds', seedTitle: shownTitle(seedTitle), otherSeedCount: voiceCount - 1 },
   };
 }
 

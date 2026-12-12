@@ -1,10 +1,12 @@
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 import { DISCOVER_SCHEMA_SQL } from './discover-schema';
-import { discoverDismissals, discoverProviderCache, discoverUserState } from './discover.schema';
+import { discoverAwards, discoverDismissals, discoverProviderCache, discoverUserState } from './discover.schema';
+
+const tables = [discoverProviderCache, discoverUserState, discoverDismissals, discoverAwards];
 
 describe('Discover schema', () => {
-  it.each([discoverProviderCache, discoverUserState, discoverDismissals])('matches SQL columns to the Drizzle declaration', (table) => {
+  it.each(tables)('matches SQL columns to the Drizzle declaration', (table) => {
     const config = getTableConfig(table);
     const definition = DISCOVER_SCHEMA_SQL.split(`CREATE TABLE IF NOT EXISTS "${config.name}" (\n`)[1].split('\n);')[0];
     expect([...definition.matchAll(/^ {2}"(\w+)"/gm)].map((column) => column[1])).toEqual(config.columns.map((column) => column.name));
@@ -27,13 +29,14 @@ describe('Discover schema', () => {
     }
   });
 
-  it('keys the cache by lookup, state by user, and dismissals by user and work', () => {
+  it('keys the cache by lookup, state by user, dismissals by user and work, and awards by ID', () => {
     expect(getTableConfig(discoverProviderCache).primaryKeys[0].columns.map(({ name }) => name)).toEqual(['kind', 'domain', 'key']);
     expect(discoverUserState.userId.primary).toBe(true);
     expect(getTableConfig(discoverDismissals).primaryKeys[0].columns.map(({ name }) => name)).toEqual(['user_id', 'work_key']);
     expect(getTableConfig(discoverUserState).foreignKeys).toHaveLength(1);
     expect(getTableConfig(discoverDismissals).foreignKeys).toHaveLength(1);
     expect(getTableConfig(discoverProviderCache).foreignKeys).toHaveLength(0);
+    expect(discoverAwards.awardId.primary).toBe(true);
   });
 
   it('indexes the due timestamp on both schema paths', () => {

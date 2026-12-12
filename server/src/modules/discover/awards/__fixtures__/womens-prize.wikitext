@@ -1,0 +1,369 @@
+=== 1990s ===
+{| class="wikitable sortable mw-collapsible sticky-header"
+|+Women's Prize for Fiction winners and shortlisted nominees, 1996–1999
+!scope=col |Year
+!scope=col |Author
+!scope=col |Title
+!scope=col |Result
+!scope=col class="unsortable"|{{Refh}}
+|-style=background:#cddeff
+! scope=rowgroup rowspan="6" |[[1996 in literature|1996]]
+|{{sortname|last=Dunmore|first=Helen}}
+|''{{sortname|1=A|2=Spell of Winter}}''
+|Winner
+|<ref>{{cite news |last=McCrum |first=Robert |date=10 June 2001 |title=The Siege is a novel for now |work=The Guardian |location=London |url=https://www.theguardian.com/books/2001/jun/10/fiction.features3 |access-date=7 June 2009 |archive-date=17 March 2014 |archive-url=https://web.archive.org/web/20140317164759/http://www.theguardian.com/books/2001/jun/10/fiction.features3 |url-status=live }}</ref><ref>{{cite news |last=Woodman |first=Sue |date=1 July 1996 |title=Orange is a female color |work=The Nation |location=Washington D.C. |url=http://www.thenation.com/archive/orange-female-color |access-date=12 December 2011}}{{dead link|date=February 2016}}{{cbignore}}{{subscription required}}</ref>
+|-
+|{{sortname|last=Blackburn|first=Julia}}
+|''{{sortname|1=The|2=Book of Colour}}''
+|Shortlist
+|
+|-
+|{{sortname|last=Kennedy|first=Pagan}}
+|''[[Spinsters (novel)|Spinsters]]''
+|Shortlist
+|
+|-
+|{{sortname|last=Tan|first=Amy}}
+|''{{sortname|1=The|2=Hundred Secret Senses}}''
+|Shortlist
+|
+|-
+|{{sortname|last=Tyler|first=Anne}}
+|''[[Ladder of Years]]''
+|Shortlist
+|
+|-
+|{{sortname|last=Wiggins|first=Marianne}}
+|''[[Eveless Eden]]''
+|Shortlist
+|
+|-style=background:#cddeff
+! scope=rowgroup rowspan="6" |[[1997 in literature|1997]]
+|{{sortname|last=Michaels|first=Anne}}{{Efn|Anne Michaels was the first non-British winner}}
+|''[[Fugitive Pieces]]''
+|Winner
+|<ref>{{cite news |last=Shilling |first=Jane |date=17 May 2009 |title=The Winter Vault By Anne Michaels: review |work=The Daily Telegraph |location=London |url=https://www.telegraph.co.uk/culture/books/bookreviews/5323544/The-Winter-Vault-By-Anne-Michaels-review.html |access-date=7 June 2009 |archive-date=22 August 2009 |archive-url=https://web.archive.org/web/20090822190123/http://www.telegraph.co.uk/culture/books/bookreviews/5323544/The-Winter-Vault-By-Anne-Michaels-review.html |url-status=live }}</ref><ref name="lister">{{cite news |last=Lister |first=David |date=5 June 1997 |title=Canadian's first novel wins top prize for women's fiction |work=The Independent |location=London |url=https://www.independent.co.uk/news/canadians-first-novel-wins-top-prize-for-womens-fiction-1254171.html |access-date=12 December 2011 |archive-date=17 March 2014 |archive-url=https://web.archive.org/web/20140317122044/http://www.independent.co.uk/news/canadians-first-novel-wins-top-prize-for-womens-fiction-1254171.html |url-status=live }}</ref>
+|-
+|{{sortname|last=Atwood|first=Margaret}}
+|''[[Alias Grace]]''
+|Shortlist
+|<ref name="lister" />
+|-
+|{{sortname|last=Madden|first=Deirdre}}
+|''[[One by One in the Darkness]]''
+|Shortlist
+|<ref name="lister" />
+|-
+|{{sortname|last=Mendelsohn|first=Jane}}
+|''[[I Was Amelia Earhart]]''
+|Shortlist
+|<ref name="lister" />
+|-
+|{{sortname|last=Proulx|first=Annie}}
+|''[[Accordion Crimes]]''
+|Shortlist
+|<ref name="lister" />
+|-
+|{{sortname|last=Scott|first=Manda}}
+|''Hen's Teeth''
+|Shortlist
+|<ref name="lister" />
+|-style=background:#cddeff
+! scope=rowgroup rowspan="6" |[[1998 in literature|1998]]
+|{{sortname|last=Shields|first=Carol}}
+|''[[Larry's Party]]''
+|Winner
+|<ref name="martin03">{{cite news |date=3 June 2003 |title=Martin is surprise Orange prize winner |publisher=BBC News |url=http://news.bbc.co.uk/1/hi/entertainment/2958540.stm |access-date=7 June 2009 |archive-date=6 June 2003 |archive-url=https://web.archive.org/web/20030606232935/http://news.bbc.co.uk/1/hi/entertainment/2958540.stm |url-status=live }}</ref><ref name="tonkin">{{cite news |last=Tonkin |first=Boyd |author-link=Boyd Tonkin |date=20 May 1998 |title=Tale of everyday mid-life male crisis scoops Orange Prize |work=The Independent |location=London |url=https://www.independent.co.uk/news/tale-of-everyday-midlife-male-crisis-scoops-orange-prize-1158549.html |access-date=12 December 2011 |archive-date=17 March 2014 |archive-url=https://web.archive.org/web/20140317124029/http://www.independent.co.uk/news/tale-of-everyday-midlife-male-crisis-scoops-orange-prize-1158549.html |url-status=live }}</ref>
+|-
+|{{sortname|last=Bakis|first=Kirsten}}
+|''[[Lives of the Monster Dogs]]''
+|Shortlist
+|<ref name="tonkin" />
+|-
+|{{sortname|last=Melville|first=Pauline}}
+|''{{sortname|1=The|2=Ventriloquist's Tale}}''
+|Shortlist
+|<ref name="tonkin" />
+|-
+|{{sortname|last=Patchett|first=Ann}}
+|''{{sortname|1=The|2=Magician's Assistant}}''
+|Shortlist
+|<ref name="tonkin" />
+|-
+|{{sortname|last=Purcell|first=Deirdre}}
+|''Love Like Hate Adore''
+|Shortlist
+|<ref name="tonkin" />
+|-
+|{{sortname|last=Shreve|first=Anita}}
+|''{{sortname|1=The|2=Weight of Water}}''
+|Shortlist
+|<ref name="tonkin" />
+|-style=background:#cddeff
+! scope=rowgroup rowspan="6" |[[1999 in literature|1999]]
+|{{sortname|last=Berne|first=Suzanne}}
+|''{{sortname|1=A|2=Crime in the Neighborhood}}''
+|Winner
+|<ref>{{cite news |last=Tonkin |first=Boyd |date=9 June 1999 |title='Disturbing and lyrical' first novel wins Orange prize |work=The Independent |location=London |url=https://www.independent.co.uk/news/disturbing-and-lyrical-first-novel-wins-orange-prize-1099021.html |access-date=7 June 2009 |archive-date=27 August 2009 |archive-url=https://web.archive.org/web/20090827093559/http://www.independent.co.uk/news/disturbing-and-lyrical-first-novel-wins-orange-prize-1099021.html |url-status=live }}</ref>
+|-
+|{{sortname|last=Blackburn|first=Julia}}
+|''{{sortname|1=The|2=Leper's Companions}}''
+|Shortlist
+|<ref name="offman">{{cite news |last=Offman |first=Craig |date=11 May 1999 |title=Orange Prize short-list announced |work=[[Salon (website)|Salon]] |location=New York |url=https://www.salon.com/1999/05/11/orange/ |access-date=12 December 2011 |url-status=live |archive-url=https://web.archive.org/web/20110201123234/http://www.salon.com/books/log/1999/05/11/orange/index.html |archive-date=1 February 2011}}</ref>
+|-
+|{{sortname|last=Bowering|first=Marilyn}}
+|''[[Visible Worlds]]''
+|Shortlist
+|<ref name="offman" />
+|-
+|{{sortname|last=Hamilton|first=Jane}}
+|''{{sortname|1=The|2=Short History of a Prince}}''
+|Shortlist
+|<ref name="offman" />
+|-
+|{{sortname|last=Kingsolver|first=Barbara}}
+|''{{sortname|1=The|2=Poisonwood Bible}}''
+|Shortlist
+|<ref name="offman" />
+|-
+|{{sortname|last=Morrison|first=Toni}}
+|''[[Paradise (Morrison novel)|Paradise]]''
+|Shortlist
+|<ref name="offman" />
+|}
+
+=== 2020s ===
+{| class="wikitable sortable mw-collapsible sticky-header"
+|+Women's Prize for Fiction winners and shortlisted nominees, 2020–2029
+!scope=col |Year
+!scope=col |Author
+!scope=col |Title
+!scope=col |Result
+!scope=col class="unsortable"|{{Refh}}
+|-style=background:#cddeff
+! scope=rowgroup rowspan="6" |[[2020 in literature|2020]]
+|{{sortname|last=O'Farrell|first=Maggie}}
+|''[[Hamnet (novel)|Hamnet]]''
+|Winner
+|<ref>{{cite web |date=9 September 2020 |title=Novel about Shakespeare's son wins fiction prize |url=https://www.bbc.co.uk/news/entertainment-arts-54093010 |access-date=10 September 2020 |website=BBC News |archive-date=9 September 2020 |archive-url=https://web.archive.org/web/20200909233002/https://www.bbc.co.uk/news/entertainment-arts-54093010 |url-status=live }}</ref>
+|-
+|{{sortname|last=Cruz|first=Angie}}
+|''[[Dominicana (novel)|Dominicana]]''
+|Shortlist
+|<ref name="short2020">{{cite web |title=Announcing the 2020 Women's Prize for Fiction shortlist |url=https://womensprizeforfiction.co.uk/features/features/news/announcing-the-2020-womens-prize-for-fiction-shortlist |website=Women's Prize for Fiction |access-date=27 April 2023 |date=21 April 2020 |archive-date=27 April 2023 |archive-url=https://web.archive.org/web/20230427155702/https://womensprizeforfiction.co.uk/features/features/news/announcing-the-2020-womens-prize-for-fiction-shortlist |url-status=live }}</ref>
+|-
+|{{sortname|last=Evaristo|first=Bernardine}}
+|''[[Girl, Woman, Other]]''
+|Shortlist
+|<ref name="short2020" />
+|-
+|{{sortname|last=Haynes|first=Natalie}}
+|''{{sortname|1=A|2=Thousand Ships}}''
+|Shortlist
+|<ref name="short2020" />
+|-
+|{{sortname|last=Mantel|first=Hilary}}
+|''{{sortname|1=The|2=Mirror & the Light}}''
+|Shortlist
+|<ref name="short2020" />
+|-
+|{{sortname|last=Offill|first=Jenny}}
+|''[[Weather (novel)|Weather]]''
+|Shortlist
+|<ref name="short2020" />
+|-style=background:#cddeff
+! scope=rowgroup rowspan="6" |[[2021 in literature|2021]]
+|{{sortname|last=Clarke|first=Susanna}}
+|''[[Piranesi (novel)|Piranesi]]''
+|Winner
+|<ref>{{cite web |last=Flood |first=Alison |date=8 September 2021 |title=Women's prize for fiction goes to Susanna Clarke's 'mind-bending' Piranesi |url=https://www.theguardian.com/books/2021/sep/08/womens-prize-for-fiction-goes-to-susanna-clarkes-mind-bending-piranesi |access-date=8 September 2021 |work=[[The Guardian]] |archive-date=8 September 2021 |archive-url=https://web.archive.org/web/20210908183037/https://www.theguardian.com/books/2021/sep/08/womens-prize-for-fiction-goes-to-susanna-clarkes-mind-bending-piranesi |url-status=live }}</ref>
+|-
+|{{sortname|last=Bennett|first=Brit}}
+|''{{sortname|1=The|2=Vanishing Half}}''
+|Shortlist
+|<ref name="flood2">{{Cite web |last=Flood |first=Alison |date=2021-04-29 |title=Women's prize for fiction shortlist entirely first-time nominees |url=http://www.theguardian.com/books/2021/apr/28/womens-prize-for-fiction-shortlist-susanna-clarke-yaa-gyasi-patricia-lockwood |access-date=2021-04-29 |website=the Guardian |language=en |archive-date=28 April 2021 |archive-url=https://web.archive.org/web/20210428173331/https://www.theguardian.com/books/2021/apr/28/womens-prize-for-fiction-shortlist-susanna-clarke-yaa-gyasi-patricia-lockwood |url-status=live }}</ref>
+|-
+|{{sortname|last=Fuller|first=Claire}}
+|''[[Unsettled Ground]]''
+|Shortlist
+|<ref name="flood2" />
+|-
+|{{sortname|last=Gyasi|first=Yaa}}
+|''[[Transcendent Kingdom]]''
+|Shortlist
+|<ref name="flood2" />
+|-
+|{{sortname|last=Jones|first=Cherie}}
+|''[[How the One-Armed Sister Sweeps Her House]]''
+|Shortlist
+|<ref name="flood2" />
+|-
+|{{sortname|last=Lockwood|first=Patricia}}
+|''[[No One Is Talking About This]]''
+|Shortlist
+|<ref name="flood2" />
+
+|-style=background:#cddeff
+! scope=rowgroup rowspan="6" |[[2022 in literature|2022]]
+|{{sortname|last=Ozeki|first=Ruth}}
+|''{{sortname|1=The|2=Book of Form and Emptiness}}''
+|Winner
+|<ref>{{Cite web |last=Shaffi |first=Sarah |date=2022-06-15 |title=Ruth Ozeki's 'complete joy' of a novel wins Women's prize for fiction |url=https://www.theguardian.com/books/2022/jun/15/ruth-ozeki-women-prize-for-fiction-the-book-of-form-and-emptiness |access-date=2022-06-16 |website=The Guardian |language=en |archive-date=13 July 2022 |archive-url=https://web.archive.org/web/20220713085054/https://www.theguardian.com/books/2022/jun/15/ruth-ozeki-women-prize-for-fiction-the-book-of-form-and-emptiness |url-status=live }}</ref>
+|-
+|{{sortname|last=Allen-Agostini|first=Lisa}}
+|''{{sortname|1=The|2=Bread the Devil Knead|nolink=1}}''
+|Shortlist
+|<ref name="books+publishing">{{Cite web |last= |date=2022-04-28 |title='Sorrow and Bliss' shortlisted for 2022 Women's Prize |url=https://www.booksandpublishing.com.au/articles/2022/04/28/213498/sorrow-and-bliss-shortlisted-for-2022-womens-prize/ |access-date=2022-04-28 |website=Books+Publishing |language=en-AU |archive-date=28 April 2022 |archive-url=https://web.archive.org/web/20220428004130/https://www.booksandpublishing.com.au/articles/2022/04/28/213498/sorrow-and-bliss-shortlisted-for-2022-womens-prize/ |url-status=live }}</ref>
+|-
+|{{sortname|last=Erdrich|first=Louise}}
+|''{{sortname|1=The|2=Sentence|link=The Sentence (novel)}}''
+|Shortlist
+|<ref name="books+publishing" />
+|-
+|{{sortname|last=Mason|first=Meg}}
+|''Sorrow and Bliss''
+|Shortlist
+|<ref name="books+publishing" />
+|-
+|{{sortname|last=Shafak|first=Elif}}
+|''{{sortname|1=The|2=Island of Missing Trees|link=The Island of Missing Trees}}''
+|Shortlist
+|<ref name="books+publishing" />
+|-
+|{{sortname|last=Shipstead|first=Maggie}}
+|''[[Great Circle (novel)|Great Circle]]''
+|Shortlist
+|<ref name="books+publishing" />
+
+|-  style=background:#cddeff   
+! scope=rowgroup rowspan="6" |[[2024 in literature|2024]]
+|   {{sortname|last= Ganeshananthan|first= V. V.}}
+| ''[[Brotherless Night]]''
+| Winner
+|<ref>{{Cite news |last=Creamer |first=Ella |date=2024-04-24 |title=Anne Enright, Kate Grenville and Isabella Hammad shortlisted for Women's prize for fiction |url=https://www.theguardian.com/books/2024/apr/24/womens-prize-for-fiction-shortlist-anne-enright-kate-grenville-isabella-hammad |access-date=2024-04-24 |work=The Guardian |language=en-GB |issn=0261-3077}}</ref>
+|-
+|{{sortname|last= Enright|first= Anne}}
+|''The Wren, The Wren''
+| Shortlist 
+|<ref name =ali>{{Cite news |last=Ali |first=Monica|author-link=Monica Ali |date=2024-04-24 |title='Six spellbinding and thought-provoking novels': why we chose the Women's prize for fiction shortlist |url=https://www.theguardian.com/books/2024/apr/24/womens-prize-for-fiction-shortlist-why-we-chose-monica-ali |access-date=2024-04-24 |work=The Guardian |language=en-GB |issn=0261-3077}}</ref>
+|-
+|{{sortname|last= Grenville|first= Kate}}
+|''[[Restless Dolly Maunder]]''
+|Shortlist
+|<ref name=ali/>
+|-
+|{{sortname|last= Hammad|first= Isabella}}
+|''[[Enter Ghost]] ''
+|Shortlist
+|<ref name=ali/>
+|-
+|{{sortname|last= Kilroy|first= Claire}}
+|''Soldier Sailor''
+|Shortlist
+|<ref name=ali/>
+|-
+|{{sortname|last= Lescure|first= Aube Rey}}
+|''River East, River West''{{Efn|''River East, River West'' is Aube Rey Lescure's debut novel.}}
+|Shortlist
+|<ref name=ali/>
+|-  style=background:#cddeff   
+! scope=rowgroup rowspan="6" |[[2025 in literature|2025]]
+|   {{sortname|last=van der Wouden|first=Yael}}
+| ''[[The Safekeep]]''
+| Winner
+|<ref>{{Cite news |last1=Creamer |first1=Ella |last2=Knight |first2=Lucy |date=June 12, 2025 |title=Women's prize for fiction goes to debut novelist Yael van der Wouden's The Safekeep |url=https://www.theguardian.com/books/2025/jun/12/womens-prize-debut-yael-van-der-wouden-the-safekeep-rachel-clarke-the-story-of-a-heart |access-date=June 12, 2025 |work=[[The Guardian]] |issn=0261-3077 |archive-date=12 June 2025 |archive-url=https://archive.today/20250612191436/https://www.theguardian.com/books/2025/jun/12/womens-prize-debut-yael-van-der-wouden-the-safekeep-rachel-clarke-the-story-of-a-heart |url-status=live }}</ref>
+|-
+|{{sortname|Aria|Aber}}
+|''[[Good Girl (novel)|Good Girl]]''
+|Shortlist
+|<ref name=":0">{{Cite web |last=Schaub |first=Michael |date=April 2, 2025 |title=The Women's Prize for Fiction Shortlist Announced |url=https://www.kirkusreviews.com/news-and-features/articles/the-womens-prize-for-fiction-shortlist-announced/ |access-date=2025-04-05 |website=[[Kirkus Reviews]] |language=en |archive-date=2 April 2025 |archive-url=https://web.archive.org/web/20250402194717/https://www.kirkusreviews.com/news-and-features/articles/the-womens-prize-for-fiction-shortlist-announced/ |url-status=live }}</ref>
+|-
+|{{sortname|Miranda|July}}
+|''[[All Fours (novel)|All Fours]]''
+|Shortlist
+|<ref name=":0" />
+|-
+|{{sortname|Sanam|Mahloudji}}
+|''{{Sort|Persians, The|The Persians}}''
+|Shortlist
+|<ref name=":0" />
+|-
+|{{sortname|Elizabeth|Strout}}
+|''Tell Me Everything''
+|Shortlist
+|<ref name=":0" />
+|-
+|{{sortname|Nussaibah|Younis}}
+|''Fundamentally''
+|Shortlist
+|<ref name=":0" />
+|-style=background:#cddeff
+! rowspan="6" |[[2026 in literature|2026]]
+|{{sortname|Virginia|Evans}}
+|''[[The Correspondent (novel)|The Correspondent]]''
+|Winner
+|<ref>{{Cite web |last=Schaub |first=Michael |date=2026-06-11 |title=Winners of the 2026 Women’s Prizes Revealed |url=https://www.kirkusreviews.com/news-and-features/articles/winners-of-the-2026-womens-prizes-revealed/ |access-date=2026-06-11 |website=[[Kirkus Reviews]] |language=en}}</ref>
+|-
+|{{sortname|Susan|Choi}}
+|''[[Flashlight (novel)|Flashlight]]''
+|Shortlist
+|<ref name=":1">{{Cite web |date=2026-04-23 |title=Awards: Women's Prize for Fiction Shortlist; Hugo Finalists |url=https://www.shelf-awareness.com/issue.html?issue=5214 |access-date=2026-04-25 |website=[[Shelf Awareness ]] |archive-date=27 April 2026 |archive-url=https://web.archive.org/web/20260427061657/https://www.shelf-awareness.com/issue.html%3Fissue%3D5214 |url-status=live }}</ref>
+|-
+|{{sortname|Addie E|Citchens}}
+|''Dominion''
+|Shortlist
+|<ref name=":1" />
+|-
+|{{sortname|Marcia|Hutchinson}}
+|''The Mercy Step''
+|Shortlist
+|<ref name=":1" />
+|-
+|{{sortname|Rozie|Kelly}}
+|''Kingfisher''
+|Shortlist
+|<ref name=":1" />
+|-
+|{{sortname|Lily|King}}
+|''[[Heart the Lover]]''
+|Shortlist
+|<ref name=":1" />
+|}
+
+<!-- TEMPLATE FOR YEAR:
+
+Example title: {{sortname|1=The|2=Sentence|link=The Sentence (novel)}}
+
+|-  style=background:#cddeff   
+! scope=rowgroup rowspan="6" |[[2023 in literature|2023]]
+|{{sortname|last= |first= }}
+|''[[ ]]''
+| Finalist 
+|<ref> </ref>
+|-
+|{{sortname|last= |first= }}
+|''[[ ]] ''
+|Finalist
+|<ref name= />
+|-
+|{{sortname|last= |first= }}
+|''[[ ]]''
+|Finalist
+|<ref name= />
+|-
+|{{sortname|last= |first= }}
+|''[[ ]] ''
+|Finalist
+|<ref name=  />
+|-
+|{{sortname|last= |first= }}
+|''[[ ]]}''
+|Finalist
+|<ref name=" " />
+|-
+|{{sortname|last= |first= }}
+|''[[ ]]''
+|Finalist
+|<ref name=" " />
+
+-->== Notes ==

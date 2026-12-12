@@ -1,0 +1,238 @@
+import { MetadataProviderKey, type MetadataCandidate, type MetadataField } from '@bookorbit/types';
+import { Logger } from '@nestjs/common';
+import { from } from 'rxjs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createTestExecutor } from '../../metadata-cache/test-helpers';
+import { MetadataFetchService, type MetadataSearchEvent } from '../../metadata-fetch/metadata-fetch.service';
+import { ProviderRegistry } from '../../metadata-fetch/provider-registry';
+import { ProviderThrottleTracker } from '../../metadata-fetch/provider-throttle.tracker';
+import type { MetadataProvider } from '../../metadata-fetch/providers/metadata-provider';
+import { MetadataPreferenceResolver } from '../../metadata-preferences/metadata-preference-resolver';
+import { workKey } from '../pipeline/work-identity';
+import { AwardMatcherService } from './award-matcher.service';
+import type { AwardBook } from './award-parser';
+
+const { AMAZON, AUDIBLE, COMICVINE, GOODREADS, GOOGLE, HARDCOVER, OPEN_LIBRARY } = MetadataProviderKey;
+const BOOK: AwardBook = { title: 'The Everlasting', authors: ['Alix E. Harrow'], result: 'winner' };
+
+function found(provider: MetadataProviderKey, fields: Partial<MetadataCandidate> = {}): MetadataSearchEvent {
+  return { kind: 'candidate', candidate: { provider, providerId: '1', title: BOOK.title, authors: BOOK.authors, ...fields } };
+}
+
+function setup(events: MetadataSearchEvent[], order: Partial<Record<MetadataField, MetadataProviderKey[]>> = {}) {
+  const preferences = new MetadataPreferenceResolver().getDefaultPreferences();
+  for (const [field, providers] of Object.entries(order)) preferences.fields[field as MetadataField].providers = providers;
+  const search = vi.fn<MetadataFetchService['search']>(() => from(events));
+  return { search, matcher: new AwardMatcherService({ search }, { getGlobal: () => Promise.resolve(preferences) }) };
+}
+
+describe('AwardMatcherService', () => {
+  beforeEach(() => {
+    for (const level of ['log', 'warn'] as const) vi.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('sends only the title and first author, to every provider', async () => {
+    const { matcher, search } = setup([]);
+    await matcher.match({ ...BOOK, authors: ['T. Kingfisher', 'Ursula Vernon'] });
+
+    expect(search).toHaveBeenCalledExactlyOnceWith({
+      title: 'The Everlasting',
+      author: 'T. Kingfisher',
+      mediaKind: 'ebook',
+      includeAudiobookProviders: true,
+    });
+  });
+
+  it('merges two providers under the title and authors of the award page', async () => {
+    const { matcher } = setup([
+      found(AUDIBLE, {
+        title: 'The Everlasting: A Novel',
+        authors: ['Alix E. Harrow', 'Someone Else'],
+        audibleId: 'b0everlast',
+        coverUrl: 'https://audible.test/cover.jpg',
+        description: 'From Audible',
+        publishedYear: 2026,
+      }),
+      found(GOODREADS, {
+        coverUrl: 'https://goodreads.test/cover.jpg',
+        description: '<p>From <b>Goodreads</b></p>',
+        isbn10: '0-306-40615-2',
+        seriesName: 'A Series',
+        seriesIndex: '2',
+        publishedYear: 2025,
+      }),
+    ]);
+
+    expect(await matcher.match(BOOK)).toEqual({
+      item: {
+        workKey: workKey(BOOK),
+        title: 'The Everlasting',
+        subtitle: null,
+        authors: ['Alix E. Harrow'],
+        seriesName: 'A Series',
+        seriesIndex: '2',
+        coverUrl: 'https://goodreads.test/cover.jpg',
+        year: 2025,
+        description: 'From Goodreads',
+        audibleId: 'B0EVERLAST',
+        isbn13: '9780306406157',
+        language: null,
+        reason: { kind: 'award', result: 'winner' },
+      },
+      matched: true,
+      failed: false,
+    });
+  });
+
+  it("follows each field's provider order, then puts the others last", async () => {
+    const fields = (name: string) => ({ coverUrl: `https://${name}.test/cover.jpg`, description: name });
+    const events = [found(HARDCOVER, fields('hardcover')), found(GOOGLE, fields('google')), found(AMAZON, fields('amazon'))];
+
+    const { matcher } = setup(events, { cover: [AMAZON, GOOGLE], description: [GOOGLE, AMAZON] });
+    expect((await matcher.match(BOOK)).item).toMatchObject({ coverUrl: 'https://amazon.test/cover.jpg', description: 'google' });
+
+    const unlisted = setup(events, { cover: [OPEN_LIBRARY, GOOGLE] });
+    expect((await unlisted.matcher.match(BOOK)).item.coverUrl).toBe('https://google.test/cover.jpg');
+  });
+
+  it.each([
+    { title: 'The Everlasting: Study Guide' },
+    { title: 'The Everlasting - Summary and Analysis' },
+    { title: 'The Everlasting: The Graphic Novel' },
+    { title: 'The Everlasting (Sneak Peek)' },
+    { title: 'The Everlasting', subtitle: 'A Reader’s Workbook' },
+  ])('rejects a companion that lists the real author: $title $subtitle', async (fields) => {
+    const { matcher } = setup([found(GOOGLE, { ...fields, isbn13: '9780306406157' })]);
+    expect(await matcher.match(BOOK)).toMatchObject({ matched: false, item: { isbn13: null } });
+  });
+
+  it('accepts an award title that itself uses a companion word', async () => {
+    const book = { ...BOOK, title: 'Analysis of a Murder' };
+    const { matcher } = setup([found(GOOGLE, { title: book.title })]);
+    expect((await matcher.match(book)).matched).toBe(true);
+  });
+
+  it('prefers the exact title to one that only starts with it, whatever the provider order', async () => {
+    const { matcher } = setup(
+      [
+        found(AMAZON, { title: 'The Everlasting: Book Two', isbn13: '9780306406157' }),
+        found(GOOGLE, { title: 'The Everlasting: A Novel', isbn13: '9781250799081' }),
+      ],
+      { isbn: [AMAZON, GOOGLE] },
+    );
+    expect((await matcher.match(BOOK)).item.isbn13).toBe('9781250799081');
+  });
+
+  it("prefers the work's first year to an edition's", async () => {
+    const { matcher } = setup([found(GOODREADS, { publishedYear: 2026 }), found(OPEN_LIBRARY, { originalPublishedYear: 2025 })]);
+    expect((await matcher.match(BOOK)).item.year).toBe(2025);
+  });
+
+  it('takes the series name and number from one provider', async () => {
+    const { matcher } = setup([found(GOODREADS, { seriesName: 'Standalone' }), found(AMAZON, { seriesName: 'Other', seriesIndex: '3' })]);
+    expect((await matcher.match(BOOK)).item).toMatchObject({ seriesName: 'Standalone', seriesIndex: null });
+  });
+
+  it.each([
+    ['another author', { authors: ['Someone Else'] }],
+    ['no author', { authors: undefined }],
+    ['no title', { title: undefined }],
+    ['a study guide', { title: 'Study Guide: The Everlasting', authors: ['BookRags', 'Alix E. Harrow'] }],
+    ['a box set', { title: 'The Everlasting (Boxed Set)' }],
+    ['a dramatized edition', { title: 'The Everlasting (Dramatized Adaptation)' }],
+    ['a comic', { mediaKind: 'comic' as const }],
+    ['a ComicVine record', { provider: COMICVINE }],
+    ['an edition in another language', { language: 'Spanish' }],
+    ['an edition with another language code', { language: 'spa' }],
+  ])('rejects %s and still gives the book', async (_name, fields) => {
+    const { matcher } = setup([
+      found(GOODREADS, { coverUrl: 'https://goodreads.test/wrong.jpg', description: 'Wrong', publishedYear: 1999, ...fields }),
+    ]);
+
+    const { item, matched, failed } = await matcher.match({ ...BOOK, result: 'nominee' });
+
+    expect({ matched, failed }).toEqual({ matched: false, failed: false });
+    expect(item).toEqual({
+      workKey: workKey(BOOK),
+      title: 'The Everlasting',
+      subtitle: null,
+      authors: ['Alix E. Harrow'],
+      seriesName: null,
+      seriesIndex: null,
+      coverUrl: null,
+      year: null,
+      description: null,
+      audibleId: null,
+      isbn13: null,
+      language: null,
+      reason: { kind: 'award', result: 'nominee' },
+    });
+  });
+
+  it('ignores an Audible ID or ISBN that is not valid', async () => {
+    const { matcher } = setup([found(GOODREADS, { audibleId: '../x', isbn13: '9780000000000' })]);
+    expect((await matcher.match(BOOK)).item).toMatchObject({ audibleId: null, isbn13: null });
+  });
+
+  it.each(['English', 'en', 'eng', 'en-GB', 'und', undefined])('accepts a candidate whose language is %s', async (language) => {
+    expect(await setup([found(GOODREADS, { language })]).matcher.match(BOOK)).toMatchObject({ matched: true });
+  });
+
+  it.each([
+    ['978-0', { isbn13: '9780306406157' }, '9780306406157'],
+    ['978-1', { isbn13: '9781861972712' }, '9781861972712'],
+    ['979-8', { isbn13: '9798602405453' }, '9798602405453'],
+    ['a Spanish group', { isbn13: '9788437604947' }, null],
+    ['a French 979 group', { isbn13: '9791090636071' }, null],
+    ['a Spanish ISBN-10', { isbn10: '843760494X' }, null],
+  ])('takes an ISBN only from the English-language groups: %s', async (_name, fields, isbn13) => {
+    expect((await setup([found(GOODREADS, fields)]).matcher.match(BOOK)).item.isbn13).toBe(isbn13);
+  });
+
+  it('looks past a foreign ISBN to one in an English-language group', async () => {
+    const { matcher } = setup([found(AMAZON, { isbn13: '9788437604947', isbn10: '0306406152' }), found(GOODREADS, { isbn13: '9781861972712' })], {
+      isbn: [AMAZON, GOODREADS],
+    });
+    expect((await matcher.match(BOOK)).item.isbn13).toBe('9780306406157');
+  });
+
+  it.each(['failed', 'throttled', 'timeout'] as const)('reports a provider that ended as %s', async (outcome) => {
+    const status: MetadataSearchEvent = { kind: 'status', status: { provider: AMAZON, outcome } };
+
+    expect(await setup([status]).matcher.match(BOOK)).toMatchObject({ matched: false, failed: true });
+    expect(await setup([status, found(GOODREADS)]).matcher.match(BOOK)).toMatchObject({ matched: true, failed: true });
+  });
+
+  it('does not wait for a provider that never answers', async () => {
+    vi.useFakeTimers();
+    const provider = (key: MetadataProviderKey, search: MetadataProvider['search']): MetadataProvider => ({
+      key,
+      label: key,
+      identifiable: false,
+      search,
+    });
+    const unused = null as never;
+    const service = new MetadataFetchService(
+      new ProviderRegistry([
+        provider(AMAZON, () => new Promise(() => undefined)),
+        provider(GOODREADS, () => Promise.resolve([{ provider: GOODREADS, providerId: '1', title: BOOK.title, authors: BOOK.authors }])),
+      ]),
+      new ProviderThrottleTracker(),
+      unused,
+      createTestExecutor().executor,
+      unused,
+    );
+    const preferences = new MetadataPreferenceResolver().getDefaultPreferences();
+
+    const match = new AwardMatcherService(service, { getGlobal: () => Promise.resolve(preferences) }).match(BOOK);
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(await match).toMatchObject({ matched: true, failed: true });
+  });
+});
