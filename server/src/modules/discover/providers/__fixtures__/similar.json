@@ -1,0 +1,21 @@
+{
+  "similar_products": [
+    {
+      "asin": "B003P2WO5E",
+      "title": "The Way of Kings",
+      "subtitle": "Book One of the Stormlight Archive",
+      "authors": [{ "name": "Brandon Sanderson" }],
+      "language": "english",
+      "series": [
+        { "asin": "B006K1Q7PO", "title": "The Cosmere", "sequence": "" },
+        { "asin": "B006K1Q7DO", "title": "The Stormlight Archive", "sequence": "1" }
+      ],
+      "product_images": { "500": "https://m.media-amazon.com/images/I/cover.jpg" },
+      "release_date": "2010-08-31",
+      "publisher_summary": "<p>Epic fantasy.</p>",
+      "is_adult_product": false,
+      "content_delivery_type": "SinglePartBook",
+      "rating": { "overall_distribution": { "num_ratings": 1200 } }
+    }
+  ]
+}

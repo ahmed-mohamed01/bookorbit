@@ -1,3 +1,5 @@
+import { discoverSuite } from "./discover-suite.fork.mjs"; // Fork
+
 const TEST_RESULTS_DIR = "../test-results/server";
 
 export const E2E_GLOBAL_CHANGE_PATHS = Object.freeze([
@@ -16,6 +18,7 @@ const SHARED_AUTH_TYPE_PATHS = Object.freeze(["packages/types/src/auth.ts", "pac
 const SHARED_TYPES_PATHS = Object.freeze(["packages/types/src/**"]);
 
 export const E2E_SUITES = Object.freeze({
+  discover: discoverSuite, // Fork
   "djvu-reader": {
     id: "djvu-reader",
     name: "DjVuLibre Reader",

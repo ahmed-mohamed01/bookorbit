@@ -1,0 +1,189 @@
+import { Logger } from '@nestjs/common';
+import { EMPTY_CONTENT_FILTER_RULES, Permission, type BookRequestAvailability, type BookRequestAvailabilityQuery } from '@bookorbit/types';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { describe, expect, it, vi } from 'vitest';
+
+import { PermissionService } from '../../common/services/permission.service';
+import type { RequestUser } from '../../common/types/request-user';
+import { DiscoverOwnershipRepository } from './discover-ownership.repository';
+import { DiscoverOwnershipService } from './discover-ownership.service';
+import type { BuiltItem } from './pipeline/pick-scoring';
+
+const unowned = { ownedBookId: null, requestId: null, requestStatus: null };
+const unavailable = { ownedBookId: null, existingRequestId: null, existingRequestStatus: null, alreadySubscribed: false };
+
+const viewer = {
+  id: 42,
+  isSuperuser: false,
+  permissions: [Permission.BookRequestAccess],
+  contentFilters: EMPTY_CONTENT_FILTER_RULES,
+} as RequestUser;
+
+const item: BuiltItem = {
+  workKey: 'legion',
+  title: 'We Are Legion',
+  subtitle: null,
+  authors: ['Dennis E. Taylor'],
+  audibleId: 'B012345678',
+  isbn13: null,
+  seriesName: null,
+  seriesIndex: null,
+  coverUrl: null,
+  year: null,
+  description: null,
+  language: null,
+  reason: { seedTitle: 'Seed', otherSeedCount: 0 },
+};
+
+const owned = { bookId: 7, title: 'Another edition', authors: [], audibleId: ' b012345678 ', formats: ['epub', 'm4b'] };
+
+function setup(rows: unknown[] = []) {
+  const query = vi.fn<(config: { text: string }, params: unknown[]) => Promise<{ rows: unknown[] }>>().mockResolvedValue({ rows });
+  const findAccessibleLibraryIds = vi.fn<(user: RequestUser) => Promise<number[]>>().mockResolvedValue([17, 23]);
+  const checkAvailability = vi
+    .fn<(items: BookRequestAvailabilityQuery[], user: RequestUser) => Promise<BookRequestAvailability[]>>()
+    .mockImplementation((items) => Promise.resolve(items.map(() => unavailable)));
+  const repository = new DiscoverOwnershipRepository(drizzle({ client: { query } as never }));
+  const service = new DiscoverOwnershipService(repository, { findAccessibleLibraryIds }, { checkAvailability }, new PermissionService());
+  return { service, query, findAccessibleLibraryIds, checkAvailability };
+}
+
+describe('DiscoverOwnershipService', () => {
+  it('matches an owned book by Audible ID in another case', async () => {
+    const { service, query } = setup([owned]);
+    const [pick] = await service.annotate([item], viewer);
+    expect(pick.ebook.ownedBookId).toBe(7);
+    expect(pick.audiobook.ownedBookId).toBe(7);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0][0].text).toContain('upper(trim("book_metadata"."audible_id"))');
+    expect(query.mock.calls[0][1]).toContain('B012345678');
+  });
+
+  it('matches We Are Legion against We Are Legion (We Are Bob) by a shared author', async () => {
+    const { service, query } = setup([
+      { ...owned, bookId: 3, title: 'We Are Legion (We Are Bob)', authors: ['Someone Else'], audibleId: null },
+      { ...owned, title: 'We Are Legion (We Are Bob)', authors: ['Dennis E Taylor'], audibleId: null },
+    ]);
+    const [pick] = await service.annotate([item], viewer);
+    expect(pick.ebook.ownedBookId).toBe(7);
+    expect(query.mock.calls[0][1]).toContain('dennisetaylor');
+  });
+
+  it('marks only the format that is owned', async () => {
+    const { service, query } = setup([{ ...owned, formats: ['m4b'] }]);
+    const [pick] = await service.annotate([item], viewer);
+    expect(pick.ebook).toEqual(unowned);
+    expect(pick.audiobook.ownedBookId).toBe(7);
+    expect(query.mock.calls[0][0].text).toContain('"books"."status" =');
+    expect(query.mock.calls[0][0].text).toContain('"book_files"."role" =');
+    expect(query.mock.calls[0][1]).toEqual(expect.arrayContaining(['content', 'present', 'm4b']));
+  });
+
+  it('makes a book in a library the user cannot see indistinguishable from an absent book in both formats', async () => {
+    const missing = setup();
+    const hidden = setup();
+    hidden.checkAvailability.mockImplementation((queries) => Promise.resolve(queries.map(() => ({ ...unavailable, ownedBookId: 90 }))));
+    const picks = await hidden.service.annotate([item], viewer);
+    expect(picks).toEqual(await missing.service.annotate([item], viewer));
+    expect(picks[0]).toMatchObject({ ebook: unowned, audiobook: unowned });
+    expect(hidden.findAccessibleLibraryIds).toHaveBeenCalledWith(viewer);
+    expect(hidden.query.mock.calls[0][0].text).toContain('"books"."library_id" in');
+    expect(hidden.query.mock.calls[0][1]).toEqual(expect.arrayContaining([17, 23]));
+  });
+
+  it('returns the same active request fields with an absent book or an inaccessible copy', async () => {
+    const missing = setup();
+    const hidden = setup();
+    const requested = { ...unavailable, existingRequestId: 34, existingRequestStatus: 'approved' } satisfies BookRequestAvailability;
+    missing.checkAvailability.mockResolvedValueOnce([requested, requested]);
+    hidden.checkAvailability.mockResolvedValueOnce([
+      { ...requested, ownedBookId: 11 },
+      { ...requested, ownedBookId: 12 },
+    ]);
+    const picks = await hidden.service.annotate([item], viewer);
+    expect(picks).toEqual(await missing.service.annotate([item], viewer));
+    expect(picks[0]).toMatchObject({
+      ebook: { ownedBookId: null, requestId: 34, requestStatus: 'approved' },
+      audiobook: { ownedBookId: null, requestId: 34, requestStatus: 'approved' },
+    });
+  });
+
+  it('applies the content filter and ignores upstream ownership in both formats', async () => {
+    const user = { ...viewer, contentFilters: { ...EMPTY_CONTENT_FILTER_RULES, includeTagIds: [91], excludeGenreIds: [92] } };
+    const { service, query, checkAvailability } = setup();
+    checkAvailability.mockImplementation((queries) => Promise.resolve(queries.map(() => ({ ...unavailable, ownedBookId: 90 }))));
+    expect(await service.annotate([item], user)).toEqual([]);
+    expect(checkAvailability).not.toHaveBeenCalled();
+    expect(query.mock.calls[0][0].text).toContain('from "book_tags"');
+    expect(query.mock.calls[0][0].text).toContain('not exists (select 1 from "book_genres"');
+    expect(query.mock.calls[0][1]).toEqual(expect.arrayContaining([91, 92]));
+  });
+
+  it('shows a restricted user owned and allowed books only', async () => {
+    const user = { ...viewer, contentFilters: { ...EMPTY_CONTENT_FILTER_RULES, excludeTagIds: [81] } };
+    const { service, checkAvailability } = setup([owned]);
+    const picks = await service.annotate([{ ...item, audibleId: null, title: 'Other Work' }, item], user);
+    expect(service.isRestricted(user)).toBe(true);
+    expect(service.isRestricted(viewer)).toBe(false);
+    expect(picks.map(({ title }) => title)).toEqual([item.title]);
+    expect(checkAvailability.mock.calls[0][0]).toHaveLength(2);
+  });
+
+  it('splits 60 items into calls of 50 or fewer with stable item and format order', async () => {
+    const { service, query, checkAvailability } = setup();
+    const page = Array.from({ length: 60 }, (_, index) => ({ ...item, title: `Title ${index}` }));
+    await service.annotate(page, viewer);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(checkAvailability.mock.calls.map(([batch]) => batch.length)).toEqual([50, 50, 20]);
+    expect(checkAvailability.mock.calls.flatMap(([batch]) => batch).map(({ title, mediaKind }) => [title, mediaKind])).toEqual(
+      page.flatMap(({ title }) => [
+        [title, 'ebook'],
+        [title, 'audiobook'],
+      ]),
+    );
+  });
+
+  it('carries the request ID and status for the matching format without using availability ownership', async () => {
+    const { service, checkAvailability } = setup();
+    checkAvailability.mockResolvedValueOnce([
+      unavailable,
+      { ...unavailable, ownedBookId: 77, existingRequestId: 91, existingRequestStatus: 'pending' },
+    ]);
+    const [pick] = await service.annotate([item], viewer);
+    expect(pick.ebook).toEqual(unowned);
+    expect(pick.audiobook).toEqual({ ownedBookId: null, requestId: 91, requestStatus: 'pending' });
+    expect(checkAvailability).toHaveBeenCalledExactlyOnceWith(
+      [
+        { title: item.title, author: item.authors[0], isbn13: null, mediaKind: 'ebook' },
+        { title: item.title, author: item.authors[0], isbn13: null, mediaKind: 'audiobook', providerKey: 'audible', providerId: item.audibleId },
+      ],
+      viewer,
+    );
+  });
+
+  it('keeps ownership and empty request fields when a later availability batch fails', async () => {
+    const { service, checkAvailability } = setup([owned]);
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    checkAvailability
+      .mockResolvedValueOnce(Array.from({ length: 50 }, () => ({ ...unavailable, existingRequestId: 34, existingRequestStatus: 'approved' })))
+      .mockRejectedValueOnce(new Error('request lookup failed'));
+    try {
+      const picks = await service.annotate(
+        Array.from({ length: 26 }, () => item),
+        viewer,
+      );
+      expect(picks).toHaveLength(26);
+      expect(picks[0].ebook).toEqual({ ...unowned, ownedBookId: 7 });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('[discover.request_availability] [fail] userId=42'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('does not call availability without the request search permission', async () => {
+    const { service, checkAvailability } = setup();
+    const [pick] = await service.annotate([item], { ...viewer, permissions: [] });
+    expect(pick).toMatchObject({ ebook: unowned, audiobook: unowned });
+    expect(checkAvailability).not.toHaveBeenCalled();
+  });
+});

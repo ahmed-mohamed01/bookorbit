@@ -1063,6 +1063,23 @@ book-move and scanner paths the slot and flag cascade together.
 
 ## Current conflict surface (semantic, `-w`)
 
+### Discover personal picks hooks
+
+Measured with `git diff -w --numstat upstream/main`.
+
+| File                             | Before |  After | Hook                                       |
+| -------------------------------- | -----: | -----: | ------------------------------------------ |
+| `packages/types/src/index.ts`    |   15/3 |   16/3 | Re-exports the Discover response contract. |
+| `server/src/app.module.ts`       |   22/0 |   24/0 | Imports and registers `DiscoverModule`.    |
+| `scripts/e2e/suite-registry.mjs` | 28/112 | 30/112 | Imports and registers the Discover suite.  |
+
+The API, Audible lookups, cache, filtering, scoring, per-user build, refresh scheduler, ownership
+annotation, dismissal aging, preview and table bootstrap live in fork-owned files. Discover uses
+the existing global guards and the services exported by the achievement, library, metadata preferences
+and book request modules. Its routes are recorded in the fork authorization inventory gap
+(`server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json`).
+Lookup failure handling, retry ordering and dismissal scheduling live in the fork-owned module.
+
 ### Late completion sweep and Watchlist pairing hooks
 
 Measured with `git diff -w --numstat upstream/main`.
@@ -1906,6 +1923,98 @@ a book page's Request button do. `monitored-autorequest.service.ts` owns all of 
 
 Both formats must target the same library: upstream never joins a book across libraries unless the
 request names the book.
+
+## Discover personal picks overlay
+
+Discover recommends Audible catalog titles based on each reader's finished and rated books. The
+fork owns `server/src/modules/discover/` (API, catalog pipeline, storage and scheduling) and
+`packages/types/src/discover.ts` (the response contract). The pure pipeline matches works with the shared title helpers and selects seeds from one user's reading rows, folding
+editions by database group key or by title and author, preferring the proper edition's title and
+Audible ID. Work matching ignores leading English articles and trailing edition phrases. The shared
+types barrel has one fork export for the response contract.
+
+Discover uses the existing Audible throttled fetch helper for catalog lookups, with a serial request
+queue and a 14-day cache scoped by Audible domain. Seed match keys hash the folded title and first
+author. The pipeline filters dramatized editions and radio dramas and moves series votes to book one.
+It sums votes within each seed, then takes the best seed total per series voice. Because you read
+rows use the first ten suggestion positions, allow one row per voice and require five picks after filtering.
+Pick reasons and Because headings use the matched Audible title. The builder walks all ordered
+candidates, skipping those already over the library series or author caps before matching, then
+checking the matched Audible primary series as well. It stops at 40 match attempts or 20 accepted
+seeds, capped at two per series and three per author. Displayed titles omit bracketed edition,
+tie-in and narrator notes.
+Seed search strips bracketed title parts, skips excluded editions and uses the most-rated proper
+match, with ties settled by provider order.
+
+An Audible 429, 5xx, network error or timeout stops the build. Other 4xx responses, malformed
+or missing lists and oversized bodies skip the affected seed or series. Failed lookups stay out of
+the cache. If lookup failures skip more than half the attempted seeds, the build stops with a
+source-wide failure and keeps the saved picks. A genuine match miss counts as an attempt and can
+be cached. Build logs report skipped seed and series counts without titles.
+
+The builder reads books with a status or rating for the requested user, including books with
+missing files, and reuses the shared database work key for linked editions. Known books are
+excluded by work identity or Audible ID. An unnumbered title also counts as a started-series
+companion when its title contains a known multiword series token as whole words and shares an author.
+Seeds alternate between rated books and recent unrated finishes. The fork-owned `server/src/scripts/preview-discover.ts`
+runs it with an in-memory cache and a read-only pool. A domain override allows previewing on a
+database copy without provider settings. The command can also list user IDs and their reading
+counts from the same catalog, status and rating tables. Pick output lists each voting voice and
+its seeds' Audible suggestion positions.
+
+`DiscoverModule` boots three fork-owned tables from idempotent SQL in `discover/schema/`.
+
+| Table                     | Contents                                                                                  |
+| ------------------------- | ----------------------------------------------------------------------------------------- |
+| `discover_provider_cache` | JSON text keyed by lookup kind, domain and key. Reads enforce the 14-day TTL.             |
+| `discover_user_state`     | State, sections as JSON text, generation, attempt, due and last-view timestamps per user. |
+| `discover_dismissals`     | Title, authors and creation time keyed by user and server-computed work key.              |
+
+The user foreign keys cascade on deletion. The API uses the current signed-in user on all routes.
+
+| Route                                         | Behavior                                                            |
+| --------------------------------------------- | ------------------------------------------------------------------- |
+| `GET /api/v1/discover`                        | Records the view and returns the current state and visible picks.   |
+| `POST /api/v1/discover/dismissals`            | Stores a dismissal from title and authors and returns its work key. |
+| `DELETE /api/v1/discover/dismissals/:workKey` | Undoes that user's dismissal and returns 204, including on repeat.  |
+
+The GET reads the current Audible switch. While off it returns `source_off` and preserves the
+last saved build. An enabled first view records the view before making it due. A missing or
+over-30-day-old build returns `building` and becomes due. Re-enabling a stored `source_off`
+makes it due and serves fresh saved sections if present. `generatedAt` reports the last good
+build, or null. A completed build without seeds returns `needs_seeds`. The GET hides all dismissed
+picks immediately by work identity, using the work key for author-less dismissals. POST leaves the
+refresh schedule alone. At build start, the refresh applies dismissals older than 24 hours so the
+daily build can fill those slots with eligible picks. Recent dismissals can stay in the saved build
+for immediate undo. DELETE marks the user due so a pick excluded from a saved build becomes eligible
+again on the next build.
+
+Status and rating events use the achievement event emitter and mark an existing row due within
+two minutes. A due mark only moves the timestamp earlier. The minute job claims at most five
+users atomically with a one-hour lease and builds serially. Success schedules the next run in
+24 hours and preserves an earlier due time set during the build. A failed attempt keeps the
+saved build. An unexpected error retries the affected user in one hour and lets the batch continue.
+A source-wide failure stops the batch and defers the remaining claimed users for one hour. The
+failed user retries five minutes after them. The scheduler removes users who have neither viewed
+Discover nor had a session in 30 days until their next view. It uses `reading_sessions.started_at`
+for session activity.
+The daily 03:00 job purges provider cache entries older than 14 days.
+
+Ownership checks use a single page query over present books with eligible content files. The query
+uses the existing library scope and content filter clauses, and finds candidates by normalized Audible
+ID or author before checking work identity. Users with tag or genre filters see only picks they own
+in at least one format. Request annotation uses the request search permission and the existing
+availability service in batches of up to 50 format queries, independently of library ownership.
+If request availability fails, the response keeps picks and ownership with empty request fields.
+
+From `server/`, list readers with `npx tsx --env-file-if-exists=.env src/scripts/preview-discover.ts`
+or append a user ID to preview picks. Append `--audible-domain=com` to supply a catalog domain
+when previewing a copy without provider settings. The preview uses Audible for catalog lookups.
+
+From the repository root, run `pnpm run e2e:run -- discover` against the dedicated PostgreSQL test
+database. The suite in `server/test/discover.e2e-spec.ts` uses `server/test/e2e/app-harness.ts`, stubs
+the Discover Audible client and calls `DiscoverRefreshService.refreshDue()` directly. The interval
+and purge job are disabled in test mode.
 
 ## Web Serials overlay
 

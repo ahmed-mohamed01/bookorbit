@@ -1,0 +1,180 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  ACHIEVEMENT_EVENT_BOOK_RATING_CHANGED,
+  ACHIEVEMENT_EVENT_BOOK_STATUS_CHANGED,
+  AchievementEventsService,
+} from '../achievement/achievement-events.service';
+import type { BuildResult, DiscoverBuilderService } from './discover-builder.service';
+import { DiscoverRefreshService } from './discover-refresh.service';
+import type { DiscoverReadingRepository } from './discover-reading.repository';
+import type { DiscoverStoreRepository } from './discover-store.repository';
+import { DISCOVER_CACHE_TTL_MS } from './discover.constants';
+import { DiscoverSourceError } from './providers/audible-similar.client';
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const now = new Date('2026-12-12T12:00:00Z');
+const result = { state: 'needs_seeds' } satisfies BuildResult;
+
+function setup(nodeEnv = 'production') {
+  const due = new Map<number, Date | null>([[1, null]]);
+  const views = new Map<number, Date>([[1, now]]);
+  const store = {
+    markDue: vi.fn<DiscoverStoreRepository['markDue']>().mockImplementation((id, date) => {
+      const current = due.get(id);
+      if (current === null || (current && date < current)) due.set(id, date);
+      return Promise.resolve();
+    }),
+    takeDue: vi.fn<DiscoverStoreRepository['takeDue']>().mockImplementation((date, limit) => {
+      const ids = [...due]
+        .filter(([, at]) => at && at <= date)
+        .slice(0, limit)
+        .map(([id]) => id);
+      for (const id of ids) due.set(id, new Date(date.getTime() + HOUR));
+      return Promise.resolve(ids);
+    }),
+    clearDue: vi.fn<(id: number, cutoff: Date) => Promise<void>>().mockImplementation((id) => {
+      due.set(id, null);
+      return Promise.resolve();
+    }),
+    recordFailure: vi.fn<DiscoverStoreRepository['recordFailure']>().mockResolvedValue(undefined),
+    deferDue: vi.fn<(ids: number[], at: Date) => Promise<void>>().mockResolvedValue(undefined),
+    saveBuild: vi.fn<DiscoverStoreRepository['saveBuild']>().mockResolvedValue(undefined),
+    purgeCache: vi.fn<DiscoverStoreRepository['purgeCache']>().mockResolvedValue(undefined),
+    dismissals: vi.fn<DiscoverStoreRepository['dismissals']>().mockResolvedValue([]),
+  };
+  const reading = {
+    hasRecentActivity: vi.fn<(id: number, cutoff: Date) => Promise<boolean>>().mockImplementation((id, cutoff) => {
+      const view = views.get(id);
+      return Promise.resolve(!!view && view >= cutoff);
+    }),
+  };
+  const builder = { build: vi.fn<DiscoverBuilderService['build']>().mockResolvedValue(result) };
+  const events = new AchievementEventsService();
+  const service = new DiscoverRefreshService(
+    events,
+    store as unknown as DiscoverStoreRepository,
+    reading as unknown as DiscoverReadingRepository,
+    builder as unknown as DiscoverBuilderService,
+    { nodeEnv },
+  );
+  service.onModuleInit();
+  return { service, store, builder, events, views, due };
+}
+
+describe('DiscoverRefreshService', () => {
+  beforeEach(() => vi.useFakeTimers({ now }));
+  afterEach(() => vi.useRealTimers());
+
+  it('coalesces ten quick changes into one rebuild and saves the build with its start and end times', async () => {
+    const { events, service, store, builder } = setup();
+    builder.build.mockImplementation(() => {
+      vi.advanceTimersByTime(5_000);
+      return Promise.resolve(result);
+    });
+    for (let i = 0; i < 10; i++) events.emit(i % 2 ? ACHIEVEMENT_EVENT_BOOK_STATUS_CHANGED : ACHIEVEMENT_EVENT_BOOK_RATING_CHANGED, { userId: 1 });
+    await service.tick();
+    vi.advanceTimersByTime(2 * MINUTE);
+    await service.tick();
+    await service.tick();
+    expect(builder.build).toHaveBeenCalledExactlyOnceWith(1, []);
+    expect(store.saveBuild).toHaveBeenCalledExactlyOnceWith(
+      1,
+      result,
+      new Date(now.getTime() + 2 * MINUTE),
+      new Date(now.getTime() + 2 * MINUTE + 5_000),
+    );
+    service.onModuleDestroy();
+    expect(events.listenerCount(ACHIEVEMENT_EVENT_BOOK_STATUS_CHANGED)).toBe(0);
+    expect(events.listenerCount(ACHIEVEMENT_EVENT_BOOK_RATING_CHANGED)).toBe(0);
+  });
+
+  it('ignores a user who never opened Discover', async () => {
+    const { events, service, store, builder } = setup();
+    events.emit(ACHIEVEMENT_EVENT_BOOK_RATING_CHANGED, { userId: 2 });
+    expect(store.markDue).toHaveBeenCalledWith(2, new Date(now.getTime() + 2 * MINUTE));
+    vi.advanceTimersByTime(2 * MINUTE);
+    await service.tick();
+    expect(builder.build).not.toHaveBeenCalled();
+  });
+
+  it('passes only dismissals older than 24 hours at build start to the builder', async () => {
+    const { service, store, builder, due } = setup();
+    const dismissals = [{ workKey: 'work-one', title: 'A book', authors: ['An Author'] }];
+    store.dismissals.mockResolvedValue(dismissals);
+    due.set(1, now);
+
+    await service.tick();
+
+    expect(store.dismissals).toHaveBeenCalledExactlyOnceWith(1, new Date(now.getTime() - DAY));
+    expect(builder.build).toHaveBeenCalledExactlyOnceWith(1, dismissals);
+  });
+
+  it('never overlaps itself and claims at most five users', async () => {
+    const { service, store, builder, due } = setup();
+    let completeBuild!: (result: BuildResult) => void;
+    const build = new Promise<BuildResult>((resolve) => {
+      completeBuild = resolve;
+    });
+    due.set(1, now);
+    builder.build.mockReturnValueOnce(build);
+    const run = service.tick();
+    await service.tick();
+    completeBuild(result);
+    await run;
+    expect(store.takeDue).toHaveBeenCalledExactlyOnceWith(now, 5);
+    expect(builder.build).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops on a source-wide failure and retries the remaining users five minutes before the failed user', async () => {
+    const { service, store, builder } = setup();
+    store.takeDue.mockResolvedValue([1, 2, 3]);
+    builder.build.mockImplementationOnce(() => {
+      vi.advanceTimersByTime(10_000);
+      return Promise.reject(new DiscoverSourceError('Unavailable', 'source'));
+    });
+    await service.tick();
+    const failedAt = new Date(now.getTime() + 10_000);
+    const retryAt = new Date(failedAt.getTime() + HOUR);
+    expect(builder.build).toHaveBeenCalledTimes(1);
+    expect(store.recordFailure).toHaveBeenCalledExactlyOnceWith(1, new Date(retryAt.getTime() + 5 * MINUTE), failedAt);
+    expect(store.deferDue).toHaveBeenCalledExactlyOnceWith([2, 3], retryAt);
+    expect(store.saveBuild).not.toHaveBeenCalled();
+  });
+
+  it('clears the due time of a user inactive for 31 days', async () => {
+    const { service, store, builder, views, due } = setup();
+    due.set(1, now);
+    views.set(1, new Date(now.getTime() - 31 * DAY));
+    await service.tick();
+    expect(store.clearDue).toHaveBeenCalledExactlyOnceWith(1, new Date(now.getTime() - 30 * DAY));
+    expect(due.get(1)).toBeNull();
+    expect(builder.build).not.toHaveBeenCalled();
+  });
+
+  it('records an unexpected error and goes on to the next user', async () => {
+    const { service, store, builder, views } = setup();
+    views.set(2, now);
+    store.takeDue.mockResolvedValue([1, 2]);
+    builder.build.mockRejectedValueOnce(new Error('Unexpected'));
+    await service.tick();
+    expect(store.recordFailure).toHaveBeenCalledExactlyOnceWith(1, new Date(now.getTime() + HOUR), now);
+    expect(store.saveBuild).toHaveBeenCalledExactlyOnceWith(2, result, now, now);
+    expect(store.deferDue).not.toHaveBeenCalled();
+  });
+
+  it('purges at the cache TTL and skips both scheduled jobs in test mode', async () => {
+    const normal = setup();
+    await normal.service.purgeCache();
+    expect(normal.store.purgeCache).toHaveBeenCalledExactlyOnceWith(new Date(now.getTime() - DISCOVER_CACHE_TTL_MS));
+    const test = setup('test');
+    await test.service.tick();
+    await test.service.purgeCache();
+    expect(test.store.takeDue).not.toHaveBeenCalled();
+    expect(test.store.purgeCache).not.toHaveBeenCalled();
+    await test.service.refreshDue();
+    expect(test.store.takeDue).toHaveBeenCalledExactlyOnceWith(now, 5);
+  });
+});

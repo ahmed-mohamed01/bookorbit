@@ -1,0 +1,10 @@
+{
+  "product": {
+    "relationships": [
+      { "asin": "B003P2WO5E", "sequence": "1", "relationship_to_product": "child", "relationship_type": "series" },
+      { "asin": "B003P2WO5F", "sequence": "2", "relationship_to_product": "child", "relationship_type": "series" },
+      { "asin": "B003P2WO5G", "sequence": "1", "relationship_to_product": "parent", "relationship_type": "series" },
+      { "asin": "B003P2WO5H", "sequence": "1", "relationship_to_product": "child", "relationship_type": "bundle" }
+    ]
+  }
+}
