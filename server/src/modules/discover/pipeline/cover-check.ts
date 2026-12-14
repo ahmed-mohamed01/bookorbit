@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import sharp from 'sharp';
 
+import { ensureSafeUrl } from '../../../common/utils/ssrf.utils';
 import { GoogleCoverValidator } from '../../metadata-fetch/providers/google/google-cover-validator';
 import { looksLikeTextPage } from './text-page-cover';
 
@@ -11,6 +12,8 @@ const FETCH_TIMEOUT_MS = 4_000;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 30_000_000;
 const THUMB_SIZE = 64;
+/** Narrower than this, a cover is a thumbnail that blurs at card size. */
+export const MIN_COVER_WIDTH = 300;
 
 async function readBounded(body: ReadableStream<Uint8Array>): Promise<Buffer | null> {
   const reader = body.getReader();
@@ -42,8 +45,8 @@ export function isGoogleBooksCover(url: string | null | undefined): url is strin
 
 /** Saved details carry this marker once their cover has been judged, so each is judged once. */
 export interface CoverCheckState {
-  /** 2 once judged with the text-page check too. A plain `true` was judged without it and is judged again. */
-  coverChecked?: true | 2;
+  /** 3 once judged with the size check too. `true` and 2 were judged with fewer checks and are judged again. */
+  coverChecked?: true | 2 | 3;
   /** When an indefinite check may be tried again. Never sent. */
   coverRetryAt?: string;
   /** Set once a book saved without a cover has been looked up again, so that happens once. */
@@ -64,18 +67,18 @@ export function needsCoverSearch(
 }
 
 export function coverJudged({ coverChecked }: CoverCheckState): boolean {
-  return coverChecked === 2;
+  return coverChecked === 3;
 }
 
 export function needsCoverCheck(coverUrl: string | null | undefined, state: CoverCheckState, now: number): boolean {
   const { coverRetryAt } = state;
-  return !coverJudged(state) && isGoogleBooksCover(coverUrl) && (!coverRetryAt || Date.parse(coverRetryAt) <= now);
+  return !coverJudged(state) && !!coverUrl && (!coverRetryAt || Date.parse(coverRetryAt) <= now);
 }
 
 /** When the next check of a still-unchecked cover is due, or null when none is. */
 export function nextCoverCheck(coverUrl: string | null | undefined, state: CoverCheckState, now: Date): string | null {
   const { coverRetryAt } = state;
-  return !coverJudged(state) && isGoogleBooksCover(coverUrl) ? (coverRetryAt ?? now.toISOString()) : null;
+  return !coverJudged(state) && coverUrl ? (coverRetryAt ?? now.toISOString()) : null;
 }
 
 /** Whether a lookup that ended with [coverUrl] asked every provider for a cover and need not ask again. */
@@ -93,31 +96,43 @@ export function retryCoverCheckAt(now: number): string {
 export class DiscoverCoverCheck {
   private readonly validator = new GoogleCoverValidator();
 
-  /** Whether the cover is a real picture. An indefinite answer is "unknown", never "placeholder". */
+  /**
+   * Whether the cover is a real picture, wide enough to show sharp on a card. A thumbnail counts as a
+   * placeholder, so another provider's cover is used. An indefinite answer is "unknown", never "placeholder".
+   */
   async verdict(url: string): Promise<CoverVerdict> {
-    // The validator's public method cannot tell an indefinite answer from a usable one.
-    const usable = await (this.validator as unknown as { isUsable(url: string): Promise<boolean | null> }).isUsable(url);
-    if (usable === null) return 'unknown';
-    if (!usable) return 'placeholder';
-    // Google sometimes gives a scan of a text page when it has no cover.
-    const page = await this.isTextPage(url);
-    return page === null ? 'unknown' : page ? 'placeholder' : 'real';
+    const google = isGoogleBooksCover(url);
+    if (google) {
+      // The validator's public method cannot tell an indefinite answer from a usable one.
+      const usable = await (this.validator as unknown as { isUsable(url: string): Promise<boolean | null> }).isUsable(url);
+      if (usable === null) return 'unknown';
+      if (!usable) return 'placeholder';
+    }
+    const image = await this.inspect(url, google);
+    if (!image) return 'unknown';
+    return image.width < MIN_COVER_WIDTH || image.textPage ? 'placeholder' : 'real';
   }
 
-  private async isTextPage(url: string): Promise<boolean | null> {
-    if (!isGoogleBooksCover(url)) return null;
+  private async inspect(url: string, google: boolean): Promise<{ width: number; textPage: boolean } | null> {
     try {
+      // Provider and list covers come from outside, so none may point the server at a private address.
+      if (!google && (await ensureSafeUrl(url)).protocol !== 'https:') return null;
       const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
       if (!response.ok || !response.body) return null;
       const bytes = await readBounded(response.body);
       if (!bytes) return null;
-      const { data, info } = await sharp(bytes, { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'error' })
+      const image = sharp(bytes, { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'error' });
+      const { width } = await image.metadata();
+      if (!width) return null;
+      if (!google) return { width, textPage: false };
+      // Google sometimes gives a scan of a text page when it has no cover.
+      const { data, info } = await image
         .resize(THUMB_SIZE, THUMB_SIZE, { fit: 'inside' })
         .flatten({ background: '#ffffff' })
         .toColourspace('srgb')
         .raw()
         .toBuffer({ resolveWithObject: true });
-      return looksLikeTextPage(data, info.channels);
+      return { width, textPage: looksLikeTextPage(data, info.channels) };
     } catch {
       return null;
     }

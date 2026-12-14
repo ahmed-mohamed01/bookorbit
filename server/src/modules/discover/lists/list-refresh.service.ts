@@ -29,9 +29,12 @@ const MATCH_RETRY_MS = 60 * 60 * 1000;
 /** Failed lookups in one tick, with none succeeding, that count as an outage rather than a few unknown books. */
 export const OUTAGE_LOOKUPS = 3;
 
-/** [detail] with the list's own cover, when the source has one: it is the picture the list shows. */
+/**
+ * [detail] with the list's own cover, when the source has one: it is the picture the list shows. A judged cover
+ * stays, since its lookup tried the list's cover first and found it too small.
+ */
 export function withSourceCover(detail: ListDetail, book: ListBook): ListDetail {
-  if (!book.coverUrl || detail.coverUrl === book.coverUrl) return detail;
+  if (!book.coverUrl || detail.coverUrl === book.coverUrl || coverJudged(detail)) return detail;
   const rest = { ...detail };
   delete rest.coverChecked;
   delete rest.coverRetryAt;
@@ -222,7 +225,7 @@ export class ListRefreshService {
     if (!detail || (!!detail.retryAt && Date.parse(detail.retryAt) <= tick.started) || needsCoverSearch(detail.coverUrl, detail, tick.started)) {
       return want.lookups ? 'lookup' : null;
     }
-    // A Google Books cover saved before Discover judged them may be the "image not available" picture.
+    // A cover saved before Discover judged them may be Google's "image not available" picture or a thumbnail.
     if (needsCoverCheck(detail.coverUrl, detail, tick.started)) return want.covers ? 'cover' : null;
     return null;
   }
@@ -285,7 +288,7 @@ export class ListRefreshService {
       };
       if (!result.failed && coverSearched(item.coverUrl)) item.coverSought = true;
       if (result.coverChecked && item.coverUrl) item.coverChecked = result.coverChecked;
-      return withSourceCover(item, book);
+      return item;
     } catch {
       return null;
     }
@@ -304,8 +307,8 @@ export class ListRefreshService {
     const verdict = await this.covers.verdict(detail.coverUrl!).catch(() => 'unknown' as const);
     const rest = { ...detail };
     delete rest.coverRetryAt;
-    if (verdict === 'real') return { ...rest, coverChecked: 2 };
-    if (verdict === 'placeholder') return { ...rest, coverUrl: null, coverChecked: 2, retryAt: new Date().toISOString() };
+    if (verdict === 'real') return { ...rest, coverChecked: 3 };
+    if (verdict === 'placeholder') return { ...rest, coverUrl: null, coverChecked: 3, retryAt: new Date().toISOString() };
     return { ...rest, coverRetryAt: retryCoverCheckAt(Date.now()) };
   }
 

@@ -228,7 +228,7 @@ describe('ListRefreshService', () => {
     serve(googleList('npr:2026:sff', 20), googleList('npr:2025:sff', 20));
     await service.tick();
     expect(covers.verdict).toHaveBeenCalledTimes(COVER_CHECKS_PER_TICK);
-    expect(store.saveDetails.mock.calls[1][0].details.filter((item: { coverChecked?: number }) => item?.coverChecked === 2)).toHaveLength(
+    expect(store.saveDetails.mock.calls[1][0].details.filter((item: { coverChecked?: number }) => item?.coverChecked === 3)).toHaveLength(
       COVER_CHECKS_PER_TICK - 20,
     );
     // With covers spent and no lookups due, nothing more is read this tick.
@@ -393,9 +393,9 @@ describe('ListRefreshService', () => {
 
     it('keeps the Google cover when no other provider has one, and asks no more', async () => {
       const lists = serve({ ...parsed([book('Old')]), details: [google], refreshedAt: NOW });
-      matcher.matchTitle.mockResolvedValue({ item: { ...matchedItem('Old'), coverUrl: GOOGLE }, matched: true, failed: false, coverChecked: 2 });
+      matcher.matchTitle.mockResolvedValue({ item: { ...matchedItem('Old'), coverUrl: GOOGLE }, matched: true, failed: false, coverChecked: 3 });
       await service.tick();
-      expect(lists[0].details[0]).toMatchObject({ coverUrl: GOOGLE, coverChecked: 2, coverSought: true });
+      expect(lists[0].details[0]).toMatchObject({ coverUrl: GOOGLE, coverChecked: 3, coverSought: true });
       matcher.matchTitle.mockClear();
       vi.advanceTimersByTime(MINUTE);
       await service.tick();
@@ -403,22 +403,24 @@ describe('ListRefreshService', () => {
       expect(covers.verdict).not.toHaveBeenCalled();
     });
 
-    it("puts the list's own cover over any provider's when a book is looked up", async () => {
+    it("asks the matcher with the list's own cover, so it is tried first", async () => {
       serve({ ...parsed([{ ...book('New'), coverUrl: NPR_COVER }]), details: [null], refreshedAt: NOW });
-      matcher.matchTitle.mockResolvedValue({ item: { ...matchedItem('New'), coverUrl: GOOGLE }, matched: true, failed: false, coverChecked: 2 });
+      matcher.matchTitle.mockResolvedValue({ item: { ...matchedItem('New'), coverUrl: NPR_COVER }, matched: true, failed: false, coverChecked: 3 });
       await service.tick();
-      const [saved] = store.saveDetails.mock.calls[0][0].details;
-      expect(saved).toMatchObject({ coverUrl: NPR_COVER });
-      expect(saved).not.toHaveProperty('coverChecked');
+      expect(matcher.matchTitle.mock.calls[0][1]).toMatchObject({ coverUrl: NPR_COVER });
+      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverUrl: NPR_COVER, coverChecked: 3 });
     });
 
     it("puts the list's own cover on books already saved when the list is refreshed", () => {
-      const judged = { ...google, coverChecked: 2 as const, coverRetryAt: NOW.toISOString() };
-      const saved = withSourceCover(judged, { ...book('Old'), coverUrl: NPR_COVER });
+      const unjudged = { ...google, coverChecked: 2 as const, coverRetryAt: NOW.toISOString() };
+      const saved = withSourceCover(unjudged, { ...book('Old'), coverUrl: NPR_COVER });
       expect(saved).toMatchObject({ coverUrl: NPR_COVER, title: 'Old' });
       expect(saved).not.toHaveProperty('coverChecked');
       expect(saved).not.toHaveProperty('coverRetryAt');
-      expect(withSourceCover(judged, book('Old'))).toBe(judged);
+      expect(withSourceCover(unjudged, book('Old'))).toBe(unjudged);
+      // A judged cover was picked after the list's own was found too small, so it stays.
+      const judged = { ...google, coverChecked: 3 as const };
+      expect(withSourceCover(judged, { ...book('Old'), coverUrl: NPR_COVER })).toBe(judged);
     });
   });
 
@@ -430,7 +432,7 @@ describe('ListRefreshService', () => {
       serve(listWith(withGoogle()));
       covers.verdict.mockResolvedValue('placeholder');
       await service.tick();
-      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverUrl: null, coverChecked: 2 });
+      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverUrl: null, coverChecked: 3 });
       expect(matcher.matchTitle).not.toHaveBeenCalled();
 
       // The lookup that follows finds no cover, and the dropped one stays dropped.
@@ -454,7 +456,7 @@ describe('ListRefreshService', () => {
       serve(listWith(withGoogle()));
       await service.tick();
       expect(covers.verdict).toHaveBeenCalledExactlyOnceWith(GOOGLE);
-      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverUrl: GOOGLE, coverChecked: 2 });
+      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverUrl: GOOGLE, coverChecked: 3 });
     });
 
     it('keeps the cover and asks again a day later when the check is indefinite', async () => {
@@ -508,9 +510,9 @@ describe('ListRefreshService', () => {
 
     it('saves a cover the matcher judged real as judged', async () => {
       serve({ ...parsed([book('New')]), details: [null], refreshedAt: NOW });
-      matcher.matchTitle.mockResolvedValue({ item: { ...matchedItem('New'), coverUrl: GOOGLE }, matched: true, failed: false, coverChecked: 2 });
+      matcher.matchTitle.mockResolvedValue({ item: { ...matchedItem('New'), coverUrl: GOOGLE }, matched: true, failed: false, coverChecked: 3 });
       await service.tick();
-      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverUrl: GOOGLE, coverChecked: 2 });
+      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverUrl: GOOGLE, coverChecked: 3 });
       expect(covers.verdict).not.toHaveBeenCalled();
     });
 
@@ -529,11 +531,11 @@ describe('ListRefreshService', () => {
       serve(listWith(withGoogle({ coverChecked: true })));
       await service.tick();
       expect(covers.verdict).toHaveBeenCalledExactlyOnceWith(GOOGLE);
-      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverChecked: 2 });
+      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverChecked: 3 });
     });
 
     it('does not judge a cover twice', async () => {
-      serve(listWith(withGoogle({ coverChecked: 2 })));
+      serve(listWith(withGoogle({ coverChecked: 3 })));
       await service.tick();
       expect(covers.verdict).not.toHaveBeenCalled();
       expect(store.saveDetails).not.toHaveBeenCalled();

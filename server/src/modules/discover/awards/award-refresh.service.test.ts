@@ -27,7 +27,7 @@ function page(year = 2026, entries = books): string {
 }
 
 function matchedItem(book: AwardBook): AwardItem {
-  return { item: { ...unmatchedAwardItem(book), coverUrl: `https://covers.test/${encodeURIComponent(book.title)}` }, matched: true };
+  return { item: { ...unmatchedAwardItem(book), coverUrl: `https://covers.test/${encodeURIComponent(book.title)}` }, matched: true, coverChecked: 3 };
 }
 
 function stored(overrides: Partial<StoredAward> = {}): StoredAward {
@@ -148,7 +148,7 @@ describe('AwardRefreshService', () => {
     await service.tick();
     expect(matcher.match.mock.calls.map(([book]) => book.title)).toEqual([winner.title, second.title]);
     const { coverUrl } = matchedItem(second).item;
-    const completed = { item: { ...bare(second).item, coverUrl }, matched: true };
+    const completed = { item: { ...bare(second).item, coverUrl }, matched: true, coverChecked: 3 };
     expect(store.save.mock.calls[0][0].items).toEqual([{ ...bare(winner), failed: true }, completed, matchedItem(third)]);
   });
 
@@ -157,7 +157,7 @@ describe('AwardRefreshService', () => {
     const { service, store } = setup({ saved: stored({ items: [earlier, matchedItem(second), matchedItem(third)] }) });
     await service.tick();
     const { coverUrl } = matchedItem(winner).item;
-    expect(store.save.mock.calls[0][0].items[0]).toEqual({ item: { ...earlier.item, coverUrl }, matched: true });
+    expect(store.save.mock.calls[0][0].items[0]).toEqual({ item: { ...earlier.item, coverUrl }, matched: true, coverChecked: 3 });
   });
 
   it('updates the result of a kept book that has since won', async () => {
@@ -199,7 +199,7 @@ describe('AwardRefreshService', () => {
     const last = setup({ saved: again.store.save.mock.calls[0][0] });
     await last.service.tick();
     expect(last.matcher.match).toHaveBeenCalledOnce();
-    expect(last.store.save.mock.calls[0][0].items[0]).toEqual({ item: partial.item, matched: true });
+    expect(last.store.save.mock.calls[0][0].items[0]).toEqual({ item: partial.item, matched: true, coverChecked: 3 });
     expect(last.store.save.mock.calls[0][1]).toEqual(new Date(now.getTime() + 7 * DAY));
   });
 
@@ -370,7 +370,7 @@ describe('AwardRefreshService', () => {
 
     describe('saved Google Books covers', () => {
       const googleDetail = (book: AwardBook, extra = {}) => ({
-        ...bookDetail({ ...matchedItem(book), item: { ...matchedItem(book).item, coverUrl: PLACEHOLDER } }, now),
+        ...bookDetail({ item: { ...matchedItem(book).item, coverUrl: PLACEHOLDER }, matched: true }, now),
         coverSought: true,
         ...extra,
       });
@@ -396,7 +396,7 @@ describe('AwardRefreshService', () => {
         await service.tick();
         expect(covers.verdict).toHaveBeenCalledExactlyOnceWith(PLACEHOLDER);
         expect(matcher.match).not.toHaveBeenCalled();
-        expect(claimed.details[0]).toMatchObject({ coverChecked: 2, metadata: { coverUrl: PLACEHOLDER } });
+        expect(claimed.details[0]).toMatchObject({ coverChecked: 3, metadata: { coverUrl: PLACEHOLDER } });
       });
 
       it('keeps the cover and asks again a day later when the check is indefinite', async () => {
@@ -418,12 +418,12 @@ describe('AwardRefreshService', () => {
         store.takeHistoryDue.mockResolvedValueOnce(claimed);
         await service.tick();
         expect(covers.verdict).toHaveBeenCalledExactlyOnceWith(PLACEHOLDER);
-        expect(claimed.details[0]).toMatchObject({ coverChecked: 2 });
+        expect(claimed.details[0]).toMatchObject({ coverChecked: 3 });
       });
 
       it('does not judge a cover twice', async () => {
         const { service, store, covers } = setup({ claims: sharedClaims([]) });
-        store.takeHistoryDue.mockResolvedValueOnce(year({ coverChecked: 2 }));
+        store.takeHistoryDue.mockResolvedValueOnce(year({ coverChecked: 3 }));
         await service.tick();
         expect(covers.verdict).not.toHaveBeenCalled();
       });

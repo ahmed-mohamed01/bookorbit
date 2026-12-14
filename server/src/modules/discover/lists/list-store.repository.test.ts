@@ -45,7 +45,7 @@ describe('ListStoreRepository windows', () => {
     await store.nextUnmatched([], now);
     const [read] = statements();
     expect(read.sql).toContain(
-      `jsonb_path_exists("discover_lists"."details", '$[*] ? (@ == null || @.retryAt <= $now || (!(exists(@.coverSought)) && (!(exists(@.coverUrl)) || @.coverUrl == null || @.coverUrl like_regex "^https://books[.]google[.]com/books/content") && (!(exists(@.retryAt)) || @.retryAt <= $now)) || (!(exists(@.coverChecked ? (@ == 2))) && @.coverUrl like_regex "^https://books[.]google[.]com/books/content" && (!(exists(@.coverRetryAt)) || @.coverRetryAt <= $now)))'`,
+      `jsonb_path_exists("discover_lists"."details", '$[*] ? (@ == null || @.retryAt <= $now || (!(exists(@.coverSought)) && (!(exists(@.coverUrl)) || @.coverUrl == null || @.coverUrl like_regex "^https://books[.]google[.]com/books/content") && (!(exists(@.retryAt)) || @.retryAt <= $now)) || (!(exists(@.coverChecked ? (@ == 3))) && @.coverUrl like_regex "^https://" && (!(exists(@.coverRetryAt)) || @.coverRetryAt <= $now)))'`,
     );
     expect(read.params).toContain(JSON.stringify({ now: now.toISOString() }));
   });
@@ -54,7 +54,7 @@ describe('ListStoreRepository windows', () => {
     const { store, statements } = setup();
     await store.nextUnmatched([], now, { lookups: false, covers: true });
     const [read] = statements();
-    expect(read.sql).toContain(`'$[*] ? ((!(exists(@.coverChecked ? (@ == 2)))`);
+    expect(read.sql).toContain(`'$[*] ? ((!(exists(@.coverChecked ? (@ == 3)))`);
     expect(read.sql).not.toContain('@ == null');
     expect(await store.nextUnmatched([], now, { lookups: false, covers: false })).toBeUndefined();
     expect(statements()).toHaveLength(1);

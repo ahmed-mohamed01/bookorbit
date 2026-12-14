@@ -39,7 +39,7 @@ export interface ListWork {
 const LOOKUP_DUE_PATH =
   '@ == null || @.retryAt <= $now || (!(exists(@.coverSought)) && (!(exists(@.coverUrl)) || @.coverUrl == null || @.coverUrl like_regex "^https://books[.]google[.]com/books/content") && (!(exists(@.retryAt)) || @.retryAt <= $now))';
 const COVER_DUE_PATH =
-  '(!(exists(@.coverChecked ? (@ == 2))) && @.coverUrl like_regex "^https://books[.]google[.]com/books/content" && (!(exists(@.coverRetryAt)) || @.coverRetryAt <= $now))';
+  '(!(exists(@.coverChecked ? (@ == 3))) && @.coverUrl like_regex "^https://" && (!(exists(@.coverRetryAt)) || @.coverRetryAt <= $now))';
 
 @Injectable()
 export class ListStoreRepository {

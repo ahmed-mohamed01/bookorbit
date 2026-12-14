@@ -166,16 +166,16 @@ export class AwardRefreshService {
     }
   }
 
-  /** Judges a saved Google Books cover once. A placeholder is dropped, so the book is looked up again for another one. */
+  /** Judges a saved cover once. A placeholder is dropped, so the book is looked up again for another one. */
   private async withCoverJudged(entry: AwardItem): Promise<AwardItem> {
     const { coverUrl } = entry.item;
     if (!needsCoverCheck(coverUrl, entry, Date.now())) return entry;
     const verdict = await this.covers.verdict(coverUrl!);
-    if (verdict === 'real') return { ...entry, coverChecked: 2 };
-    return verdict === 'placeholder' ? { ...entry, item: { ...entry.item, coverUrl: null }, coverChecked: 2 } : entry;
+    if (verdict === 'real') return { ...entry, coverChecked: 3 };
+    return verdict === 'placeholder' ? { ...entry, item: { ...entry.item, coverUrl: null }, coverChecked: 3 } : entry;
   }
 
-  /** Judges the saved Google Books covers of a year. Returns false when the lease was lost. */
+  /** Judges the saved covers of a year. Returns false when the lease was lost. */
   private async judgeCovers(claim: ClaimedAwardYear): Promise<boolean> {
     const { details } = claim;
     let changed = false;
@@ -186,10 +186,10 @@ export class AwardRefreshService {
       const rest = { ...detail };
       delete rest.coverRetryAt;
       changed = true;
-      if (verdict === 'real') details[index] = { ...rest, coverChecked: 2 };
+      if (verdict === 'real') details[index] = { ...rest, coverChecked: 3 };
       // The retry time makes the book due, and the earlier cover no longer comes back.
       else if (verdict === 'placeholder')
-        details[index] = { ...rest, metadata: { ...detail.metadata, coverUrl: null }, retryAt: new Date().toISOString(), coverChecked: 2 };
+        details[index] = { ...rest, metadata: { ...detail.metadata, coverUrl: null }, retryAt: new Date().toISOString(), coverChecked: 3 };
       else details[index] = { ...rest, coverRetryAt: retryCoverCheckAt(Date.now()) };
     }
     return !changed || this.store.saveHistoryProgress(claim, new Date());

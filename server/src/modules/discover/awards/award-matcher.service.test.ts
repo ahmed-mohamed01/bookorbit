@@ -73,18 +73,46 @@ describe('AwardMatcherService', () => {
     });
 
     it('is kept when it is real, or when the check is indefinite', async () => {
-      expect(await withCheck('real').matcher.match(BOOK)).toMatchObject({ item: { coverUrl: GOOGLE_COVER }, coverChecked: 2 });
+      expect(await withCheck('real').matcher.match(BOOK)).toMatchObject({ item: { coverUrl: GOOGLE_COVER }, coverChecked: 3 });
       expect(await withCheck('unknown').matcher.match(BOOK)).not.toHaveProperty('coverChecked');
       expect((await withCheck('unknown').matcher.match(BOOK)).item.coverUrl).toBe(GOOGLE_COVER);
     });
 
-    it('is not checked when another provider has a cover', async () => {
-      const { matcher, covers } = withCheck('placeholder', [
+    it("comes after another provider's cover", async () => {
+      const { matcher, covers } = withCheck('real', [
         found(GOOGLE, { coverUrl: GOOGLE_COVER }),
         found(AUDIBLE, { coverUrl: 'https://audible.test/c.jpg' }),
       ]);
       expect((await matcher.match(BOOK)).item.coverUrl).toBe('https://audible.test/c.jpg');
-      expect(covers.verdict).not.toHaveBeenCalled();
+      expect(covers.verdict).toHaveBeenCalledExactlyOnceWith('https://audible.test/c.jpg');
+    });
+  });
+
+  describe('any cover', () => {
+    const THUMB = 'https://audible.test/thumb.jpg';
+    const withCovers = (verdicts: Record<string, 'real' | 'placeholder' | 'unknown'>, events: ReturnType<typeof found>[]) => {
+      const search = vi.fn<MetadataFetchService['search']>(() => from(events));
+      const preferences = new MetadataPreferenceResolver().getDefaultPreferences();
+      const covers = { verdict: vi.fn((url: string) => Promise.resolve(verdicts[url] ?? 'real')) };
+      return { covers, matcher: new AwardMatcherService({ search }, { getGlobal: () => Promise.resolve(preferences) }, undefined, covers) };
+    };
+
+    it("skips a thumbnail too small for a card and takes the next provider's cover", async () => {
+      const { matcher } = withCovers({ [THUMB]: 'placeholder' }, [
+        found(AUDIBLE, { coverUrl: THUMB }),
+        found(OPEN_LIBRARY, { coverUrl: 'https://ol.test/c.jpg' }),
+      ]);
+      expect(await matcher.match(BOOK)).toMatchObject({ item: { coverUrl: 'https://ol.test/c.jpg' }, coverChecked: 3 });
+    });
+
+    it("tries the list's own cover first, and passes over it when it is too small", async () => {
+      const own = 'https://apps.npr.org/best-books/assets/synced/covers/2025/1.jpg';
+      const events = [found(AUDIBLE, { coverUrl: 'https://audible.test/c.jpg' })];
+      const fallback = { ...unmatchedItem(BOOK, { kind: 'award', result: BOOK.result }), coverUrl: own };
+      expect((await withCovers({}, events).matcher.matchTitle(BOOK, fallback)).item.coverUrl).toBe(own);
+      expect((await withCovers({ [own]: 'placeholder' }, events).matcher.matchTitle(BOOK, fallback)).item.coverUrl).toBe(
+        'https://audible.test/c.jpg',
+      );
     });
   });
 

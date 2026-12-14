@@ -12,7 +12,7 @@ import { EXCLUDED_PICK_TITLE_PATTERN } from '../discover.constants';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import { sameWork, workKey, workTitleParts, type WorkRef } from '../pipeline/work-identity';
 import { normalizeDiscoverAsin } from '../providers/audible-similar.client';
-import { DiscoverCoverCheck, isGoogleBooksCover } from '../pipeline/cover-check';
+import { DiscoverCoverCheck } from '../pipeline/cover-check';
 import type { AwardBook } from './award-parser';
 import { AWARD_LANGUAGE } from './award.config';
 
@@ -73,12 +73,12 @@ export function unmatchedItem(book: WorkRef & Partial<ListBook>, reason: BuiltIt
   };
 }
 
-/** `coverChecked` is set when the chosen cover is a Google Books one that was judged real. */
+/** `coverChecked` is set when the chosen cover was judged real. */
 export interface MatchResult {
   item: BuiltItem;
   matched: boolean;
   failed: boolean;
-  coverChecked?: 2;
+  coverChecked?: 3;
 }
 
 @Injectable()
@@ -132,15 +132,17 @@ export class AwardMatcherService {
       }
       return null;
     };
-    // Google has no cover for some books and then gives a scan of a text page, so its cover is the last resort, and a page is skipped.
-    let coverChecked: 2 | undefined;
+    // The list's own cover comes first. Google has no cover for some books and then gives a scan of a text page, so its
+    // cover is the last resort. A page, or a thumbnail too small for a card, is skipped.
+    let coverChecked: 3 | undefined;
     const cover = async (): Promise<string | null> => {
-      for (const { provider, coverUrl } of ranking('cover', MetadataProviderKey.GOOGLE)) {
+      const candidates = [fallback.coverUrl, ...ranking('cover', MetadataProviderKey.GOOGLE).map(({ coverUrl }) => coverUrl)];
+      for (const coverUrl of candidates) {
         if (!coverUrl) continue;
-        if (provider === MetadataProviderKey.GOOGLE && isGoogleBooksCover(coverUrl) && this.covers) {
+        if (this.covers) {
           const verdict = await this.covers.verdict(coverUrl);
           if (verdict === 'placeholder') continue;
-          if (verdict === 'real') coverChecked = 2;
+          if (verdict === 'real') coverChecked = 3;
         }
         return coverUrl;
       }

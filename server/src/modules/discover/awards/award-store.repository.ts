@@ -42,7 +42,7 @@ export interface AwardItem {
   /** Set when a provider failed during the last search, so the book may lack details and is searched for again. */
   failed?: true;
   /** Set once the cover was judged real, so a saved Google Books cover is judged only once. */
-  coverChecked?: true | 2;
+  coverChecked?: true | 2 | 3;
   /** Set once a book matched without a cover was looked up again, so that happens once. */
   coverSought?: true;
 }
@@ -256,7 +256,7 @@ export class AwardStoreRepository {
         and(
           inArray(table.awardId, ids),
           sql`(${table.nextAttemptAt} is null or ${table.nextAttemptAt} > ${now.toISOString()}::timestamptz)`,
-          sql`jsonb_path_exists(${table.details}, '$[*] ? ((!(exists(@.coverChecked ? (@ == 2))) && @.metadata.coverUrl like_regex "^https://books[.]google[.]com/books/content") || (!(exists(@.coverSought)) && (@.metadata.coverUrl == null || @.metadata.coverUrl like_regex "^https://books[.]google[.]com/books/content") && (!(exists(@.retryAt)) || @.retryAt == null)))')`,
+          sql`jsonb_path_exists(${table.details}, '$[*] ? ((!(exists(@.coverChecked ? (@ == 3))) && @.metadata.coverUrl like_regex "^https://") || (!(exists(@.coverSought)) && (@.metadata.coverUrl == null || @.metadata.coverUrl like_regex "^https://books[.]google[.]com/books/content") && (!(exists(@.retryAt)) || @.retryAt == null)))')`,
         ),
       );
   }

@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GoogleCoverValidator } from '../../metadata-fetch/providers/google/google-cover-validator';
-import { DiscoverCoverCheck } from './cover-check';
+import { DiscoverCoverCheck, MIN_COVER_WIDTH } from './cover-check';
 
 const GOOGLE = 'https://books.google.com/books/content?id=abc&printsec=frontcover&img=1&zoom=1';
 
@@ -50,5 +50,40 @@ describe('DiscoverCoverCheck', () => {
     expect(page.length).toBeGreaterThan(1024 * 1024);
     serve(page, 'image/png');
     expect(await new DiscoverCoverCheck().verdict(GOOGLE)).toBe('placeholder');
+  });
+
+  describe('any cover', () => {
+    // An address literal, so the test needs no DNS; the guard still checks it is public.
+    const AUDIBLE = 'https://93.184.215.14/images/I/cover.jpg';
+
+    it('passes over a thumbnail narrower than a card, as too blurry to show', async () => {
+      serve(
+        await plain(MIN_COVER_WIDTH - 1, 450, { r: 200, g: 120, b: 60 })
+          .jpeg()
+          .toBuffer(),
+        'image/jpeg',
+      );
+      expect(await new DiscoverCoverCheck().verdict(AUDIBLE)).toBe('placeholder');
+    });
+
+    it('keeps a cover wide enough for a card, square ones too', async () => {
+      serve(await plain(500, 500, { r: 200, g: 120, b: 60 }).jpeg().toBuffer(), 'image/jpeg');
+      expect(await new DiscoverCoverCheck().verdict(AUDIBLE)).toBe('real');
+    });
+
+    it('never fetches a cover on a private address or over plain http', async () => {
+      serve(await plain(500, 500, { r: 200, g: 120, b: 60 }).jpeg().toBuffer(), 'image/jpeg');
+      expect(await new DiscoverCoverCheck().verdict('https://127.0.0.1/cover.jpg')).toBe('unknown');
+      expect(await new DiscoverCoverCheck().verdict('http://covers.example/cover.jpg')).toBe('unknown');
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('puts off a cover that does not load', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => Promise.resolve(new Response(null, { status: 404 }))),
+      );
+      expect(await new DiscoverCoverCheck().verdict(AUDIBLE)).toBe('unknown');
+    });
   });
 });
