@@ -148,7 +148,7 @@ describe('AwardStoreRepository', () => {
 
   it('clears due after the last match and fences writes to the held lease', async () => {
     const { store, query, statement } = setup();
-    const details = [bookDetail(award.items[0], now)];
+    const details = [bookDetail({ ...award.items[0], coverSought: true }, now)];
     query.mockResolvedValueOnce({ rows: [[2025]] });
     const claim = { awardId: 'hugo' as const, year: 2025, books: [book], details, leaseUntil: leaseEnd };
     await expect(store.saveHistoryProgress(claim, now)).resolves.toBe(true);

@@ -12,6 +12,7 @@ import { MetadataFetchModule } from '../metadata-fetch/metadata-fetch.module';
 import { MetadataPreferencesModule } from '../metadata-preferences/metadata-preferences.module';
 import { AwardCatalogService } from './awards/award-catalog.service';
 import { AwardMatcherService } from './awards/award-matcher.service';
+import { DiscoverCoverCheck } from './pipeline/cover-check';
 import { AwardMentionsService } from './awards/award-mentions.service';
 import { AwardRefreshService } from './awards/award-refresh.service';
 import { AwardStoreRepository } from './awards/award-store.repository';
@@ -106,6 +107,7 @@ import { DiscoverSchemaBootstrap } from './schema/discover-schema-bootstrap';
     AudibleSimilarClient,
     WikipediaClient,
     AwardMatcherService,
+    DiscoverCoverCheck,
     AwardMentionsService,
     AwardCatalogService,
     AwardStoreRepository,

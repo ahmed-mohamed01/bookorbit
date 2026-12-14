@@ -4,6 +4,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../../db';
 import { ProviderConfigService } from '../../metadata-preferences/provider-config.service';
+import type { CoverCheckState } from '../pipeline/cover-check';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import type { DiscoverTitle } from '../providers/audible-similar.client';
 import { discoverListBudget, discoverLists } from '../schema/discover.schema';
@@ -12,7 +13,7 @@ import { GuardianClient } from './guardian.client';
 import type { ListSource, ParsedList } from './list-book';
 import { GUARDIAN_YEARS, LIST_DAY_MS, LIST_REFRESH_LEASE_MS, NPR_REQUEST_SPACING_MS, RANKING_CHOICE_YEARS, RANKING_NPR_YEARS } from './list.config';
 
-export interface ListDetail extends BuiltItem {
+export interface ListDetail extends BuiltItem, CoverCheckState {
   catalog?: DiscoverTitle;
   /** When to look the book up again: set when a provider was down or none knew it, as award books are. Never sent. */
   retryAt?: string;
@@ -159,7 +160,7 @@ export class ListStoreRepository {
         and(
           isNotNull(table.refreshedAt),
           inArray(table.source, ['npr', 'goodreads_choice', 'guardian']),
-          sql`jsonb_path_exists(${table.details}, '$[*] ? (@ == null || @.retryAt <= $now)', ${JSON.stringify({ now: now.toISOString() })}::jsonb)`,
+          sql`jsonb_path_exists(${table.details}, '$[*] ? (@ == null || @.retryAt <= $now || (!(exists(@.coverSought)) && (!(exists(@.coverUrl)) || @.coverUrl == null) && (!(exists(@.retryAt)) || @.retryAt <= $now)) || (!(exists(@.coverChecked ? (@ == 2))) && @.coverUrl like_regex "^https://books[.]google[.]com/books/content" && (!(exists(@.coverRetryAt)) || @.coverRetryAt <= $now)))', ${JSON.stringify({ now: now.toISOString() })}::jsonb)`,
           passed.length ? notInArray(table.listId, passed) : undefined,
         ),
       )

@@ -12,6 +12,7 @@ import { EXCLUDED_PICK_TITLE_PATTERN } from '../discover.constants';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import { sameWork, workKey, workTitleParts, type WorkRef } from '../pipeline/work-identity';
 import { normalizeDiscoverAsin } from '../providers/audible-similar.client';
+import { DiscoverCoverCheck, isGoogleBooksCover } from '../pipeline/cover-check';
 import type { AwardBook } from './award-parser';
 import { AWARD_LANGUAGE } from './award.config';
 
@@ -71,19 +72,28 @@ export function unmatchedItem(book: WorkRef & Partial<ListBook>, reason: BuiltIt
   };
 }
 
+/** `coverChecked` is set when the chosen cover is a Google Books one that was judged real. */
+export interface MatchResult {
+  item: BuiltItem;
+  matched: boolean;
+  failed: boolean;
+  coverChecked?: 2;
+}
+
 @Injectable()
 export class AwardMatcherService {
   constructor(
     @Inject(MetadataFetchService) private readonly metadata: Pick<MetadataFetchService, 'search'>,
     @Inject(MetadataPreferencesService) private readonly preferences: Pick<MetadataPreferencesService, 'getGlobal'>,
     @Optional() @Inject(ProviderRegistry) private readonly providers?: Pick<ProviderRegistry, 'all'>,
+    @Optional() @Inject(DiscoverCoverCheck) private readonly covers?: Pick<DiscoverCoverCheck, 'verdict'>,
   ) {}
 
-  match(book: AwardBook): Promise<{ item: BuiltItem; matched: boolean; failed: boolean }> {
+  match(book: AwardBook): Promise<MatchResult> {
     return this.matchTitle(book, unmatchedAwardItem(book));
   }
 
-  async matchTitle(book: WorkRef, fallback: BuiltItem, curated = false): Promise<{ item: BuiltItem; matched: boolean; failed: boolean }> {
+  async matchTitle(book: WorkRef, fallback: BuiltItem): Promise<MatchResult> {
     const { fields } = await this.preferences.getGlobal();
     const params = {
       title: book.title,
@@ -91,12 +101,11 @@ export class AwardMatcherService {
       mediaKind: 'ebook' as const,
       includeAudiobookProviders: true,
     };
-    const keys = curated
-      ? [MetadataProviderKey.AUDIBLE, MetadataProviderKey.OPEN_LIBRARY, MetadataProviderKey.GOOGLE]
-      : this.providers
-          ?.all()
-          .map(({ key }) => key)
-          .filter((key) => key !== MetadataProviderKey.GOODREADS);
+    // List and award books alike ask every installed provider, so a cover one lacks another may have.
+    const keys = this.providers
+      ?.all()
+      .map(({ key }) => key)
+      .filter((key) => key !== MetadataProviderKey.GOODREADS);
     const search = keys ? this.metadata.search(params, keys) : this.metadata.search(params);
     const events = await firstValueFrom(search.pipe(toArray()));
 
@@ -105,15 +114,34 @@ export class AwardMatcherService {
       // Providers answer in any order, so those a field's rule leaves out need a fixed one.
       .sort((a, b) => a.provider.localeCompare(b.provider));
     const exact = new Set(accepted.filter((candidate) => hasExactTitle(candidate, book)));
-    const first = <T>(field: MetadataField, read: (candidate: MetadataCandidate) => T | null | undefined): T | null => {
+    const ranking = (field: MetadataField, last?: MetadataProviderKey) => {
       const { providers } = fields[field];
       // "Title: Book Two" passes as "Title", so an exact title goes first.
-      const ranked = accepted.toSorted(
-        (a, b) => Number(exact.has(b)) - Number(exact.has(a)) || rank(a.provider, providers) - rank(b.provider, providers),
+      return accepted.toSorted(
+        (a, b) =>
+          Number(a.provider === last) - Number(b.provider === last) ||
+          Number(exact.has(b)) - Number(exact.has(a)) ||
+          rank(a.provider, providers) - rank(b.provider, providers),
       );
-      for (const candidate of ranked) {
+    };
+    const first = <T>(field: MetadataField, read: (candidate: MetadataCandidate) => T | null | undefined): T | null => {
+      for (const candidate of ranking(field)) {
         const value = read(candidate);
         if (value) return value;
+      }
+      return null;
+    };
+    // Google has no cover for some books and then gives a scan of a text page, so its cover is the last resort, and a page is skipped.
+    let coverChecked: 2 | undefined;
+    const cover = async (): Promise<string | null> => {
+      for (const { provider, coverUrl } of ranking('cover', MetadataProviderKey.GOOGLE)) {
+        if (!coverUrl) continue;
+        if (provider === MetadataProviderKey.GOOGLE && isGoogleBooksCover(coverUrl) && this.covers) {
+          const verdict = await this.covers.verdict(coverUrl);
+          if (verdict === 'placeholder') continue;
+          if (verdict === 'real') coverChecked = 2;
+        }
+        return coverUrl;
       }
       return null;
     };
@@ -123,7 +151,7 @@ export class AwardMatcherService {
       ...fallback,
       seriesName: series?.seriesName?.trim() ?? fallback.seriesName,
       seriesIndex: parseSeriesIndex(series?.seriesIndex) ?? fallback.seriesIndex,
-      coverUrl: first('cover', (candidate) => candidate.coverUrl),
+      coverUrl: await cover(),
       year:
         first('originalPublishedYear', (candidate) => candidate.originalPublishedYear) ??
         first('publishedYear', (candidate) => candidate.publishedYear),
@@ -135,6 +163,6 @@ export class AwardMatcherService {
     const matched = accepted.length > 0;
     // Once the others gave a cover and an ID, a failed provider is no reason to search the book again.
     const complete = matched && !!item.coverUrl && !!(item.audibleId || item.isbn13);
-    return { item, matched, failed: !complete && events.some((event) => event.kind === 'status') };
+    return { item, matched, failed: !complete && events.some((event) => event.kind === 'status'), ...(coverChecked ? { coverChecked } : {}) };
   }
 }

@@ -1,4 +1,5 @@
 import type { BuiltItem } from '../pipeline/pick-scoring';
+import { isGoogleBooksCover, nextCoverCheck, needsCoverCheck, needsCoverSearch, type CoverCheckState } from '../pipeline/cover-check';
 import { sameWork } from '../pipeline/work-identity';
 import { unmatchedAwardItem } from './award-matcher.service';
 import type { AwardBook, AwardResult } from './award-parser';
@@ -17,7 +18,7 @@ export function retryAfter(matched: boolean, failed: boolean | undefined): numbe
 
 type Metadata = Pick<BuiltItem, 'coverUrl' | 'year' | 'description' | 'audibleId' | 'isbn13' | 'seriesName' | 'seriesIndex'>;
 
-export interface AwardBookDetail {
+export interface AwardBookDetail extends CoverCheckState {
   metadata: Metadata | null;
   retryAt: string | null;
   failed?: true;
@@ -39,12 +40,14 @@ export function listedBook({ item }: AwardItem): AwardBook {
   return { title, authors, result: reason.kind === 'award' ? reason.result : 'nominee' };
 }
 
-export function bookDetail({ item, matched, failed }: AwardItem, attemptedAt: Date): AwardBookDetail {
+export function bookDetail({ item, matched, failed, coverChecked, coverSought }: AwardItem, attemptedAt: Date): AwardBookDetail {
   const { coverUrl, year, description, audibleId, isbn13, seriesName, seriesIndex } = item;
   return {
     metadata: matched ? { coverUrl, year, description, audibleId, isbn13, seriesName, seriesIndex } : null,
     retryAt: matched && !failed ? null : new Date(attemptedAt.getTime() + retryAfter(matched, failed)).toISOString(),
     ...(failed ? { failed } : {}),
+    ...(matched && coverChecked ? { coverChecked } : {}),
+    ...(matched && coverSought ? { coverSought } : {}),
   };
 }
 
@@ -63,14 +66,20 @@ export function yearItems({ books, details }: AwardYear): AwardItem[] {
       item: { ...unmatchedAwardItem(book), ...detail?.metadata },
       matched: !!detail?.metadata,
       ...(detail?.failed ? { failed: detail.failed } : {}),
+      ...(detail?.coverChecked ? { coverChecked: detail.coverChecked } : {}),
+      ...(detail?.coverSought ? { coverSought: detail.coverSought } : {}),
     };
   });
 }
 
-export function withEarlierDetails(item: BuiltItem, earlier: BuiltItem): BuiltItem {
+/**
+ * An earlier Google Books cover comes back only once it was judged real: before that it may be the "image not available"
+ * picture, and a lookup that found nothing better must not bring it back.
+ */
+export function withEarlierDetails(item: BuiltItem, earlier: BuiltItem, earlierCoverChecked = false): BuiltItem {
   return {
     ...item,
-    coverUrl: item.coverUrl ?? earlier.coverUrl,
+    coverUrl: item.coverUrl ?? (earlierCoverChecked || !isGoogleBooksCover(earlier.coverUrl) ? earlier.coverUrl : null),
     year: item.year ?? earlier.year,
     description: item.description ?? earlier.description,
     audibleId: item.audibleId ?? earlier.audibleId,
@@ -97,11 +106,19 @@ export function sameListedBook(book: AwardBook, earlier: AwardBook): boolean {
 }
 
 export function bookDue(detail: AwardBookDetail | null, now: Date): boolean {
-  return !detail || (detail.retryAt !== null && Date.parse(detail.retryAt) <= now.getTime());
+  return (
+    !detail ||
+    (detail.retryAt !== null && Date.parse(detail.retryAt) <= now.getTime()) ||
+    needsCoverCheck(detail.metadata?.coverUrl, detail, now.getTime()) ||
+    (!!detail.metadata && needsCoverSearch(detail.metadata.coverUrl, detail, now.getTime()))
+  );
 }
 
 export function nextAttempt({ details }: AwardYear, now: Date): Date | null {
-  if (details.some((detail) => !detail)) return now;
-  const retries = details.flatMap((detail) => (detail?.retryAt ? [Date.parse(detail.retryAt)] : []));
+  if (details.some((detail) => !detail || (detail.metadata && !detail.retryAt && needsCoverSearch(detail.metadata.coverUrl, detail, now.getTime()))))
+    return now;
+  const retries = details.flatMap((detail) =>
+    [detail?.retryAt, detail && nextCoverCheck(detail.metadata?.coverUrl, detail, now)].flatMap((at) => (at ? [Date.parse(at)] : [])),
+  );
   return retries.length ? new Date(Math.min(...retries)) : null;
 }

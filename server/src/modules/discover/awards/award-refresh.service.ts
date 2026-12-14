@@ -4,6 +4,7 @@ import { Interval } from '@nestjs/schedule';
 
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { appConfig } from '../../../config/config';
+import { coverJudged, isGoogleBooksCover, needsCoverCheck, retryCoverCheckAt, DiscoverCoverCheck } from '../pipeline/cover-check';
 import { sameWork } from '../pipeline/work-identity';
 import { DiscoverSourceError } from '../providers/discover-source';
 import { reusableAwardItems } from './award-detail-reuse';
@@ -37,12 +38,14 @@ function followsSaved([newest, ...earlier]: AwardResult[], saved: StoredAward): 
 export class AwardRefreshService {
   private readonly logger = new Logger(AwardRefreshService.name);
   private running = false;
+  private coverChecksScheduled = false;
 
   constructor(
     private readonly store: AwardStoreRepository,
     private readonly wikipedia: WikipediaClient,
     private readonly matcher: AwardMatcherService,
     @Inject(appConfig.KEY) private readonly app: Pick<ConfigType<typeof appConfig>, 'nodeEnv'>,
+    @Inject(DiscoverCoverCheck) private readonly covers: Pick<DiscoverCoverCheck, 'verdict'>,
   ) {}
 
   @Interval(MINUTE_MS)
@@ -51,6 +54,10 @@ export class AwardRefreshService {
     this.running = true;
     const startedAt = Date.now();
     try {
+      if (!this.coverChecksScheduled) {
+        await this.store.scheduleCoverChecks(new Date(startedAt));
+        this.coverChecksScheduled = true;
+      }
       const id = await this.store.takeDue(new Date(startedAt));
       if (id) await this.refresh(id);
       else {
@@ -100,14 +107,14 @@ export class AwardRefreshService {
     );
     const items: AwardItem[] = [];
     for (const [index, book] of result.books.entries()) {
-      const kept = known[index].matched ? known[index] : undefined;
+      const kept = known[index].matched ? await this.withCoverJudged(known[index]) : undefined;
       // A provider that was down may have had the missing details.
       if (kept?.item.coverUrl && !kept.failed) {
         items.push(kept);
         continue;
       }
       const found = await this.detailsFor(id, book, reusable, !kept);
-      items.push(kept ? { ...found, item: withEarlierDetails(found.item, kept.item), matched: true } : found);
+      items.push(kept ? { ...found, item: withEarlierDetails(found.item, kept.item, coverJudged(kept)), matched: true } : found);
     }
 
     const refreshedAt = new Date();
@@ -119,9 +126,10 @@ export class AwardRefreshService {
   private async enrichHistory(claim: ClaimedAwardYear): Promise<void> {
     const { awardId, year, books, details } = claim;
     const startedAt = Date.now();
-    const due = books.flatMap((book, index) => (bookDue(details[index], new Date(startedAt)) ? [{ book, index }] : []));
-    this.logger.debug(`[discover.award_history] [start] awardId=${awardId} year=${year} books=${due.length} - award year lookup started`);
     try {
+      if (!(await this.judgeCovers(claim))) return;
+      const due = books.flatMap((book, index) => (bookDue(details[index], new Date(startedAt)) ? [{ book, index }] : []));
+      this.logger.debug(`[discover.award_history] [start] awardId=${awardId} year=${year} books=${due.length} - award year lookup started`);
       const reusable = await this.reusable(
         awardId,
         due.map(({ book }) => book),
@@ -132,7 +140,9 @@ export class AwardRefreshService {
       for (const { book, index } of due) {
         if (Date.now() >= claim.leaseUntil.getTime()) break;
         const found = await this.detailsFor(awardId, book, reusable, !details[index]);
-        const kept = saved[index].matched ? { ...found, item: withEarlierDetails(found.item, saved[index].item), matched: true } : found;
+        const kept = saved[index].matched
+          ? { ...found, item: withEarlierDetails(found.item, saved[index].item, coverJudged(saved[index])), matched: true }
+          : found;
         const now = new Date();
         details[index] = bookDetail(kept, now);
         outage = !!found.failed && !found.matched;
@@ -150,6 +160,35 @@ export class AwardRefreshService {
     }
   }
 
+  /** Judges a saved Google Books cover once. A placeholder is dropped, so the book is looked up again for another one. */
+  private async withCoverJudged(entry: AwardItem): Promise<AwardItem> {
+    const { coverUrl } = entry.item;
+    if (!needsCoverCheck(coverUrl, entry, Date.now())) return entry;
+    const verdict = await this.covers.verdict(coverUrl!);
+    if (verdict === 'real') return { ...entry, coverChecked: 2 };
+    return verdict === 'placeholder' ? { ...entry, item: { ...entry.item, coverUrl: null }, coverChecked: 2 } : entry;
+  }
+
+  /** Judges the saved Google Books covers of a year. Returns false when the lease was lost. */
+  private async judgeCovers(claim: ClaimedAwardYear): Promise<boolean> {
+    const { details } = claim;
+    let changed = false;
+    for (const [index, detail] of details.entries()) {
+      const coverUrl = detail?.metadata?.coverUrl;
+      if (!detail?.metadata || !needsCoverCheck(coverUrl, detail, Date.now()) || Date.now() >= claim.leaseUntil.getTime()) continue;
+      const verdict = await this.covers.verdict(coverUrl!);
+      const rest = { ...detail };
+      delete rest.coverRetryAt;
+      changed = true;
+      if (verdict === 'real') details[index] = { ...rest, coverChecked: 2 };
+      // The retry time makes the book due, and the earlier cover no longer comes back.
+      else if (verdict === 'placeholder')
+        details[index] = { ...rest, metadata: { ...detail.metadata, coverUrl: null }, retryAt: new Date().toISOString(), coverChecked: 2 };
+      else details[index] = { ...rest, coverRetryAt: retryCoverCheckAt(Date.now()) };
+    }
+    return !changed || this.store.saveHistoryProgress(claim, new Date());
+  }
+
   private async reusable(id: AwardId, books: AwardBook[]): Promise<AwardItem[]> {
     const startedAt = Date.now();
     try {
@@ -161,8 +200,16 @@ export class AwardRefreshService {
   }
 
   private async detailsFor(id: AwardId, book: AwardBook, reusable: AwardItem[], allowPartial: boolean): Promise<AwardItem> {
-    const reused = reusable.find(({ item, failed }) => (!failed || allowPartial) && sameWork(item, book));
-    return reused ? { ...reused, item: withEarlierDetails(unmatchedAwardItem(book), reused.item) } : this.match(id, book);
+    // A cover saved before Discover judged Google Books covers may be the placeholder, so that book is looked up afresh.
+    const reused = reusable.find(
+      (entry) =>
+        (!entry.failed || allowPartial) &&
+        sameWork(entry.item, book) &&
+        (coverJudged(entry) || !isGoogleBooksCover(entry.item.coverUrl)) &&
+        // A book another award saved without a cover and never looked up again is looked up afresh.
+        (!!entry.item.coverUrl || !!entry.coverSought),
+    );
+    return reused ? { ...reused, item: withEarlierDetails(unmatchedAwardItem(book), reused.item, coverJudged(reused)) } : this.match(id, book);
   }
 
   /** The newest result, or an error that leaves the saved one in place. */
@@ -185,8 +232,15 @@ export class AwardRefreshService {
   private async match(id: AwardId, book: AwardBook): Promise<AwardItem> {
     const startedAt = Date.now();
     try {
-      const { item, matched, failed } = await this.matcher.match(book);
-      return { item, matched, ...(failed ? { failed } : {}) };
+      const { item, matched, failed, coverChecked } = await this.matcher.match(book);
+      return {
+        item,
+        matched,
+        ...(failed ? { failed } : {}),
+        ...(coverChecked && item.coverUrl ? { coverChecked } : {}),
+        // Looked up just now, so a book still without a cover is not looked up again.
+        ...(matched && !failed && !item.coverUrl ? { coverSought: true as const } : {}),
+      };
     } catch (error) {
       this.logFailure('discover.award_match', startedAt, error, 'Could not match a book', id);
       return { item: unmatchedAwardItem(book), matched: false, failed: true };

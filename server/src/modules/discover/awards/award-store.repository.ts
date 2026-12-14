@@ -41,6 +41,10 @@ export interface AwardItem {
   matched: boolean;
   /** Set when a provider failed during the last search, so the book may lack details and is searched for again. */
   failed?: true;
+  /** Set once the cover was judged real, so a saved Google Books cover is judged only once. */
+  coverChecked?: true | 2;
+  /** Set once a book matched without a cover was looked up again, so that happens once. */
+  coverSought?: true;
 }
 
 export interface OlderYear {
@@ -239,6 +243,21 @@ export class AwardStoreRepository {
       .from(table)
       .where(
         and(id ? eq(table.awardId, id) : inArray(table.awardId, ids), isNotNull(table.refreshedAt), isNotNull(table.year), isNotNull(table.books)),
+      );
+  }
+
+  /** Years saved before Discover judged Google Books covers have none due, so the ones holding such a cover are made due. */
+  async scheduleCoverChecks(now: Date): Promise<void> {
+    const table = discoverAwardYears;
+    await this.db
+      .update(table)
+      .set({ nextAttemptAt: now })
+      .where(
+        and(
+          inArray(table.awardId, ids),
+          sql`(${table.nextAttemptAt} is null or ${table.nextAttemptAt} > ${now.toISOString()}::timestamptz)`,
+          sql`jsonb_path_exists(${table.details}, '$[*] ? ((!(exists(@.coverChecked ? (@ == 2))) && @.metadata.coverUrl like_regex "^https://books[.]google[.]com/books/content") || (!(exists(@.coverSought)) && @.metadata.coverUrl == null && (!(exists(@.retryAt)) || @.retryAt == null)))')`,
+        ),
       );
   }
 

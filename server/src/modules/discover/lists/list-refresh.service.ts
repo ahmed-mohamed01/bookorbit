@@ -8,6 +8,7 @@ import { ProviderConfigService } from '../../metadata-preferences/provider-confi
 import { DiscoverTitlesService } from '../discover-titles.service';
 import { AwardMatcherService, unmatchedItem } from '../awards/award-matcher.service';
 import { retryAfter, withEarlierDetails } from '../awards/award-year';
+import { coverJudged, needsCoverCheck, needsCoverSearch, retryCoverCheckAt, DiscoverCoverCheck } from '../pipeline/cover-check';
 import { sameWork, workKey } from '../pipeline/work-identity';
 import { GoodreadsPagesClient } from './goodreads-pages.client';
 import { GuardianClient } from './guardian.client';
@@ -18,7 +19,12 @@ import { CHOICE_CATEGORIES, GOODREADS_CHOICE_FIRST_YEAR, GOODREADS_SHELVES, LIST
 import { NprClient } from './npr.client';
 
 const MAX_LIST_BOOKS = 500;
-const MATCHES_PER_TICK = 6;
+// Provider throttling backs off on its own and ticks never overlap, so a tick takes a fair share
+// of lookups; cover checks are single image probes and count apart. The time cap keeps one slow
+// provider from holding the tick past the next.
+export const LOOKUPS_PER_TICK = 20;
+export const COVER_CHECKS_PER_TICK = 30;
+export const TICK_BUDGET_MS = 45_000;
 const MATCH_RETRY_MS = 60 * 60 * 1000;
 
 interface Job {
@@ -49,6 +55,7 @@ export class ListRefreshService {
     private readonly titles: DiscoverTitlesService,
     private readonly providers: ProviderConfigService,
     @Inject(appConfig.KEY) private readonly app: Pick<ConfigType<typeof appConfig>, 'nodeEnv'>,
+    @Inject(DiscoverCoverCheck) private readonly covers: Pick<DiscoverCoverCheck, 'verdict'>,
   ) {}
 
   @Interval(60_000)
@@ -171,7 +178,12 @@ export class ListRefreshService {
     for (const [key, until] of this.failedUntil) if (until <= started) this.failedUntil.delete(key);
     const waiting = (listId: string, book: ParsedList['books'][number]) => this.failedUntil.has(`${listId}\n${workKey(book)}`);
     // A book matched while a provider was down, or that no provider knew yet, is looked up again when its retry is due.
-    const due = (detail: ListDetail | null | undefined) => !detail || (!!detail.retryAt && Date.parse(detail.retryAt) <= started);
+    // A coverless book saved before every provider was asked gets one more look.
+    const lookupDue = (detail: ListDetail | null | undefined) =>
+      !detail || (!!detail.retryAt && Date.parse(detail.retryAt) <= started) || needsCoverSearch(detail.coverUrl, detail, started);
+    // A Google Books cover saved before Discover judged them may be the "image not available" picture.
+    const coverDue = (detail: ListDetail | null | undefined) => !!detail && needsCoverCheck(detail.coverUrl, detail, started);
+    const due = (detail: ListDetail | null | undefined) => lookupDue(detail) || coverDue(detail);
     const passed: string[] = [];
     let list: StoredList | undefined;
     while ((list = await this.store.nextUnmatched(passed, new Date(started)))) {
@@ -184,19 +196,31 @@ export class ListRefreshService {
     const details = list.books.map((_, index) => list.details[index] ?? null);
     const found: ListDetail[] = [];
     let failed = 0;
+    let judged = 0;
     for (const [index, book] of list.books.entries()) {
       if (!due(details[index]) || waiting(list.listId, book)) continue;
-      if (found.length + failed === MATCHES_PER_TICK) break;
+      if (Date.now() - started >= TICK_BUDGET_MS) break;
+      const saved = details[index];
+      if (saved && !lookupDue(saved)) {
+        if (judged === COVER_CHECKS_PER_TICK) continue;
+        details[index] = await this.judgeCover(saved);
+        judged++;
+        continue;
+      }
+      if (found.length + failed === LOOKUPS_PER_TICK) {
+        if (judged === COVER_CHECKS_PER_TICK) break;
+        continue;
+      }
       try {
         const fallback = unmatchedItem(book, { kind: 'list', listTitle: list.title, otherListCount: 0 });
-        const result = await this.matcher.matchTitle(book, fallback, true);
+        const result = await this.matcher.matchTitle(book, fallback);
         if (result.failed && !result.matched) {
           failed++;
           this.failedUntil.set(`${list.listId}\n${workKey(book)}`, Date.now() + LIST_DAY_MS);
           continue;
         }
         const earlier = details[index];
-        const merged = earlier ? withEarlierDetails(result.item, earlier) : result.item;
+        const merged = earlier ? withEarlierDetails(result.item, earlier, coverJudged(earlier)) : result.item;
         const { description, coverUrl } = merged;
         const item: ListDetail = {
           ...merged,
@@ -204,6 +228,8 @@ export class ListRefreshService {
           coverUrl: coverUrl && coverUrl.length <= 2048 ? coverUrl : null,
           ...(result.matched && !result.failed ? {} : { retryAt: new Date(Date.now() + retryAfter(result.matched, result.failed)).toISOString() }),
         };
+        if (!item.coverUrl && !result.failed) item.coverSought = true;
+        if (result.coverChecked && item.coverUrl) item.coverChecked = result.coverChecked;
         details[index] = item;
         found.push(item);
       } catch {
@@ -212,12 +238,22 @@ export class ListRefreshService {
       }
     }
     await this.addCatalog(found, audible.domain);
-    if (found.length) await this.store.saveDetails({ ...list, details });
+    if (found.length || judged) await this.store.saveDetails({ ...list, details });
     // A failed book stays first in line, so without a pause it would be asked for every minute.
     if (failed) this.matchAfter = Date.now() + MATCH_RETRY_MS;
     this.logger.debug(
-      `[discover.list_match] [end] list=${list.listId} durationMs=${Date.now() - started} matched=${found.length} failed=${failed} - list books looked up`,
+      `[discover.list_match] [end] list=${list.listId} durationMs=${Date.now() - started} matched=${found.length} failed=${failed} covers=${judged} - list books looked up`,
     );
+  }
+
+  /** A placeholder cover is dropped and the book looked up again; an indefinite answer keeps the cover and asks again a day later. */
+  private async judgeCover(detail: ListDetail): Promise<ListDetail> {
+    const verdict = await this.covers.verdict(detail.coverUrl!);
+    const rest = { ...detail };
+    delete rest.coverRetryAt;
+    if (verdict === 'real') return { ...rest, coverChecked: 2 };
+    if (verdict === 'placeholder') return { ...rest, coverUrl: null, coverChecked: 2, retryAt: new Date().toISOString() };
+    return { ...rest, coverRetryAt: retryCoverCheckAt(Date.now()) };
   }
 
   private async addCatalog(items: ListDetail[], domain: string): Promise<void> {

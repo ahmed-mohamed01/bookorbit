@@ -1,12 +1,13 @@
 import { Logger } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { DiscoverCoverCheck } from '../pipeline/cover-check';
 import { DiscoverSourceError } from '../providers/discover-source';
 import { unmatchedAwardItem, type AwardMatcherService } from './award-matcher.service';
 import type { AwardBook } from './award-parser';
 import { AwardRefreshService } from './award-refresh.service';
 import type { AwardItem, AwardStoreRepository, ClaimedAwardYear, StoredAward } from './award-store.repository';
-import { bookDetail, yearFromLatest } from './award-year';
+import { bookDetail, bookDue, nextAttempt, yearFromLatest } from './award-year';
 import type { AwardId } from './award.config';
 import type { WikipediaClient } from './wikipedia.client';
 
@@ -18,6 +19,7 @@ const winner: AwardBook = { title: 'The Everlasting', authors: ['Alix E. Harrow'
 const second: AwardBook = { title: 'The Raven Scholar', authors: ['Antonia Hodgson'], result: 'nominee' };
 const third: AwardBook = { title: 'Shroud', authors: ['Adrian Tchaikovsky'], result: 'nominee' };
 const books = [winner, second, third];
+const PLACEHOLDER = 'https://books.google.com/books/content?id=abc&printsec=frontcover&img=1&zoom=1';
 
 function page(year = 2026, entries = books): string {
   const rows = entries.map(({ title, authors, result }) => `|-\n| ${year}\n| ${authors[0]}${result === 'winner' ? '*' : ''}\n| ${title}`);
@@ -50,7 +52,9 @@ function setup({ saved = null as StoredAward | null, claims = sharedClaims(['hug
     find: vi.fn<AwardStoreRepository['find']>().mockResolvedValue(saved),
     save: vi.fn<AwardStoreRepository['save']>().mockResolvedValue(undefined),
     recordFailure: vi.fn<AwardStoreRepository['recordFailure']>().mockResolvedValue(undefined),
+    scheduleCoverChecks: vi.fn<AwardStoreRepository['scheduleCoverChecks']>().mockResolvedValue(undefined),
   };
+  const covers = { verdict: vi.fn<DiscoverCoverCheck['verdict']>().mockResolvedValue('real') };
   const wikipedia = { wikitext: vi.fn<WikipediaClient['wikitext']>().mockResolvedValue(page()) };
   const matcher = {
     match: vi.fn<AwardMatcherService['match']>().mockImplementation((book) => Promise.resolve({ ...matchedItem(book), failed: false })),
@@ -60,8 +64,9 @@ function setup({ saved = null as StoredAward | null, claims = sharedClaims(['hug
     wikipedia as unknown as WikipediaClient,
     matcher as unknown as AwardMatcherService,
     { nodeEnv },
+    covers,
   );
-  return { service, store, wikipedia, matcher };
+  return { service, store, wikipedia, matcher, covers };
 }
 
 describe('AwardRefreshService', () => {
@@ -339,6 +344,151 @@ describe('AwardRefreshService', () => {
       expect(store.saveHistoryProgress.mock.invocationCallOrder[0]).toBeLessThan(matcher.match.mock.invocationCallOrder[1]);
       expect(year.details).toEqual(books.map((book) => bookDetail(matchedItem(book), now)));
       expect(store.releaseHistory).toHaveBeenCalledExactlyOnceWith(year);
+    });
+
+    describe('saved Google Books covers', () => {
+      const googleDetail = (book: AwardBook, extra = {}) => ({
+        ...bookDetail({ ...matchedItem(book), item: { ...matchedItem(book).item, coverUrl: PLACEHOLDER } }, now),
+        ...extra,
+      });
+      const year = (extra = {}) =>
+        claim({ details: [googleDetail(winner, extra), bookDetail(matchedItem(second), now), bookDetail(matchedItem(third), now)] });
+
+      it('drops a placeholder and looks the book up again, without bringing the placeholder back', async () => {
+        const { service, store, matcher, covers } = setup({ claims: sharedClaims([]) });
+        const claimed = year();
+        store.takeHistoryDue.mockResolvedValueOnce(claimed);
+        covers.verdict.mockResolvedValue('placeholder');
+        matcher.match.mockImplementation((book) => Promise.resolve({ item: unmatchedAwardItem(book), matched: true, failed: false }));
+        await service.tick();
+        expect(matcher.match).toHaveBeenCalledExactlyOnceWith(winner);
+        expect(claimed.details[0]?.metadata?.coverUrl).toBeNull();
+        expect(claimed.details[0]).toMatchObject({ retryAt: null });
+      });
+
+      it('keeps a real cover and marks it judged', async () => {
+        const { service, store, matcher, covers } = setup({ claims: sharedClaims([]) });
+        const claimed = year();
+        store.takeHistoryDue.mockResolvedValueOnce(claimed);
+        await service.tick();
+        expect(covers.verdict).toHaveBeenCalledExactlyOnceWith(PLACEHOLDER);
+        expect(matcher.match).not.toHaveBeenCalled();
+        expect(claimed.details[0]).toMatchObject({ coverChecked: 2, metadata: { coverUrl: PLACEHOLDER } });
+      });
+
+      it('keeps the cover and asks again a day later when the check is indefinite', async () => {
+        const { service, store, matcher, covers } = setup({ claims: sharedClaims([]) });
+        const claimed = year();
+        store.takeHistoryDue.mockResolvedValueOnce(claimed);
+        covers.verdict.mockResolvedValue('unknown');
+        await service.tick();
+        expect(matcher.match).not.toHaveBeenCalled();
+        expect(claimed.details[0]).toMatchObject({ coverRetryAt: new Date(now.getTime() + DAY).toISOString(), metadata: { coverUrl: PLACEHOLDER } });
+        expect(claimed.details[0]).not.toHaveProperty('coverChecked');
+        expect(bookDue(claimed.details[0], now)).toBe(false);
+        expect(bookDue(claimed.details[0], new Date(now.getTime() + DAY))).toBe(true);
+      });
+
+      it('judges a cover that was judged before the text-page check once more', async () => {
+        const { service, store, covers } = setup({ claims: sharedClaims([]) });
+        const claimed = year({ coverChecked: true });
+        store.takeHistoryDue.mockResolvedValueOnce(claimed);
+        await service.tick();
+        expect(covers.verdict).toHaveBeenCalledExactlyOnceWith(PLACEHOLDER);
+        expect(claimed.details[0]).toMatchObject({ coverChecked: 2 });
+      });
+
+      it('does not judge a cover twice', async () => {
+        const { service, store, covers } = setup({ claims: sharedClaims([]) });
+        store.takeHistoryDue.mockResolvedValueOnce(year({ coverChecked: 2 }));
+        await service.tick();
+        expect(covers.verdict).not.toHaveBeenCalled();
+      });
+
+      describe('books saved without a cover', () => {
+        const coverless = (book: AwardBook, extra = {}) => ({
+          ...bookDetail({ ...matchedItem(book), item: unmatchedAwardItem(book) }, now),
+          ...extra,
+        });
+        const withCover = (book: AwardBook) => bookDetail(matchedItem(book), now);
+        const find = (cover: string | null) => (book: AwardBook) =>
+          Promise.resolve({ item: { ...unmatchedAwardItem(book), coverUrl: cover }, matched: true, failed: false });
+
+        it('looks a coverless book up once and saves the cover it finds', async () => {
+          const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+          const claimed = claim({ details: [coverless(winner), withCover(second), withCover(third)] });
+          store.takeHistoryDue.mockResolvedValueOnce(claimed);
+          matcher.match.mockImplementation(find('https://covers.test/new'));
+          await service.tick();
+          expect(matcher.match).toHaveBeenCalledExactlyOnceWith(winner);
+          expect(claimed.details[0]?.metadata?.coverUrl).toBe('https://covers.test/new');
+        });
+
+        it('marks a book no provider has a cover for, and does not look it up again', async () => {
+          const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+          const claimed = claim({ details: [coverless(winner), withCover(second), withCover(third)] });
+          store.takeHistoryDue.mockResolvedValueOnce(claimed);
+          matcher.match.mockImplementation(find(null));
+          await service.tick();
+          expect(claimed.details[0]).toMatchObject({ coverSought: true, metadata: { coverUrl: null } });
+          expect(bookDue(claimed.details[0], now)).toBe(false);
+          store.takeHistoryDue.mockResolvedValueOnce(claimed);
+          await service.tick();
+          expect(matcher.match).toHaveBeenCalledOnce();
+        });
+
+        it('does not claim a year again at once for a coverless book matched while a provider failed', async () => {
+          const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+          const claimed = claim({ details: [coverless(winner), withCover(second), withCover(third)] });
+          store.takeHistoryDue.mockResolvedValueOnce(claimed);
+          matcher.match.mockResolvedValue({ item: unmatchedAwardItem(winner), matched: true, failed: true });
+          await service.tick();
+          expect(claimed.details[0]).toMatchObject({ retryAt: expect.any(String) });
+          expect(bookDue(claimed.details[0], now)).toBe(false);
+          expect(nextAttempt(claimed, now)?.getTime()).toBeGreaterThan(now.getTime());
+          store.takeHistoryDue.mockResolvedValueOnce(claimed);
+          await service.tick();
+          expect(matcher.match).toHaveBeenCalledOnce();
+        });
+
+        it('marks a coverless book as sought only when it was looked up, not when another award had it', async () => {
+          const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+          const claimed = claim({ details: [coverless(winner), withCover(second), withCover(third)] });
+          store.takeHistoryDue.mockResolvedValueOnce(claimed);
+          store.latestCatalog.mockResolvedValue([{ awardId: 'nebula', year: 2025, books: [winner] }]);
+          store.find.mockResolvedValue({ ...stored({ awardId: 'nebula' }), items: [{ item: unmatchedAwardItem(winner), matched: true }] });
+          await service.tick();
+          expect(matcher.match).toHaveBeenCalledExactlyOnceWith(winner);
+        });
+
+        it('does not look up a book that was already sought', async () => {
+          const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+          store.takeHistoryDue.mockResolvedValueOnce(
+            claim({ details: [coverless(winner, { coverSought: true }), withCover(second), withCover(third)] }),
+          );
+          await service.tick();
+          expect(matcher.match).not.toHaveBeenCalled();
+        });
+
+        it('keeps the book and retries later when the lookup fails', async () => {
+          const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+          const claimed = claim({ details: [coverless(winner), withCover(second), withCover(third)] });
+          store.takeHistoryDue.mockResolvedValueOnce(claimed);
+          matcher.match.mockResolvedValue({ item: unmatchedAwardItem(winner), matched: false, failed: true });
+          await service.tick();
+          expect(claimed.details[0]).not.toHaveProperty('coverSought');
+          expect(claimed.details[0]?.metadata).not.toBeNull();
+          expect(claimed.details[0]?.retryAt).not.toBeNull();
+          expect(bookDue(claimed.details[0], new Date(now.getTime() + 8 * DAY))).toBe(true);
+        });
+      });
+
+      it('makes the saved years due once per process', async () => {
+        const { service, store } = setup({ claims: sharedClaims([]) });
+        await service.tick();
+        await service.tick();
+        expect(store.scheduleCoverChecks).toHaveBeenCalledExactlyOnceWith(now);
+      });
     });
 
     it('resumes unfinished work and retries a true miss 30 days after its attempt', async () => {

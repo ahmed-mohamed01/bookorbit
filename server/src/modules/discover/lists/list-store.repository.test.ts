@@ -44,7 +44,9 @@ describe('ListStoreRepository windows', () => {
     const { store, statements } = setup();
     await store.nextUnmatched([], now);
     const [read] = statements();
-    expect(read.sql).toContain(`jsonb_path_exists("discover_lists"."details", '$[*] ? (@ == null || @.retryAt <= $now)'`);
+    expect(read.sql).toContain(
+      `jsonb_path_exists("discover_lists"."details", '$[*] ? (@ == null || @.retryAt <= $now || (!(exists(@.coverSought)) && (!(exists(@.coverUrl)) || @.coverUrl == null) && (!(exists(@.retryAt)) || @.retryAt <= $now)) || (!(exists(@.coverChecked ? (@ == 2))) && @.coverUrl like_regex "^https://books[.]google[.]com/books/content" && (!(exists(@.coverRetryAt)) || @.coverRetryAt <= $now)))'`,
+    );
     expect(read.params).toContain(JSON.stringify({ now: now.toISOString() }));
   });
 

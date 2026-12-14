@@ -1,0 +1,114 @@
+import { Injectable } from '@nestjs/common';
+import sharp from 'sharp';
+
+import { GoogleCoverValidator } from '../../metadata-fetch/providers/google/google-cover-validator';
+import { looksLikeTextPage } from './text-page-cover';
+
+const RETRY_MS = 24 * 60 * 60_000;
+const FETCH_TIMEOUT_MS = 4_000;
+const MAX_IMAGE_BYTES = 1024 * 1024;
+const THUMB_SIZE = 64;
+
+async function readBounded(body: ReadableStream<Uint8Array>): Promise<Buffer | null> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_IMAGE_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
+/** The URLs the Google validator knows how to judge; saved before it ran in Discover, they may be the "image not available" picture. */
+export function isGoogleBooksCover(url: string | null | undefined): url is string {
+  if (!url) return false;
+  try {
+    const { protocol, hostname, pathname } = new URL(url);
+    return protocol === 'https:' && hostname === 'books.google.com' && pathname === '/books/content';
+  } catch {
+    return false;
+  }
+}
+
+/** Saved details carry this marker once their cover has been judged, so each is judged once. */
+export interface CoverCheckState {
+  /** 2 once judged with the text-page check too. A plain `true` was judged without it and is judged again. */
+  coverChecked?: true | 2;
+  /** When an indefinite check may be tried again. Never sent. */
+  coverRetryAt?: string;
+  /** Set once a book saved without a cover has been looked up again, so that happens once. */
+  coverSought?: true;
+}
+
+/** A saved book with no cover that has not been looked up again since providers were widened. */
+export function needsCoverSearch(
+  coverUrl: string | null | undefined,
+  { coverSought, retryAt }: CoverCheckState & { retryAt?: string | null },
+  now: number,
+): boolean {
+  // A book with its own retry time waits for it, so a lookup that was partial does not come back at once.
+  return !coverUrl && !coverSought && (!retryAt || Date.parse(retryAt) <= now);
+}
+
+export function coverJudged({ coverChecked }: CoverCheckState): boolean {
+  return coverChecked === 2;
+}
+
+export function needsCoverCheck(coverUrl: string | null | undefined, state: CoverCheckState, now: number): boolean {
+  const { coverRetryAt } = state;
+  return !coverJudged(state) && isGoogleBooksCover(coverUrl) && (!coverRetryAt || Date.parse(coverRetryAt) <= now);
+}
+
+/** When the next check of a still-unchecked cover is due, or null when none is. */
+export function nextCoverCheck(coverUrl: string | null | undefined, state: CoverCheckState, now: Date): string | null {
+  const { coverRetryAt } = state;
+  return !coverJudged(state) && isGoogleBooksCover(coverUrl) ? (coverRetryAt ?? now.toISOString()) : null;
+}
+
+export type CoverVerdict = 'real' | 'placeholder' | 'unknown';
+
+export function retryCoverCheckAt(now: number): string {
+  return new Date(now + RETRY_MS).toISOString();
+}
+
+@Injectable()
+export class DiscoverCoverCheck {
+  private readonly validator = new GoogleCoverValidator();
+
+  /** Whether the cover is a real picture. An indefinite answer is "unknown", never "placeholder". */
+  async verdict(url: string): Promise<CoverVerdict> {
+    // The validator's public method cannot tell an indefinite answer from a usable one.
+    const usable = await (this.validator as unknown as { isUsable(url: string): Promise<boolean | null> }).isUsable(url);
+    if (usable === null) return 'unknown';
+    if (!usable) return 'placeholder';
+    // Google sometimes gives a scan of a text page when it has no cover.
+    const page = await this.isTextPage(url);
+    return page === null ? 'unknown' : page ? 'placeholder' : 'real';
+  }
+
+  private async isTextPage(url: string): Promise<boolean | null> {
+    if (!isGoogleBooksCover(url)) return null;
+    try {
+      const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      if (!response.ok || !response.body) return null;
+      const bytes = await readBounded(response.body);
+      if (!bytes) return null;
+      const { data, info } = await sharp(bytes, { limitInputPixels: 4_000_000, failOn: 'error' })
+        .resize(THUMB_SIZE, THUMB_SIZE, { fit: 'inside' })
+        .flatten({ background: '#ffffff' })
+        .toColourspace('srgb')
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      return looksLikeTextPage(data, info.channels);
+    } catch {
+      return null;
+    }
+  }
+}

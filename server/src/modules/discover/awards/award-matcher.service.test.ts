@@ -10,7 +10,7 @@ import { ProviderThrottleTracker } from '../../metadata-fetch/provider-throttle.
 import type { MetadataProvider } from '../../metadata-fetch/providers/metadata-provider';
 import { MetadataPreferenceResolver } from '../../metadata-preferences/metadata-preference-resolver';
 import { workKey } from '../pipeline/work-identity';
-import { AwardMatcherService } from './award-matcher.service';
+import { AwardMatcherService, unmatchedItem } from './award-matcher.service';
 import type { AwardBook } from './award-parser';
 
 const { AMAZON, AUDIBLE, COMICVINE, GOODREADS, GOOGLE, HARDCOVER, OPEN_LIBRARY } = MetadataProviderKey;
@@ -49,6 +49,45 @@ describe('AwardMatcherService', () => {
     });
   });
 
+  it('ranks a Google cover after every other provider, whatever the cover preference says', async () => {
+    const { matcher } = setup(
+      [found(GOOGLE, { coverUrl: 'https://google.test/c.jpg' }), found(OPEN_LIBRARY, { coverUrl: 'https://ol.test/c.jpg' })],
+      { cover: [GOOGLE, OPEN_LIBRARY] },
+    );
+    expect((await matcher.match(BOOK)).item.coverUrl).toBe('https://ol.test/c.jpg');
+  });
+
+  describe('a Google Books cover', () => {
+    const GOOGLE_COVER = 'https://books.google.com/books/content?id=abc&printsec=frontcover&img=1&zoom=1';
+    const withCheck = (verdict: 'real' | 'placeholder' | 'unknown', events = [found(GOOGLE, { coverUrl: GOOGLE_COVER })]) => {
+      const search = vi.fn<MetadataFetchService['search']>(() => from(events));
+      const preferences = new MetadataPreferenceResolver().getDefaultPreferences();
+      const covers = { verdict: vi.fn().mockResolvedValue(verdict) };
+      return { covers, matcher: new AwardMatcherService({ search }, { getGlobal: () => Promise.resolve(preferences) }, undefined, covers) };
+    };
+
+    it('is dropped when it is a text page, leaving no cover', async () => {
+      const { matcher, covers } = withCheck('placeholder');
+      expect((await matcher.match(BOOK)).item.coverUrl).toBeNull();
+      expect(covers.verdict).toHaveBeenCalledExactlyOnceWith(GOOGLE_COVER);
+    });
+
+    it('is kept when it is real, or when the check is indefinite', async () => {
+      expect(await withCheck('real').matcher.match(BOOK)).toMatchObject({ item: { coverUrl: GOOGLE_COVER }, coverChecked: 2 });
+      expect(await withCheck('unknown').matcher.match(BOOK)).not.toHaveProperty('coverChecked');
+      expect((await withCheck('unknown').matcher.match(BOOK)).item.coverUrl).toBe(GOOGLE_COVER);
+    });
+
+    it('is not checked when another provider has a cover', async () => {
+      const { matcher, covers } = withCheck('placeholder', [
+        found(GOOGLE, { coverUrl: GOOGLE_COVER }),
+        found(AUDIBLE, { coverUrl: 'https://audible.test/c.jpg' }),
+      ]);
+      expect((await matcher.match(BOOK)).item.coverUrl).toBe('https://audible.test/c.jpg');
+      expect(covers.verdict).not.toHaveBeenCalled();
+    });
+  });
+
   it('limits award search to registered providers outside the Discover Goodreads budget', async () => {
     const search = vi.fn<MetadataFetchService['search']>(() => from([]));
     const preferences = new MetadataPreferenceResolver().getDefaultPreferences();
@@ -56,6 +95,15 @@ describe('AwardMatcherService', () => {
     const matcher = new AwardMatcherService({ search }, { getGlobal: () => Promise.resolve(preferences) }, { all: () => providers });
     await matcher.match(BOOK);
     expect(search).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: BOOK.title }), [AUDIBLE, GOOGLE]);
+  });
+
+  it('asks the same installed providers for a list book, so any of them may give its cover', async () => {
+    const search = vi.fn<MetadataFetchService['search']>(() => from([]));
+    const preferences = new MetadataPreferenceResolver().getDefaultPreferences();
+    const providers = [{ key: GOODREADS }, { key: AUDIBLE }, { key: 'hardcover' }, { key: GOOGLE }] as MetadataProvider[];
+    const matcher = new AwardMatcherService({ search }, { getGlobal: () => Promise.resolve(preferences) }, { all: () => providers });
+    await matcher.matchTitle(BOOK, unmatchedItem(BOOK, { kind: 'list', listTitle: 'NPR', otherListCount: 0 }));
+    expect(search).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: BOOK.title }), [AUDIBLE, 'hardcover', GOOGLE]);
   });
 
   it('merges two providers under the title and authors of the award page', async () => {
@@ -106,8 +154,9 @@ describe('AwardMatcherService', () => {
     const { matcher } = setup(events, { cover: [AMAZON, GOOGLE], description: [GOOGLE, AMAZON] });
     expect((await matcher.match(BOOK)).item).toMatchObject({ coverUrl: 'https://amazon.test/cover.jpg', description: 'google' });
 
+    // Google's cover is the last resort, so an unlisted provider's comes first.
     const unlisted = setup(events, { cover: [OPEN_LIBRARY, GOOGLE] });
-    expect((await unlisted.matcher.match(BOOK)).item.coverUrl).toBe('https://google.test/cover.jpg');
+    expect((await unlisted.matcher.match(BOOK)).item.coverUrl).toBe('https://amazon.test/cover.jpg');
   });
 
   it.each([

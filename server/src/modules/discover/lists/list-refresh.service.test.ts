@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { unmatchedItem } from '../awards/award-matcher.service';
 import type { ListBook, ParsedList } from './list-book';
-import { ListRefreshService } from './list-refresh.service';
+import { ListRefreshService, LOOKUPS_PER_TICK, TICK_BUDGET_MS } from './list-refresh.service';
 import type { StoredList } from './list-store.repository';
 
 const NOW = new Date('2026-12-13T10:00:00Z');
@@ -23,6 +23,8 @@ const parsed = (books: ListBook[]): ParsedList => ({
   books,
 });
 
+const GOOGLE = 'https://books.google.com/books/content?id=abc&printsec=frontcover&img=1&zoom=1';
+
 describe('ListRefreshService', () => {
   const store = {
     prune: vi.fn(),
@@ -37,6 +39,7 @@ describe('ListRefreshService', () => {
   const matcher = { matchTitle: vi.fn() };
   const titles = { readerTitles: vi.fn() };
   const providers = { getConfig: vi.fn() };
+  const covers = { verdict: vi.fn() };
   let service: ListRefreshService;
 
   beforeEach(() => {
@@ -47,6 +50,7 @@ describe('ListRefreshService', () => {
     store.saved.mockResolvedValue([]);
     providers.getConfig.mockResolvedValue({ audible: { enabled: true, domain: 'com' } });
     titles.readerTitles.mockResolvedValue(new Map());
+    covers.verdict.mockResolvedValue('real');
     matcher.matchTitle.mockImplementation(({ title }: ListBook) => Promise.resolve({ item: matchedItem(title), matched: true, failed: false }));
     service = new ListRefreshService(
       store as never,
@@ -57,6 +61,7 @@ describe('ListRefreshService', () => {
       titles as never,
       providers as never,
       { nodeEnv: 'production' },
+      covers as never,
     );
   });
   afterEach(() => vi.useRealTimers());
@@ -90,8 +95,8 @@ describe('ListRefreshService', () => {
     expect(store.finish.mock.calls[0][3]).toEqual(new Date('2026-12-20T10:00:00Z'));
   });
 
-  it('looks up six books a minute while nothing is due, and asks for none twice', async () => {
-    const books = Array.from({ length: 8 }, (_, index) => book(`Book ${index}`));
+  it("looks up a tick's share of books while nothing is due, and asks for none twice", async () => {
+    const books = Array.from({ length: LOOKUPS_PER_TICK + 2 }, (_, index) => book(`Book ${index}`));
     let list: StoredList = { ...parsed(books), details: [matchedItem('Book 0'), ...books.slice(1).map(() => null)], refreshedAt: NOW };
     store.nextUnmatched.mockImplementation(() => Promise.resolve(list.details.includes(null) ? list : undefined));
     store.saveDetails.mockImplementation((saved: StoredList) => {
@@ -100,11 +105,26 @@ describe('ListRefreshService', () => {
     });
 
     await service.tick();
-    expect(matcher.matchTitle.mock.calls.map(([{ title }]) => title as string)).toEqual(books.slice(1, 7).map(({ title }) => title));
+    expect(matcher.matchTitle.mock.calls.map(([{ title }]) => title as string)).toEqual(
+      books.slice(1, LOOKUPS_PER_TICK + 1).map(({ title }) => title),
+    );
     await service.tick();
     await service.tick();
-    expect(matcher.matchTitle).toHaveBeenCalledTimes(7);
+    expect(matcher.matchTitle).toHaveBeenCalledTimes(LOOKUPS_PER_TICK + 1);
     expect(list.details.map((item) => item?.title)).toEqual(books.map(({ title }) => title));
+  });
+
+  it('stops a tick once its time is used, so one slow provider cannot hold it', async () => {
+    const books = Array.from({ length: 4 }, (_, index) => book(`Book ${index}`));
+    const list: StoredList = { ...parsed(books), details: books.map(() => null), refreshedAt: NOW };
+    store.nextUnmatched.mockResolvedValue(list);
+    matcher.matchTitle.mockImplementation(({ title }: ListBook) => {
+      vi.advanceTimersByTime(TICK_BUDGET_MS / 2);
+      return Promise.resolve({ item: matchedItem(title), matched: true, failed: false });
+    });
+
+    await service.tick();
+    expect(matcher.matchTitle).toHaveBeenCalledTimes(2);
   });
 
   it('keeps what it found and waits an hour after a failed lookup', async () => {
@@ -192,11 +212,11 @@ describe('ListRefreshService', () => {
   });
 
   it('passes over books that failed today, then over a list with only those left', async () => {
-    const books = Array.from({ length: 8 }, (_, index) => book(`Book ${index}`));
+    const books = Array.from({ length: LOOKUPS_PER_TICK + 2 }, (_, index) => book(`Book ${index}`));
     const first: StoredList = { ...parsed(books), details: books.map(() => null), refreshedAt: NOW };
     const older: StoredList = { ...parsed([book('Older')]), listId: 'npr:2025:sff', year: 2025, details: [null], refreshedAt: NOW };
     store.nextUnmatched.mockImplementation((skip: string[] = []) => Promise.resolve([first, older].find(({ listId }) => !skip.includes(listId))));
-    const failing = new Set(books.slice(0, 6).map(({ title }) => title));
+    const failing = new Set(books.slice(0, LOOKUPS_PER_TICK).map(({ title }) => title));
     matcher.matchTitle.mockImplementation(({ title }: ListBook) =>
       Promise.resolve(
         failing.has(title) ? { item: matchedItem(title), matched: false, failed: true } : { item: matchedItem(title), matched: true, failed: false },
@@ -206,7 +226,9 @@ describe('ListRefreshService', () => {
     await service.tick();
     vi.advanceTimersByTime(60 * MINUTE);
     await service.tick();
-    expect(matcher.matchTitle.mock.calls.slice(6).map(([{ title }]) => title as string)).toEqual(['Book 6', 'Book 7']);
+    expect(matcher.matchTitle.mock.calls.slice(LOOKUPS_PER_TICK).map(([{ title }]) => title as string)).toEqual(
+      books.slice(LOOKUPS_PER_TICK).map(({ title }) => title),
+    );
     expect(store.saveDetails.mock.calls[0][0]).toMatchObject({ listId: 'npr:2026:sff' });
 
     first.details = store.saveDetails.mock.calls[0][0].details as StoredList['details'];
@@ -217,6 +239,123 @@ describe('ListRefreshService', () => {
     vi.advanceTimersByTime(24 * 60 * MINUTE);
     matcher.matchTitle.mockClear();
     await service.tick();
-    expect(matcher.matchTitle.mock.calls.map(([{ title }]) => title as string)).toEqual(books.slice(0, 6).map(({ title }) => title));
+    expect(matcher.matchTitle.mock.calls.map(([{ title }]) => title as string)).toEqual(books.slice(0, LOOKUPS_PER_TICK).map(({ title }) => title));
+  });
+  describe('saved Google Books covers', () => {
+    const withGoogle = (extra = {}) => ({ ...matchedItem('Old'), coverUrl: GOOGLE, ...extra });
+    const listWith = (detail: ReturnType<typeof withGoogle>): StoredList => ({ ...parsed([book('Old')]), details: [detail], refreshedAt: NOW });
+
+    it('drops a placeholder and looks the book up again, without bringing the placeholder back', async () => {
+      store.nextUnmatched.mockResolvedValue(listWith(withGoogle()));
+      covers.verdict.mockResolvedValue('placeholder');
+      await service.tick();
+      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverUrl: null, coverChecked: 2 });
+      expect(matcher.matchTitle).not.toHaveBeenCalled();
+
+      // The lookup that follows finds no cover, and the dropped one stays dropped.
+      const dropped = store.saveDetails.mock.calls[0][0] as StoredList;
+      vi.advanceTimersByTime(MINUTE);
+      store.nextUnmatched.mockResolvedValue(dropped);
+      matcher.matchTitle.mockResolvedValue({ item: { ...matchedItem('Old'), coverUrl: null }, matched: true, failed: false });
+      await service.tick();
+      expect(matcher.matchTitle).toHaveBeenCalledOnce();
+      expect(store.saveDetails.mock.calls[1][0].details[0]).toMatchObject({ coverUrl: null });
+    });
+
+    it('does not bring an unjudged Google cover back when a lookup finds none', async () => {
+      store.nextUnmatched.mockResolvedValue(listWith(withGoogle({ retryAt: NOW.toISOString() })));
+      matcher.matchTitle.mockResolvedValue({ item: { ...matchedItem('Old'), coverUrl: null }, matched: true, failed: false });
+      await service.tick();
+      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverUrl: null });
+    });
+
+    it('keeps a real cover and marks it judged', async () => {
+      store.nextUnmatched.mockResolvedValue(listWith(withGoogle()));
+      await service.tick();
+      expect(covers.verdict).toHaveBeenCalledExactlyOnceWith(GOOGLE);
+      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverUrl: GOOGLE, coverChecked: 2 });
+    });
+
+    it('keeps the cover and asks again a day later when the check is indefinite', async () => {
+      store.nextUnmatched.mockResolvedValue(listWith(withGoogle()));
+      covers.verdict.mockResolvedValue('unknown');
+      await service.tick();
+      const [saved] = store.saveDetails.mock.calls[0][0].details;
+      expect(saved).toMatchObject({ coverUrl: GOOGLE, coverRetryAt: new Date(NOW.getTime() + 24 * 60 * MINUTE).toISOString() });
+      expect(saved).not.toHaveProperty('coverChecked');
+      expect(matcher.matchTitle).not.toHaveBeenCalled();
+    });
+
+    it('looks a coverless book up once and saves the cover it finds', async () => {
+      const coverless = { ...matchedItem('Old'), coverUrl: null };
+      store.nextUnmatched.mockResolvedValueOnce(listWith(coverless as never));
+      matcher.matchTitle.mockResolvedValue({
+        item: { ...matchedItem('Old'), coverUrl: 'https://example.org/new.jpg' },
+        matched: true,
+        failed: false,
+      });
+      await service.tick();
+      expect(matcher.matchTitle).toHaveBeenCalledOnce();
+      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverUrl: 'https://example.org/new.jpg' });
+    });
+
+    it('marks a coverless book no provider has a cover for, and leaves it alone afterwards', async () => {
+      const coverless = { ...matchedItem('Old'), coverUrl: null };
+      store.nextUnmatched.mockResolvedValueOnce(listWith(coverless as never));
+      matcher.matchTitle.mockResolvedValue({ item: { ...matchedItem('Old'), coverUrl: null }, matched: true, failed: false });
+      await service.tick();
+      const saved = store.saveDetails.mock.calls[0][0] as StoredList;
+      expect(saved.details[0]).toMatchObject({ coverUrl: null, coverSought: true });
+      vi.advanceTimersByTime(MINUTE);
+      store.nextUnmatched.mockResolvedValueOnce(saved);
+      await service.tick();
+      expect(matcher.matchTitle).toHaveBeenCalledOnce();
+    });
+
+    it('does not ask again at once for a coverless book matched while a provider failed', async () => {
+      const coverless = { ...matchedItem('Old'), coverUrl: null };
+      store.nextUnmatched.mockResolvedValueOnce(listWith(coverless as never));
+      matcher.matchTitle.mockResolvedValue({ item: coverless, matched: true, failed: true });
+      await service.tick();
+      const saved = store.saveDetails.mock.calls[0][0] as StoredList;
+      expect(saved.details[0]).toMatchObject({ coverUrl: null, retryAt: expect.any(String) });
+      vi.advanceTimersByTime(MINUTE);
+      store.nextUnmatched.mockResolvedValueOnce(saved);
+      await service.tick();
+      expect(matcher.matchTitle).toHaveBeenCalledOnce();
+    });
+
+    it('saves a cover the matcher judged real as judged', async () => {
+      store.nextUnmatched.mockResolvedValueOnce({ ...parsed([book('New')]), details: [null], refreshedAt: NOW });
+      matcher.matchTitle.mockResolvedValue({ item: { ...matchedItem('New'), coverUrl: GOOGLE }, matched: true, failed: false, coverChecked: 2 });
+      await service.tick();
+      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverUrl: GOOGLE, coverChecked: 2 });
+      expect(covers.verdict).not.toHaveBeenCalled();
+    });
+
+    it('keeps a coverless book and retries when the lookup fails', async () => {
+      const coverless = { ...matchedItem('Old'), coverUrl: null };
+      store.nextUnmatched.mockResolvedValue(listWith(coverless as never));
+      matcher.matchTitle.mockResolvedValue({ item: coverless, matched: false, failed: true });
+      await service.tick();
+      expect(store.saveDetails).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(25 * 60 * MINUTE);
+      await service.tick();
+      expect(matcher.matchTitle).toHaveBeenCalledTimes(2);
+    });
+
+    it('judges a cover that was judged before the text-page check once more', async () => {
+      store.nextUnmatched.mockResolvedValue(listWith(withGoogle({ coverChecked: true })));
+      await service.tick();
+      expect(covers.verdict).toHaveBeenCalledExactlyOnceWith(GOOGLE);
+      expect(store.saveDetails.mock.calls[0][0].details[0]).toMatchObject({ coverChecked: 2 });
+    });
+
+    it('does not judge a cover twice', async () => {
+      store.nextUnmatched.mockResolvedValueOnce(listWith(withGoogle({ coverChecked: 2 })));
+      await service.tick();
+      expect(covers.verdict).not.toHaveBeenCalled();
+      expect(store.saveDetails).not.toHaveBeenCalled();
+    });
   });
 });
