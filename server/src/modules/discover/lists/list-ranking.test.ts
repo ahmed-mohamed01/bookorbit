@@ -22,6 +22,13 @@ function list(listId: string, settings: Partial<StoredList> = {}): StoredList {
 }
 
 describe('curated lists', () => {
+  it("shows a list's own cover on a book not yet looked up", () => {
+    const cover = 'https://apps.npr.org/best-books/assets/synced/covers/2013/0545397367.jpg';
+    const covered = list('npr:2013:sff', { books: [{ ...book, coverUrl: cover }], details: [null] });
+    expect(rawItem(covered, covered.books[0], 0)).toMatchObject({ title: book.title, coverUrl: cover });
+    expect(rawItem(list('npr:2013:sff', { details: [null] }), book, 0).coverUrl).toBeNull();
+  });
+
   it('indexes shelf membership without making a shelf a row or adding shelf-only candidates', () => {
     const shelf = list('goodreads-shelf:litrpg', { source: 'goodreads_shelf', lane: 'litrpg' });
     const { candidates, mentions } = indexLists([shelf]);

@@ -62,7 +62,8 @@ export function unmatchedItem(book: WorkRef & Partial<ListBook>, reason: BuiltIt
     authors: book.authors,
     seriesName: book.seriesName ?? null,
     seriesIndex: book.seriesIndex ?? null,
-    coverUrl: null,
+    // A list's own cover shows before the book is looked up.
+    coverUrl: book.coverUrl ?? null,
     year: null,
     description: null,
     audibleId: null,
