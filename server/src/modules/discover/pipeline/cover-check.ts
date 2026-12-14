@@ -6,7 +6,10 @@ import { looksLikeTextPage } from './text-page-cover';
 
 const RETRY_MS = 24 * 60 * 60_000;
 const FETCH_TIMEOUT_MS = 4_000;
-const MAX_IMAGE_BYTES = 1024 * 1024;
+// Google's front covers are full-size scans, often near 1750 x 2700 and up to a few MB as PNG: a
+// tighter cap reads every one as indefinite, so none is ever judged.
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_PIXELS = 30_000_000;
 const THUMB_SIZE = 64;
 
 async function readBounded(body: ReadableStream<Uint8Array>): Promise<Buffer | null> {
@@ -100,7 +103,7 @@ export class DiscoverCoverCheck {
       if (!response.ok || !response.body) return null;
       const bytes = await readBounded(response.body);
       if (!bytes) return null;
-      const { data, info } = await sharp(bytes, { limitInputPixels: 4_000_000, failOn: 'error' })
+      const { data, info } = await sharp(bytes, { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'error' })
         .resize(THUMB_SIZE, THUMB_SIZE, { fit: 'inside' })
         .flatten({ background: '#ffffff' })
         .toColourspace('srgb')
