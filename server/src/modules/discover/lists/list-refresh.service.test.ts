@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { unmatchedItem } from '../awards/award-matcher.service';
 import type { ListBook, ParsedList } from './list-book';
-import { COVER_CHECKS_PER_TICK, ListRefreshService, LOOKUPS_PER_TICK, TICK_BUDGET_MS } from './list-refresh.service';
+import { COVER_CHECKS_PER_TICK, ListRefreshService, LOOKUPS_PER_TICK, TICK_BUDGET_MS, withSourceCover } from './list-refresh.service';
 import type { StoredList } from './list-store.repository';
 
 const NOW = new Date('2026-12-13T10:00:00Z');
@@ -204,7 +204,7 @@ describe('ListRefreshService', () => {
 
   it('carries the lookup allowance from list to list, then asks only for lists with covers to judge', async () => {
     const titles = Array.from({ length: LOOKUPS_PER_TICK - 1 }, (_, index) => `Book ${index}`);
-    const google = { ...matchedItem('Old'), coverUrl: GOOGLE };
+    const google = { ...matchedItem('Old'), coverUrl: GOOGLE, coverSought: true as const };
     serve(listOf('npr:2026:sff', ...titles), listOf('npr:2025:sff', 'Last', 'Over'), {
       ...parsed([book('Old')]),
       listId: 'npr:2024:sff',
@@ -222,7 +222,7 @@ describe('ListRefreshService', () => {
     const googleList = (listId: string, count: number): StoredList => ({
       ...parsed(Array.from({ length: count }, (_, index) => book(`${listId} ${index}`))),
       listId,
-      details: Array.from({ length: count }, () => ({ ...matchedItem('Old'), coverUrl: GOOGLE })),
+      details: Array.from({ length: count }, () => ({ ...matchedItem('Old'), coverUrl: GOOGLE, coverSought: true as const })),
       refreshedAt: NOW,
     });
     serve(googleList('npr:2026:sff', 20), googleList('npr:2025:sff', 20));
@@ -237,7 +237,7 @@ describe('ListRefreshService', () => {
   });
 
   it('does not count cover checks towards a pause', async () => {
-    serve({ ...parsed([book('Old')]), details: [{ ...matchedItem('Old'), coverUrl: GOOGLE }], refreshedAt: NOW });
+    serve({ ...parsed([book('Old')]), details: [{ ...matchedItem('Old'), coverUrl: GOOGLE, coverSought: true as const }], refreshedAt: NOW });
     covers.verdict.mockResolvedValue('unknown');
     await service.tick();
     const asked = store.nextUnmatched.mock.calls.length;
@@ -249,7 +249,7 @@ describe('ListRefreshService', () => {
   });
 
   it('treats a cover check that throws as indefinite and keeps going', async () => {
-    const google = { ...matchedItem('Old'), coverUrl: GOOGLE };
+    const google = { ...matchedItem('Old'), coverUrl: GOOGLE, coverSought: true as const };
     serve({ ...parsed([book('Old'), book('New')]), details: [google, null], refreshedAt: NOW });
     covers.verdict.mockRejectedValue(new Error('probe failed'));
     await service.tick();
@@ -371,8 +371,59 @@ describe('ListRefreshService', () => {
     await service.tick();
     expect(matcher.matchTitle.mock.calls.map(([{ title }]) => title as string)).toEqual(books.slice(0, LOOKUPS_PER_TICK).map(({ title }) => title));
   });
+  describe('covers from Google and from the list itself', () => {
+    const NPR_COVER = 'https://apps.npr.org/best-books/assets/synced/covers/2016/0143128485.jpg';
+    const google = { ...matchedItem('Old'), coverUrl: GOOGLE };
+
+    it("looks a book with a Google cover up once more, and keeps another provider's cover", async () => {
+      const lists = serve({ ...parsed([book('Old')]), details: [google], refreshedAt: NOW });
+      matcher.matchTitle.mockResolvedValue({
+        item: { ...matchedItem('Old'), coverUrl: 'https://audible.example/old.jpg' },
+        matched: true,
+        failed: false,
+      });
+      await service.tick();
+      expect(lists[0].details[0]).toMatchObject({ coverUrl: 'https://audible.example/old.jpg' });
+      expect(lists[0].details[0]).not.toHaveProperty('coverSought');
+      matcher.matchTitle.mockClear();
+      vi.advanceTimersByTime(MINUTE);
+      await service.tick();
+      expect(matcher.matchTitle).not.toHaveBeenCalled();
+    });
+
+    it('keeps the Google cover when no other provider has one, and asks no more', async () => {
+      const lists = serve({ ...parsed([book('Old')]), details: [google], refreshedAt: NOW });
+      matcher.matchTitle.mockResolvedValue({ item: { ...matchedItem('Old'), coverUrl: GOOGLE }, matched: true, failed: false, coverChecked: 2 });
+      await service.tick();
+      expect(lists[0].details[0]).toMatchObject({ coverUrl: GOOGLE, coverChecked: 2, coverSought: true });
+      matcher.matchTitle.mockClear();
+      vi.advanceTimersByTime(MINUTE);
+      await service.tick();
+      expect(matcher.matchTitle).not.toHaveBeenCalled();
+      expect(covers.verdict).not.toHaveBeenCalled();
+    });
+
+    it("puts the list's own cover over any provider's when a book is looked up", async () => {
+      serve({ ...parsed([{ ...book('New'), coverUrl: NPR_COVER }]), details: [null], refreshedAt: NOW });
+      matcher.matchTitle.mockResolvedValue({ item: { ...matchedItem('New'), coverUrl: GOOGLE }, matched: true, failed: false, coverChecked: 2 });
+      await service.tick();
+      const [saved] = store.saveDetails.mock.calls[0][0].details;
+      expect(saved).toMatchObject({ coverUrl: NPR_COVER });
+      expect(saved).not.toHaveProperty('coverChecked');
+    });
+
+    it("puts the list's own cover on books already saved when the list is refreshed", () => {
+      const judged = { ...google, coverChecked: 2 as const, coverRetryAt: NOW.toISOString() };
+      const saved = withSourceCover(judged, { ...book('Old'), coverUrl: NPR_COVER });
+      expect(saved).toMatchObject({ coverUrl: NPR_COVER, title: 'Old' });
+      expect(saved).not.toHaveProperty('coverChecked');
+      expect(saved).not.toHaveProperty('coverRetryAt');
+      expect(withSourceCover(judged, book('Old'))).toBe(judged);
+    });
+  });
+
   describe('saved Google Books covers', () => {
-    const withGoogle = (extra = {}) => ({ ...matchedItem('Old'), coverUrl: GOOGLE, ...extra });
+    const withGoogle = (extra = {}) => ({ ...matchedItem('Old'), coverUrl: GOOGLE, coverSought: true as const, ...extra });
     const listWith = (detail: ReturnType<typeof withGoogle>): StoredList => ({ ...parsed([book('Old')]), details: [detail], refreshedAt: NOW });
 
     it('drops a placeholder and looks the book up again, without bringing the placeholder back', async () => {

@@ -8,11 +8,11 @@ import { ProviderConfigService } from '../../metadata-preferences/provider-confi
 import { DiscoverTitlesService } from '../discover-titles.service';
 import { AwardMatcherService, unmatchedItem } from '../awards/award-matcher.service';
 import { retryAfter, withEarlierDetails } from '../awards/award-year';
-import { coverJudged, needsCoverCheck, needsCoverSearch, retryCoverCheckAt, DiscoverCoverCheck } from '../pipeline/cover-check';
+import { coverJudged, coverSearched, needsCoverCheck, needsCoverSearch, retryCoverCheckAt, DiscoverCoverCheck } from '../pipeline/cover-check';
 import { sameWork, workKey } from '../pipeline/work-identity';
 import { GoodreadsPagesClient } from './goodreads-pages.client';
 import { GuardianClient } from './guardian.client';
-import type { ListSource, ParsedList } from './list-book';
+import type { ListBook, ListSource, ParsedList } from './list-book';
 import { ListStoreRepository, type ListClaim, type ListDetail, type ListWork, type StoredList } from './list-store.repository';
 import { listInterval, listYears } from './list-schedule';
 import { CHOICE_CATEGORIES, GOODREADS_CHOICE_FIRST_YEAR, GOODREADS_SHELVES, LIST_DAY_MS, NPR_FIRST_YEAR } from './list.config';
@@ -28,6 +28,15 @@ export const TICK_BUDGET_MS = 45_000;
 const MATCH_RETRY_MS = 60 * 60 * 1000;
 /** Failed lookups in one tick, with none succeeding, that count as an outage rather than a few unknown books. */
 export const OUTAGE_LOOKUPS = 3;
+
+/** [detail] with the list's own cover, when the source has one: it is the picture the list shows. */
+export function withSourceCover(detail: ListDetail, book: ListBook): ListDetail {
+  if (!book.coverUrl || detail.coverUrl === book.coverUrl) return detail;
+  const rest = { ...detail };
+  delete rest.coverChecked;
+  delete rest.coverRetryAt;
+  return { ...rest, coverUrl: book.coverUrl };
+}
 
 /** What one matching tick has spent so far. */
 interface MatchTick {
@@ -161,7 +170,8 @@ export class ListRefreshService {
         const previous = catalog.find(({ listId }) => listId === parsed.listId);
         const details = books.map((book) => {
           const key = workKey(book);
-          return previous?.details.find((item) => item && (item.workKey === key || sameWork(item, book))) ?? null;
+          const earlier = previous?.details.find((item) => item && (item.workKey === key || sameWork(item, book)));
+          return earlier ? withSourceCover(earlier, book) : null;
         });
         saved.push({ ...parsed, books, details, refreshedAt: new Date() });
       }
@@ -180,7 +190,6 @@ export class ListRefreshService {
     }
   }
 
-  /** Looks up a few books a minute, so covers arrive within hours of a list and no source gets a burst. */
   /** Looks up list books and judges their saved covers, list after list, until the tick's lookups, cover checks or time run out. */
   private async matchBooks(): Promise<void> {
     const { audible } = await this.providers.getConfig();
@@ -274,9 +283,9 @@ export class ListRefreshService {
         coverUrl: coverUrl && coverUrl.length <= 2048 ? coverUrl : null,
         ...(result.matched && !result.failed ? {} : { retryAt: new Date(Date.now() + retryAfter(result.matched, result.failed)).toISOString() }),
       };
-      if (!item.coverUrl && !result.failed) item.coverSought = true;
+      if (!result.failed && coverSearched(item.coverUrl)) item.coverSought = true;
       if (result.coverChecked && item.coverUrl) item.coverChecked = result.coverChecked;
-      return item;
+      return withSourceCover(item, book);
     } catch {
       return null;
     }

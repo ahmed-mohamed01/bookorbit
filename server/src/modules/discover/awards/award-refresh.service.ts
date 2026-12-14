@@ -4,7 +4,7 @@ import { Interval } from '@nestjs/schedule';
 
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { appConfig } from '../../../config/config';
-import { coverJudged, isGoogleBooksCover, needsCoverCheck, retryCoverCheckAt, DiscoverCoverCheck } from '../pipeline/cover-check';
+import { coverJudged, coverSearched, DiscoverCoverCheck, isGoogleBooksCover, needsCoverCheck, retryCoverCheckAt } from '../pipeline/cover-check';
 import { sameWork } from '../pipeline/work-identity';
 import { DiscoverSourceError } from '../providers/discover-source';
 import { reusableAwardItems } from './award-detail-reuse';
@@ -211,9 +211,8 @@ export class AwardRefreshService {
       (entry) =>
         (!entry.failed || allowPartial) &&
         sameWork(entry.item, book) &&
-        (coverJudged(entry) || !isGoogleBooksCover(entry.item.coverUrl)) &&
-        // A book another award saved without a cover and never looked up again is looked up afresh.
-        (!!entry.item.coverUrl || !!entry.coverSought),
+        // One with no cover, or only Google's, is looked up afresh until every provider has been asked.
+        ((!!entry.item.coverUrl && !isGoogleBooksCover(entry.item.coverUrl)) || !!entry.coverSought),
     );
     return reused ? { ...reused, item: withEarlierDetails(unmatchedAwardItem(book), reused.item, coverJudged(reused)) } : this.match(id, book);
   }
@@ -244,8 +243,8 @@ export class AwardRefreshService {
         matched,
         ...(failed ? { failed } : {}),
         ...(coverChecked && item.coverUrl ? { coverChecked } : {}),
-        // Looked up just now, so a book still without a cover is not looked up again.
-        ...(matched && !failed && !item.coverUrl ? { coverSought: true as const } : {}),
+        // Looked up just now, so a book still without a cover, or with only Google's, is not looked up again.
+        ...(matched && !failed && coverSearched(item.coverUrl) ? { coverSought: true as const } : {}),
       };
     } catch (error) {
       this.logFailure('discover.award_match', startedAt, error, 'Could not match a book', id);

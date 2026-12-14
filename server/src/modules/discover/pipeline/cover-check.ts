@@ -50,14 +50,17 @@ export interface CoverCheckState {
   coverSought?: true;
 }
 
-/** A saved book with no cover that has not been looked up again since providers were widened. */
+/**
+ * A saved book with no cover, or only Google's, that has not been looked up since every provider was asked:
+ * Google's covers come last, so another provider's may replace one saved before.
+ */
 export function needsCoverSearch(
   coverUrl: string | null | undefined,
   { coverSought, retryAt }: CoverCheckState & { retryAt?: string | null },
   now: number,
 ): boolean {
   // A book with its own retry time waits for it, so a lookup that was partial does not come back at once.
-  return !coverUrl && !coverSought && (!retryAt || Date.parse(retryAt) <= now);
+  return (!coverUrl || isGoogleBooksCover(coverUrl)) && !coverSought && (!retryAt || Date.parse(retryAt) <= now);
 }
 
 export function coverJudged({ coverChecked }: CoverCheckState): boolean {
@@ -73,6 +76,11 @@ export function needsCoverCheck(coverUrl: string | null | undefined, state: Cove
 export function nextCoverCheck(coverUrl: string | null | undefined, state: CoverCheckState, now: Date): string | null {
   const { coverRetryAt } = state;
   return !coverJudged(state) && isGoogleBooksCover(coverUrl) ? (coverRetryAt ?? now.toISOString()) : null;
+}
+
+/** Whether a lookup that ended with [coverUrl] asked every provider for a cover and need not ask again. */
+export function coverSearched(coverUrl: string | null | undefined): boolean {
+  return !coverUrl || isGoogleBooksCover(coverUrl);
 }
 
 export type CoverVerdict = 'real' | 'placeholder' | 'unknown';

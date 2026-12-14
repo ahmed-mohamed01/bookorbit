@@ -371,6 +371,7 @@ describe('AwardRefreshService', () => {
     describe('saved Google Books covers', () => {
       const googleDetail = (book: AwardBook, extra = {}) => ({
         ...bookDetail({ ...matchedItem(book), item: { ...matchedItem(book).item, coverUrl: PLACEHOLDER } }, now),
+        coverSought: true,
         ...extra,
       });
       const year = (extra = {}) =>

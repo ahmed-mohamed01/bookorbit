@@ -37,7 +37,7 @@ export interface ListWork {
 }
 // Kept in step with needsCoverSearch and needsCoverCheck in pipeline/cover-check.ts.
 const LOOKUP_DUE_PATH =
-  '@ == null || @.retryAt <= $now || (!(exists(@.coverSought)) && (!(exists(@.coverUrl)) || @.coverUrl == null) && (!(exists(@.retryAt)) || @.retryAt <= $now))';
+  '@ == null || @.retryAt <= $now || (!(exists(@.coverSought)) && (!(exists(@.coverUrl)) || @.coverUrl == null || @.coverUrl like_regex "^https://books[.]google[.]com/books/content") && (!(exists(@.retryAt)) || @.retryAt <= $now))';
 const COVER_DUE_PATH =
   '(!(exists(@.coverChecked ? (@ == 2))) && @.coverUrl like_regex "^https://books[.]google[.]com/books/content" && (!(exists(@.coverRetryAt)) || @.coverRetryAt <= $now))';
 

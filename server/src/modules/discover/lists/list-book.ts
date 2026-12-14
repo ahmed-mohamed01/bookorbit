@@ -15,6 +15,8 @@ export interface ListBook {
   isbn13?: string;
   /** Only for a list that picks a winner. */
   result?: 'winner' | 'nominee';
+  /** The source's own picture of the cover, which wins over any provider's. */
+  coverUrl?: string;
 }
 
 export interface ParsedList {
