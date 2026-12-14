@@ -21,6 +21,9 @@ const RETRY_MS = 6 * HOUR_MS;
 const UNMATCHED_INTERVAL_MS = 24 * HOUR_MS;
 const REFRESH_INTERVAL_MS = 7 * 24 * HOUR_MS;
 const OLDER_YEAR_WAIT_MS = 7 * 24 * HOUR_MS;
+// Older years take turns until this much of the minute is used, so a backfill over decades of
+// awards finishes in hours, not days. Provider throttling backs off on its own and ticks never overlap.
+export const HISTORY_TICK_BUDGET_MS = 45_000;
 
 /**
  * Whether a newer year on the page can be believed. The saved winner, still under its own year, proves the years
@@ -61,8 +64,11 @@ export class AwardRefreshService {
       const id = await this.store.takeDue(new Date(startedAt));
       if (id) await this.refresh(id);
       else {
-        const year = await this.store.takeHistoryDue(new Date(startedAt));
-        if (year) await this.enrichHistory(year);
+        while (Date.now() - startedAt < HISTORY_TICK_BUDGET_MS) {
+          const year = await this.store.takeHistoryDue(new Date());
+          if (!year) break;
+          await this.enrichHistory(year);
+        }
       }
     } catch (error) {
       this.logFailure('discover.award_refresh', startedAt, error, 'Could not claim or reschedule an award');

@@ -5,7 +5,7 @@ import type { DiscoverCoverCheck } from '../pipeline/cover-check';
 import { DiscoverSourceError } from '../providers/discover-source';
 import { unmatchedAwardItem, type AwardMatcherService } from './award-matcher.service';
 import type { AwardBook } from './award-parser';
-import { AwardRefreshService } from './award-refresh.service';
+import { AwardRefreshService, HISTORY_TICK_BUDGET_MS } from './award-refresh.service';
 import type { AwardItem, AwardStoreRepository, ClaimedAwardYear, StoredAward } from './award-store.repository';
 import { bookDetail, bookDue, nextAttempt, yearFromLatest } from './award-year';
 import type { AwardId } from './award.config';
@@ -339,11 +339,33 @@ describe('AwardRefreshService', () => {
       const year = claim();
       store.takeHistoryDue.mockResolvedValueOnce(year);
       await service.tick();
-      expect(store.takeHistoryDue).toHaveBeenCalledExactlyOnceWith(now);
+      expect(store.takeHistoryDue).toHaveBeenNthCalledWith(1, now);
       expect(store.saveHistoryProgress).toHaveBeenCalledTimes(3);
       expect(store.saveHistoryProgress.mock.invocationCallOrder[0]).toBeLessThan(matcher.match.mock.invocationCallOrder[1]);
       expect(year.details).toEqual(books.map((book) => bookDetail(matchedItem(book), now)));
       expect(store.releaseHistory).toHaveBeenCalledExactlyOnceWith(year);
+    });
+
+    it('takes further older years in the same tick until its time is used', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const first = claim();
+      const second = claim({ year: 2024 });
+      const third = claim({ year: 2023 });
+      store.takeHistoryDue.mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValueOnce(third);
+      await service.tick();
+      expect(store.releaseHistory.mock.calls.map(([year]) => year.year)).toEqual([2025, 2024, 2023]);
+      expect(store.takeHistoryDue).toHaveBeenCalledTimes(4);
+
+      matcher.match.mockClear();
+      store.releaseHistory.mockClear();
+      store.takeHistoryDue.mockReset().mockResolvedValue(claim({ year: 2022 }));
+      matcher.match.mockImplementation((book: AwardBook) => {
+        vi.advanceTimersByTime(HISTORY_TICK_BUDGET_MS / 2);
+        return Promise.resolve({ ...matchedItem(book), failed: false });
+      });
+      await service.tick();
+      // Three books at half the budget each: the first year runs over, so no second one starts.
+      expect(store.takeHistoryDue).toHaveBeenCalledOnce();
     });
 
     describe('saved Google Books covers', () => {
