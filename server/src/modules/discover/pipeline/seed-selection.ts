@@ -1,14 +1,12 @@
 import type { ReadStatus } from '@bookorbit/types';
-import { EXCLUDED_PICK_TITLE_PATTERN, MAX_SEEDS_PER_AUTHOR, MAX_SEEDS_PER_SERIES } from '../discover.constants';
+import { EXCLUDED_PICK_TITLE_PATTERN, MAX_DISLIKED_SEEDS, MAX_SEEDS_PER_AUTHOR, MAX_SEEDS_PER_SERIES, SEED_WEIGHTS } from '../discover.constants';
 import { normalizeDiscoverAsin } from '../providers/audible-similar.client';
 import { primarySeries } from './pick-filter';
 import type { SeedList } from './pick-scoring';
+import { isFinished, opinionWeight, recency, unitWeight } from './seed-weight';
 import { authorToken, seriesToken, workTitleParts, type WorkRef } from './work-identity';
 
-const TOP_SEED_RATING = 5;
-const HIGH_SEED_RATING = 4;
-const EXCLUDED_RATINGS = new Set([1, 2]);
-const UNFINISHED_TIMESTAMP = Number.MIN_SAFE_INTEGER;
+const DISLIKED_RATING = 2;
 
 export interface ReadingRow {
   bookId: number;
@@ -18,9 +16,16 @@ export interface ReadingRow {
   seriesName: string | null;
   seriesIndex: string | null;
   audibleId: string | null;
+  goodreadsId?: string | null;
   status: ReadStatus;
   rating: number | null;
+  startedAt: Date | null;
   finishedAt: Date | null;
+  /** The last change to the status, its dates or its source. */
+  statusChangedAt: Date | null;
+  ratedAt: Date | null;
+  firstSessionAt: Date | null;
+  lastSessionAt: Date | null;
 }
 
 export interface Seed {
@@ -28,7 +33,15 @@ export interface Seed {
   authors: string[];
   seriesName: string | null;
   audibleId: string | null;
+  goodreadsId?: string | null;
   rank: number;
+  /** Which entry of the reader's units it stands for. */
+  unit: number;
+  /** The unit's weight with its recency, negative when the reader disliked it. */
+  weight: number;
+  /** Too lukewarm to name a row after. */
+  lukewarm: boolean;
+  finishedAt?: Date | null;
 }
 
 export interface KnownBooks {
@@ -36,14 +49,29 @@ export interface KnownBooks {
   series: { token: string; authorTokens: string[] }[];
 }
 
-interface SeedCandidate extends Omit<Seed, 'rank'> {
+export interface ReadingWork extends WorkRef {
+  seriesName: string | null;
+  audibleId: string | null;
+  goodreadsId?: string | null;
+  statuses: Set<ReadStatus>;
   rating: number | null;
-  finishedAt: number;
-  read: boolean;
-  excluded: boolean;
+  /** When the reader last showed what they think of it. */
+  at: Date | null;
+  finished: boolean;
+  finishedAt?: Date | null;
 }
 
-function readingGroups(rows: ReadingRow[]): number[] {
+/** One series, or one book outside any, with every work of it the reader has an opinion on, the best seed first. */
+export interface ReadingUnit {
+  works: (ReadingWork & { weight: number })[];
+  finished: number;
+  weight: number;
+  recency: number;
+  at: Date | null;
+}
+
+/** For each row, the index of the first row that is an edition of the same work. */
+export function readingGroups(rows: ReadingRow[]): number[] {
   const parents = rows.map((_, index) => index);
   const byGroup = new Map<string, number>();
   const byFullTitle = new Map<string, number>();
@@ -68,19 +96,19 @@ function readingGroups(rows: ReadingRow[]): number[] {
     if (group === undefined) byGroup.set(row.groupKey, index);
     else link(index, group);
 
-    const { full, main, bare } = workTitleParts(row.title);
+    const { full, main, bare, volume } = workTitleParts(row.title);
     if (!full) continue;
     for (const author of distinctAuthorTokens(row.authors)) {
-      const fullKey = JSON.stringify([author, full]);
+      const fullKey = JSON.stringify([author, full, volume]);
       const exact = byFullTitle.get(fullKey);
       if (exact === undefined) byFullTitle.set(fullKey, index);
       else link(index, exact);
 
       const mainKey = JSON.stringify([author, main]);
       const matches = byMainTitle.get(mainKey) ?? { pending: [] };
-      // Only a bare title can connect editions that carry different subtitles.
+      // Only a bare title can connect editions that carry different subtitles or volume numbers.
       if (matches.bare !== undefined) link(index, matches.bare);
-      else if (bare) {
+      else if (bare && !volume) {
         matches.bare = index;
         for (const other of matches.pending) link(index, other);
         matches.pending = [];
@@ -91,20 +119,39 @@ function readingGroups(rows: ReadingRow[]): number[] {
   return parents.map((_, index) => root(index));
 }
 
-function collectCandidates(rows: ReadingRow[]): SeedCandidate[] {
+function latest(...dates: (Date | null)[]): Date | null {
+  return dates.reduce((last, date) => (date && (!last || date > last) ? date : last), null);
+}
+
+function opinionDate({ status, finishedAt, ratedAt, lastSessionAt, statusChangedAt }: ReadingRow): Date | null {
+  // A book being read again has no finish date, and one given up has only the day its status changed.
+  if (status === 'rereading') return latest(finishedAt, lastSessionAt) ?? ratedAt ?? statusChangedAt;
+  return finishedAt ?? ratedAt ?? (status === 'abandoned' ? statusChangedAt : null);
+}
+
+function readingWorks(rows: ReadingRow[]): ReadingWork[] {
   const groups = readingGroups(rows);
-  const works = new Map<number, SeedCandidate>();
+  const works = new Map<number, ReadingWork>();
 
   for (const [index, row] of rows.entries()) {
-    const { title, authors, seriesName, audibleId, status, rating } = row;
-    const finishedAt = row.finishedAt?.getTime() ?? UNFINISHED_TIMESTAMP;
-    const read = status === 'read';
-    const excluded = status === 'abandoned' || (rating !== null && EXCLUDED_RATINGS.has(rating));
+    const { title, authors, seriesName, audibleId, goodreadsId, status, rating } = row;
+    const at = opinionDate(row);
     const group = groups[index];
     const work = works.get(group);
 
     if (!work) {
-      works.set(group, { title, authors, seriesName, audibleId, rating, finishedAt, read, excluded });
+      works.set(group, {
+        title,
+        authors,
+        seriesName,
+        audibleId,
+        goodreadsId,
+        statuses: new Set([status]),
+        rating,
+        at,
+        finished: false,
+        finishedAt: row.finishedAt,
+      });
       continue;
     }
 
@@ -118,40 +165,108 @@ function collectCandidates(rows: ReadingRow[]): SeedCandidate[] {
     } else if (proper === currentProper) {
       work.audibleId ??= audibleId;
     }
-    if (rating !== null && (work.rating === null || rating > work.rating)) work.rating = rating;
-    work.finishedAt = Math.max(work.finishedAt, finishedAt);
-    work.read ||= read;
-    work.excluded ||= excluded;
+    work.goodreadsId = proper && !currentProper ? (goodreadsId ?? work.goodreadsId) : (work.goodreadsId ?? goodreadsId);
+    work.statuses.add(status);
+    work.finishedAt = latest(work.finishedAt ?? null, row.finishedAt);
+    work.rating = mergedRating(work.rating, rating);
+    work.at = latest(work.at, at);
   }
 
-  return [...works.values()].filter((work) => !work.excluded && (work.read || preferredRating(work.rating) > 0));
+  return [...works.values()].map((work) => ({ ...work, finished: isFinished(work.statuses) }));
 }
 
-function preferredRating(rating: number | null): number {
-  return rating === TOP_SEED_RATING || rating === HIGH_SEED_RATING ? rating : 0;
+/** A low rating on any edition stands, and otherwise the highest one does. */
+function mergedRating(a: number | null, b: number | null): number | null {
+  if (a === null || b === null) return a ?? b;
+  return Math.min(a, b) <= DISLIKED_RATING ? Math.min(a, b) : Math.max(a, b);
 }
 
 function distinctAuthorTokens(authors: string[]): string[] {
   return [...new Set(authors.map(authorToken).filter(Boolean))];
 }
 
-export function selectSeeds(rows: ReadingRow[]): Seed[] {
-  const candidates = collectCandidates(rows).sort((a, b) => preferredRating(b.rating) - preferredRating(a.rating) || b.finishedAt - a.finishedAt);
-  const rated = candidates.filter(({ rating }) => rating !== null);
-  const unrated = candidates.filter(({ rating }) => rating === null);
-  const ordered: SeedCandidate[] = [];
-  for (let index = 0; index < Math.max(rated.length, unrated.length); index++) {
-    if (rated[index]) ordered.push(rated[index]);
-    if (unrated[index]) ordered.push(unrated[index]);
+function seriesUnits(works: ReadingWork[]): ReadingWork[][] {
+  const units: ReadingWork[][] = [];
+  const bySeries = new Map<string, { authors: Set<string>; works: ReadingWork[] }[]>();
+  for (const work of works) {
+    const token = seriesToken(work.seriesName ?? '');
+    const authors = distinctAuthorTokens(work.authors);
+    const namesakes = bySeries.get(token) ?? [];
+    const same = token ? namesakes.find((entry) => authors.some((author) => entry.authors.has(author))) : undefined;
+    if (same) {
+      same.works.push(work);
+      for (const author of authors) same.authors.add(author);
+      continue;
+    }
+    const unit = [work];
+    units.push(unit);
+    if (token) bySeries.set(token, [...namesakes, { authors: new Set(authors), works: unit }]);
   }
+  return units;
+}
 
-  return ordered.map(({ title, authors, seriesName, audibleId }, rank) => ({
+const newestFirst = (a: { at: Date | null }, b: { at: Date | null }) => (b.at?.getTime() ?? -Infinity) - (a.at?.getTime() ?? -Infinity) || 0;
+
+export function readingUnits(rows: ReadingRow[], now: Date): ReadingUnit[] {
+  return seriesUnits(readingWorks(rows)).flatMap((members) => {
+    const finished = members.filter((work) => work.finished).length;
+    const works = members.flatMap((work) => {
+      const weight = opinionWeight({ statuses: work.statuses, rating: work.rating, seriesFinished: finished });
+      return weight === null ? [] : [{ ...work, weight }];
+    });
+    if (!works.length) return [];
+
+    works.sort((a, b) => b.weight - a.weight || newestFirst(a, b));
+    const weight = unitWeight(
+      works.map((work) => work.weight),
+      finished,
+    );
+    const at = latest(...works.filter((work) => Math.sign(work.weight) === Math.sign(weight)).map((work) => work.at));
+    return [{ works, finished, weight, recency: recency(at, now), at }];
+  });
+}
+
+/** The strongest units first, each with its best books in a row, so a book without a match can give way to the next. */
+export function selectSeeds(units: ReadingUnit[]): Seed[] {
+  return units
+    .map((unit, index) => ({ ...unit, index, strength: unit.weight * unit.recency }))
+    .filter(({ weight }) => weight > 0)
+    .sort((a, b) => b.strength - a.strength || newestFirst(a, b))
+    .flatMap(({ works, index, strength }) =>
+      works
+        .filter(({ weight }) => weight > 0)
+        .slice(0, MAX_SEEDS_PER_SERIES)
+        .map((work) => toSeed(work, index, strength)),
+    )
+    .map((seed, rank) => ({ ...seed, rank }));
+}
+
+/** The books whose similar titles lose score, newest first. */
+export function selectDislikedSeeds(units: ReadingUnit[]): Seed[] {
+  return units
+    .map((unit, index) => ({ ...unit, index }))
+    .filter(({ weight }) => weight < 0)
+    .sort(newestFirst)
+    .slice(0, MAX_DISLIKED_SEEDS)
+    .map(({ works, index, weight, recency: recent }, rank) => ({ ...toSeed(works.at(-1)!, index, weight * recent), rank }));
+}
+
+function toSeed(
+  { title, authors, seriesName, audibleId, goodreadsId, weight, finishedAt }: ReadingUnit['works'][number],
+  unit: number,
+  strength: number,
+): Omit<Seed, 'rank'> {
+  return {
     title,
     authors,
     seriesName,
     audibleId,
-    rank,
-  }));
+    ...(goodreadsId ? { goodreadsId } : {}),
+    unit,
+    weight: strength,
+    ...(finishedAt ? { finishedAt } : {}),
+    lukewarm: weight <= SEED_WEIGHTS.ratedThree,
+  };
 }
 
 type MatchedSeed = Pick<SeedList, 'seed' | 'match'>;

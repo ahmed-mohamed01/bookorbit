@@ -6,6 +6,7 @@ import {
   BarChart3,
   Bell,
   BookPlus,
+  Compass,
   Globe,
   Highlighter,
   History,
@@ -253,6 +254,14 @@ export const SIDEBAR_NAV_REGISTRY: readonly SidebarNavEntry[] = [
       context.jobs && context.jobs.needsYou > 0 ? { value: context.jobs.needsYou, label: context.jobs.needsYouLabel, tone: 'accent' } : null,
     signal: (context) => context.jobs?.signal ?? null,
     returnsWithWork: true,
+  },
+  {
+    id: 'discover',
+    labelKey: 'titles.discover',
+    icon: Compass,
+    zone: 'browse',
+    to: { name: 'discover' },
+    isActive: (route) => route.name === 'discover' || route.name === 'discover-award' || route.name === 'discover-header',
   },
   {
     id: 'authors',

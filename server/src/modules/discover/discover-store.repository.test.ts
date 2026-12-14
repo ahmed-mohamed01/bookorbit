@@ -5,6 +5,7 @@ import type { BuildResult } from './discover-builder.service';
 import { DiscoverStoreRepository } from './discover-store.repository';
 import { DISCOVER_CACHE_TTL_MS } from './discover.constants';
 
+const DAY = 24 * 60 * 60 * 1000;
 const at = new Date('2026-12-12T12:00:00Z');
 const startedAt = new Date('2026-12-12T11:55:00Z');
 const retryAt = new Date('2026-12-12T13:00:00Z');
@@ -28,33 +29,98 @@ describe('DiscoverStoreRepository', () => {
       await expect(store.get('match', 'co.uk', 'book')).resolves.toBeUndefined();
       expect(statement().sql).toMatch(/"fetched_at" > \$4/);
       expect(statement().params).toEqual(['match', 'co.uk', 'book', new Date(at.getTime() - DISCOVER_CACHE_TTL_MS).toISOString()]);
-      query.mockResolvedValueOnce({ rows: [['null']] });
+      const row = (payload: string, ageMs: number) => ({ rows: [['book', payload, new Date(at.getTime() - ageMs).toISOString()]] });
+      query.mockResolvedValueOnce(row('null', DAY - 1));
       await expect(store.get('match', 'co.uk', 'book')).resolves.toBeNull();
+      query.mockResolvedValueOnce(row('null', DAY));
+      await expect(store.get('match', 'co.uk', 'book')).resolves.toBeUndefined();
+      query.mockResolvedValueOnce(row('[]', DAY));
+      await expect(store.get('similar', 'co.uk', 'book')).resolves.toBeUndefined();
+      query.mockResolvedValueOnce(row('[]', DAY));
+      await expect(store.get('series', 'co.uk', 'book')).resolves.toEqual([]);
+      query.mockResolvedValueOnce(row('[1]', DISCOVER_CACHE_TTL_MS - 1));
+      await expect(store.get('similar', 'co.uk', 'book')).resolves.toEqual([1]);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('upserts JSON text for a cache lookup and purges only older entries', async () => {
+  it('keeps a found reader title for good and asks again for one not found after 30 days', async () => {
+    vi.useFakeTimers({ now: at });
+    try {
+      const { store, statement, query } = setup();
+      const age = (ms: number) => new Date(at.getTime() - ms).toISOString();
+      query.mockResolvedValueOnce({
+        rows: [
+          ['found', '{"title":"The Everlasting"}', age(400 * DAY)],
+          ['missing', 'null', age(30 * DAY)],
+          ['recent', 'null', age(30 * DAY - 1)],
+        ],
+      });
+      await expect(store.getMany('titles', 'com', ['found', 'missing', 'recent'])).resolves.toEqual(
+        new Map<string, unknown>([
+          ['found', { title: 'The Everlasting' }],
+          ['recent', null],
+        ]),
+      );
+      expect(statement().params.at(-1)).toBe(age(100 * 365 * DAY));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads and writes the reader titles together', async () => {
+    vi.useFakeTimers({ now: at });
+    try {
+      const { store, statement, query } = setup();
+      await expect(store.getMany('titles', 'com', [])).resolves.toEqual(new Map());
+      await store.setMany('titles', 'com', new Map());
+      expect(query).not.toHaveBeenCalled();
+
+      const age = (ms: number) => new Date(at.getTime() - ms).toISOString();
+      query.mockResolvedValueOnce({ rows: ['null', '[1]'].map((payload, i) => [`key ${i}`, payload, age(DAY - 1)]) });
+      await expect(store.getMany('titles', 'com', ['key 0', 'key 1', 'key 2'])).resolves.toEqual(
+        new Map<string, unknown>([
+          ['key 0', null],
+          ['key 1', [1]],
+        ]),
+      );
+      expect(statement().params.slice(0, 5)).toEqual(['titles', 'com', 'key 0', 'key 1', 'key 2']);
+      await store.setMany(
+        'titles',
+        'com',
+        new Map([
+          ['key 0', 1],
+          ['key 1', 2],
+        ]),
+      );
+      expect(statement(1).params).toEqual(['titles', 'com', 'key 0', '1', age(0), 'titles', 'com', 'key 1', '2', age(0)]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('upserts JSON text for a cache lookup and purges only older entries of kinds not kept until replaced', async () => {
     const { store, statement } = setup();
     await store.set('similar', 'com', 'asin', { title: 'A\u0000B' });
     expect(statement().sql).toMatch(/on conflict \("kind","domain","key"\) do update set "payload" = .*"fetched_at" = /);
     expect(statement().params.slice(0, 4)).toEqual(['similar', 'com', 'asin', '{"title":"A\\u0000B"}']);
     await store.purgeCache(at);
     expect(statement(1)).toEqual({
-      sql: 'delete from "discover_provider_cache" where "discover_provider_cache"."fetched_at" < $1',
-      params: [at.toISOString()],
+      sql: 'delete from "discover_provider_cache" where ("discover_provider_cache"."fetched_at" < $1 and "discover_provider_cache"."kind" not in ($2, $3, $4, $5, $6) and ("discover_provider_cache"."kind" <> $7 or "discover_provider_cache"."payload" = $8))',
+      params: [at.toISOString(), 'opinion-sources', 'opinion-summary', 'opinion-sentiment', 'npr-writeup', 'npr-year', 'titles', 'null'],
     });
   });
 
   it('reads state and decodes only the stored sections for the requested user', async () => {
     const { store, statement, query } = setup();
     await expect(store.getState(42)).resolves.toBeNull();
-    query.mockResolvedValueOnce({ rows: [[42, 'ready', JSON.stringify(sections), at.toISOString(), at.toISOString(), null, null]] });
+    query.mockResolvedValueOnce({ rows: [[42, 'ready', JSON.stringify(sections), null, at.toISOString(), at.toISOString(), null, null]] });
     await expect(store.getState(42)).resolves.toEqual({
       userId: 42,
       state: 'ready',
       sections,
+      summary: null,
       generatedAt: at,
       attemptedAt: at,
       dueAt: null,
@@ -77,7 +143,7 @@ describe('DiscoverStoreRepository', () => {
     const { store, statement } = setup();
     await store.saveBuild(42, { state: 'ready', sections, picks: [], seeds: [] }, startedAt, at);
     const { sql, params } = statement();
-    expect(params.slice(0, 6)).toEqual([42, 'ready', JSON.stringify(sections), at.toISOString(), at.toISOString(), '2026-12-13T12:00:00.000Z']);
+    expect(params.slice(0, 6)).toEqual([42, 'ready', JSON.stringify(sections), at.toISOString(), at.toISOString(), '2026-12-19T12:00:00.000Z']);
     expect(sql).toContain('on conflict ("user_id") do update');
     expect(sql).toMatch(/"discover_user_state"\."due_at" > \$\d+::timestamptz/);
     expect(params).toContain(startedAt.toISOString());
@@ -87,11 +153,41 @@ describe('DiscoverStoreRepository', () => {
     expect(sql).not.toMatch(/"last_viewed_at" =/);
   });
 
+  it('keeps saved sections and their time, for as long as they may be shown, when a build got no answers', async () => {
+    const { store, statement } = setup();
+    await store.saveBuild(42, { state: 'ready', sections: [], picks: [], seeds: [], noAnswers: true }, startedAt, at);
+    const { sql, params } = statement();
+    const keep = /case when "discover_user_state"\."sections" <> '\[\]' and "discover_user_state"\."generated_at" > \$\d+::timestamptz then/.source;
+    const kept = (column: string) => `"${column}" = ${keep} "discover_user_state"\\."${column}" else excluded\\.${column} end`;
+    expect(sql).toMatch(new RegExp(kept('sections')));
+    expect(sql).toMatch(new RegExp(kept('generated_at')));
+    expect(params).toContain(new Date(at.getTime() - 30 * DAY).toISOString());
+    expect(params.slice(0, 6)).toEqual([42, 'ready', '[]', at.toISOString(), at.toISOString(), '2026-12-19T12:00:00.000Z']);
+  });
+
+  it('keeps the saved summary with the saved sections when a build got no answers', async () => {
+    const { store, statement } = setup();
+    const summary = { weights: {}, events: [] };
+    await store.saveBuild(42, { state: 'ready', sections: [], picks: [], seeds: [], noAnswers: true, summary }, startedAt, at);
+    const keep = /case when "discover_user_state"\."sections" <> '\[\]' and "discover_user_state"\."generated_at" > \$\d+::timestamptz then/.source;
+    expect(statement().sql).toMatch(new RegExp(`"summary" = ${keep} "discover_user_state"\\."summary" else excluded\\.summary end`));
+  });
+
+  it('asks for a build without cutting short a claim or a wait after a failure', async () => {
+    const { store, statement } = setup();
+    await store.requestBuild(42, at);
+    expect(statement().sql).toBe(
+      'update "discover_user_state" set "due_at" = $1 where ("discover_user_state"."user_id" = $2 and ("discover_user_state"."due_at" is null or "discover_user_state"."due_at" > $3) and ("discover_user_state"."due_at" between "discover_user_state"."attempted_at" and "discover_user_state"."attempted_at" + make_interval(secs => $4)) is not true)',
+    );
+    // A claim holds a row for 60 minutes, and a user deferred at its end waits up to 65 more.
+    expect(statement().params).toEqual([at.toISOString(), 42, at.toISOString(), 125 * 60]);
+  });
+
   it('preserves the last build when the source is off', async () => {
     const { store, statement } = setup();
     await store.saveBuild(42, { state: 'source_off' }, startedAt, at);
     const { sql, params } = statement();
-    expect(params.slice(0, 6)).toEqual([42, 'source_off', null, null, at.toISOString(), '2026-12-13T12:00:00.000Z']);
+    expect(params.slice(0, 6)).toEqual([42, 'source_off', null, null, at.toISOString(), '2026-12-19T12:00:00.000Z']);
     const update = sql.split('do update set ')[1];
     expect(update).toMatch(/^"state" = .*"attempted_at" = .*"due_at" = /);
     expect(update).not.toMatch(/"(sections|generated_at|last_viewed_at)" =/);
@@ -101,6 +197,22 @@ describe('DiscoverStoreRepository', () => {
     const { store, statement } = setup();
     await store.saveBuild(42, { state: 'needs_seeds' }, startedAt, at);
     expect(statement().params.slice(0, 3)).toEqual([42, 'needs_seeds', null]);
+  });
+
+  it('clears the learned summary of the last ready build when a build needs seeds', async () => {
+    const { store, statement } = setup();
+    await store.saveBuild(42, { state: 'needs_seeds' }, startedAt, at);
+    const { sql, params } = statement();
+    const update = sql.split('do update set ')[1];
+    const summary = /"summary" = \$(\d+)/.exec(update);
+    expect(summary).not.toBeNull();
+    expect(params[Number(summary![1]) - 1]).toBeNull();
+  });
+
+  it('leaves the learned summary alone when a ready build has none', async () => {
+    const { store, statement } = setup();
+    await store.saveBuild(42, { state: 'ready', sections, picks: [], seeds: [] }, startedAt, at);
+    expect(statement().sql.split('do update set ')[1]).not.toContain('"summary" =');
   });
 
   it('marks existing rows due only if the new time is earlier', async () => {
@@ -159,13 +271,13 @@ describe('DiscoverStoreRepository', () => {
     expect(statement().params).toEqual([at.toISOString(), 2, retryAt.toISOString(), at.toISOString()]);
   });
 
-  it('makes duplicate dismissals a no-op using the user and work conflict key', async () => {
+  it('keeps duplicate dismissals and preserves their series when omitted', async () => {
     const { store, statement } = setup();
     const work = { workKey: 'work-one', title: 'A book', authors: ['An Author'] };
     await store.addDismissal(42, work);
     await store.addDismissal(42, work);
     expect(statement()).toEqual(statement(1));
-    expect(statement().sql).toContain('on conflict ("user_id","work_key") do nothing');
+    expect(statement().sql).toContain('on conflict ("user_id","work_key") do update');
     expect(statement().params).toEqual([42, work.workKey, work.title, JSON.stringify(work.authors)]);
   });
 

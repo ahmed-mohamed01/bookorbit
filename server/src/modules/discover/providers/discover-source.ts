@@ -8,6 +8,9 @@ export class DiscoverSourceError extends Error {
   constructor(
     message: string,
     readonly scope: 'source' | 'lookup',
+    /** The source asked for fewer requests, so nothing more may be sent now. */
+    readonly throttled = false,
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -20,7 +23,7 @@ export function asRecord(value: unknown): Record<string, unknown> | undefined {
 export function toSourceError(source: string, error: unknown): DiscoverSourceError {
   if (error instanceof DiscoverSourceError) return error;
   if (error instanceof ResponseTooLargeError) return new DiscoverSourceError(`${source} response exceeds the size limit`, 'lookup');
-  if (error instanceof ProviderThrottleError) return new DiscoverSourceError(`${source} returned HTTP 429`, 'source');
+  if (error instanceof ProviderThrottleError) return new DiscoverSourceError(`${source} returned HTTP 429`, 'source', true);
   return new DiscoverSourceError(`${source} request failed`, 'source');
 }
 
@@ -34,7 +37,7 @@ export async function fetchSourceJson(
   const response = await fetchWithThrottle(url, init);
   if (!response.ok) {
     void response.body?.cancel().catch(() => undefined);
-    throw new DiscoverSourceError(`${source} returned HTTP ${response.status}`, response.status >= 500 ? 'source' : 'lookup');
+    throw new DiscoverSourceError(`${source} returned HTTP ${response.status}`, response.status >= 500 ? 'source' : 'lookup', false, response.status);
   }
 
   const text = await readBoundedText(response, maxBytes);

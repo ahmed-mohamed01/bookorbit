@@ -1,3 +1,4 @@
+import { workKey } from '../pipeline/work-identity';
 import type { AwardConfig } from './award.config';
 import { readWikiTables } from './wikitext-table';
 
@@ -15,50 +16,80 @@ export interface AwardResult {
 
 const MIN_BOOKS = 3;
 
-function authorNames(cell: string): string[] {
-  const [name, note] = cell.replaceAll('*', '').split(' (');
-  const penName = note?.startsWith('as ') ? note.slice(3).replace(')', '').trim() : '';
-  return [penName, name.trim()].filter(Boolean);
+/** Pen names go first, since a book is found under the name on its cover. */
+function authorNames(cells: string[]): string[] {
+  const penNames: string[] = [];
+  const names = cells.map((cell) => {
+    const [name, note] = cell.replaceAll('*', '').split(' (');
+    if (note?.startsWith('as ')) penNames.push(note.slice(3).replace(')', '').trim());
+    return name.trim();
+  });
+  return [...new Set([...penNames, ...names])].filter(Boolean);
 }
 
-export function parseAward(wikitext: string, config: AwardConfig): AwardResult | null {
-  const years = new Map<number, AwardBook[]>();
+/**
+ * Every complete result, newest first. An author or title that cannot be read in the newest result or a later year
+ * gives none, since the page would otherwise lose a book or seem to end a year early.
+ */
+export function parseAwardYears(wikitext: string, config: AwardConfig): AwardResult[] {
+  const years = new Map<number, { books: AwardBook[]; byKey: Map<string, AwardBook>; previous?: AwardBook }>();
+  const minBooks = config.winnersOnly ? 1 : MIN_BOOKS;
+  const titleNote = config.winnersOnly ? / \((?:also|i\.e\.) / : ' (also ';
+  let unreadableYear = 0;
 
   for (const { header, rows } of readWikiTables(wikitext)) {
     const authorColumn = header.findIndex((name) => name.startsWith('author'));
-    const titleColumn = header.findIndex((name) => name === 'novel' || name === 'title');
+    const titleColumn = header.findIndex((name) => name === 'novel' || name === 'title' || (config.winnersOnly && name === 'work'));
     const resultColumn = header.findIndex((name) => name === 'award' || name === 'result');
     // Retro-Hugos carry a second year column, and their first one repeats years of the main table.
     const awardedLater = header.slice(1).some((name) => name.startsWith('year'));
     if (header[0] !== 'year' || authorColumn === -1 || titleColumn === -1 || awardedLater) continue;
 
     for (const row of rows) {
-      const year = Number(/^\d{4}\b/.exec(row[0])?.[0]);
+      const year = Number(/^\d{4}\b/.exec(row[0].text)?.[0]);
       const author = row[authorColumn];
-      const title = row[titleColumn].split(' (also ', 1)[0];
-      // A row whose cells have shifted shows a year in the author column.
-      if (!year || !title || !/\p{L}/u.test(author)) continue;
+      const titleText = row[titleColumn].text.split(titleNote, 1)[0];
+      // Some pages mark the winner after the title instead of after the author.
+      const title = titleText.replace(/\s*\*+$/, '');
+      // A title it cannot read would drop the book, and with a winner the whole year, as an author would.
+      if (year && row[titleColumn].unreadable) unreadableYear = Math.max(unreadableYear, year);
+      if (!year || !title || (config.winnersOnly && title.toLowerCase() === 'not awarded')) continue;
 
-      const label = resultColumn === -1 ? '' : row[resultColumn].toLowerCase();
+      const label = resultColumn === -1 ? '' : row[resultColumn].text.toLowerCase();
       if (label.startsWith('longlist')) continue;
-      const result = (resultColumn === -1 ? author.includes('*') : label.includes('winner')) ? 'winner' : 'nominee';
+      if (author.unreadable) unreadableYear = Math.max(unreadableYear, year);
+      // A row whose cells have shifted shows a year in the author column.
+      if (!/\p{L}/u.test(author.text)) continue;
+      const isWinner = config.winnersOnly || (resultColumn === -1 ? author.text.includes('*') || title !== titleText : label.includes('winner'));
+      const result = isWinner ? 'winner' : 'nominee';
 
-      const books = years.get(year) ?? [];
-      years.set(year, books);
-      const previous = books.at(-1);
-      if (previous?.title === title) {
-        previous.authors.push(...authorNames(author).filter((name) => !previous.authors.includes(name)));
-        if (result === 'winner') previous.result = result;
+      const listed = years.get(year) ?? { books: [], byKey: new Map<string, AwardBook>() };
+      years.set(year, listed);
+      const book: AwardBook = { title, authors: authorNames(author.names), result };
+      const keys = book.authors.map((name) => workKey({ title, authors: [name] }));
+      // Authors of one book may have a row each, and a winner may be listed again in the shortlist.
+      const earlier = listed.previous?.title === title ? listed.previous : keys.map((key) => listed.byKey.get(key)).find(Boolean);
+      if (earlier) {
+        earlier.authors.push(...book.authors.filter((name) => !earlier.authors.includes(name)));
+        if (result === 'winner') earlier.result = result;
       } else {
-        books.push({ title, authors: authorNames(author), result });
+        listed.books.push(book);
       }
+      listed.previous = earlier ?? book;
+      for (const key of keys) listed.byKey.set(key, listed.previous);
     }
   }
 
-  for (const [year, books] of [...years].sort(([a], [b]) => b - a)) {
-    const winners = books.filter((book) => book.result === 'winner');
-    if (!winners.length || books.length < MIN_BOOKS) continue;
-    return { year: year + config.yearOffset, books: [...winners, ...books.filter((book) => book.result === 'nominee')] };
-  }
-  return null;
+  const results = [...years]
+    .sort(([a], [b]) => b - a)
+    .flatMap(([year, { books }]): AwardResult[] => {
+      const winners = books.filter((book) => book.result === 'winner');
+      if (!winners.length || books.length < minBooks) return [];
+      return [{ year: year + config.yearOffset, books: [...winners, ...books.filter((book) => book.result === 'nominee')] }];
+    });
+  return results.length && unreadableYear + config.yearOffset >= results[0].year ? [] : results;
+}
+
+export function parseAward(wikitext: string, config: AwardConfig): AwardResult | null {
+  return parseAwardYears(wikitext, config)[0] ?? null;
 }

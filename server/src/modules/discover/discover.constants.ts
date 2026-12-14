@@ -1,31 +1,111 @@
-export const MAX_SEEDS = 20;
-export const MAX_SEED_MATCH_ATTEMPTS = 40;
+export const MAX_SEEDS = 30;
+export const MAX_SEED_MATCH_ATTEMPTS = 60;
 export const MAX_SEEDS_PER_SERIES = 2;
 export const MAX_SEEDS_PER_AUTHOR = 3;
+export const MAX_DISLIKED_SEEDS = 5;
+export const MAX_READER_TITLES = 1000;
+
+export const SEED_WEIGHTS = {
+  ratedFive: 1,
+  ratedFour: 0.8,
+  rereading: 0.9,
+  keptGoing: 0.8,
+  finished: 0.6,
+  ratedThree: 0.3,
+  ratedTwo: -0.5,
+  abandoned: -0.7,
+  ratedOne: -1,
+} as const;
+export const KEPT_GOING_SERIES_BOOKS = 3;
+export const UNIT_SERIES_BONUS = 0.25;
+export const MAX_UNIT_WEIGHT = 1.5;
+export const RECENCY_HALF_LIFE_DAYS = 365;
+export const MIN_RECENCY = 0.25;
+/** Shorter than for seeds: a book once loved stays a good lead, while the genre in the mood for moves on. */
+export const LANE_HALF_LIFE_DAYS = 120;
+export const MIN_LANE_RECENCY = 0.05;
+
+export const SCORE_WEIGHTS = { similar: 0.45, genre: 0.2, rating: 0.15, curated: 0.2 } as const;
+export const DISLIKED_VOTE_FACTOR = 0.5;
+export const SIMILAR_SATURATION = 1.2;
+export const CURATED_SATURATION = 1.5;
+export const AUDIBLE_RATING_PRIOR = { count: 500, average: 4.3 } as const;
+export const AUDIBLE_RATING_FLOOR = 4;
+export const AUDIBLE_RATING_SPAN = 0.8;
+export const MISSING_RATING_PART = 0.4;
+export const LANE_PRIOR = 1;
+export const UNKNOWN_LANE_PART = 0.5;
+export const AWARD_WEIGHTS = { winner: 1, nominee: 0.6 } as const;
+export const DISMISSED_AUTHOR_PENALTY = 0.7;
+export const RATED_ONE_AUTHOR_PENALTY = 0.5;
+export const MIN_FOR_YOU_SCORE = 35;
+export const MIN_CURATED_WITHOUT_VOTES = 0.5;
+export const MAX_SIGNALS = 3;
+export const MIN_SIGNAL_PART = 0.5;
 
 export const AUDIBLE_ASIN_PATTERN = /^[A-Z0-9]{10}$/;
 export const AUDIBLE_SEARCH_LIMIT = 5;
-export const AUDIBLE_SIMILAR_LIMIT = 20;
+/** The most Audible allows. It often has fewer. */
+export const AUDIBLE_SIMILAR_LIMIT = 50;
 export const AUDIBLE_PRODUCTS_BATCH_SIZE = 40;
+/** The stores with English catalogs large enough to be worth asking about another store's ID. */
+export const READER_TITLE_DOMAINS = ['com', 'co.uk'] as const;
 export const AUDIBLE_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
 export const AUDIBLE_REQUEST_SPACING_MS = 300;
-export const AUDIBLE_TITLE_RESPONSE_GROUPS = 'product_desc,product_attrs,contributors,media,series,rating';
+export const AUDIBLE_TITLE_RESPONSE_GROUPS = 'product_desc,product_attrs,contributors,media,series,rating,category_ladders';
 export const WIKIPEDIA_RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
 export const DISCOVER_MAX_BUILD_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 export const DISCOVER_IDLE_MS = 30 * 24 * 60 * 60 * 1000;
 export const DISCOVER_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+export const DISCOVER_READER_TITLE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** Part of every cache key. Raise it when DiscoverTitle gains a field, so saved answers without it are asked for again. */
+export const DISCOVER_CACHE_VERSION = 2;
+export const DISCOVER_EMPTY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const DISCOVER_CLAIM_LEASE_MS = 60 * 60 * 1000;
+export const DISCOVER_RETRY_MS = 60 * 60 * 1000;
+export const DISCOVER_SOURCE_FAILURE_RETRY_MS = DISCOVER_RETRY_MS + 5 * 60 * 1000;
 export const DISCOVER_DISMISSAL_GRACE_PERIOD_MS = 24 * 60 * 60 * 1000;
 
 export const FIRST_SERIES_INDEX = '1';
 export const PODCAST_DELIVERY_TYPE_PATTERN = /^podcast/i;
+// A novel can say "As Dramatised by the BBC" or "BBC Radio 4 Book of the Week", and "Book 1 of 3" is a whole book.
 export const EXCLUDED_PICK_TITLE_PATTERN =
-  /\b(?:dramati[sz]ed|bbc\s+radio|(?:full-cast|radio)\s+dramas?|box(?:ed)?\s+set|omnibus|complete\s+series|books\s+\d+\s*[-–]\s*\d+)\b|\(\s*\d+\s+of\s+\d+\s*\)/i;
+  /\b(?:(?<!\b(?:as|now)\s+)dramati[sz](?:ed|ations?)|bbc\s+radio(?!\s+\d(?:['’]s)?\s+book\b)|(?:full-cast|radio)\s+dramas?|box(?:ed)?[\s-]*sets?|omnibus|complete\s+(?:series|trilogy|saga)|(?:books|volumes)\s+\d+\s*(?:[-–—&]|to|through|and)\s*\d+|part\s+\d+\s+of\s+\d+)\b|\(\s*\d+\s+of\s+\d+\s*\)/i;
+/** The part of it that holds even for a collection offered as the start of its series. */
+export const OTHER_EDITION_PATTERN =
+  /\b(?:(?<!\b(?:as|now)\s+)dramati[sz](?:ed|ations?)|bbc\s+radio(?!\s+\d(?:['’]s)?\s+book\b)|(?:full-cast|radio)\s+dramas?|box(?:ed)?[\s-]*sets?|complete\s+(?:series|trilogy|saga)|part\s+\d+\s+of\s+\d+)\b|\(\s*\d+\s+of\s+\d+\s*\)/i;
+export const COMPANION_TITLE_PATTERN = /\b(?:study guide|summary|analysis|workbook|graphic novel|preview|sampler|sneak peek|excerpt)\b/i;
 
 export const VOTE_WEIGHT_DECAY = 0.1;
 export const SINGLE_SEED_POSITION_LIMIT = 5;
 export const MAX_PICKS_PER_SECTION = 20;
 export const MAX_FOR_YOU_PER_AUTHOR = 2;
 export const MIN_FOR_YOU_PICKS = 4;
-export const MAX_BECAUSE_SECTIONS = 3;
 export const MIN_BECAUSE_PICKS = 5;
 export const BECAUSE_POSITION_LIMIT = 10;
+
+export const CURATED_LIST_WEIGHTS = { winner: 0.8, nominee: 0.4, npr: 0.6, guardian: 0.7, shelf: 0.5 } as const;
+export const BROWSE_HEADER_CAP = 8;
+export const BROWSE_SHOW_ALL_PAGE_SIZE = 50;
+export const HIGHLY_RECOMMENDED_MIN_SOURCES = 3;
+export const MIN_LANE_PICKS = 6;
+export const MAX_LANE_PICKS = 12;
+export const MIN_LANE_SCORE = 25;
+export const MIN_LIST_PICKS = 4;
+export const NONFICTION_PERSONAL_MIN = 5;
+export const NONFICTION_WEIGHTS = { curated: 0.55, rating: 0.35, recent: 0.1 };
+export const MAX_CURATED_LOOKUPS = 60;
+export const GOODREADS_VOTE_WEIGHT = 0.7;
+export const VOTE_AGREEMENT_WEIGHT = 0.3;
+export const BECAUSE_FINISHED_DAYS = 30;
+export const DAY_MS = 86_400_000;
+export const EXPOSURE_HEAD = 8;
+export const EXPOSURE_GRACE_DAYS = 2;
+export const EXPOSURE_DECAY = 0.9;
+export const EXPOSURE_REST_AT = 10;
+export const EXPOSURE_REST_DAYS = 45;
+export const REQUEST_SEED_LIMIT = 5;
+export const REQUEST_SEED_DAYS = 90;
+export const REQUEST_SEED_WEIGHT = 0.5;
+export const RATE_NEXT_DAYS = 60;
+export const RATE_NEXT_LIMIT = 3;

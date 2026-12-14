@@ -10,19 +10,17 @@ import type * as schema from '../../db/schema';
 import type { ReadingRow } from './pipeline/seed-selection';
 import { discoverUserState } from './schema/discover.schema';
 
-type ReadingProjection = Omit<ReadingRow, 'status' | 'finishedAt' | 'title'> & {
+const DATES = ['startedAt', 'finishedAt', 'statusChangedAt', 'ratedAt', 'firstSessionAt', 'lastSessionAt'] as const;
+type DateField = (typeof DATES)[number];
+
+type ReadingProjection = Omit<ReadingRow, 'status' | 'title' | DateField> & {
   status: (typeof userBookStatus.$inferSelect)['status'] | null;
-  finishedAt: string | null;
   title: (typeof bookMetadata.$inferSelect)['title'];
-};
+} & Record<DateField, string | null>;
 
 export function mapReadingRow(row: ReadingProjection): ReadingRow {
-  return {
-    ...row,
-    title: row.title ?? '',
-    status: row.status ?? 'unread',
-    finishedAt: row.finishedAt === null ? null : parsePgTimestamptz(row.finishedAt),
-  };
+  const dates = Object.fromEntries(DATES.map((field) => [field, row[field] === null ? null : parsePgTimestamptz(row[field])]));
+  return { ...row, title: row.title ?? '', status: row.status ?? 'unread', ...(dates as Record<DateField, Date | null>) };
 }
 
 @Injectable()
@@ -49,6 +47,11 @@ export class DiscoverReadingRepository {
         select ${userBookStatus.bookId} from ${userBookStatus} where ${userBookStatus.userId} = ${userId}
         union
         select ${userBookRatings.bookId} from ${userBookRatings} where ${userBookRatings.userId} = ${userId}
+      ), sessions as (
+        select ${readingSessions.bookId}, min(${readingSessions.startedAt}) as first_at, max(${readingSessions.startedAt}) as last_at
+        from ${readingSessions}
+        where ${readingSessions.userId} = ${userId}
+        group by ${readingSessions.bookId}
       )
       select ${books.id} as "bookId",
         ${workKeySql(books.id)} as "groupKey",
@@ -63,14 +66,22 @@ export class DiscoverReadingRepository {
         ${bookMetadata.seriesName} as "seriesName",
         ${bookMetadata.seriesIndex} as "seriesIndex",
         ${bookMetadata.audibleId} as "audibleId",
+        ${bookMetadata.goodreadsId} as "goodreadsId",
         ${userBookStatus.status} as "status",
-        ${userBookRatings.rating} as "rating",
-        ${userBookStatus.finishedAt}::text as "finishedAt"
+        -- The exact rating keeps half stars; the whole one is a rounded copy.
+        coalesce(${userBookRatings.ratingExact}, ${userBookRatings.rating}) as "rating",
+        ${userBookStatus.startedAt}::text as "startedAt",
+        ${userBookStatus.finishedAt}::text as "finishedAt",
+        ${userBookStatus.updatedAt}::text as "statusChangedAt",
+        case when ${userBookRatings.rating} is not null then ${userBookRatings.updatedAt}::text end as "ratedAt",
+        sessions.first_at::text as "firstSessionAt",
+        sessions.last_at::text as "lastSessionAt"
       from reading_books
       inner join ${books} on ${books.id} = reading_books.book_id
       left join ${bookMetadata} on ${bookMetadata.bookId} = ${books.id}
       left join ${userBookStatus} on ${userBookStatus.bookId} = ${books.id} and ${userBookStatus.userId} = ${userId}
       left join ${userBookRatings} on ${userBookRatings.bookId} = ${books.id} and ${userBookRatings.userId} = ${userId}
+      left join sessions on sessions.book_id = ${books.id}
       order by ${books.id}
     `);
     return rows.map(mapReadingRow);

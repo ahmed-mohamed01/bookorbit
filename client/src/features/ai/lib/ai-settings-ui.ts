@@ -1,5 +1,5 @@
 import type { Component } from 'vue'
-import { BookOpenText, MessagesSquare, Network, ScanLine } from '@lucide/vue'
+import { BookOpenText, MessageSquareQuote, MessagesSquare, Network, ScanLine } from '@lucide/vue'
 import type { AiFeatureId, AiSlot } from '@bookorbit/types'
 
 /**
@@ -61,6 +61,7 @@ export const FEATURE_ICONS: Record<AiFeatureId, Component> = {
   'vision-scan': ScanLine,
   'reading-help': MessagesSquare,
   'book-knowledge': BookOpenText,
+  'discover-opinions': MessageSquareQuote, // Fork
 }
 
 /** Status dot colours, matching the status text beside them. */

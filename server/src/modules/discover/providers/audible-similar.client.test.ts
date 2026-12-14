@@ -47,6 +47,8 @@ describe('AudibleSimilarClient', () => {
         adult: false,
         deliveryType: 'SinglePartBook',
         ratingCount: 1200,
+        rating: 4.7,
+        genres: [['Science Fiction & Fantasy', 'Fantasy', 'Epic'], ['Literature & Fiction']],
       },
     ]);
     const url = requestUrl(fetchMock.mock.calls[0][0]);
@@ -54,9 +56,36 @@ describe('AudibleSimilarClient', () => {
     expect(url.pathname).toBe('/1.0/catalog/products/B003P2WO5E/sims');
     expect(Object.fromEntries(url.searchParams)).toEqual({
       similarity_type: 'RawSimilarities',
-      num_results: '20',
-      response_groups: 'product_desc,product_attrs,contributors,media,series,rating',
+      num_results: '50',
+      response_groups: 'product_desc,product_attrs,contributors,media,series,rating,category_ladders',
     });
+  });
+
+  it('keeps the paragraph breaks of a description instead of running its lines together', async () => {
+    const product = {
+      asin: ASIN,
+      title: 'A Title',
+      publisher_summary: '<p><b>AWARD WINNER</b></p><p>WINNER OF THE LIBBY</p><p>Review \u2022 People<br>In this tale</p>',
+    };
+    fetchMock.mockResolvedValueOnce(Response.json({ similar_products: [product] }));
+
+    const [found] = await client.similar(ASIN, DOMAIN);
+
+    expect(found.description).toBe('AWARD WINNER\nWINNER OF THE LIBBY\nReview \u2022 People\nIn this tale');
+  });
+
+  it('leaves the rating and genres empty when they are missing or unreadable', async () => {
+    const product = { asin: ASIN, title: 'A Title' };
+    const odd = {
+      ...product,
+      rating: { overall_distribution: { average_rating: 0, num_ratings: 0 } },
+      category_ladders: [null, { ladder: 'Fantasy' }, { ladder: [{ id: '1' }] }],
+    };
+    fetchMock.mockResolvedValueOnce(Response.json({ similar_products: [product, odd] }));
+    expect(await client.similar(ASIN, DOMAIN)).toMatchObject([
+      { rating: null, genres: [] },
+      { rating: null, genres: [] },
+    ]);
   });
 
   it('treats an empty sequence as no index', async () => {
@@ -115,6 +144,59 @@ describe('AudibleSimilarClient', () => {
     expect(url.searchParams.get('title')).toBe('A & B');
     expect(url.searchParams.get('author')).toBe('A. Writer');
     expect(url.searchParams.get('num_results')).toBe('5');
+  });
+
+  it.each(['similar', 'search'] as const)(
+    'treats a %s list that holds nothing readable as a lookup failure, unlike an empty one',
+    async (operation) => {
+      const call = () => (operation === 'similar' ? client.similar(ASIN, DOMAIN) : client.search('Title', 'Author', DOMAIN));
+      const key = operation === 'similar' ? 'similar_products' : 'products';
+      fetchMock.mockResolvedValueOnce(Response.json({ [key]: [{ asin: ASIN }, { id: 'renamed', name: 'Renamed' }] }));
+      fetchMock.mockResolvedValueOnce(Response.json({ [key]: [] }));
+      await expect(call()).rejects.toMatchObject({ scope: 'lookup' });
+      const empty = call();
+      await vi.advanceTimersByTimeAsync(300);
+      await expect(empty).resolves.toEqual([]);
+    },
+  );
+
+  it('reads a product with only an ID as one the catalog no longer sells, and any other unreadable product as a failure', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ products: [{ asin: ASIN }] }));
+    fetchMock.mockResolvedValueOnce(Response.json({ products: [{ id: ASIN, name: 'Renamed' }] }));
+    await expect(client.products([ASIN], DOMAIN)).resolves.toEqual([]);
+    const unreadable = expect(client.products([ASIN], DOMAIN)).rejects.toMatchObject({ scope: 'lookup' });
+    await vi.advanceTimersByTimeAsync(300);
+    await unreadable;
+  });
+
+  it.each([
+    ['1-3', true],
+    ['1 – 3', true],
+    ['2', undefined],
+    ['1.5', undefined],
+    ['', undefined],
+  ])('marks a title numbered %j in its series as a collection: %s', async (sequence, collection) => {
+    const product = { asin: ASIN, title: 'A Title', series: [{ asin: 'B006K1Q7DO', title: 'A Series', sequence }] };
+    fetchMock.mockResolvedValueOnce(Response.json({ similar_products: [product] }));
+    expect((await client.similar(ASIN, DOMAIN))[0].collection).toBe(collection);
+  });
+
+  it('tells a throttled source from one that is unavailable', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(client.similar(ASIN, DOMAIN)).rejects.toMatchObject({ scope: 'source', throttled: true });
+    const unavailable = expect(client.similar(ASIN, DOMAIN)).rejects.toMatchObject({ scope: 'source', throttled: false });
+    await vi.advanceTimersByTimeAsync(300);
+    await unavailable;
+  });
+
+  it('asks for the number of reviews given, ten by default and never more than Audible serves', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(Response.json({ customer_reviews: [] })));
+    const counts = [undefined, 20, 80].map((count) => client.reviews(ASIN, DOMAIN, 'MostHelpful', count));
+    await vi.advanceTimersByTimeAsync(600);
+    await Promise.all(counts);
+    expect(fetchMock.mock.calls.map(([url]) => requestUrl(url).searchParams.get('num_results'))).toEqual(['10', '20', '50']);
+    expect(requestUrl(fetchMock.mock.calls[0][0]).searchParams.get('sort_by')).toBe('MostHelpful');
   });
 
   it('loads only child series relationships', async () => {

@@ -1,7 +1,15 @@
-import { index, integer, jsonb, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { boolean, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core';
 
 import { users } from '../../../db/schema';
+import type { AwardBookDetail, AwardCatalogBook } from '../awards/award-year';
+import type { AwardBook } from '../awards/award-parser';
 import type { AwardId } from '../awards/award.config';
+import type { DiscoverLane } from '@bookorbit/types';
+import type { LearnedEvent } from '../discover-learning.repository';
+import type { ListDetail } from '../lists/list-store.repository';
+import type { GoodreadsBudgetState } from '../lists/goodreads-budget';
+import type { ListBook, ListLane, ListSource } from '../lists/list-book';
 import type { BuildResult } from '../discover-builder.service';
 import type { DiscoverCacheKind } from '../discover-cache';
 
@@ -25,6 +33,7 @@ export const discoverUserState = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     state: text('state').$type<BuildResult['state']>().notNull(),
     sections: text('sections'),
+    summary: jsonb('summary').$type<{ weights: Partial<Record<DiscoverLane, number>>; events: LearnedEvent[] }>(),
     generatedAt: timestamp('generated_at', { withTimezone: true }),
     attemptedAt: timestamp('attempted_at', { withTimezone: true }),
     dueAt: timestamp('due_at', { withTimezone: true }),
@@ -42,10 +51,28 @@ export const discoverDismissals = pgTable(
     workKey: text('work_key').notNull(),
     title: text('title').notNull(),
     authors: jsonb('authors').$type<string[]>().notNull(),
+    seriesName: text('series_name'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.workKey] })],
 );
+
+export const discoverBrowseSettings = pgTable('discover_browse_settings', {
+  userId: integer('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  sourcesOff: text('sources_off')
+    .array()
+    .notNull()
+    .default(sql`'{}'`),
+  awardsOff: text('awards_off')
+    .array()
+    .notNull()
+    .default(sql`'{}'`),
+  pageSize: integer('page_size').notNull().default(20),
+  libraryId: integer('library_id'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+});
 
 export const discoverAwards = pgTable('discover_awards', {
   awardId: text('award_id').$type<AwardId>().primaryKey(),
@@ -54,4 +81,64 @@ export const discoverAwards = pgTable('discover_awards', {
   refreshedAt: timestamp('refreshed_at', { withTimezone: true }),
   attemptedAt: timestamp('attempted_at', { withTimezone: true }),
   dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
+  books: jsonb('books').$type<AwardCatalogBook[]>(),
 });
+
+export const discoverAwardYears = pgTable(
+  'discover_award_years',
+  {
+    awardId: text('award_id').$type<AwardId>().notNull(),
+    year: integer('year').notNull(),
+    books: jsonb('books').$type<AwardBook[]>().notNull(),
+    details: jsonb('details').$type<(AwardBookDetail | null)[]>().notNull(),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    outageUntil: timestamp('outage_until', { withTimezone: true }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.awardId, table.year] }),
+    index('discover_award_years_pending_idx')
+      .on(table.year.desc(), table.awardId)
+      .where(sql`${table.nextAttemptAt} is not null`),
+  ],
+);
+
+export const discoverLists = pgTable('discover_lists', {
+  listId: text('list_id').primaryKey(),
+  source: text('source').$type<ListSource>().notNull(),
+  title: text('title').notNull(),
+  lane: text('lane').$type<ListLane>(),
+  url: text('url').notNull(),
+  year: integer('year'),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
+  refreshedAt: timestamp('refreshed_at', { withTimezone: true }),
+  attemptedAt: timestamp('attempted_at', { withTimezone: true }),
+  dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
+  failedSince: timestamp('failed_since', { withTimezone: true }),
+  leaseUntil: timestamp('lease_until', { withTimezone: true }),
+  books: jsonb('books').$type<ListBook[]>().notNull(),
+  details: jsonb('details').$type<(ListDetail | null)[]>().notNull(),
+});
+
+export const discoverListBudget = pgTable('discover_list_budget', {
+  source: text('source').primaryKey(),
+  state: jsonb('state').$type<GoodreadsBudgetState>().notNull(),
+});
+
+export const discoverExposures = pgTable(
+  'discover_exposures',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    workKey: text('work_key').notNull(),
+    shownDays: integer('shown_days').notNull().default(0),
+    lastShownOn: date('last_shown_on'),
+    firstOfferedAt: timestamp('first_offered_at', { withTimezone: true }),
+    lastOfferedAt: timestamp('last_offered_at', { withTimezone: true }),
+    requestedAt: timestamp('requested_at', { withTimezone: true }),
+    restUntil: timestamp('rest_until', { withTimezone: true }),
+    skipped: boolean('skipped').notNull().default(false),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.workKey] })],
+);

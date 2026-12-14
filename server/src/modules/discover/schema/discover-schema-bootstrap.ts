@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
@@ -15,8 +16,22 @@ export class DiscoverSchemaBootstrap implements OnApplicationBootstrap {
   async onApplicationBootstrap(): Promise<void> {
     const startedAt = Date.now();
     try {
-      const missing = await findMissingTables(this.db, ['discover_provider_cache', 'discover_user_state', 'discover_dismissals', 'discover_awards']);
-      await applySchemaStatements(this.db, splitSchemaStatements(DISCOVER_SCHEMA_SQL));
+      const missing = await this.db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext('bookorbit.discover.schema'))`);
+        const tables = await findMissingTables(tx, [
+          'discover_provider_cache',
+          'discover_user_state',
+          'discover_dismissals',
+          'discover_browse_settings',
+          'discover_awards',
+          'discover_award_years',
+          'discover_lists',
+          'discover_list_budget',
+          'discover_exposures',
+        ]);
+        await applySchemaStatements(tx, splitSchemaStatements(DISCOVER_SCHEMA_SQL));
+        return tables;
+      });
       if (missing.length) {
         this.logger.log(
           `[discover.schema_bootstrap] [end] durationMs=${Date.now() - startedAt} tablesCreated=${missing.length} - schema bootstrap completed`,

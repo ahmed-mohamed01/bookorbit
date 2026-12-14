@@ -7,7 +7,17 @@ import { DiscoverSourceError } from './providers/discover-source';
 
 const ASIN = 'B003P2WO5E';
 const DOMAIN = 'co.uk';
-const seed: Seed = { title: 'The Way of Kings', authors: ['Brandon Sanderson'], seriesName: null, audibleId: ASIN, rank: 0 };
+const DAY = 24 * 60 * 60 * 1000;
+const seed: Seed = {
+  title: 'The Way of Kings',
+  authors: ['Brandon Sanderson'],
+  seriesName: null,
+  audibleId: ASIN,
+  rank: 0,
+  unit: 0,
+  weight: 1,
+  lukewarm: false,
+};
 const book: DiscoverTitle = {
   asin: ASIN,
   title: seed.title,
@@ -21,11 +31,13 @@ const book: DiscoverTitle = {
   adult: false,
   deliveryType: null,
   ratingCount: 0,
+  rating: null,
+  genres: [],
 };
 
 describe('DiscoverTitlesService', () => {
   const client = {
-    products: vi.fn<() => Promise<DiscoverTitle[]>>(),
+    products: vi.fn<(asins: string[], domain: string) => Promise<DiscoverTitle[]>>(),
     search: vi.fn<() => Promise<DiscoverTitle[]>>(),
     similar: vi.fn<() => Promise<DiscoverTitle[]>>(),
     seriesBooks: vi.fn<() => Promise<{ asin: string; sequence: string }[]>>(),
@@ -100,16 +112,66 @@ describe('DiscoverTitlesService', () => {
     expect(client.search).toHaveBeenCalledWith(proper.title, seed.authors[0], DOMAIN);
   });
 
-  it('does not call twice for a cached empty list and expires it after 14 days', async () => {
+  it.each([
+    ['an empty list', 1, []],
+    ['a list with books', 14, [book]],
+  ])('does not call twice for %s and expires it after %i days', async (_name, days, answer) => {
     vi.useFakeTimers();
-    client.similar.mockResolvedValue([]);
-    expect(await service.similarTo(ASIN, DOMAIN)).toEqual([]);
-    await vi.advanceTimersByTimeAsync(14 * 24 * 60 * 60 * 1000 - 1);
-    expect(await service.similarTo(ASIN, DOMAIN)).toEqual([]);
+    client.similar.mockResolvedValue(answer);
+    expect(await service.similarTo(ASIN, DOMAIN)).toEqual(answer);
+    await vi.advanceTimersByTimeAsync(days * DAY - 1);
+    expect(await service.similarTo(ASIN, DOMAIN)).toEqual(answer);
     expect(client.similar).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
-    expect(await service.similarTo(ASIN, DOMAIN)).toEqual([]);
+    expect(await service.similarTo(ASIN, DOMAIN)).toEqual(answer);
     expect(client.similar).toHaveBeenCalledTimes(2);
+  });
+
+  it('looks for a missing match again after a day and for a missing first book after 14', async () => {
+    vi.useFakeTimers();
+    client.search.mockResolvedValue([]);
+    client.seriesBooks.mockResolvedValue([]);
+    const unidentified = { ...seed, audibleId: null };
+    const ask = async () => {
+      await service.matchSeed(unidentified, DOMAIN);
+      await service.firstInSeries(ASIN, DOMAIN);
+    };
+    await ask();
+    await vi.advanceTimersByTimeAsync(DAY);
+    await ask();
+    expect(client.search).toHaveBeenCalledTimes(2);
+    expect(client.seriesBooks).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a cached miss once the book gets an Audible ID or a corrected one', async () => {
+    client.search.mockResolvedValue([]);
+    client.products.mockResolvedValueOnce([]).mockResolvedValueOnce([book]);
+    expect(await service.matchSeed({ ...seed, audibleId: null }, DOMAIN)).toBeNull();
+    expect(await service.matchSeed({ ...seed, audibleId: 'B000000000' }, DOMAIN)).toBeNull();
+    expect(await service.matchSeed(seed, DOMAIN)).toBe(book);
+  });
+
+  it('prefers an exact title over a more rated one that only shares the main title', async () => {
+    const loose = { ...book, asin: 'B003P2WO5G', title: `${book.title}: A Companion Story`, ratingCount: 5000 };
+    const exact = { ...book, ratingCount: 2 };
+    client.search.mockResolvedValueOnce([loose, exact, { ...loose, asin: 'B003P2WO5H' }]);
+    expect(await service.matchSeed({ ...seed, audibleId: null }, DOMAIN)).toBe(exact);
+  });
+
+  it('skips an edition that only its subtitle or its series number gives away', async () => {
+    client.search.mockResolvedValueOnce([
+      { ...book, subtitle: 'A Dramatised Adaptation', ratingCount: 50 },
+      { ...book, collection: true, ratingCount: 40 },
+      book,
+    ]);
+    expect(await service.matchSeed({ ...seed, audibleId: null }, DOMAIN)).toBe(book);
+  });
+
+  it('searches for a title that is entirely in brackets', async () => {
+    const bracketed = { ...book, title: '[Untitled]' };
+    client.search.mockResolvedValueOnce([bracketed]);
+    expect(await service.matchSeed({ ...seed, title: '[Untitled]', audibleId: null }, DOMAIN)).toBe(bracketed);
+    expect(client.search).toHaveBeenCalledWith('[Untitled]', seed.authors[0], DOMAIN);
   });
 
   it('does not cache a failed similar lookup as an empty list', async () => {
@@ -146,8 +208,8 @@ describe('DiscoverTitlesService', () => {
     await service.similarTo(' b003p2wo5e ', DOMAIN);
 
     expect(set.mock.calls.map(([kind, domain, key]) => [kind, domain, key])).toEqual([
-      ['match', DOMAIN, expect.stringMatching(/^[a-f0-9]{64}$/)],
-      ['similar', DOMAIN, ASIN],
+      ['match', DOMAIN, expect.stringMatching(new RegExp(`^[a-f0-9]{64}:${ASIN}@2$`))],
+      ['similar', DOMAIN, `${ASIN}@2`],
     ]);
     expect(client.products).toHaveBeenCalledTimes(1);
   });
@@ -164,8 +226,68 @@ describe('DiscoverTitlesService', () => {
 
     expect(await service.firstInSeries(seriesAsin, DOMAIN)).toEqual([book, otherBook]);
     expect(await service.firstInSeries(seriesAsin, DOMAIN)).toEqual([book, otherBook]);
-    expect(await cache.get('series', DOMAIN, seriesAsin)).toEqual([book, otherBook]);
+    expect(await cache.get('series', DOMAIN, `${seriesAsin}@2`)).toEqual([book, otherBook]);
     expect(client.seriesBooks).toHaveBeenCalledTimes(1);
     expect(client.products).toHaveBeenCalledExactlyOnceWith([ASIN, otherBook.asin], DOMAIN);
+  });
+
+  it('falls back to a collection that starts the series when no single first book is sold', async () => {
+    client.seriesBooks.mockResolvedValue([
+      { asin: ASIN, sequence: '1-3' },
+      { asin: 'B003P2WO5G', sequence: '4' },
+    ]);
+    client.products.mockResolvedValue([book]);
+    await service.firstInSeries('B003P2WO5H', DOMAIN);
+    expect(client.products).toHaveBeenCalledExactlyOnceWith([ASIN], DOMAIN);
+  });
+
+  describe('readerTitles', () => {
+    const OTHER_DOMAIN = DOMAIN === 'com' ? 'co.uk' : 'com';
+    const asins = Array.from({ length: 41 }, (_, i) => `B${String(i).padStart(9, '0')}`);
+    const answer = (batch: string[]) => batch.map((asin) => ({ ...book, asin }));
+
+    it('asks in batches of 40, keeps answers for good and withdrawn titles for 30 days, and asks only for what is missing', async () => {
+      vi.useFakeTimers();
+      client.products.mockImplementation((batch) => Promise.resolve(answer(batch.filter((asin) => asin !== asins[0]))));
+      const found = await service.readerTitles([...asins, ` ${asins[1].toLowerCase()} `, 'not/valid'], DOMAIN);
+      expect([...found.keys()]).toEqual(asins.slice(1));
+      // The last call asks the other store for the one this store does not have.
+      expect(client.products.mock.calls.map(([batch, region]) => [batch.length, region])).toEqual([
+        [40, DOMAIN],
+        [1, DOMAIN],
+        [1, OTHER_DOMAIN],
+      ]);
+
+      await vi.advanceTimersByTimeAsync(30 * DAY - 1);
+      expect((await service.readerTitles([...asins, 'B999999999'], DOMAIN)).size).toBe(41);
+      expect(client.products.mock.calls.slice(3)).toEqual([
+        [['B999999999'], DOMAIN],
+        [[asins[0]], OTHER_DOMAIN],
+      ]);
+      // After 30 days only the withdrawn title is asked for again; found ones are kept.
+      await vi.advanceTimersByTimeAsync(1);
+      await service.readerTitles(asins, DOMAIN);
+      expect(client.products.mock.calls.slice(5)).toEqual([
+        [[asins[0]], DOMAIN],
+        [[asins[0]], OTHER_DOMAIN],
+      ]);
+    });
+
+    it('returns what it has when a batch fails, and stops asking when the source is down', async () => {
+      const lookup = new DiscoverSourceError('Bad lookup', 'lookup');
+      client.products.mockImplementation((batch) => (batch.length > 1 ? Promise.reject(lookup) : Promise.resolve(answer(batch))));
+      expect([...(await service.readerTitles(asins, DOMAIN)).keys()]).toEqual([asins[40]]);
+
+      client.products.mockReset().mockRejectedValue(new DiscoverSourceError('HTTP 503', 'source'));
+      expect([...(await service.readerTitles(asins, DOMAIN)).keys()]).toEqual([asins[40]]);
+      expect(client.products).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not keep a batch that came back with nothing', async () => {
+      client.products.mockResolvedValue([]);
+      await service.readerTitles([ASIN], DOMAIN);
+      await service.readerTitles([ASIN], DOMAIN);
+      expect(client.products.mock.calls.map(([, region]) => region)).toEqual([DOMAIN, OTHER_DOMAIN, DOMAIN, OTHER_DOMAIN]);
+    });
   });
 });

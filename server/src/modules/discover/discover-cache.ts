@@ -1,10 +1,64 @@
-import { DISCOVER_CACHE_TTL_MS } from './discover.constants';
+import { DISCOVER_CACHE_TTL_MS, DISCOVER_EMPTY_CACHE_TTL_MS, DISCOVER_READER_TITLE_TTL_MS } from './discover.constants';
 
-export type DiscoverCacheKind = 'match' | 'similar' | 'series';
+export type DiscoverCacheKind =
+  | 'match'
+  | 'similar'
+  | 'series'
+  | 'titles'
+  | 'goodreads-work'
+  | 'goodreads-similar'
+  | 'opinion-sources'
+  | 'opinion-summary'
+  | 'npr-writeup'
+  | 'npr-year'
+  | 'opinion-sentiment'
+  | 'opinion-warm';
+
+/**
+ * Kinds kept until they are replaced: the daily purge leaves them, and a read finds them at any age. Their own
+ * services fetch them again in the background and overwrite a copy only when the new fetch succeeds.
+ */
+export const KEPT_CACHE_KINDS = [
+  'opinion-sources',
+  'opinion-summary',
+  'opinion-sentiment',
+  'npr-writeup',
+  'npr-year',
+] as const satisfies readonly DiscoverCacheKind[];
+/** Long enough to never lapse, short enough that a date counted back from now stays valid. */
+const KEPT_TTL_MS = 100 * 365 * 24 * 60 * 60 * 1000;
+
+/**
+ * Kinds whose found answers are kept for good, as a book's details do not change; a "not found" (often a title
+ * withdrawn from the store) is asked for again after 30 days, and the daily purge removes only those.
+ */
+export const KEPT_FOUND_CACHE_KINDS = ['titles'] as const satisfies readonly DiscoverCacheKind[];
+
+function keepsFound(kind: DiscoverCacheKind): boolean {
+  return (KEPT_FOUND_CACHE_KINDS as readonly DiscoverCacheKind[]).includes(kind);
+}
+
+export function isKeptCacheKind(kind: DiscoverCacheKind): boolean {
+  return (KEPT_CACHE_KINDS as readonly DiscoverCacheKind[]).includes(kind);
+}
 
 export interface DiscoverCache {
   get<T>(kind: DiscoverCacheKind, domain: string, key: string): Promise<T | undefined>;
+  getMany<T>(kind: DiscoverCacheKind, domain: string, keys: string[]): Promise<Map<string, T>>;
   set(kind: DiscoverCacheKind, domain: string, key: string, value: unknown): Promise<void>;
+  setMany(kind: DiscoverCacheKind, domain: string, values: ReadonlyMap<string, unknown>): Promise<void>;
+}
+
+export function longestTtlMs(kind: DiscoverCacheKind): number {
+  if (isKeptCacheKind(kind) || keepsFound(kind)) return KEPT_TTL_MS;
+  return kind === 'goodreads-work' || kind === 'goodreads-similar' ? DISCOVER_READER_TITLE_TTL_MS : DISCOVER_CACHE_TTL_MS;
+}
+
+/** An empty answer can be a passing fault at the source, so it is asked for again sooner. */
+export function cacheTtlMs(kind: DiscoverCacheKind, value: unknown): number {
+  const empty = value === null || (Array.isArray(value) && value.length === 0);
+  if (empty && keepsFound(kind)) return DISCOVER_READER_TITLE_TTL_MS;
+  return empty && (kind === 'match' || kind === 'similar') ? DISCOVER_EMPTY_CACHE_TTL_MS : longestTtlMs(kind);
 }
 
 export class MemoryDiscoverCache implements DiscoverCache {
@@ -21,16 +75,28 @@ export class MemoryDiscoverCache implements DiscoverCache {
     return Promise.resolve(entry.value as T);
   }
 
+  async getMany<T>(kind: DiscoverCacheKind, domain: string, keys: string[]): Promise<Map<string, T>> {
+    const found = new Map<string, T>();
+    for (const key of keys) {
+      const value = await this.get<T>(kind, domain, key);
+      if (value !== undefined) found.set(key, value);
+    }
+    return found;
+  }
+
   set(kind: DiscoverCacheKind, domain: string, key: string, value: unknown): Promise<void> {
     const now = Date.now();
     for (const [id, entry] of this.entries) {
-      if (entry.expiresAt > now) break;
-      this.entries.delete(id);
+      if (entry.expiresAt <= now) this.entries.delete(id);
     }
 
     const id = JSON.stringify([kind, domain, key]);
     this.entries.delete(id);
-    this.entries.set(id, { value, expiresAt: now + DISCOVER_CACHE_TTL_MS });
+    this.entries.set(id, { value, expiresAt: now + cacheTtlMs(kind, value) });
     return Promise.resolve();
+  }
+
+  async setMany(kind: DiscoverCacheKind, domain: string, values: ReadonlyMap<string, unknown>): Promise<void> {
+    for (const [key, value] of values) await this.set(kind, domain, key, value);
   }
 }

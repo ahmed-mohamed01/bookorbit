@@ -3,7 +3,7 @@ export const discoverSuite = {
   name: "Discover",
   timeout: 60,
   lane: "full",
-  description: "Personal picks, library ownership, dismissals, source toggles and scheduled refreshes",
+  description: "Personal picks, genre and curated rows, learning, rating skips, library ownership and scheduled refreshes",
   vitestTarget: "test/discover.e2e-spec.ts",
   junitOutput: "../test-results/server/discover-e2e-junit.xml",
   prepareDedicatedDatabase: true,
@@ -11,7 +11,11 @@ export const discoverSuite = {
   changedPaths: [
     "server/src/modules/discover/**",
     "server/test/discover.e2e-spec.ts",
+    "server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json",
     "server/test/e2e/app-harness.ts",
-    "packages/types/src/discover.ts",
+    "packages/types/src/**",
+    "server/src/db/schema/**",
+    "scripts/e2e/**",
+    "scripts/db/**",
   ],
 };

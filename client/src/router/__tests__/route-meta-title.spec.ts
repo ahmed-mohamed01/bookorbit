@@ -29,6 +29,20 @@ function findRoute(records: RouteRecordRaw[], name: string): RouteRecordRaw | un
 }
 
 describe('router title metadata', () => {
+  it('registers Discover as a signed-in page with its own title row', () => {
+    const route = findRoute(routes, 'discover')
+    expect(route).toMatchObject({ path: '/discover', name: 'discover', meta: { titleRow: true } })
+    expect(route?.meta?.requiredPermission).toBeUndefined()
+    expect(route?.component).toBeTypeOf('function')
+  })
+
+  it('registers the lazy Discover award page with its own title row', () => {
+    const route = findRoute(routes, 'discover-award')
+    expect(route).toMatchObject({ path: '/discover/awards/:awardId', meta: { titleRow: true } })
+    expect(route?.component).toBeTypeOf('function')
+    expect(route?.meta?.requiredPermission).toBeUndefined()
+  })
+
   it('requires meta.title on all named non-redirect routes', () => {
     const missing: MissingRoute[] = []
 

@@ -1,23 +1,37 @@
-import { parseSeriesIndex } from '@bookorbit/types';
+import { languageSubtagOf, parseSeriesIndex } from '@bookorbit/types';
 
-import { EXCLUDED_PICK_TITLE_PATTERN, PODCAST_DELIVERY_TYPE_PATTERN } from '../discover.constants';
+import { EXCLUDED_PICK_TITLE_PATTERN, OTHER_EDITION_PATTERN, PODCAST_DELIVERY_TYPE_PATTERN } from '../discover.constants';
 import type { DiscoverTitle } from '../providers/audible-similar.client';
 import { normalizeTitleText } from '../../../common/text-match/title-match';
 import type { KnownBooks } from './seed-selection';
 import { authorToken, seriesToken } from './work-identity';
 
+export function isOtherEdition({ title, subtitle, collection }: Pick<DiscoverTitle, 'title' | 'subtitle' | 'collection'>): boolean {
+  return !!collection || EXCLUDED_PICK_TITLE_PATTERN.test(`${title} ${subtitle ?? ''}`);
+}
+
+/** The series a collection starts, if it starts one. */
+export function openedSeries(title: DiscoverTitle): DiscoverTitle['series'][number] | null {
+  return title.series.find(({ opens }) => opens) ?? null;
+}
+
+/** A series sold only in collections is worth offering by its first one, unless that is a box set or a dramatization. */
+function isOffered(title: DiscoverTitle): boolean {
+  return !isOtherEdition(title) || (!!openedSeries(title) && !OTHER_EDITION_PATTERN.test(`${title.title} ${title.subtitle ?? ''}`));
+}
+
 export function isShowable(title: DiscoverTitle, languages: ReadonlySet<string>): boolean {
   return (
     !title.adult &&
     title.language !== null &&
-    languages.has(title.language) &&
+    (languages.has(title.language) || languages.has(languageSubtagOf(title.language) ?? title.language)) &&
     !PODCAST_DELIVERY_TYPE_PATTERN.test(title.deliveryType ?? '') &&
-    !EXCLUDED_PICK_TITLE_PATTERN.test(title.title)
+    isOffered(title)
   );
 }
 
 export function primarySeries(title: DiscoverTitle): DiscoverTitle['series'][number] | null {
-  return title.series.find(({ index }) => parseSeriesIndex(index) !== null) ?? null;
+  return title.series.find(({ index }) => parseSeriesIndex(index) !== null) ?? openedSeries(title);
 }
 
 export function inStartedSeries(title: DiscoverTitle, known: KnownBooks, startedSeriesAsins: ReadonlySet<string>): boolean {

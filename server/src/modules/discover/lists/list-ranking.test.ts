@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+
+import { indexLists, listRows, rawItem } from './list-ranking';
+import type { StoredList } from './list-store.repository';
+
+const book = { title: 'Systems of the World', authors: ['Anna Smith'], seriesName: null, seriesIndex: null };
+
+function list(listId: string, settings: Partial<StoredList> = {}): StoredList {
+  return {
+    listId,
+    source: 'npr',
+    title: listId,
+    lane: 'nonfiction',
+    url: 'https://apps.npr.org/best-books/',
+    year: 2025,
+    publishedAt: null,
+    refreshedAt: new Date('2026-12-13'),
+    books: [book],
+    details: [],
+    ...settings,
+  };
+}
+
+describe('curated lists', () => {
+  it('indexes shelf membership without making a shelf a row or adding shelf-only candidates', () => {
+    const shelf = list('goodreads-shelf:litrpg', { source: 'goodreads_shelf', lane: 'litrpg' });
+    const { candidates, mentions } = indexLists([shelf]);
+    expect(candidates).toEqual([]);
+    expect(mentions(book)).toMatchObject([{ lane: 'litrpg', weight: 0.5 }]);
+    expect(listRows([shelf], rawItem)).toEqual([]);
+  });
+
+  it('merges Choice categories in the newest year and labels Guardian by its newest date', () => {
+    const newerGuardian = list('guardian:books/roundup', { source: 'guardian', year: null, publishedAt: '2026-12-01T00:00:00Z' });
+    const olderGuardian = list('guardian:books/archive', { source: 'guardian', year: 2025, publishedAt: '2025-11-01T00:00:00Z' });
+    const newerBook = { ...book, title: 'One Sky' };
+    const rows = listRows(
+      [
+        list('goodreads-choice:2025:fantasy', { source: 'goodreads_choice' }),
+        list('goodreads-choice:2025:science_fiction', { source: 'goodreads_choice', books: [book, newerBook] }),
+        list('goodreads-choice:2024:fantasy', { year: 2024, books: [{ ...book, title: 'Older' }] }),
+        list('npr:2025:sff'),
+        newerGuardian,
+        olderGuardian,
+      ],
+      rawItem,
+    );
+    expect(rows.find(({ id }) => id === 'list:choice-sff')).toMatchObject({
+      id: 'list:choice-sff',
+      sources: ['goodreads_choice'],
+      title: 'Goodreads Choice 2025: Fantasy & sci-fi',
+      items: [book, newerBook],
+    });
+    expect(rows.find(({ id }) => id === 'list:guardian')).toMatchObject({
+      id: 'list:guardian',
+      sources: ['guardian'],
+      title: 'Guardian: best recent SFF, December',
+    });
+    expect(rows.find(({ id }) => id === 'list:npr-sff')?.sources).toEqual(['npr']);
+  });
+});

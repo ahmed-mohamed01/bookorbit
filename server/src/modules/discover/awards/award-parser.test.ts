@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { AWARDS, type AwardId } from './award.config';
-import { parseAward } from './award-parser';
+import { parseAward, parseAwardYears } from './award-parser';
 
 const FIXTURES: Record<AwardId, string> = {
   hugo: 'hugo',
@@ -12,6 +12,8 @@ const FIXTURES: Record<AwardId, string> = {
   world_fantasy: 'world-fantasy',
   booker: 'booker',
   womens_prize: 'womens-prize',
+  locus_sf: 'locus-sf',
+  locus_fantasy: 'locus-fantasy',
 };
 
 const config = (id: AwardId) => AWARDS.find((award) => award.id === id)!;
@@ -37,6 +39,57 @@ describe('parseAward', () => {
     expect(result?.books[0]).toEqual({ title, authors: [author], result: 'winner' });
     expect(result?.books.slice(1).every((book) => book.result === 'nominee')).toBe(true);
     for (const book of result!.books) expect(`${book.title}${book.authors.join('')}`).not.toMatch(/[[\]{}<>|*]|''/);
+  });
+
+  it.each([
+    {
+      id: 'locus_sf',
+      firstYear: 1980,
+      count: 47,
+      unawarded: undefined,
+      winners: [
+        [1980, 'Titan', 'John Varley'],
+        [1983, "Foundation's Edge", 'Isaac Asimov'],
+        [2026, 'Death of the Author', 'Nnedi Okorafor'],
+      ],
+    },
+    {
+      id: 'locus_fantasy',
+      firstYear: 1978,
+      count: 48,
+      unawarded: 1979,
+      winners: [
+        [1978, 'The Silmarillion', 'J. R. R. Tolkien'],
+        [2025, 'A Sorceress Comes to Call', 'T. Kingfisher'],
+        [2026, 'The Everlasting', 'Alix E. Harrow'],
+      ],
+    },
+  ] as const)('reads every ceremony with a winner for $id', ({ id, firstYear, count, unawarded, winners }) => {
+    const text = page(id);
+    const years = parseAwardYears(text, config(id));
+    const lastYear = 2026;
+
+    expect(years).toHaveLength(count);
+    expect(years.map(({ year }) => year)).toEqual(
+      Array.from({ length: lastYear - firstYear + 1 }, (_, index) => lastYear - index).filter((year) => year !== unawarded),
+    );
+    expect(parseAward(text, config(id))).toEqual(years[0]);
+    for (const [year, title, author] of winners) {
+      expect(years.find((result) => result.year === year)?.books).toEqual([{ title, authors: [author], result: 'winner' }]);
+    }
+    for (const { books } of years) {
+      expect(books).toHaveLength(1);
+      for (const book of books) {
+        expect(book.result).toBe('winner');
+        expect(book.authors.length).toBeGreaterThan(0);
+        for (const field of [book.title, ...book.authors]) expect(field).not.toMatch(/[[\]{}<>|]|''/);
+      }
+    }
+  });
+
+  it('reads the Baroque Cycle title without its list of volumes', () => {
+    const years = parseAwardYears(page('locus_sf'), config('locus_sf'));
+    expect(years.find(({ year }) => year === 2005)?.books).toEqual([{ title: 'The Baroque Cycle', authors: ['Neal Stephenson'], result: 'winner' }]);
   });
 
   it('keeps the page order after the winner', () => {
@@ -70,6 +123,72 @@ describe('parseAward', () => {
     expect(parseAward(text, config('hugo'))?.books[0]).toEqual({ title: 'One', authors: ['T. Kingfisher', 'Ursula Vernon'], result: 'winner' });
   });
 
+  it.each([
+    ['A. One<br>B. Two', ['A. One', 'B. Two']],
+    ['{{sortname|A.|One}} and {{sortname|B.|Two}}', ['A. One', 'B. Two']],
+    ['A. One & B. Two', ['A. One', 'B. Two']],
+    ['{{sortname|Ann and Bob|Pair}}', ['Ann and Bob Pair']],
+    ['A. One and B. Two (as C. Pen)', ['C. Pen', 'A. One', 'B. Two']],
+  ])('reads the authors in one cell: %s', (cell, authors) => {
+    const text = starred(`2026 || ${cell}* || One`, '2026 || B || Two', '2026 || C || Three');
+    expect(parseAward(text, config('hugo'))?.books[0]).toEqual({ title: 'One', authors, result: 'winner' });
+  });
+
+  it('reads names and titles inside the templates pages use', () => {
+    const text = starred(
+      "2026 || {{ill|Ana Autora|es}}* || ''Ana{{'}}s War, 1914{{ndash}}1918''",
+      '2026 || {{interlanguage link|Bo Autor|de}} || Home{{snd}}Away',
+      '2026 || {{nobr|C. Three}} || {{nobr|A Long Title}}',
+    );
+    expect(parseAward(text, config('hugo'))?.books.map(({ title, authors }) => [title, ...authors])).toEqual([
+      ["Ana's War, 1914\u20131918", 'Ana Autora'],
+      ['Home \u2013 Away', 'Bo Autor'],
+      ['A Long Title', 'C. Three'],
+    ]);
+  });
+
+  it('lists a winner repeated in the shortlist once', () => {
+    const text = judged(
+      '2026 || Shortlist || A || One',
+      '2026 || Shortlist || B || Two',
+      '2026 || Shortlist || C || Three',
+      "2026 || Winner || A || ''One''",
+      '2026 || Winner || D || One',
+    );
+    expect(parseAward(text, config('booker'))?.books).toEqual([
+      { title: 'One', authors: ['A', 'D'], result: 'winner' },
+      { title: 'Two', authors: ['B'], result: 'nominee' },
+      { title: 'Three', authors: ['C'], result: 'nominee' },
+    ]);
+  });
+
+  it('joins the authors of a repeated book to its first mention', () => {
+    const text = judged(
+      '2026 || Winner || A || One',
+      '2026 || Winner || D || One',
+      '2026 || Shortlist || B || Two',
+      '2026 || Shortlist || A || One',
+      '2026 || Shortlist || D || One',
+      '2026 || Shortlist || E || One',
+      '2026 || Shortlist || C || Three',
+    );
+    expect(parseAward(text, config('booker'))?.books.map(({ title, authors }) => [title, ...authors])).toEqual([
+      ['One', 'A', 'D', 'E'],
+      ['Two', 'B'],
+      ['Three', 'C'],
+    ]);
+  });
+
+  it('does not count a repeated winner towards a complete result', () => {
+    const text = judged('2026 || Winner || A || One', '2026 || Shortlist || B || Two', '2026 || Shortlist || A || One');
+    expect(parseAward(text, config('booker'))).toBeNull();
+  });
+
+  it('keeps two books that share a title but no author', () => {
+    const text = starred('2026 || A* || One', '2026 || B || Two', '2026 || C || One');
+    expect(parseAward(text, config('hugo'))?.books).toHaveLength(3);
+  });
+
   it('lists joint winners first', () => {
     const text = judged('2026 || Shortlist || A || One', '2026 || Winner || B || Two', '2026 || Winner (joint) || C || Three');
     expect(parseAward(text, config('booker'))?.books.map(({ title, result }) => [title, result])).toEqual([
@@ -86,6 +205,47 @@ describe('parseAward', () => {
   ])('falls back a year when the newest has %s', (_name, newest) => {
     const older = starred('2025 || D* || Four', '2025 || E || Five', '2025 || F || Six');
     expect(parseAward(`${older}\n${newest}`, config('hugo'))).toMatchObject({ year: 2025, books: [{ title: 'Four', result: 'winner' }, {}, {}] });
+  });
+
+  it.each([
+    ['in the newest result', '2026 || {{unheard of|D}} || Seven'],
+    ['of the newest winner', '2026 || {{unheard of|D}}* || Seven'],
+    ['in a newer year without a winner', '2027 || {{unheard of|D}} || Seven'],
+  ])('rejects a page with an author it cannot read %s', (_name, row) => {
+    const older = starred('2025 || D* || Four', '2025 || E || Five', '2025 || F || Six');
+    const newest = starred('2026 || A* || One', '2026 || B || Two', '2026 || C || Three', row);
+    expect(parseAward(`${older}\n${newest}`, config('hugo'))).toBeNull();
+  });
+
+  it.each([
+    ['in the newest result', '2026 || D || {{unheard of|Seven}}'],
+    ['of the newest winner', '2026 || D* || {{unheard of|Seven}}'],
+    ['in a newer year without a winner', '2027 || D* || {{unheard of|Seven}}'],
+  ])('rejects a page with a title it cannot read %s', (_name, row) => {
+    const older = starred('2025 || D* || Four', '2025 || E || Five', '2025 || F || Six');
+    const newest = starred('2026 || A || One', '2026 || B || Two', '2026 || C || Three', row);
+    expect(parseAward(`${older}\n${newest}`, config('hugo'))).toBeNull();
+  });
+
+  it('reads a winner marked after its title', () => {
+    const older = starred('2025 || D* || Four', '2025 || E || Five', '2025 || F || Six');
+    const newest = starred("2026 || A || ''One''*", '2026 || B || Two', '2026 || C || Three');
+    expect(parseAward(`${older}\n${newest}`, config('hugo'))).toMatchObject({ year: 2026, books: [{ title: 'One', result: 'winner' }, {}, {}] });
+  });
+
+  it.each([
+    ['an earlier year has an author it cannot read', '2025 || {{unheard of|D}} || Four'],
+    ['a row has no author at all', '2026 ||  || Four'],
+    ['a row has neither title nor author', '2026 || {{unheard of}} || '],
+  ])('still reads a page where %s', (_name, row) => {
+    const text = starred(row, '2026 || A* || One', '2026 || B || Two', '2026 || C || Three');
+    expect(parseAward(text, config('hugo'))?.books).toHaveLength(3);
+  });
+
+  it('lists every complete year, newest first', () => {
+    const years = [2023, 2025, 2024].map((year) => starred(`${year} || A* || One`, `${year} || B || Two`, `${year} || C || Three`));
+    const text = [...years, starred('2022 || A* || One')].join('\n');
+    expect(parseAwardYears(text, config('nebula')).map(({ year }) => year)).toEqual([2026, 2025, 2024]);
   });
 
   it('does not count a longlist towards a complete result', () => {
@@ -111,6 +271,13 @@ describe('parseAward', () => {
     ['a page cut off in its last table', page('womens_prize').slice(0, 15_000)],
   ])('returns null for %s', (_name, text) => {
     expect(parseAward(text, config('womens_prize'))).toBeNull();
+  });
+
+  it('finishes quickly on a megabyte of books in one year', () => {
+    const rows = Array.from({ length: 40_000 }, (_, index) => `2026 || Author ${index}* || Book ${index}`);
+    const started = performance.now();
+    expect(parseAward(starred(...rows), config('hugo'))?.books).toHaveLength(40_000);
+    expect(performance.now() - started).toBeLessThan(4_000);
   });
 
   it('finishes quickly on a megabyte of unclosed templates', () => {

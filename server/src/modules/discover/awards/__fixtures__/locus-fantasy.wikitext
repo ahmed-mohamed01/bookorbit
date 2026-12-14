@@ -1,0 +1,230 @@
+{{Short description|Literary award by Locus magazine}}
+The '''Locus Award for Best Fantasy Novel''' is a literary award given annually by ''[[Locus (magazine)|Locus]]'' magazine as part of their [[Locus Award]]s.
+
+==Winners==
+{| class="wikitable sortable"
+|-
+!  scope="col"|Year 
+!  scope="col"|Novel 
+! scope="col"| Author
+!{{Ref heading}}
+|-
+! [[1977 in literature|1978]]
+| {{Sort|Silmarillion|''[[The Silmarillion]]''}} || [[J. R. R. Tolkien]]
+|
+|-
+![[1978 in literature|1979]]
+| colspan="2" |Not awarded
+|<ref>{{cite web |title=Locus Awards 1979 |url=https://www.sfadb.com/Locus_Awards_1979 |url-status=live |archive-url=https://web.archive.org/web/20231205060804/https://sfadb.com/Locus_Awards_1979 |archive-date=December 5, 2023 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1979 in literature|1980]]
+| ''[[Harpist in the Wind]]'' || [[Patricia A. McKillip]] 
+|<ref name="L79">{{cite web|url=https://www.sfadb.com/Locus_Awards_1980|title=Locus Awards 1980|accessdate=June 23, 2025|website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1980 in literature|1981]]
+| ''[[Lord Valentine's Castle]]'' || [[Robert Silverberg]]
+|<ref>{{cite web |title=Locus Awards 1981 |url=https://www.sfadb.com/Locus_Awards_1981 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1981 in literature|1982]]
+| {{Sort|Claw of the Conciliator|''[[The Claw of the Conciliator]]''}} || [[Gene Wolfe]]
+|<ref>{{cite web |title=Locus Awards 1982 |url=https://www.sfadb.com/Locus_Awards_1982 |url-status=live |archive-url=https://web.archive.org/web/20240822193551/https://www.sfadb.com/Locus_Awards_1982 |archive-date=August 22, 2024 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1982 in literature|1983]]
+| {{Sort|Sword of the Lictor|''[[The Sword of the Lictor]]''}} || [[Gene Wolfe]]
+|<ref>{{cite web |title=Locus Awards 1983 |url=https://www.sfadb.com/Locus_Awards_1983 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1983 in literature|1984]]
+| {{Sort|Mists of Avalon|''[[The Mists of Avalon]]''}} || [[Marion Zimmer Bradley]]
+|<ref>{{cite web |title=Locus Awards 1984 |url=https://www.sfadb.com/Locus_Awards_1984 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1984 in literature|1985]]
+| ''[[Job: A Comedy of Justice]]'' || [[Robert A. Heinlein]]
+|<ref>{{cite web |title=Locus Awards 1985 |url=https://www.sfadb.com/Locus_Awards_1985 |url-status=live |archive-url=https://archive.today/20160604131243/http://www.sfadb.com/Locus_Awards_1985 |archive-date=June 4, 2016 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1985 in literature|1986]]
+| ''[[Trumps of Doom]]'' || [[Roger Zelazny]]
+|<ref>{{cite web |title=Locus Awards 1986 |url=https://www.sfadb.com/Locus_Awards_1986 |url-status=live |archive-url=https://web.archive.org/web/20240424091836/http://sfadb.com/Locus_Awards_1986 |archive-date=April 24, 2024 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1986 in literature|1987]]
+| ''[[Soldier of the Mist]]'' || [[Gene Wolfe]]
+|<ref>{{cite web |title=Locus Awards 1987 |url=https://www.sfadb.com/Locus_Awards_1987 |url-status=live |archive-url=https://web.archive.org/web/20250530103016/https://www.sfadb.com/Locus_Awards_1987 |archive-date=May 30, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1987 in literature|1988]]
+| ''[[Seventh Son (novel)|Seventh Son]]'' || [[Orson Scott Card]]
+|<ref>{{cite web |title=Locus Awards 1988 |url=https://www.sfadb.com/Locus_Awards_1988 |url-status=live |archive-url=https://web.archive.org/web/20250625115133/https://www.sfadb.com/Locus_Awards_1988 |archive-date=June 25, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1988 in literature|1989]]
+| ''[[Red Prophet]]'' || [[Orson Scott Card]]
+|<ref>{{cite web |title=Locus Awards 1989 |url=https://www.sfadb.com/Locus_Awards_1989 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1989 in literature|1990]]
+| ''[[Prentice Alvin]]'' || [[Orson Scott Card]]
+|<ref>{{cite web |title=Locus Awards 1990 |url=https://www.sfadb.com/Locus_Awards_1990 |url-status=live |archive-url=https://web.archive.org/web/20250625114544/https://www.sfadb.com/Locus_Awards_1990 |archive-date=June 25, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1990 in literature|1991]]
+| ''[[Tehanu: The Last Book of Earthsea]]'' || [[Ursula K. Le Guin]]
+|<ref>{{cite web |title=Locus Awards 1991 |url=https://www.sfadb.com/Locus_Awards_1991 |url-status=live |archive-url=https://web.archive.org/web/20240218092300/https://www.sfadb.com/Locus_Awards_1991 |archive-date=February 18, 2024 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1991 in literature|1992]]
+| ''[[Beauty (Tepper novel)|Beauty]]'' || [[Sheri S. Tepper]]
+|<ref>{{cite web |title=Locus Awards 1992 |url=https://www.sfadb.com/Locus_Awards_1992 |url-status=live |archive-url=https://web.archive.org/web/20240921031152/https://www.sfadb.com/Locus_Awards_1992 |archive-date=September 21, 2024 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+! [[1992 in literature|1993]]
+| ''[[Last Call (novel)|Last Call]]'' || [[Tim Powers]]
+|<ref>{{cite web |title=Locus Awards 1993 |url=https://www.sfadb.com/Locus_Awards_1993 |url-status=live |archive-url=https://web.archive.org/web/20250312085406/https://www.sfadb.com/Locus_Awards_1993 |archive-date=March 12, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1993 in literature|1994]]
+| {{Sort|Innkeeper's Song|''[[The Innkeeper's Song]]''}} || [[Peter S. Beagle]]
+|<ref>{{cite web |title=Locus Awards 1994 |url=https://www.sfadb.com/Locus_Awards_1994 |url-status=live |archive-url=https://web.archive.org/web/20250625111835/https://www.sfadb.com/Locus_Awards_1994 |archive-date=June 25, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1994 in literature|1995]]
+| ''[[Brittle Innings]]'' || [[Michael Bishop (author)|Michael Bishop]]
+|<ref>{{cite web |title=Locus Awards 1995 |url=https://www.sfadb.com/Locus_Awards_1995 |url-status=live |archive-url=https://web.archive.org/web/20250625112252/https://www.sfadb.com/Locus_Awards_1995 |archive-date=June 25, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1995 in literature|1996]]
+| ''[[Alvin Journeyman]]'' || [[Orson Scott Card]]
+|<ref>{{cite web |title=Locus Awards 1996 |url=https://www.sfadb.com/Locus_Awards_1996 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1996 in literature|1997]]
+| {{Sort|Game of Thrones|''[[A Game of Thrones]]''}} || [[George R. R. Martin]]
+|<ref>{{cite web |title=Locus Awards 1997 |url=https://www.sfadb.com/Locus_Awards_1997 |url-status=live |archive-url=https://web.archive.org/web/20250515095552/https://www.sfadb.com/Locus_Awards_1997 |archive-date=May 15, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1997 in literature|1998]]
+| ''[[Earthquake Weather (novel)|Earthquake Weather]]'' || [[Tim Powers]]
+|<ref>{{cite web |title=Locus Awards 1998 |url=https://www.sfadb.com/Locus_Awards_1998 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1998 in literature|1999]]
+| {{Sort|Clash of Kings|''[[A Clash of Kings]]''}} || [[George R. R. Martin]]
+|<ref>{{cite web |title=Locus Awards 1999 |url=https://www.sfadb.com/Locus_Awards_1999 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[1999 in literature|2000]]
+| ''[[Harry Potter and the Prisoner of Azkaban]]'' || [[J. K. Rowling]]
+|<ref>{{cite web |title=Locus Awards 2000 |url=https://www.sfadb.com/Locus_Awards_2000 |url-status=live |archive-url=https://web.archive.org/web/20250220002410/https://www.sfadb.com/Locus_Awards_2000 |archive-date=February 20, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[2000 in literature|2001]]
+| {{Sort|Storm of Swords|''[[A Storm of Swords]]''}} || [[George R. R. Martin]]
+|<ref>{{cite web |title=Locus Awards 2001 |url=https://www.sfadb.com/Locus_Awards_2001 |url-status=live |archive-url=https://web.archive.org/web/20250522141820/https://www.sfadb.com/Locus_Awards_2001 |archive-date=May 22, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[2001 in literature|2002]]
+| ''[[American Gods]]'' || [[Neil Gaiman]]
+|<ref>{{cite web |title=Locus Awards 2002 |url=https://www.sfadb.com/Locus_Awards_2002 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[2002 in literature|2003]]
+| {{Sort|Scar|''[[The Scar (novel)|The Scar]]''}} || [[China Miéville]]
+|<ref>{{cite web |title=Locus Awards 2003 |url=https://www.sfadb.com/Locus_Awards_2003 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[2003 in literature|2004]]
+| ''[[Paladin of Souls]]'' || [[Lois McMaster Bujold]]
+|<ref>{{cite web |title=Locus Awards 2004 |url=https://www.sfadb.com/Locus_Awards_2004 |url-status=live |archive-url=https://archive.today/20140801201758/http://www.sfadb.com/Locus_Awards_2004 |archive-date=August 1, 2014 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[2004 in literature|2005]]
+| ''[[Iron Council]]'' || [[China Miéville]]
+|<ref>{{cite web |title=Locus Awards 2005 |url=https://www.sfadb.com/Locus_Awards_2005 |url-status=live |archive-url=https://web.archive.org/web/20250625114432/https://www.sfadb.com/Locus_Awards_2005 |archive-date=June 25, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[2005 in literature|2006]]
+| ''[[Anansi Boys]]'' || [[Neil Gaiman]]
+|<ref>{{cite web |title=Locus Awards 2006 |url=https://www.sfadb.com/Locus_Awards_2006 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[2006 in literature|2007]]
+| {{Sort|Privilege of the Sword|''[[The Privilege of the Sword]]''}} || [[Ellen Kushner]]
+|<ref>{{cite web |title=Locus Awards 2007 |url=https://www.sfadb.com/Locus_Awards_2007 |url-status=live |archive-url=https://web.archive.org/web/20131228160036/https://www.sfadb.com/Locus_Awards_2007 |archive-date=December 28, 2013 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[2007 in literature|2008]]
+| ''[[Making Money]]'' || [[Terry Pratchett]]
+|<ref>{{cite web |title=Locus Awards 2008 |url=https://www.sfadb.com/Locus_Awards_2008 |url-status=live |archive-url=https://web.archive.org/web/20250625114317/https://www.sfadb.com/Locus_Awards_2008 |archive-date=June 25, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref>
+|-
+![[2008 in literature|2009]]
+| ''[[Lavinia (novel)|Lavinia]]'' || [[Ursula K. Le Guin]]
+|<ref>{{Cite web |last= |first= |date=2009-06-30 |title=Awards: Locus; John W. Campbell; Frank O'Connor Shortlist |url=https://www.shelf-awareness.com/issue.html?issue=954 |url-status=live |archive-url=https://web.archive.org/web/20171002003512/http://www.shelf-awareness.com/issue.html?issue=954 |archive-date=2017-10-02 |access-date=2024-04-17 |website=[[Shelf Awareness]]}}</ref>
+|-
+![[2009 in literature|2010]]
+| {{Sort|City & the City|''[[The City & the City]]''}} || [[China Miéville]]
+|<ref>{{cite web |title=Locus Awards 2010 |url=https://www.sfadb.com/Locus_Awards_2010 |url-status=live |archive-url=https://web.archive.org/web/20250530102746/https://www.sfadb.com/Locus_Awards_2010 |archive-date=May 30, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref><ref>{{Cite web |date=2010-06-28 |title=Awards: Trillium Book Awards; Locus Awards |url=https://www.shelf-awareness.com/issue.html?issue=1219 |url-status=live |archive-url=https://web.archive.org/web/20171002205556/http://www.shelf-awareness.com/issue.html?issue=1219 |archive-date=2017-10-02 |access-date=2026-06-14 |website=[[Shelf Awareness ]]}}</ref>
+|-
+![[2010 in literature|2011]]
+| ''[[Kraken (novel)|Kraken]]'' || [[China Miéville]]
+|<ref>{{Cite web |last=Gallo |first=Irene |date=2011-06-25 |title=Announcing the 2011 Locus Award Winners |url=https://reactormag.com/announcing-the-2011-locus-award-winners-2/ |url-status=live |archive-url=https://web.archive.org/web/20260519055256/https://reactormag.com/announcing-the-2011-locus-award-winners-2/ |archive-date=2026-05-19 |access-date=2026-06-14 |website=[[Reactor (magazine)|Reactor]] |language=en-US}}</ref><ref>{{Cite web |date=2011-06-27 |title=Awards: Locus Winners |url=https://www.shelf-awareness.com/issue.html?issue=1494 |url-status=live |archive-url=https://web.archive.org/web/20230203073449/https://www.shelf-awareness.com/issue.html?issue=1494 |archive-date=2023-02-03 |access-date=2026-06-14 |website=[[Shelf Awareness ]]}}</ref>
+|-
+![[2011 in literature|2012]]
+| {{Sort|Dance with Dragons|''[[A Dance with Dragons]]''}} || [[George R. R. Martin]]
+|<ref>{{Cite web |last= |date=2012-06-17 |title=Announcing the 2012 Locus Award Winners |url=https://reactormag.com/announcing-the-2012-locus-award-winners/ |url-status=live |archive-url=https://web.archive.org/web/20240412135441/https://reactormag.com/announcing-the-2012-locus-award-winners/ |archive-date=2024-04-12 |access-date=2026-06-14 |website=[[Reactor (magazine)|Reactor]] |language=en-US}}</ref>
+|-
+![[2012 in literature|2013]]
+| {{Sort|Apocalypse Codex|''[[The Apocalypse Codex]]''}} || [[Charles Stross]]
+|<ref>{{Cite web |last= |date=2013-06-29 |title=Announcing the 2013 Locus Award Winners! |url=https://reactormag.com/announcing-the-2013-locus-award-winners/ |url-status=live |archive-url=https://web.archive.org/web/20240412135256/https://reactormag.com/announcing-the-2013-locus-award-winners/ |archive-date=2024-04-12 |access-date=2026-06-14 |website=[[Reactor (magazine)|Reactor]] |language=en-US}}</ref><ref>{{Cite web |date=2013-07-03 |title=Winners of the 2013 Locus Awards |url=https://www.mcnallyrobinson.com/editorial-3244/Winners-of-the-2013-Locus-Awards |access-date=2026-06-13 |website=[[McNally Robinson]]}}</ref>
+|-
+![[2013 in literature|2014]]
+| {{Sort|Ocean at the End of the Lane|''[[The Ocean at the End of the Lane]]''}} || [[Neil Gaiman]]
+|<ref>{{Cite web |last=Gallo |first=Irene |date=2014-06-29 |title=Announcing the 2014 Locus Award Winners |url=https://reactormag.com/2014-locus-award-winners/ |access-date=2026-06-14 |website=[[Reactor (magazine)|Reactor]] |language=en-US}}</ref><ref>{{Cite web |date=2014-06-30 |title=Awards: Locus Winners; Guardian Children's Fiction |url=https://www.shelf-awareness.com/issue.html?issue=2286 |url-status=live |archive-url=https://web.archive.org/web/20230320005142/https://www.shelf-awareness.com/issue.html?issue=2286 |archive-date=2023-03-20 |access-date=2026-06-14 |website=[[Shelf Awareness]]}}</ref>
+|-
+![[2014 in literature|2015]]
+| {{Sort|Goblin Emperor|''[[The Goblin Emperor]]''}} || [[Katherine Addison]]
+|<ref>{{Cite web |last= |date=2015-06-27 |title=Announcing the 2015 Locus Award Winners |url=https://reactormag.com/announcing-the-2015-locus-award-winners/ |url-status=live |archive-url=https://web.archive.org/web/20240412135302/https://reactormag.com/announcing-the-2015-locus-award-winners/ |archive-date=2024-04-12 |access-date=2026-06-14 |website=[[Reactor (magazine)|Reactor]] |language=en-US}}</ref>
+|-
+![[2015 in literature|2016]]
+| ''[[Uprooted (novel)|Uprooted]]'' || [[Naomi Novik]]
+|<ref>{{Cite web |last= |date=2016-06-27 |title=Announcing the 2016 Locus Award Winners |url=https://reactormag.com/announcing-the-2016-locus-award-winners/ |url-status=live |archive-url=https://web.archive.org/web/20250325093940/https://reactormag.com/announcing-the-2016-locus-award-winners/ |archive-date=2025-03-25 |access-date=2026-06-14 |website=[[Reactor (magazine)|Reactor]] |language=en-US}}</ref><ref>{{Cite web |date=2016-06-28 |title=Awards: Locus; Guardian & 4th Estate BAME |url=https://www.shelf-awareness.com/issue.html?issue=2784 |url-status=live |archive-url=https://web.archive.org/web/20220815103910/https://www.shelf-awareness.com/issue.html?issue=2784 |archive-date=2022-08-15 |access-date=2026-06-14 |website=[[Shelf Awareness ]]}}</ref>
+|-
+! [[2016 in literature|2017]]
+| ''[[All the Birds in the Sky]]'' || [[Charlie Jane Anders]]
+|<ref>{{Cite web |last= |date=2017-06-25 |title=Announcing the 2017 Locus Awards Winners |url=https://reactormag.com/announcing-the-2017-locus-awards-winners/ |url-status=live |archive-url=https://web.archive.org/web/20240412135444/https://reactormag.com/announcing-the-2017-locus-awards-winners/ |archive-date=2024-04-12 |access-date=2026-06-14 |website=[[Reactor (magazine)|Reactor]] |language=en-US}}</ref><ref name="locus2017">{{cite web |url=https://locusmag.com/2017/06/do-not-touch-2017-locus-awards-winners/ |title=2017 Locus Awards Winners |publisher= |date=24 Jun 2017 |accessdate=2 Jul 2025 |website=[[Locus (magazine)|Locus]] |archive-date=2 January 2018 |archive-url=https://web.archive.org/web/20180102175816/https://locusmag.com/2017/06/do-not-touch-2017-locus-awards-winners/ |url-status=live }}</ref>
+|-
+![[2017 in literature|2018]]
+| {{Sort|Stone Sky|''[[The Stone Sky]]''}} || [[N. K. Jemisin]]
+|<ref>{{Cite web |last= |date=2018-06-23 |title=Announcing the 2018 Locus Awards Winners |url=https://reactormag.com/announcing-the-2018-locus-awards-winners/ |url-status=live |archive-url=https://web.archive.org/web/20250124130845/https://reactormag.com/announcing-the-2018-locus-awards-winners/ |archive-date=2025-01-24 |access-date=2026-06-14 |website=[[Reactor (magazine)|Reactor]] |language=en-US}}</ref><ref name="locus2018">{{cite web |url=https://locusmag.com/2018/06/2018-locus-awards-winners/ |title=2018 Locus Awards Winners |publisher= |date=23 Jun 2018 |accessdate=1 Jun 2025 |archive-date=May 9, 2023 |archive-url=https://web.archive.org/web/20230509005826/https://locusmag.com/2018/06/2018-locus-awards-winners/ |url-status=live|website=[[Locus (magazine)|Locus]]}}</ref>
+|-
+![[2018 in literature|2019]]
+| ''[[Spinning Silver]]'' || [[Naomi Novik]]
+|<ref>{{cite web |title=Locus Awards 2019 |url=https://www.sfadb.com/Locus_Awards_2019 |url-status=live |archive-url=https://web.archive.org/web/20250607195932/https://www.sfadb.com/Locus_Awards_2019 |archive-date=June 7, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref><ref>{{Cite web |date=2019-07-02 |title=Awards: Locus Winners; Branford Boase Winner |url=https://www.shelf-awareness.com/issue.html?issue=3528 |url-status=live |archive-url=https://web.archive.org/web/20210419183231/https://www.shelf-awareness.com/issue.html?issue=3528 |archive-date=2021-04-19 |access-date=2026-06-14 |website=[[Shelf Awareness]]}}</ref>
+|-
+![[2019 in literature|2020]]
+| ''[[Middlegame]]'' || [[Seanan McGuire]]
+|<ref>{{Cite web |last=Liptak |first=Andrew |date=2020-06-27 |title=Announcing the 2020 Locus Awards Winners |url=https://reactormag.com/announcing-the-2020-locus-awards-winners/ |url-status=live |archive-url=https://web.archive.org/web/20240412135245/https://reactormag.com/announcing-the-2020-locus-awards-winners/ |archive-date=2024-04-12 |access-date=2026-06-14 |website=[[Reactor (magazine)|Reactor]] |language=en-US}}</ref><ref name="locus2020">{{Cite web |url=https://locusmag.com/2020/06/locus-awards-winners-2020/ |title=2020 Locus Awards Winners |date=27 Jun 2020 |website=[[Locus Online]] |accessdate=20 Jul 2025 |archive-date=29 June 2020 |archive-url=https://web.archive.org/web/20200629152930/https://locusmag.com/2020/06/locus-awards-winners-2020/ |url-status=live }}</ref>
+|-
+![[2020 in literature|2021]]
+| {{Sort|City We Became|''[[The City We Became]]''}} || [[N. K. Jemisin]]
+|<ref>{{Cite web |last=Templeton |first=Molly |date=2021-06-26 |title=Announcing the 2021 Locus Awards Winners |url=https://reactormag.com/announcing-the-2021-locus-awards-winners/ |url-status=live |archive-url=https://web.archive.org/web/20250922155754/https://reactormag.com/announcing-the-2021-locus-awards-winners/ |archive-date=2025-09-22 |access-date=2026-06-14 |website=[[Reactor (magazine)|Reactor]] |language=en-US}}</ref><ref>{{Cite web |last=Caplan |first=Walker |date=2021-06-28 |title=Here are the winners of the 2021 Locus Awards. |url=https://lithub.com/here-are-the-winners-of-the-2021-locus-awards/ |url-status=live |archive-url=https://web.archive.org/web/20231203042643/https://lithub.com/here-are-the-winners-of-the-2021-locus-awards/ |archive-date=2023-12-03 |access-date=2026-06-14 |website=Literary  Hub |language=en}}</ref>
+|-
+! [[2021 in literature|2022]]
+| ''[[Jade Legacy]]''
+| [[Fonda Lee]]
+|<ref>{{cite web |title=Locus Awards 2022 |url=https://www.sfadb.com/Locus_Awards_2022 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref><ref name="locus2022">{{Cite web |url=https://locusmag.com/2022/06/2022-locus-awards-winners/ |title=2022 Locus Awards Winners |website=[[Locus (magazine)|Locus]] |date=25 Jun 2022 |accessdate=7 Aug 2025 |archive-date=17 July 2022 |archive-url=https://web.archive.org/web/20220717134614/https://locusmag.com/2022/06/2022-locus-awards-winners/ |url-status=live }}</ref>
+|-
+! [[2022 in literature|2023]]
+| ''[[Babel, or the Necessity of Violence]]''
+| [[R. F. Kuang]]
+|<ref>{{cite web |title=Locus Awards 2023 |url=https://www.sfadb.com/Locus_Awards_2023 |url-status=live |archive-url=https://web.archive.org/web/20250623125031/https://www.sfadb.com/Locus_Awards_2023 |archive-date=June 23, 2025 |accessdate=June 23, 2025 |website=[[Science Fiction Awards Database]]}}</ref><ref name="locus2023">{{cite web |title=2023 Locus Awards Winners |url=https://locusmag.com/2023/06/2023-locus-awards-winners/ |website=[[Locus (magazine)|Locus]] |date=25 June 2023 |accessdate=6 Aug 2025 |archive-date=27 June 2023 |archive-url=https://web.archive.org/web/20230627001146/https://locusmag.com/2023/06/2023-locus-awards-winners/ |url-status=live }}</ref><ref>{{Cite web |last=Templeton |first=Molly |date=2023-06-27 |title=Here Are the Winners of the 2023 Locus Awards |url=https://reactormag.com/here-are-the-winners-of-the-2023-locus-awards/ |url-status=live |archive-url=https://web.archive.org/web/20240412135211/https://reactormag.com/here-are-the-winners-of-the-2023-locus-awards/ |archive-date=2024-04-12 |access-date=2026-06-14 |website=[[Reactor (magazine)|Reactor]] |language=en-US}}</ref>
+|-
+! [[2023 in literature|2024]]
+| ''[[Witch King (novel)|Witch King]]''
+| [[Martha Wells]]
+|<ref>{{Cite web |last=Templeton |first=Molly |date=2024-06-24 |title=Here Are the Winners of the 2024 Locus Awards! |url=https://reactormag.com/here-are-the-winners-of-the-2024-locus-awards/ |access-date=2026-06-14 |website=[[Reactor (magazine)|Reactor]] |language=en-US}}</ref><ref name="locus2024">{{Cite web |url=https://locusmag.com/2024/06/2024-locus-awards-winners/ |title=2024 Locus Awards Winners |date=22 Jun 2024 |accessdate=6 Aug 2025 |website=[[Locus (magazine)|Locus]] |archive-date=29 April 2025 |archive-url=https://web.archive.org/web/20250429000425/https://locusmag.com/2024/06/2024-locus-awards-winners/ |url-status=live }}</ref><ref>{{Cite web |last= |date=2024-06-24 |title=The 2024 Locus Award Winners |url=https://bookriot.com/the-2024-locus-award-winners/ |url-status=live |archive-url=https://web.archive.org/web/20250514143903/https://bookriot.com/the-2024-locus-award-winners/ |archive-date=2025-05-14 |access-date=2026-06-14 |website=[[Book Riot]] |language=en-US}}</ref>
+|-
+! [[2024 in literature|2025]]
+| ''[[A Sorceress Comes to Call]]''
+| [[Ursula Vernon|T. Kingfisher]]
+|<ref>{{Cite web |last=Templeton |first=Molly |date=2025-06-23 |title=Here Are the Winners of the 2025 Locus Awards |url=https://reactormag.com/here-are-the-winners-of-the-2025-locus-awards/ |access-date=2026-06-14 |website=[[Reactor (magazine)|Reactor]] |language=en-US}}</ref><ref name="locus2025">{{cite web |url=https://locusmag.com/2025/06/2025-locus-awards-winners/ |title=2025 Locus Awards Winners |publisher= |date=21 Jun 2025 |accessdate=13 Jul 2025 |website=[[Locus (magazine)|Locus]] |archive-date=16 August 2025 |archive-url=https://web.archive.org/web/20250816171358/https://locusmag.com/2025/06/2025-locus-awards-winners/ |url-status=live }}</ref><ref>{{Cite web |last= |date=2025-06-23 |title=Read The Best of SFF: The 2025 Locus Award Winners Are Here |url=https://bookriot.com/2025-locus-award-winners/ |access-date=2026-06-14 |website=[[Book Riot]] |language=en-US}}</ref>
+|-
+! [[2025 in literature|2026]]
+|[[The Everlasting (novel)|''The Everlasting'']]
+|{{sortname|Alix E.|Harrow}}
+|<ref>{{cite web|url=https://locusmag.com/2026/05/2026-locus-awards-winners/|title=2026 Locus Awards Winners|publisher=|date=May 30, 2026|access-date=May 31, 2026|website=[[Locus Online]]|archive-date=May 31, 2026|archive-url=https://web.archive.org/web/20260531200826/https://locusmag.com/2026/05/2026-locus-awards-winners/|url-status=live}}</ref>
+|}
+
+==References==
+{{reflist}}
+
+==External links==
+* [https://web.archive.org/web/20081201034720/http://www.locusmag.com/SFAwards/Db/LocusWinsByCategory.html#nvlf#nvlf The Locus Award Index: Fantasy]
+* [http://www.locusmag.com/News/2011/06/locus-awards-2011-winners/ The Locus Award: 2011 winners]
+* [http://www.worldswithoutend.com/books_locus-f_index.asp Excerpts and summaries of all Locus winning and nominated fantasy novels]
+
+{{Locus Award Best Fantasy Novel}}
+{{Locus Award}}
+
+[[Category:Lists of award winners]]
+[[Category:Lists of Locus Award winners|Fantasy Novel]]
+[[Category:Novel awards]]
+[[Category:English-language literary awards]]
+
+[[hu:Locus-díjas fantasy regények]]

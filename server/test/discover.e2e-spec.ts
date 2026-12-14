@@ -1,19 +1,28 @@
 import { randomUUID } from 'node:crypto';
 import { hash } from 'bcryptjs';
-import { eq } from 'drizzle-orm';
-import type { DiscoverResponse } from '@bookorbit/types';
+import { eq, sql } from 'drizzle-orm';
+import type { DiscoverAwardsResponse, DiscoverAwardYearsResponse, DiscoverResponse } from '@bookorbit/types';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { findMissingTables } from '../src/common/utils/schema-bootstrap.utils';
 import * as schema from '../src/db/schema';
 import { unmatchedAwardItem } from '../src/modules/discover/awards/award-matcher.service';
+import { AwardMentionsService } from '../src/modules/discover/awards/award-mentions.service';
 import { AwardStoreRepository, type StoredAward } from '../src/modules/discover/awards/award-store.repository';
+import { bookDetail, yearFromLatest, yearItems } from '../src/modules/discover/awards/award-year';
 import { AWARDS } from '../src/modules/discover/awards/award.config';
 import { DiscoverRefreshService } from '../src/modules/discover/discover-refresh.service';
 import { DiscoverStoreRepository } from '../src/modules/discover/discover-store.repository';
 import type { DiscoverTitle } from '../src/modules/discover/providers/audible-similar.client';
 import { DiscoverSchemaBootstrap } from '../src/modules/discover/schema/discover-schema-bootstrap';
-import { discoverAwards, discoverDismissals, discoverUserState } from '../src/modules/discover/schema/discover.schema';
+import {
+  discoverAwards,
+  discoverAwardYears,
+  discoverDismissals,
+  discoverExposures,
+  discoverLists,
+  discoverUserState,
+} from '../src/modules/discover/schema/discover.schema';
 import { ProviderConfigService } from '../src/modules/metadata-preferences/provider-config.service';
 import { closeE2EContext, createE2EContext, seedLibrary, waitForCondition, type E2EContext } from './e2e/app-harness';
 
@@ -31,6 +40,8 @@ vi.mock('../src/modules/discover/providers/audible-similar.client', async (impor
 type Library = Awaited<ReturnType<typeof seedLibrary>>;
 const root = `/tmp/bookorbit-discover-${randomUUID()}`;
 const route = '/api/v1/discover';
+const day = 24 * 60 * 60 * 1000;
+const fantasy = [['Science Fiction & Fantasy', 'Fantasy']];
 
 function catalogTitle(number: number, title: string, author: string): DiscoverTitle {
   return {
@@ -45,7 +56,9 @@ function catalogTitle(number: number, title: string, author: string): DiscoverTi
     description: null,
     adult: false,
     deliveryType: null,
-    ratingCount: 100,
+    ratingCount: 1000,
+    rating: 5,
+    genres: [['Literature & Fiction']],
   };
 }
 
@@ -86,7 +99,7 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     return { id: user.id, headers: auth(login.json<{ accessToken: string }>().accessToken) };
   }
 
-  async function createBook(library: Library, title: string, authorName: string) {
+  async function createBook(library: Library, title: string, authorName: string, isbn13?: string) {
     const slug = randomUUID();
     const folderPath = `${root}/${slug}`;
     const [book] = await ctx.db
@@ -107,7 +120,7 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
       })
       .returning({ id: schema.bookFiles.id });
     await ctx.db.update(schema.books).set({ primaryFileId: file.id }).where(eq(schema.books.id, book.id));
-    await ctx.db.insert(schema.bookMetadata).values({ bookId: book.id, title });
+    await ctx.db.insert(schema.bookMetadata).values({ bookId: book.id, title, isbn13 });
     const [author] = await ctx.db
       .insert(schema.authors)
       .values({ name: authorName })
@@ -126,9 +139,14 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
   beforeAll(async () => {
     audible.search.mockImplementation((title: string) => Promise.resolve(title === seed.title ? [seed] : []));
     audible.similar.mockImplementation((asin: string) => Promise.resolve(asin === seed.asin ? suggestions : []));
-    audible.products.mockResolvedValue([]);
+    audible.products.mockImplementation((ids: string[]) => Promise.resolve([seed].filter(({ asin }) => ids.includes(asin))));
     audible.seriesBooks.mockResolvedValue([]);
     ctx = await createE2EContext({ isolateAppData: true });
+    // The e2e database outlives a run: start every run from empty Discover tables so a second run sees what the first did.
+    await ctx.db.execute(sql`DO $$ DECLARE t record; BEGIN
+      FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'discover\_%' LOOP
+        EXECUTE 'TRUNCATE ' || quote_ident(t.tablename) || ' CASCADE';
+      END LOOP; END $$`);
     store = ctx.app.get(DiscoverStoreRepository);
     refresh = ctx.app.get(DiscoverRefreshService);
     config = ctx.app.get(ProviderConfigService);
@@ -139,8 +157,17 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     if (ctx) await closeE2EContext(ctx);
   });
 
-  it('bootstraps all four tables on startup and can bootstrap again', async () => {
-    const tables = ['discover_user_state', 'discover_dismissals', 'discover_provider_cache', 'discover_awards'];
+  it('bootstraps the Discover tables on startup and can bootstrap again', async () => {
+    const tables = [
+      'discover_user_state',
+      'discover_dismissals',
+      'discover_provider_cache',
+      'discover_awards',
+      'discover_award_years',
+      'discover_lists',
+      'discover_list_budget',
+      'discover_exposures',
+    ];
     await expect(findMissingTables(ctx.db, tables)).resolves.toEqual([]);
     await expect(ctx.app.get(DiscoverSchemaBootstrap).onApplicationBootstrap()).resolves.toBeUndefined();
     await expect(findMissingTables(ctx.db, tables)).resolves.toEqual([]);
@@ -149,10 +176,17 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
   it('requires a signed-in user for all Discover routes', async () => {
     const responses = await Promise.all([
       ctx.app.inject({ method: 'GET', url: route }),
+      ctx.app.inject({ method: 'GET', url: `${route}/awards` }),
+      ctx.app.inject({ method: 'GET', url: `${route}/awards/hugo/years` }),
       ctx.app.inject({ method: 'POST', url: `${route}/dismissals`, payload: { title: pick.title, authors: pick.authors } }),
       ctx.app.inject({ method: 'DELETE', url: `${route}/dismissals/${'a'.repeat(32)}` }),
+      ctx.app.inject({ method: 'POST', url: `${route}/rate-skips`, payload: { bookId: 1 } }),
+      ctx.app.inject({
+        method: 'GET',
+        url: `${route}/opinions?title=${encodeURIComponent(pick.title)}&author=${encodeURIComponent(pick.authors[0])}`,
+      }),
     ]);
-    expect(responses.map(({ statusCode }) => statusCode)).toEqual([401, 401, 401]);
+    expect(responses.map(({ statusCode }) => statusCode)).toEqual([401, 401, 401, 401, 401, 401, 401]);
   });
 
   it('serves, hides, restores and refreshes personal picks with user-scoped state', async () => {
@@ -171,11 +205,11 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     }));
     await ctx.db.insert(schema.userBookStatus).values(seedReads);
 
-    const building = { personal: 'building', sections: [], generatedAt: null };
-    expect(await getPicks(readerA.headers)).toEqual(building);
-    expect(await getPicks(readerB.headers)).toEqual(building);
+    const building = { personal: 'building', restricted: false, sections: [], generatedAt: null };
+    expect(await getPicks(readerA.headers)).toMatchObject(building);
+    expect(await getPicks(readerB.headers)).toMatchObject(building);
     await refresh.tick();
-    expect(await getPicks(readerA.headers)).toEqual(building);
+    expect(await getPicks(readerA.headers)).toMatchObject(building);
     expect(audible.similar).not.toHaveBeenCalled();
     await refresh.refreshDue();
 
@@ -215,9 +249,7 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     await refresh.refreshDue();
     const refilled = await getPicks(readerA.headers);
     expect(findPick(refilled)).toBeUndefined();
-    expect(refilled.sections.find(({ kind }) => kind === 'for_you')?.items.map(({ title }) => title)).toEqual(
-      suggestions.slice(1).map(({ title }) => title),
-    );
+    expect(refilled.sections.find(({ kind }) => kind === 'for_you')).toBeUndefined();
     expect(findPick(await getPicks(readerB.headers))?.workKey).toBe(workKey);
     expect((await undo()).statusCode).toBe(204);
     expect(findPick(await getPicks(readerA.headers))).toBeUndefined();
@@ -227,7 +259,12 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
 
     await store.markDue(readerA.id, new Date());
     await config.updateConfig({ audible: { enabled: false } });
-    expect(await getPicks(readerA.headers)).toEqual({ personal: 'source_off', sections: [], generatedAt: restored.generatedAt });
+    expect(await getPicks(readerA.headers)).toMatchObject({
+      personal: 'source_off',
+      restricted: false,
+      sections: [],
+      generatedAt: restored.generatedAt,
+    });
     const savedSections = (await store.getState(readerA.id))?.sections;
     await refresh.refreshDue();
     expect(await store.getState(readerA.id)).toMatchObject({ state: 'source_off', sections: savedSections });
@@ -262,6 +299,211 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     expect(await store.getState(readerA.id)).toBeNull();
     expect(await store.dismissals(readerA.id)).toEqual([]);
     expect(findPick(await getPicks(readerB.headers))?.workKey).toBe(workKey);
+  });
+
+  it('offers recent unrated finishes once per work and scopes rating skips to the reader', async () => {
+    const library = await seedLibrary(ctx.db, { rootPath: `${root}/rate-strip`, mode: 'book_per_folder' });
+    const privateLibrary = await seedLibrary(ctx.db, { rootPath: `${root}/rate-strip-private`, mode: 'book_per_folder' });
+    const reader = await createReader([library]);
+    const other = await createReader([library]);
+    const latest = await createBook(library, 'A Novel in Two Formats', 'Rate Strip Author');
+    const edition = await createBook(library, 'A Novel in Two Formats', 'Rate Strip Author');
+    const next = await createBook(library, 'Another Finish', 'Another Rate Strip Author');
+    const third = await createBook(library, 'A Third Finish', 'Third Rate Strip Author');
+    const fourth = await createBook(library, 'A Fourth Finish', 'Fourth Rate Strip Author');
+    const old = await createBook(library, 'An Old Finish', 'Old Rate Strip Author');
+    const unavailable = await createBook(privateLibrary, 'An Inaccessible Finish', 'Hidden Rate Strip Author');
+    const hidden = await createBook(library, 'A Content Filtered Finish', 'Filtered Rate Strip Author');
+    const [tag] = await ctx.db
+      .insert(schema.tags)
+      .values({ name: `discover-${randomUUID()}` })
+      .returning({ id: schema.tags.id });
+    await ctx.db.insert(schema.userContentFilterTags).values({ userId: reader.id, filterType: 'exclude', tagId: tag.id });
+    await ctx.db.insert(schema.bookTags).values({ bookId: hidden, tagId: tag.id });
+    const now = Date.now();
+    const finish = (userId: number, bookId: number, age: number): typeof schema.userBookStatus.$inferInsert => ({
+      userId,
+      bookId,
+      status: 'read',
+      source: 'manual',
+      finishedAt: new Date(now - age * day),
+    });
+    await ctx.db
+      .insert(schema.userBookStatus)
+      .values([
+        finish(reader.id, unavailable, 0),
+        finish(reader.id, hidden, 0),
+        finish(reader.id, latest, 1),
+        finish(reader.id, edition, 2),
+        finish(reader.id, next, 3),
+        finish(reader.id, third, 4),
+        finish(reader.id, fourth, 5),
+        finish(reader.id, old, 61),
+        finish(other.id, latest, 1),
+      ]);
+
+    const strip = async (headers = reader.headers) => (await getPicks(headers)).rateNext?.map(({ bookId }) => bookId);
+    expect(await strip()).toEqual([latest, next, third]);
+    const skip = (payload: { bookId: number; extra?: boolean }) =>
+      ctx.app.inject({ method: 'POST', url: `${route}/rate-skips`, headers: reader.headers, payload });
+    const invalid = await skip({ bookId: latest, extra: true });
+    expect(invalid.statusCode, invalid.body).toBe(400);
+    const skipped = await skip({ bookId: latest });
+    expect(skipped.statusCode, skipped.body).toBe(204);
+    expect((await skip({ bookId: latest })).statusCode).toBe(204);
+    expect(await strip()).toEqual([next, third, fourth]);
+    expect(await strip(other.headers)).toEqual([latest]);
+
+    await refresh.refreshDue();
+    const beforeRating = Date.now();
+    const rated = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/books/${next}/personal-rating`,
+      headers: reader.headers,
+      payload: { rating: 4 },
+    });
+    expect(rated.statusCode, rated.body).toBe(200);
+    const afterRating = Date.now();
+    expect(await strip()).toEqual([third, fourth]);
+    await waitForCondition(async () => {
+      const dueAt = (await store.getState(reader.id))?.dueAt?.getTime();
+      expect(dueAt).toBeGreaterThanOrEqual(beforeRating + 120_000);
+      expect(dueAt).toBeLessThanOrEqual(afterRating + 121_000);
+    });
+  });
+
+  it('builds a fiction lane and one recent Because row, and records repeat visits once per day', async () => {
+    const readerSeed = { ...catalogTitle(101, 'A Finished Fantasy', 'Fantasy Reader Author'), genres: fantasy };
+    const secondSeed = { ...catalogTitle(151, 'An Earlier Fantasy', 'Second Fantasy Reader Author'), genres: fantasy };
+    const exclusive = Array.from({ length: 10 }, (_, index) => ({
+      ...catalogTitle(102 + index, `An Unread Pick ${index}`, `An Unread Author ${index}`),
+      rating: null,
+      ratingCount: 0,
+      genres: [],
+    }));
+    const shared = Array.from({ length: 30 }, (_, index) => ({
+      ...catalogTitle(120 + index, `An Unread Fantasy ${index}`, `An Unread Fantasy Author ${index}`),
+      genres: fantasy,
+    }));
+    const search = audible.search.getMockImplementation();
+    const similar = audible.similar.getMockImplementation();
+    audible.search.mockImplementation((title: string, ...args: unknown[]) =>
+      title === readerSeed.title
+        ? Promise.resolve([readerSeed])
+        : title === secondSeed.title
+          ? Promise.resolve([secondSeed])
+          : search?.(title, ...args),
+    );
+    audible.similar.mockImplementation((asin: string, ...args: unknown[]) =>
+      asin === readerSeed.asin
+        ? Promise.resolve([...exclusive, ...shared])
+        : asin === secondSeed.asin
+          ? Promise.resolve(shared)
+          : similar?.(asin, ...args),
+    );
+
+    try {
+      const library = await seedLibrary(ctx.db, { rootPath: `${root}/genres`, mode: 'book_per_folder' });
+      const reader = await createReader([library]);
+      const bookId = await createBook(library, readerSeed.title, readerSeed.authors[0]);
+      const secondId = await createBook(library, secondSeed.title, secondSeed.authors[0]);
+      await ctx.db.insert(schema.userBookStatus).values([
+        { userId: reader.id, bookId, status: 'read', source: 'manual', finishedAt: new Date() },
+        { userId: reader.id, bookId: secondId, status: 'read', source: 'manual', finishedAt: new Date(Date.now() - day) },
+      ]);
+      await getPicks(reader.headers);
+      await refresh.refreshDue();
+
+      const { sections, learned } = await getPicks(reader.headers);
+      expect(sections.slice(0, 3)).toMatchObject([
+        { kind: 'for_you', title: 'For you' },
+        { kind: 'genre', lane: 'fantasy', title: 'Fantasy' },
+        { kind: 'because_you_read', title: `Because you finished ${readerSeed.title}` },
+      ]);
+      expect(sections.filter(({ kind }) => kind === 'because_you_read')).toHaveLength(1);
+      expect(learned).toContainEqual({ kind: 'finished', title: readerSeed.title });
+      const firstPick = sections[0].items[0];
+      expect(sections[1].items.some(({ workKey }) => workKey === firstPick.workKey)).toBe(false);
+      await getPicks(reader.headers);
+      const exposures = await ctx.db.select().from(discoverExposures).where(eq(discoverExposures.userId, reader.id));
+      expect(exposures.find(({ workKey }) => workKey === firstPick.workKey)).toMatchObject({ shownDays: 1 });
+    } finally {
+      audible.search.mockImplementation(search!);
+      audible.similar.mockImplementation(similar!);
+    }
+  });
+
+  it('uses only the newest curated year, filters list rows and restores a dismissed series on undo', async () => {
+    const library = await seedLibrary(ctx.db, { rootPath: `${root}/lists`, mode: 'book_per_folder' });
+    const reader = await createReader([library]);
+    const listBooks = Array.from({ length: 7 }, (_, index) => ({
+      title: `An NPR List Book ${index}`,
+      authors: [`NPR List Author ${index}`],
+      seriesName: index === 0 ? 'An NPR Series' : null,
+      seriesIndex: index === 0 ? '1' : null,
+    }));
+    const libraryIds: number[] = [];
+    for (const book of listBooks.slice(0, 6)) libraryIds.push(await createBook(library, book.title, book.authors[0]));
+    const [tag] = await ctx.db
+      .insert(schema.tags)
+      .values({ name: `discover-${randomUUID()}` })
+      .returning({ id: schema.tags.id });
+    await ctx.db.insert(schema.userContentFilterTags).values({ userId: reader.id, filterType: 'exclude', tagId: tag.id });
+    await ctx.db.insert(schema.bookTags).values({ bookId: libraryIds[5], tagId: tag.id });
+    // A finished book stays in its list row, marked read, and counts toward the row's minimum.
+    await ctx.db
+      .insert(schema.userBookStatus)
+      .values({ userId: reader.id, bookId: libraryIds[1], status: 'read', source: 'manual', finishedAt: new Date() });
+    const now = new Date();
+    const url = 'https://apps.npr.org/best-books/#view=covers&year=2025';
+    const title = 'NPR Books We Love 2025: Nonfiction';
+    const current = {
+      listId: 'npr:2025:nonfiction',
+      source: 'npr',
+      lane: 'nonfiction',
+      title,
+      url,
+      year: 2025,
+      refreshedAt: now,
+      dueAt: new Date(now.getTime() + day),
+      books: listBooks,
+      details: listBooks.map(({ seriesName, seriesIndex, ...book }) => ({
+        ...unmatchedAwardItem({ ...book, result: 'nominee' }),
+        seriesName,
+        seriesIndex,
+        reason: { kind: 'list' as const, listTitle: title, otherListCount: 0 },
+      })),
+    } satisfies typeof discoverLists.$inferInsert;
+    await ctx.db
+      .insert(discoverLists)
+      .values([current, { ...current, listId: 'npr:2024:nonfiction', year: 2024, title: 'NPR Books We Love 2024: Nonfiction' }]);
+    try {
+      const listRows = async () => (await getPicks(reader.headers)).sections.filter(({ kind }) => kind === 'list');
+      const first = await listRows();
+      expect(first).toMatchObject([{ title, sourceUrl: url }]);
+      expect(first[0].items.map(({ title, read }) => [title, read ?? false])).toEqual(
+        listBooks.slice(0, 5).map(({ title }, index) => [title, index === 1]),
+      );
+
+      const dismiss = (seriesName: string) =>
+        ctx.app.inject({
+          method: 'POST',
+          url: `${route}/dismissals`,
+          headers: reader.headers,
+          payload: { title: 'The Next NPR Book', authors: listBooks[0].authors, seriesName },
+        });
+      expect((await dismiss('s'.repeat(501))).statusCode).toBe(400);
+      const dismissed = await dismiss(listBooks[0].seriesName!);
+      expect(dismissed.statusCode, dismissed.body).toBe(201);
+      const after = await listRows();
+      expect(after[0].id).toBe(first[0].id);
+      expect(after[0].items.map(({ title }) => title)).toEqual(listBooks.slice(1, 5).map(({ title }) => title));
+      const { workKey } = dismissed.json<{ workKey: string }>();
+      expect((await ctx.app.inject({ method: 'DELETE', url: `${route}/dismissals/${workKey}`, headers: reader.headers })).statusCode).toBe(204);
+      expect(await listRows()).toEqual(first);
+    } finally {
+      await ctx.db.delete(discoverLists);
+    }
   });
 
   it('serves award rows with Audible off, with no history, and after a dismissal', async () => {
@@ -308,6 +550,156 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     await config.updateConfig({ audible: { enabled: true } });
   });
 
+  it('keeps hidden and unowned books, and the titles of hidden seeds, from a reader with an excluded tag', async () => {
+    const awards = ctx.app.get(AwardStoreRepository);
+    const library = await seedLibrary(ctx.db, { rootPath: `${root}/filtered`, mode: 'book_per_folder' });
+    const reader = await createReader([library]);
+    const open = await createReader([library]);
+    const seedBookId = await createBook(library, seed.title, seed.authors[0]);
+    const pickIds: number[] = [];
+    for (const { title, authors } of suggestions.slice(0, 5)) pickIds.push(await createBook(library, title, authors[0]));
+    const [hiddenPick, unownedPick] = suggestions;
+    await ctx.db.insert(schema.userBookStatus).values(
+      [reader, open].map<typeof schema.userBookStatus.$inferInsert>(({ id }) => ({
+        userId: id,
+        bookId: seedBookId,
+        status: 'read',
+        source: 'manual',
+        finishedAt: new Date(),
+      })),
+    );
+    const [tag] = await ctx.db
+      .insert(schema.tags)
+      .values({ name: `discover-${randomUUID()}` })
+      .returning({ id: schema.tags.id });
+    await ctx.db.insert(schema.userContentFilterTags).values({ userId: reader.id, filterType: 'exclude', tagId: tag.id });
+
+    const books = suggestions.map(({ title, authors }, index) => ({ title, authors, result: index ? ('nominee' as const) : ('winner' as const) }));
+    const refreshedAt = new Date();
+    await ctx.db.delete(discoverAwards);
+    await awards.save(
+      { awardId: 'hugo', year: 2026, items: books.map((book) => ({ item: unmatchedAwardItem(book), matched: true })), refreshedAt },
+      new Date(refreshedAt.getTime() + 60 * 60 * 1000),
+    );
+    const read = async ({ headers }: typeof reader) => {
+      const { personal, restricted, sections } = await getPicks(headers);
+      const titles = (kind: string) =>
+        sections
+          .filter((section) => section.kind === kind)
+          .flatMap(({ items }) => items.map(({ title }) => title))
+          .sort();
+      return { personal, restricted, sections, forYou: titles('for_you'), awards: titles('award') };
+    };
+    const hide = (bookId: number) => ctx.db.insert(schema.bookTags).values({ bookId, tagId: tag.id });
+
+    await read(reader);
+    await read(open);
+    await refresh.refreshDue();
+    const before = await read(reader);
+    expect(before).toMatchObject({ personal: 'ready', restricted: true });
+    expect(before.forYou).toEqual(
+      suggestions
+        .slice(0, 4)
+        .map(({ title }) => title)
+        .sort(),
+    );
+    expect(before.sections[0].items[0].reason).toMatchObject({ kind: 'seeds', seedTitle: seed.title });
+    expect((await read(open)).restricted).toBe(false);
+
+    await hide(seedBookId);
+    const unnamed = await read(reader);
+    expect(unnamed.forYou).toEqual(before.forYou);
+    expect(unnamed.sections.filter(({ kind }) => kind === 'for_you').flatMap(({ items }) => items.map(({ reason }) => reason))).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+    expect(JSON.stringify(unnamed.sections)).not.toContain(seed.title);
+    const hiddenSeed = await getPicks(reader.headers);
+    expect(JSON.stringify(hiddenSeed.learned ?? [])).not.toContain(seed.title);
+    expect(hiddenSeed.rateNext ?? []).toEqual([]);
+
+    await hide(pickIds[0]);
+    await ctx.db.update(schema.books).set({ status: 'missing' }).where(eq(schema.books.id, pickIds[1]));
+    const after = await read(reader);
+    expect(after.forYou).toEqual([]);
+    expect(after.awards).toEqual(
+      suggestions
+        .slice(2)
+        .map(({ title }) => title)
+        .sort(),
+    );
+    expect(JSON.stringify(after.sections)).not.toContain(hiddenPick.title);
+    expect(JSON.stringify(after.sections)).not.toContain(unownedPick.title);
+    const unfiltered = await read(open);
+    expect(unfiltered.forYou).toContain(hiddenPick.title);
+    expect(unfiltered.awards).toContain(unownedPick.title);
+  });
+
+  it('finds an owned book by ISBN-13 and by an accented or non-Latin author, but not its graphic novel', async () => {
+    const awards = ctx.app.get(AwardStoreRepository);
+    const library = await seedLibrary(ctx.db, { rootPath: `${root}/matches`, mode: 'book_per_folder' });
+    const reader = await createReader([library]);
+    const byIsbn = await createBook(library, 'Ein anderer Titel', 'Someone Else', '9780306406157');
+    const byAccent = await createBook(library, 'Kokoro', 'Natsume Soseki');
+    const byScript = await createBook(library, 'गोदान', 'प्रेमचंद');
+    await createBook(library, 'The Road: The Graphic Novel', 'Road Author');
+    const wanted = [
+      { title: 'A Different Title', authors: ['An Author'], isbn13: '9780306406157', bookId: byIsbn },
+      { title: 'Kokoro', authors: ['Natsume Sōseki'], isbn13: null, bookId: byAccent },
+      { title: 'गोदान', authors: ['प्रेमचंद'], isbn13: null, bookId: byScript },
+      { title: 'The Road', authors: ['Road Author'], isbn13: null, bookId: null },
+    ];
+    const items = wanted.map(({ title, authors, isbn13 }) => ({
+      item: { ...unmatchedAwardItem({ title, authors, result: 'nominee' }), isbn13 },
+      matched: true,
+    }));
+    const refreshedAt = new Date();
+    await ctx.db.delete(discoverAwards);
+    await awards.save({ awardId: 'hugo', year: 2026, items, refreshedAt }, new Date(refreshedAt.getTime() + 60 * 60 * 1000));
+
+    const { sections } = await getPicks(reader.headers);
+    expect(sections.flatMap(({ items }) => items.map(({ title, ebook }) => [title, ebook.ownedBookId]))).toEqual(
+      wanted.map(({ title, bookId }) => [title, bookId]),
+    );
+  });
+
+  it('schedules a waiting reader without cutting short a claim or a failure, and keeps picks when Audible has no answers', async () => {
+    const library = await seedLibrary(ctx.db, { rootPath: `${root}/waiting`, mode: 'book_per_folder' });
+    const reader = await createReader([library]);
+    const dueAt = async () => (await store.getState(reader.id))?.dueAt?.getTime();
+    const set = (values: Partial<typeof discoverUserState.$inferInsert>) =>
+      ctx.db.update(discoverUserState).set(values).where(eq(discoverUserState.userId, reader.id));
+    const minutes = (count: number) => new Date(Date.now() + count * 60 * 1000);
+
+    await getPicks(reader.headers);
+    expect(await dueAt()).toBeLessThanOrEqual(Date.now());
+    for (const wait of [60, 65]) {
+      const held = minutes(wait - 1);
+      await set({ attemptedAt: minutes(-1), dueAt: held });
+      await getPicks(reader.headers);
+      expect(await dueAt()).toBe(held.getTime());
+    }
+    await set({ state: 'source_off', attemptedAt: minutes(-1), dueAt: minutes(24 * 60 - 1) });
+    await getPicks(reader.headers);
+    expect(await dueAt()).toBeLessThanOrEqual(Date.now());
+
+    const sections = [{ id: 'for_you', kind: 'for_you' as const, title: 'For you', items: [] }];
+    const unanswered = { state: 'ready' as const, sections: [], picks: [], seeds: [], noAnswers: true };
+    const day = 24 * 60;
+    for (const [age, kept] of [
+      [29, true],
+      [31, false],
+    ] as const) {
+      const generatedAt = minutes(-age * day);
+      await set({ state: 'ready', sections: JSON.stringify(sections), generatedAt });
+      const now = new Date();
+      await store.saveBuild(reader.id, unanswered, now, now);
+      expect(await store.getState(reader.id)).toMatchObject(kept ? { sections, generatedAt } : { sections: [], generatedAt: now });
+    }
+  });
+
   it('claims each award once across instances, and none while nobody opens Discover', async () => {
     const awards = ctx.app.get(AwardStoreRepository);
     const library = await seedLibrary(ctx.db, { rootPath: `${root}/claims`, mode: 'book_per_folder' });
@@ -329,5 +721,166 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     expect(claimed.sort()).toEqual(AWARDS.map(({ id }) => id).sort());
     await expect(awards.takeDue(now)).resolves.toBeNull();
     await expect(awards.takeDue(new Date(now.getTime() + 60 * 60 * 1000))).resolves.not.toBeNull();
+  });
+
+  it('bootstraps the light catalog for both formats of old newest-year rows', async () => {
+    const awards = ctx.app.get(AwardStoreRepository);
+    const now = new Date();
+    const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60_000);
+    const book = { title: 'A Legacy Winner', authors: ['An Author'], result: 'winner' as const };
+    const items = [{ item: { ...unmatchedAwardItem(book), description: 'Stored separately' }, matched: true }];
+    await ctx.db.delete(discoverAwards);
+    await ctx.db.insert(discoverAwards).values([
+      { awardId: 'hugo', year: 2025, items: JSON.stringify(items), refreshedAt: now, dueAt: nextWeek },
+      {
+        awardId: 'nebula',
+        year: 2025,
+        items: JSON.stringify({ items, older: { year: 2024, since: now.toISOString() } }),
+        refreshedAt: now,
+        dueAt: nextWeek,
+      },
+    ]);
+    await ctx.app.get(DiscoverSchemaBootstrap).onApplicationBootstrap();
+    await ctx.app.get(DiscoverSchemaBootstrap).onApplicationBootstrap();
+    const expected = { ...book, audibleId: null, isbn13: null };
+    expect(await awards.latestCatalog('hugo')).toEqual([{ awardId: 'hugo', year: 2025, books: [expected] }]);
+    expect(await awards.latestCatalog('nebula')).toEqual([{ awardId: 'nebula', year: 2025, books: [expected] }]);
+    expect((await awards.find('nebula'))?.items).toEqual(items);
+    // Their older years have never been fetched, so the next refresh must not wait out the week.
+    const due = await ctx.db.select({ dueAt: discoverAwards.dueAt }).from(discoverAwards);
+    expect(due.every(({ dueAt }) => dueAt < nextWeek)).toBe(true);
+  });
+
+  it('rolls up older results without losing absent years, and applies ownership, filters and paging on both routes', async () => {
+    const awards = ctx.app.get(AwardStoreRepository);
+    const library = await seedLibrary(ctx.db, { rootPath: `${root}/award-archive`, mode: 'book_per_folder' });
+    const reader = await createReader([library]);
+    const open = await createReader([library]);
+    const now = new Date();
+    const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    const winner = { title: 'An Archive Winner', authors: ['Archive Author'], result: 'winner' as const };
+    const hidden = { title: 'A Hidden Award Nominee', authors: ['Hidden Author'], result: 'nominee' as const };
+    const unowned = { title: 'An Unowned Award Winner', authors: ['Unowned Author'], result: 'winner' as const };
+    const isbn13 = '9780306406157';
+    const ownedBookId = await createBook(library, 'A Differently Titled Edition', 'A Different Author', isbn13);
+    const hiddenBookId = await createBook(library, hidden.title, hidden.authors[0]);
+    const [tag] = await ctx.db
+      .insert(schema.tags)
+      .values({ name: `discover-${randomUUID()}` })
+      .returning({ id: schema.tags.id });
+    await ctx.db.insert(schema.userContentFilterTags).values({ userId: reader.id, filterType: 'exclude', tagId: tag.id });
+    await ctx.db.insert(schema.bookTags).values({ bookId: hiddenBookId, tagId: tag.id });
+
+    await ctx.db.delete(discoverAwardYears);
+    await ctx.db.delete(discoverAwards);
+    const previous: StoredAward = {
+      awardId: 'hugo',
+      year: 2025,
+      items: [winner, hidden].map((book) => ({
+        item: { ...unmatchedAwardItem(book), isbn13: book === winner ? isbn13 : null, description: book === winner ? 'Archive description' : null },
+        matched: true,
+      })),
+      refreshedAt: now,
+    };
+    await awards.save(previous, tomorrow, [{ year: 2023, books: [winner], details: [bookDetail(previous.items[0], now)] }]);
+    const current = { ...previous, year: 2026, items: [{ item: unmatchedAwardItem(unowned), matched: false }] };
+    await awards.save(current, tomorrow, [
+      yearFromLatest(previous),
+      { year: 2024, books: [unowned], details: [null] },
+      { year: 2026, books: [unowned], details: [null] },
+    ]);
+    await awards.save(current, tomorrow, [yearFromLatest(previous)]);
+    await awards.save({ ...previous, awardId: 'nebula', items: [previous.items[0]] }, tomorrow);
+    expect((await awards.history('hugo')).map(({ year }) => year)).toEqual([2025, 2024, 2023]);
+    expect((await awards.history('hugo', [2025])).map(yearItems)).toEqual([previous.items]);
+    const otherProcess = new AwardMentionsService(new AwardStoreRepository(ctx.db));
+    expect(
+      (await otherProcess.lookup())({ title: `${winner.title}: A Subtitle`, authors: winner.authors }).map(({ awardId, year }) => [awardId, year]),
+    ).toEqual([
+      ['nebula', 2025],
+      ['hugo', 2025],
+      ['hugo', 2023],
+    ]);
+
+    const catalog = await ctx.app.inject({ method: 'GET', url: `${route}/awards`, headers: reader.headers });
+    expect(catalog.statusCode, catalog.body).toBe(200);
+    const { awards: list } = catalog.json<DiscoverAwardsResponse>();
+    expect(list.find(({ id }) => id === 'hugo')?.years).toEqual([
+      { year: 2025, winners: 1, nominees: 0 },
+      { year: 2023, winners: 1, nominees: 0 },
+    ]);
+    const getYears = async (headers: ReturnType<typeof auth>, query: string) => {
+      const result = await ctx.app.inject({ method: 'GET', url: `${route}/awards/hugo/years${query}`, headers });
+      expect(result.statusCode, result.body).toBe(200);
+      return result.json<DiscoverAwardYearsResponse>().years;
+    };
+    const years = await getYears(reader.headers, '?from=2026&limit=2');
+    expect(years.map(({ year, items }) => [year, items.length])).toEqual([
+      [2025, 1],
+      [2023, 1],
+    ]);
+    expect(years[0].items[0]).toMatchObject({ title: winner.title, description: 'Archive description', ebook: { ownedBookId } });
+    expect((await getYears(open.headers, '?from=2025&limit=1'))[0].items.map(({ title }) => title)).toEqual([winner.title, hidden.title]);
+    expect(await getYears(open.headers, '?from=2022&limit=8')).toEqual([]);
+    const invalid = await ctx.app.inject({ method: 'GET', url: `${route}/awards/unknown/years?limit=9`, headers: open.headers });
+    expect(invalid.statusCode).toBe(400);
+
+    await awards.save(previous, tomorrow, []);
+    expect((await awards.history('hugo')).map(({ year }) => year)).toEqual([2024, 2023]);
+  });
+
+  it('coordinates newest and historical jobs across connections and resumes a partially saved year after a lease expires', async () => {
+    const first = ctx.app.get(AwardStoreRepository);
+    const second = new AwardStoreRepository(ctx.db);
+    const library = await seedLibrary(ctx.db, { rootPath: `${root}/award-history-claims`, mode: 'book_per_folder' });
+    const reader = await createReader([library]);
+    const now = new Date();
+    const hour = 60 * 60 * 1000;
+    const day = 24 * hour;
+    const later = new Date(now.getTime() + 60 * day);
+    const book = { title: 'An Award History Claim', authors: ['Claim Author'], result: 'winner' as const };
+    const another = { ...book, title: 'The Other Book' };
+    const matched = { item: unmatchedAwardItem(book), matched: true };
+    const latest: StoredAward = { awardId: 'hugo', year: 2026, refreshedAt: now, items: [matched] };
+
+    await ctx.db.delete(discoverAwardYears);
+    await ctx.db.delete(discoverAwards);
+    await ctx.db.update(discoverUserState).set({ lastViewedAt: new Date(now.getTime() - 31 * day) });
+    for (const { id } of AWARDS) await first.save({ ...latest, awardId: id }, later);
+    await first.save({ ...latest, awardId: 'nebula' }, later, [{ year: 2024, books: [book], details: [null] }]);
+    await first.save(latest, now, [{ year: 2025, books: [book, another], details: [null, null] }]);
+    await expect(first.takeHistoryDue(now)).resolves.toBeNull();
+    await store.markViewed(reader.id, now, false);
+    await expect(second.takeHistoryDue(now)).resolves.toBeNull();
+    await expect(first.takeDue(now)).resolves.toBe('hugo');
+    await expect(second.takeHistoryDue(now)).resolves.toBeNull();
+    await first.recordFailure('hugo', later);
+
+    const claims = await Promise.all([first.takeHistoryDue(now), second.takeHistoryDue(now)]);
+    const active = claims.find((claim) => claim !== null)!;
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    expect(active).toMatchObject({ awardId: 'hugo', year: 2025 });
+    await first.recordFailure('hugo', now);
+    await expect(second.takeDue(now)).resolves.toBeNull();
+    await first.recordFailure('hugo', later);
+    active.details[0] = bookDetail(matched, now);
+    await expect(first.saveHistoryProgress(active, now)).resolves.toBe(true);
+
+    const afterLease = new Date(now.getTime() + hour);
+    const resumed = (await second.takeHistoryDue(afterLease))!;
+    expect(resumed).toMatchObject({ year: 2025, details: [active.details[0], null] });
+    await expect(first.saveHistoryProgress(active, now)).resolves.toBe(false);
+    const tomorrow = new Date(afterLease.getTime() + day);
+    resumed.details[1] = bookDetail({ item: unmatchedAwardItem(another), matched: false, failed: true }, afterLease);
+    await expect(second.saveHistoryProgress(resumed, afterLease, tomorrow)).resolves.toBe(true);
+    await second.releaseHistory(resumed);
+    await expect(first.takeHistoryDue(new Date(tomorrow.getTime() - 1))).resolves.toBeNull();
+
+    const retried = (await first.takeHistoryDue(tomorrow))!;
+    expect(retried).toMatchObject({ awardId: 'hugo', year: 2025 });
+    retried.details[1] = bookDetail({ item: unmatchedAwardItem(another), matched: true }, tomorrow);
+    await first.saveHistoryProgress(retried, tomorrow);
+    await first.releaseHistory(retried);
+    await expect(second.takeHistoryDue(tomorrow)).resolves.toMatchObject({ awardId: 'nebula', year: 2024 });
   });
 });

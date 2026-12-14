@@ -49,6 +49,15 @@ describe('AwardMatcherService', () => {
     });
   });
 
+  it('limits award search to registered providers outside the Discover Goodreads budget', async () => {
+    const search = vi.fn<MetadataFetchService['search']>(() => from([]));
+    const preferences = new MetadataPreferenceResolver().getDefaultPreferences();
+    const providers = [{ key: GOODREADS }, { key: AUDIBLE }, { key: GOOGLE }] as MetadataProvider[];
+    const matcher = new AwardMatcherService({ search }, { getGlobal: () => Promise.resolve(preferences) }, { all: () => providers });
+    await matcher.match(BOOK);
+    expect(search).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: BOOK.title }), [AUDIBLE, GOOGLE]);
+  });
+
   it('merges two providers under the title and authors of the award page', async () => {
     const { matcher } = setup([
       found(AUDIBLE, {
@@ -82,7 +91,7 @@ describe('AwardMatcherService', () => {
         description: 'From Goodreads',
         audibleId: 'B0EVERLAST',
         isbn13: '9780306406157',
-        language: null,
+        language: 'en',
         reason: { kind: 'award', result: 'winner' },
       },
       matched: true,
@@ -170,7 +179,7 @@ describe('AwardMatcherService', () => {
       description: null,
       audibleId: null,
       isbn13: null,
-      language: null,
+      language: 'en',
       reason: { kind: 'award', result: 'nominee' },
     });
   });
@@ -207,6 +216,15 @@ describe('AwardMatcherService', () => {
 
     expect(await setup([status]).matcher.match(BOOK)).toMatchObject({ matched: false, failed: true });
     expect(await setup([status, found(GOODREADS)]).matcher.match(BOOK)).toMatchObject({ matched: true, failed: true });
+  });
+
+  it('does not report a failed provider once the others gave a cover and an ID', async () => {
+    const status: MetadataSearchEvent = { kind: 'status', status: { provider: AMAZON, outcome: 'timeout' } };
+    const cover = { coverUrl: 'https://goodreads.test/cover.jpg' };
+
+    expect(await setup([status, found(GOODREADS, { ...cover, isbn13: '9780306406157' })]).matcher.match(BOOK)).toMatchObject({ failed: false });
+    expect(await setup([status, found(AUDIBLE, { ...cover, audibleId: 'B0EVERLAST' })]).matcher.match(BOOK)).toMatchObject({ failed: false });
+    expect(await setup([status, found(GOODREADS, cover)]).matcher.match(BOOK)).toMatchObject({ matched: true, failed: true });
   });
 
   it('does not wait for a provider that never answers', async () => {

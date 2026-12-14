@@ -1,9 +1,17 @@
 import { htmlToPlainText } from '../../../common/utils/html-to-text.utils';
 
+export interface WikiCell {
+  text: string;
+  /** The text split at each line break, "and" or "&" that is outside every link, template and bracket. */
+  names: string[];
+  /** Whether a template this reader does not know left the cell empty. */
+  unreadable: boolean;
+}
+
 /** Cells are plain text; header names are lower case. */
 export interface WikiTable {
   header: string[];
-  rows: string[][];
+  rows: WikiCell[][];
 }
 
 interface Span {
@@ -13,6 +21,8 @@ interface Span {
 
 const MAX_COLUMNS = 20;
 const MAX_NESTING = 8;
+const NAME_SEPARATOR = /<br\b[^<>]*>|(?<=[\s>])(?:and|&amp;|&)(?=[\s<])/gi;
+const EMPTY_CELL: WikiCell = { text: '', names: [], unreadable: false };
 
 /** Drops comments and references. One that never ends takes the rest of the page with it. */
 function removeNotes(wikitext: string): string {
@@ -68,6 +78,7 @@ function matchBrackets(text: string): Map<number, number> {
 
 class WikitextReader {
   private readonly ends: Map<number, number>;
+  private unknownTemplate = false;
 
   constructor(private readonly text: string) {
     this.ends = matchBrackets(text);
@@ -135,26 +146,29 @@ class WikitextReader {
     const header = headerCells
       .slice(0, MAX_COLUMNS)
       .flatMap((span) => {
-        const { text, columns } = this.readCell(span);
+        const {
+          cell: { text },
+          columns,
+        } = this.readCell(span);
         return Array<string>(Math.min(columns, MAX_COLUMNS)).fill(text.toLowerCase());
       })
       .slice(0, MAX_COLUMNS);
 
-    const above: { text: string; rows: number }[] = header.map(() => ({ text: '', rows: 0 }));
+    const above = header.map(() => ({ cell: EMPTY_CELL, rows: 0 }));
     const rows = rowCells.map((cells) => {
-      const row: string[] = [];
+      const row: WikiCell[] = [];
       let next = 0;
       while (row.length < header.length) {
         const carried = above[row.length];
         if (carried.rows > 0 || next === cells.length) {
-          row.push(carried.rows > 0 ? carried.text : '');
+          row.push(carried.rows > 0 ? carried.cell : EMPTY_CELL);
           carried.rows--;
           continue;
         }
-        const cell = this.readCell(cells[next++]);
-        for (let column = 0; column < cell.columns && row.length < header.length; column++) {
-          above[row.length] = { text: cell.text, rows: cell.rows - 1 };
-          row.push(cell.text);
+        const { cell, ...spans } = this.readCell(cells[next++]);
+        for (let column = 0; column < spans.columns && row.length < header.length; column++) {
+          above[row.length] = { cell, rows: spans.rows - 1 };
+          row.push(cell);
         }
       }
       return row;
@@ -162,21 +176,57 @@ class WikitextReader {
     return { header, rows };
   }
 
-  private readCell({ start, end }: Span): { text: string; rows: number; columns: number } {
+  private readCell({ start, end }: Span): { cell: WikiCell; rows: number; columns: number } {
     const separator = this.find('|', start, end);
     const attributes = separator === -1 ? '' : this.text.slice(start, separator);
     const span = (pattern: RegExp) => Math.max(1, Number(pattern.exec(attributes)?.[1] ?? 1));
 
-    const text = this.plain(separator === -1 ? start : separator + 1, end)
+    const content = { start: separator === -1 ? start : separator + 1, end };
+    this.unknownTemplate = false;
+    const text = this.shown(content);
+    return {
+      cell: { text, names: this.names(content, text), unreadable: this.unknownTemplate && !/[\p{L}\p{N}]/u.test(text) },
+      rows: span(/\browspan\s*=\s*["']?(\d+)/i),
+      columns: span(/\bcolspan\s*=\s*["']?(\d+)/i),
+    };
+  }
+
+  private shown({ start, end }: Span): string {
+    const text = this.plain(start, end)
       .replace(/\n[*#:;]+/g, '\n')
       .replace(/<br\b[^<>]*>/gi, ' ')
       .replace(/<[^<>]*>/g, '')
       .replace(/[<>]/g, '');
-    return {
-      text: text.includes('&') ? htmlToPlainText(text) : text.replace(/\s+/g, ' ').trim(),
-      rows: span(/\browspan\s*=\s*["']?(\d+)/i),
-      columns: span(/\bcolspan\s*=\s*["']?(\d+)/i),
-    };
+    return text.includes('&') ? htmlToPlainText(text) : text.replace(/\s+/g, ' ').trim();
+  }
+
+  private names({ start, end }: Span, whole: string): string[] {
+    const parts: Span[] = [];
+    let partStart = start;
+    let position = start;
+    let brackets = 0;
+    for (const { 0: mark, index } of this.text.slice(start, end).matchAll(NAME_SEPARATOR)) {
+      const separator = start + index;
+      while (position < separator) {
+        if (this.text[position] === '(') brackets++;
+        else if (this.text[position] === ')' && brackets) brackets--;
+        position = this.ends.get(position) ?? position + 1;
+      }
+      // Reading past the separator means it is part of a link or template, such as the name of a duo.
+      if (position > separator || brackets) continue;
+      parts.push({ start: partStart, end: separator });
+      partStart = separator + mark.length;
+    }
+    if (!parts.length) return whole ? [whole] : [];
+
+    const names: string[] = [];
+    for (const part of [...parts, { start: partStart, end }]) {
+      const name = this.shown(part).replace(/[,;]$/, '');
+      // A note on its own line belongs to the name above it.
+      if (name.startsWith('(') && names.length) names[names.length - 1] += ` ${name}`;
+      else if (/\p{L}/u.test(name)) names.push(name);
+    }
+    return names;
   }
 
   /** The first mark outside every closed link and template. */
@@ -216,8 +266,8 @@ class WikitextReader {
 
   private template(start: number, end: number, depth: number): string {
     const separator = this.find('|', start, end);
-    if (separator === -1) return '';
-    switch (this.text.slice(start, separator).trim().toLowerCase()) {
+    const name = this.text.slice(start, separator === -1 ? end : separator).trim();
+    switch (name.toLowerCase()) {
       case 'sortname': {
         const values = this.parameters(separator, end, depth);
         return [values.get('1') ?? values.get('first'), values.get('2') ?? values.get('last')].filter(Boolean).join(' ');
@@ -228,10 +278,26 @@ class WikitextReader {
       }
       case 'lang':
         return this.parameters(separator, end, depth).get('2') ?? '';
+      case 'ill':
+      case 'interlanguage link': {
+        const values = this.parameters(separator, end, depth);
+        return values.get('lt') ?? values.get('1') ?? '';
+      }
+      case 'nobr':
       case 'nowrap':
       case 'sronly':
         return this.parameters(separator, end, depth).get('1') ?? '';
+      case "'":
+        return "'";
+      case 'ndash':
+        return '\u2013';
+      case 'snd':
+        return ' \u2013 ';
+      case 'efn':
+      case 'refn':
+        return '';
       default:
+        this.unknownTemplate = true;
         return '';
     }
   }

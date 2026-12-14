@@ -1725,7 +1725,8 @@
           "try-it": "Try it",
           "vision-scan": "Photo scans",
           "reading-help": "Reading help",
-          "book-knowledge": "Book Knowledge"
+          "book-knowledge": "Book Knowledge",
+          "discover-opinions": "Book opinion summaries"
         },
         "status": {
           "label": "AI status",
@@ -1949,6 +1950,10 @@
             "book-knowledge": {
               "privacyBody": "Selected sentences that mention the people, places and terms of each book built, and readers' questions, are sent to the provider you chose. Whole books, readers' accounts, reading positions and notes are not.",
               "privacyConfirmed": "Sending sentences confirmed by {name}, {time}"
+            },
+            "discover-opinions": {
+              "privacyBody": "sends review text about a book",
+              "privacyConfirmed": "Sending review text confirmed by {name}, {time}"
             }
           },
           "turnOn": "Turn on",
@@ -2013,13 +2018,15 @@
             "story-guides": "Story guides",
             "vision-scan": "Photo scans",
             "reading-help": "Reading help",
-            "book-knowledge": "Book Knowledge"
+            "book-knowledge": "Book Knowledge",
+            "discover-opinions": "Book opinion summaries"
           },
           "sends": {
             "story-guides": "sends whole book text",
             "vision-scan": "sends photos",
             "reading-help": "sends passages",
-            "book-knowledge": "sends selected sentences"
+            "book-knowledge": "sends selected sentences",
+            "discover-opinions": "sends review text about a book"
           },
           "stateOn": "On",
           "stateOff": "Off",
@@ -19431,7 +19438,272 @@
       "tooMany": "{count, plural, one {You already have # bulk action waiting or running. Wait for it to finish, or cancel it in Jobs.} other {You already have # bulk actions waiting or running. Wait for one to finish, or cancel one in Jobs.}}"
     }
   },
+  "discover": {
+    "subtitle": "Picks from what you read, then award winners",
+    "loading": "Loading Discover",
+    "loadError": "Discover could not be loaded.",
+    "empty": "No books to show yet",
+    "browse": {
+      "searchPlaceholder": "Search books or authors",
+      "sourcesLabel": "Sources",
+      "sources": {
+        "for_you": "For you",
+        "top_picks": "Top picks",
+        "npr": "NPR",
+        "goodreads": "Goodreads",
+        "guardian": "Guardian",
+        "awards": "Awards"
+      },
+      "awards": {
+        "hugo": "Hugo Award",
+        "nebula": "Nebula Award",
+        "clarke": "Arthur C. Clarke Award",
+        "world_fantasy": "World Fantasy Award",
+        "booker": "Booker Prize",
+        "womens_prize": "Women’s Prize",
+        "locus_sf": "Locus Award: Science Fiction",
+        "locus_fantasy": "Locus Award: Fantasy"
+      },
+      "sort": {
+        "newest": "Newest",
+        "oldest": "Oldest",
+        "source": "Source A–Z"
+      },
+      "on": "On",
+      "off": "Off",
+      "sourceOn": "{name}: on",
+      "sourceOff": "{name}: off",
+      "rowsPerPage": "Rows per page",
+      "showAll": "Show all {count}",
+      "allSourcesOff": "All Discover sources are hidden.",
+      "listTitle": "Discover list",
+      "listBack": "Back to Discover",
+      "listNotFound": "Discover list not found.",
+      "showAllSources": "Show all sources",
+      "searchEmpty": "No books match “{query}”.",
+      "clearSearch": "Clear search",
+      "saveError": "Could not save your Discover settings",
+      "readers": "{label} {percent}",
+      "critics": "{label} {tone}",
+      "sentiment": "{readers} {'|'} {critics}"
+    },
+    "states": {
+      "building": {
+        "title": "Your picks are being prepared",
+        "hint": "Discover is finding books based on what you read."
+      },
+      "needs_seeds": {
+        "title": "Discover needs a few books to start",
+        "hint": "Finish or rate books in your library to get personal picks."
+      },
+      "source_off": {
+        "title": "Audible recommendations are off",
+        "hint": "Someone who manages metadata settings can turn on Audible in Metadata Providers."
+      },
+      "restricted": {
+        "title": "Discover is limited by your content filters",
+        "hint": "You can see recommendations that are already in your library and match your filters."
+      }
+    },
+    "providerSettings": "Open Metadata Providers",
+    "like": "Like {title}",
+    "likeOthers": "{count, plural, one {Like {title} and # other book} other {Like {title} and # other books}}",
+    "winner": "Winner",
+    "awards": {
+      "title": "Book awards",
+      "chooseAward": "Choose award",
+      "history": "{count, plural, one {# year, back to {year}} other {# years, back to {year}}}",
+      "nameYear": "{title} {year}",
+      "nominee": "Nominee",
+      "nominees": "Nominees",
+      "heading": "Awards",
+      "wins": "{count, plural, one {# win} other {# wins}}",
+      "nominations": "{count, plural, one {# nomination} other {# nominations}}",
+      "allYears": "All years",
+      "winnersOnly": "Winners only",
+      "noWinners": "No winners are available for this award.",
+      "jumpToYear": "Jump to award year",
+      "back": "Back to Discover",
+      "unavailable": "No years are available for this award.",
+      "loading": "Loading book awards",
+      "loadingYear": "Loading books for {year}",
+      "loadError": "Book awards could not be loaded.",
+      "retryYear": "Retry {year}",
+      "retryYearLabel": "Books for {year} could not be loaded. Retry {year}.",
+      "more": "More",
+      "less": "Less",
+      "locus_sf": "Locus Award: Science Fiction",
+      "locus_fantasy": "Locus Award: Fantasy"
+    },
+    "inLibrary": "In library",
+    "open": "Open",
+    "openBook": "Open {title}",
+    "requested": "Requested",
+    "requestBook": "Request {title}, ebook and audiobook",
+    "requestAudiobook": "Request {title}, audiobook",
+    "requestEbook": "Request {title}, ebook",
+    "requestedBook": "{title} requested",
+    "bookDetails": "Details for {title}",
+    "winnerDetails": "Details for {title}, award winner",
+    "bookDetailsPanel": "Book details",
+    "shelfPanel": "Discover shelf",
+    "openShelf": "{count, plural, one {{shelf}, # book} other {{shelf}, # books}}",
+    "backToShelf": "Back to {shelf}",
+    "rowCounts": "{count, plural, one {# book} other {# books}}, {owned} in your library, {requested} requested",
+    "authorYear": "{authors}, {year}",
+    "seriesNumber": "{series}, book {number}",
+    "requestAll": "Request all {count}",
+    "requestSome": "Request {count}",
+    "filter": "Filter",
+    "filterLabel": "Filter books",
+    "filters": {
+      "all": "All books",
+      "available": "To request",
+      "requested": "Requested",
+      "owned": "In library"
+    },
+    "noFilterMatches": "No books match this filter.",
+    "formats": {
+      "ebook": "Ebook",
+      "audiobook": "Audiobook"
+    },
+    "confirmTitle": "{count, plural, one {Request # book?} other {Request # books?}}",
+    "confirmDescription": "Books in your library are skipped. Requests cover any ebook or audiobook you still need.",
+    "destinationTitle": "Choose request destinations",
+    "destinationDescription": "Choose where each format should go. Your choices apply to these Discover requests.",
+    "requestProgress": "Requesting {index} of {total}",
+    "requestSummary": "{requested} requested, {failed} failed",
+    "requestStopped": "The batch stopped after three consecutive failures.",
+    "requestStoppedReason": "The batch stopped after three consecutive failures. {reason}",
+    "notInterested": "Not interested",
+    "about": "About",
+    "readMore": "Read more",
+    "showLess": "Show less",
+    "dismissBook": "Not interested in {title}",
+    "dismissed": "Removed from your personal picks",
+    "undo": "Undo",
+    "dismissFailed": "The book could not be removed from your picks.",
+    "undoFailed": "The book could not be restored to your picks.",
+    "picks": {
+      "otherLists": "{count, plural, one {{title} +# other list} other {{title} +# other lists}}",
+      "similar": "{count, plural, one {Like {title} and # other} other {Like {title} and # others}}",
+      "why": "Why this pick",
+      "read": "Read",
+      "withRead": "{label}, read",
+      "goodreadsSimilar": "Goodreads readers of {title} also enjoyed it",
+      "audibleRating": "{average} on Audible, {count} ratings",
+      "genreFit": "Fits your {genre} reading",
+      "lanes": {
+        "litrpg": "LitRPG",
+        "science_fiction": "science fiction",
+        "fantasy": "fantasy",
+        "nonfiction": "nonfiction"
+      },
+      "learned": "Based on lately: {events}",
+      "events": {
+        "finished": "finished {title}",
+        "rated": "rated {title} {rating}",
+        "requested": "requested {title}",
+        "dismissed": "not interested in {title}"
+      },
+      "viewSource": "View source list",
+      "sources": {
+        "audible": "Audible",
+        "goodreads": "Goodreads",
+        "npr": "NPR",
+        "goodreads_choice": "Goodreads Choice",
+        "goodreads_shelf": "Goodreads lists",
+        "guardian": "Guardian",
+        "wikipedia": "Wikipedia"
+      },
+      "sourceDetails": {
+        "audible": "Audible listeners",
+        "goodreads": "Goodreads readers",
+        "npr": "NPR Books We Love",
+        "goodreads_choice": "the Goodreads Choice Awards",
+        "goodreads_shelf": "Goodreads lists",
+        "guardian": "The Guardian’s book lists",
+        "wikipedia": "Wikipedia's award lists"
+      },
+      "sourceRecommendations": "what {readers} who liked your books also enjoyed",
+      "sourceFrom": "From {sources}",
+      "header": {
+        "genre": "Your picks in {genre}, from {sources}",
+        "topPicks": "Books that three or more of these lists and awards name",
+        "npr": "From {list}: picks by NPR staff and critics",
+        "goodreads": "From {list}: voted by Goodreads readers",
+        "guardian": "From The Guardian’s round-ups of the best new science fiction and fantasy",
+        "moreAbout": "More about {award}"
+      },
+      "rateFinished": "Rate what you finished",
+      "rateBook": "Rate {title}",
+      "skip": "Skip",
+      "skipBook": "Skip rating {title}",
+      "skipFailed": "The book could not be skipped."
+    },
+    "opinions": {
+      "title": "What readers say",
+      "summarizing": "Summarizing reviews…",
+      "looking": "Looking for reviews…",
+      "none": "No reviews found",
+      "audibleReviews": "{count, plural, one {# Audible review} other {# Audible reviews}}",
+      "criticReviews": "{count, plural, one {# critic review} other {# critic reviews}}",
+      "summaryNote": "AI summary of {source}",
+      "summaryNoteBoth": "AI summary of {audible} and {critic}",
+      "summaryShown": "{note} ({count} shown below)",
+      "guardian": "The Guardian",
+      "npr": "NPR Books We Love",
+      "readGuardian": "Read the review",
+      "readNpr": "Read on NPR",
+      "by": "by {name}",
+      "criticsHeading": "Critics",
+      "listenersHeading": "Listeners on Audible",
+      "helpful": "Most helpful",
+      "critical": "Most critical",
+      "more": "More",
+      "less": "Less",
+      "allAudible": "All reviews on Audible",
+      "story": "Story {rating}",
+      "narration": "Narration {rating}",
+      "contentsSummary": "AI summary",
+      "contentsRatings": "{count, plural, one {{shown} rating} other {{shown} ratings}}",
+      "contentsCritics": "{count, plural, one {# critic} other {# critics}}",
+      "contentsReviews": "{count, plural, one {# listener review} other {# listener reviews}}",
+      "limit": "Summary limit reached this month"
+    },
+    "sentiment": {
+      "label": "Sentiment",
+      "readers": "Readers",
+      "critics": "Critics",
+      "listeners": "Listeners",
+      "positiveShare": "{percent} positive",
+      "positiveWord": "positive",
+      "ratingLabel": "Rated {rating} out of 5",
+      "reviews": "{count, plural, one {{shown} review} other {{shown} reviews}}",
+      "ratings": "{count, plural, one {{shown} rating} other {{shown} ratings}}",
+      "criticCount": "{count, plural, one {# critic} other {# critics}}",
+      "listenerCount": "({count, plural, one {{shown} rating} other {{shown} ratings}})",
+      "toneCount": {
+        "positive": "{shown} positive",
+        "mixed": "{shown} mixed",
+        "negative": "{shown} negative"
+      },
+      "reading": "Reading reviews…",
+      "tones": {
+        "positive": "Positive",
+        "mixed": "Mixed",
+        "negative": "Negative"
+      },
+      "filter": "Filter reviews",
+      "all": "All",
+      "moreReviews": "More reviews ({count})",
+      "fewerReviews": "Fewer reviews",
+      "criticsHeading": "Critics · {count}",
+      "listenersHeading": "Listeners on Audible · {shown} of {total}"
+    }
+  },
   "titles": {
+    "discover": "Discover",
     "dashboard": "Dashboard",
     "libraries": "Libraries",
     "opds": "OPDS",
@@ -22376,7 +22648,8 @@
         "story-guides": "Story guides",
         "vision-scan": "Vision scan",
         "reading-help": "Reading help",
-        "book-knowledge": "Book Knowledge"
+        "book-knowledge": "Book Knowledge",
+        "discover-opinions": "Book opinion summaries"
       },
       "slots": {
         "fast": "Fast",

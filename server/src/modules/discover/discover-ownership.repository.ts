@@ -1,55 +1,64 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { BOOK_REQUEST_FORMATS_BY_MEDIA_KIND, type ContentFilterRules } from '@bookorbit/types';
-import { and, inArray, sql } from 'drizzle-orm';
+import { and, inArray, or, sql, type SQLWrapper } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
+import { canonicalIsbn13 } from '../../common/text-match/isbn-normalize';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import { DB } from '../../db';
 import { authors, bookAuthors, bookFiles, bookMetadata, books } from '../../db/schema';
 import type * as schema from '../../db/schema';
-import type { BuiltItem } from './pipeline/pick-scoring';
+import type { SeedWork } from './pipeline/pick-scoring';
+import { authorToken } from './pipeline/work-identity';
 import { normalizeDiscoverAsin } from './providers/audible-similar.client';
 
 const FORMATS = [...BOOK_REQUEST_FORMATS_BY_MEDIA_KIND.ebook, ...BOOK_REQUEST_FORMATS_BY_MEDIA_KIND.audiobook];
 
+/** What identifies a book to look for in the library. */
+export type WantedWork = SeedWork & { subtitle?: string | null; isbn13?: string | null };
+
 export type OwnershipCandidate = {
   bookId: number;
   title: string | null;
+  subtitle: string | null;
   authors: string[];
   audibleId: string | null;
+  isbn13: string | null;
   formats: NonNullable<(typeof bookFiles.$inferSelect)['format']>[];
 };
 
-// Use a broad author lookup in SQL, then confirm the exact author and title through sameWork.
-function lookupAuthorToken(name: string): string {
-  return name
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]/gu, '');
+// A broad author lookup; sameWork then confirms the exact author and title. PostgreSQL folds both sides, because
+// its letters include the vowel marks of scripts such as Devanagari and JavaScript's do not.
+function authorLookupKey(name: SQLWrapper) {
+  return sql<string>`regexp_replace(lower(normalize(${name}, NFKD)), '[^[:alnum:]]', '', 'g')`;
 }
 
 @Injectable()
 export class DiscoverOwnershipRepository {
   constructor(@Inject(DB) private readonly db: NodePgDatabase<typeof schema>) {}
 
-  async candidates(items: BuiltItem[], libraryIds: number[], filters: ContentFilterRules): Promise<OwnershipCandidate[]> {
+  async candidates(items: WantedWork[], libraryIds: number[], filters: ContentFilterRules): Promise<OwnershipCandidate[]> {
     if (libraryIds.length === 0) return [];
 
     const asins = [...new Set(items.map(({ audibleId }) => normalizeDiscoverAsin(audibleId)).filter((asin) => asin !== null))];
-    const authorTokens = [...new Set(items.flatMap(({ authors: names }) => names.map(lookupAuthorToken)).filter(Boolean))];
-    if (asins.length === 0 && authorTokens.length === 0) return [];
+    const isbns = [...new Set(items.flatMap(({ isbn13 }) => canonicalIsbn13(isbn13) ?? []))];
+    const authorNames = [...new Set(items.flatMap(({ authors: names }) => names.filter(authorToken)))];
+    if (asins.length === 0 && isbns.length === 0 && authorNames.length === 0) return [];
 
     const audibleKey = sql<string>`upper(trim(${bookMetadata.audibleId}))`;
-    const authorKey = sql<string>`regexp_replace(lower(normalize(${authors.name}, NFKD)), '[^[:alnum:]]', '', 'g')`;
+    const isbnKey = sql<string>`regexp_replace(${bookMetadata.isbn13}, '[^0-9]', '', 'g')`;
+    const authorKey = authorLookupKey(authors.name);
+    const authorKeys = authorNames.map((name) => authorLookupKey(sql`${name}::text`));
     const { rows } = await this.db.execute<OwnershipCandidate>(sql`
       with candidates as (
-        select ${bookMetadata.bookId} from ${bookMetadata} where ${inArray(audibleKey, asins)}
+        select ${bookMetadata.bookId} from ${bookMetadata} where ${or(inArray(audibleKey, asins), inArray(isbnKey, isbns))}
         union
         select ${bookAuthors.bookId} from ${authors}
         inner join ${bookAuthors} on ${authors.id} = ${bookAuthors.authorId}
-        where ${inArray(authorKey, authorTokens)}
+        where ${and(inArray(authorKey, authorKeys), sql`${authorKey} <> ''`)}
       )
-      select ${books.id} as "bookId", ${bookMetadata.title} as title, ${bookMetadata.audibleId} as "audibleId",
+      select ${books.id} as "bookId", ${bookMetadata.title} as title, ${bookMetadata.subtitle} as subtitle,
+        ${bookMetadata.audibleId} as "audibleId", ${bookMetadata.isbn13} as isbn13,
         array(
           select ${authors.name}
           from ${bookAuthors}
@@ -67,7 +76,7 @@ export class DiscoverOwnershipRepository {
         inArray(bookFiles.format, FORMATS),
         ...buildContentFilterClauses(filters, this.db),
       )}
-      group by ${books.id}, ${bookMetadata.title}, ${bookMetadata.audibleId}
+      group by ${books.id}, ${bookMetadata.title}, ${bookMetadata.subtitle}, ${bookMetadata.audibleId}, ${bookMetadata.isbn13}
       order by ${books.id}
     `);
     return rows;

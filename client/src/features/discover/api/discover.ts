@@ -1,0 +1,118 @@
+import type {
+  DiscoverAwardId,
+  DiscoverAwardsResponse,
+  DiscoverAwardYearsResponse,
+  DiscoverBrowseResponse,
+  DiscoverBrowseSettings,
+  DiscoverBrowseSort,
+  DiscoverHeaderPage,
+  DiscoverItem,
+  DiscoverOpinionsResponse,
+} from '@bookorbit/types'
+import { api } from '@/lib/api'
+
+const endpoint = '/api/v1/discover'
+
+interface DiscoverHeaderQuery {
+  page?: number
+  q?: string
+}
+
+interface DiscoverBrowseQuery extends DiscoverHeaderQuery {
+  sort?: DiscoverBrowseSort
+  library?: number
+}
+
+function discoverPagingParams({ page, q }: DiscoverHeaderQuery) {
+  const params = new URLSearchParams()
+  if (page !== undefined) params.set('page', String(page))
+  if (q) params.set('q', q)
+  return params
+}
+
+export async function fetchDiscoverBrowse({ sort, library, ...query }: DiscoverBrowseQuery): Promise<DiscoverBrowseResponse> {
+  const params = discoverPagingParams(query)
+  if (sort !== undefined) params.set('sort', sort)
+  if (library !== undefined) params.set('library', String(library))
+  const response = await api(`${endpoint}/browse?${params}`)
+  if (!response.ok) throw new Error()
+  return response.json()
+}
+
+export async function fetchDiscoverHeader(id: string, query: DiscoverHeaderQuery): Promise<DiscoverHeaderPage | null> {
+  const params = discoverPagingParams(query)
+  const response = await api(`${endpoint}/browse/headers/${encodeURIComponent(id)}?${params}`)
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error()
+  return response.json()
+}
+
+export async function fetchDiscoverSettings(): Promise<DiscoverBrowseSettings> {
+  const response = await api(`${endpoint}/settings`)
+  if (!response.ok) throw new Error()
+  return response.json()
+}
+
+export async function saveDiscoverSettings(settings: DiscoverBrowseSettings): Promise<DiscoverBrowseSettings> {
+  const response = await api(`${endpoint}/settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  })
+  if (!response.ok) throw new Error()
+  return response.json()
+}
+
+export async function fetchDiscoverAwards(): Promise<DiscoverAwardsResponse> {
+  const response = await api(`${endpoint}/awards`)
+  if (!response.ok) throw new Error()
+  return response.json()
+}
+
+export async function fetchDiscoverAwardYears(id: DiscoverAwardId, from: number, limit: number): Promise<DiscoverAwardYearsResponse> {
+  const query = new URLSearchParams({ from: String(from), limit: String(limit) })
+  const response = await api(`${endpoint}/awards/${id}/years?${query}`)
+  if (!response.ok) throw new Error()
+  return response.json()
+}
+
+// skipSummary asks for the sources only: the server sends a saved summary or "deferred", never writes one.
+export async function fetchDiscoverOpinions(book: DiscoverItem, { skipSummary = false } = {}): Promise<DiscoverOpinionsResponse | null> {
+  const { title, authors, audibleId } = book
+  const query = new URLSearchParams({ title, author: authors[0] ?? '' })
+  if (audibleId) query.set('audibleId', audibleId)
+  if (skipSummary) query.set('summary', 'skip')
+  const response = await api(`${endpoint}/opinions?${query}`)
+  // An earlier server refuses the unknown flag: ask once more the old way.
+  if (skipSummary && response.status === 400) return fetchDiscoverOpinions(book)
+  // Only a missing route (an older server) is a lasting "nothing"; any other failure may pass.
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error()
+  return response.json()
+}
+
+export async function dismissDiscoverBook({ title, authors, seriesName }: DiscoverItem): Promise<string> {
+  const response = await api(`${endpoint}/dismissals`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, authors, ...(seriesName ? { seriesName } : {}) }),
+  })
+  if (!response.ok) throw new Error()
+  const { workKey } = (await response.json()) as { workKey: string }
+  return workKey
+}
+
+export async function skipDiscoverRating(bookId: number): Promise<void> {
+  const response = await api(`${endpoint}/rate-skips`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ bookId }),
+  })
+  if (!response.ok) throw new Error()
+}
+
+export async function undoDiscoverDismissal(workKey: string): Promise<void> {
+  if (!/^[a-f0-9]{32}$/i.test(workKey)) throw new Error()
+  const response = await api(`${endpoint}/dismissals/${workKey}`, { method: 'DELETE' })
+  if (!response.ok) throw new Error()
+}

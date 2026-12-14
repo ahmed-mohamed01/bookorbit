@@ -1,0 +1,158 @@
+import { useI18n } from 'vue-i18n'
+import type {
+  DiscoverAwardId,
+  DiscoverBrowseHeader,
+  DiscoverItem,
+  DiscoverLearned,
+  DiscoverSection,
+  DiscoverSignal,
+  DiscoverSource,
+} from '@bookorbit/types'
+import { formatConjunctionList, formatList, formatNumber } from '@/i18n/formatters'
+import { shelfAwardId } from '../lib/discover-awards'
+
+/** Sources with a label under `discover.picks.sources`; a newer server's unknown source is left out rather than shown as a key. */
+const LABELLED_SOURCES: ReadonlySet<string> = new Set<DiscoverSource>([
+  'audible',
+  'goodreads',
+  'npr',
+  'goodreads_choice',
+  'goodreads_shelf',
+  'guardian',
+  'wikipedia',
+])
+
+export function useDiscoverLabels() {
+  const { t } = useI18n({ useScope: 'global' })
+
+  function awardShortTitle(id: DiscoverAwardId, title: string): string {
+    return id === 'locus_sf' || id === 'locus_fantasy' ? t(`discover.awards.${id}`) : title
+  }
+
+  function sectionTitle(section: DiscoverSection): string {
+    const id = shelfAwardId(section.id)
+    if (id !== 'locus_sf' && id !== 'locus_fantasy') return section.title
+    const title = awardShortTitle(id, section.title)
+    const year = / (\d{4})$/.exec(section.title)?.[1]
+    return year ? t('discover.awards.nameYear', { title, year }) : title
+  }
+
+  function sectionSources(section: DiscoverSection): DiscoverSource[] {
+    return [...new Set(section.sources)].filter((source) => LABELLED_SOURCES.has(source))
+  }
+
+  function sourceLabel(section: DiscoverSection): string {
+    return sectionSources(section)
+      .map((source) => t(`discover.picks.sources.${source}`))
+      .join(' + ')
+  }
+
+  function sourceDescription(section: DiscoverSection): string {
+    const sources = sourcesText(section)
+    return sources ? t('discover.picks.sourceFrom', { sources }) : ''
+  }
+
+  function sourcesText(section: DiscoverSection): string {
+    const sources = sectionSources(section)
+    if (!sources.length) return ''
+
+    const readers: string[] = []
+    const lists: string[] = []
+    for (const source of sources) {
+      const name = t(`discover.picks.sourceDetails.${source}`)
+      if (source === 'audible' || source === 'goodreads') readers.push(name)
+      else lists.push(name)
+    }
+    if (readers.length) lists.unshift(t('discover.picks.sourceRecommendations', { readers: formatConjunctionList(readers) }))
+    return formatConjunctionList(lists)
+  }
+
+  /** The quiet line under a browse header: why these books are here. Empty when an older server sends too little to say. */
+  function headerDescription(header: DiscoverBrowseHeader): string {
+    switch (header.kind) {
+      case 'highly_recommended':
+        return t('discover.picks.header.topPicks')
+      case 'award':
+        return header.about ?? t('discover.picks.sourceFrom', { sources: t('discover.picks.sourceDetails.wikipedia') })
+      case 'list': {
+        if (header.source === 'guardian') return t('discover.picks.header.guardian')
+        if (header.source !== 'npr' && header.source !== 'goodreads') return ''
+        const name = t(`discover.picks.sourceDetails.${header.source === 'npr' ? 'npr' : 'goodreads_choice'}`)
+        return t(`discover.picks.header.${header.source}`, { list: header.year === null ? name : `${name} ${header.year}` })
+      }
+      case 'genre': {
+        const sources = sourcesText({ ...header, kind: 'genre' })
+        const genre = header.lane ? t(`discover.picks.lanes.${header.lane}`) : header.title
+        return sources ? t('discover.picks.header.genre', { genre, sources }) : ''
+      }
+      default:
+        return sourceDescription({ ...header, kind: header.kind })
+    }
+  }
+
+  function listReason(title: string, count: number): string | null {
+    if (!title) return null
+    return count ? t('discover.picks.otherLists', { title, count }) : title
+  }
+
+  function reasonText(book: DiscoverItem, short = false): string | null {
+    // A Highly recommended book names every list and award that put it there ("Hugo winner 2020, NPR 2020").
+    const sources = book.sources?.filter((source) => source.trim())
+    if (sources?.length) return formatList(sources)
+    const reason = book.reason
+    if (reason?.kind === 'list') return listReason(reason.listTitle, reason.otherListCount)
+    if (reason?.kind !== 'seeds') return null
+    const { seedTitle: title, otherSeedCount: count } = reason
+    return count && !short ? t('discover.likeOthers', { title, count }) : t('discover.like', { title })
+  }
+
+  function signalText(signal: DiscoverSignal): string | null {
+    switch (signal.kind) {
+      case 'seeds':
+        if ('source' in signal && signal.source === 'goodreads') {
+          return t('discover.picks.goodreadsSimilar', { title: signal.seedTitle })
+        }
+        return signal.otherSeedCount
+          ? t('discover.picks.similar', { title: signal.seedTitle, count: signal.otherSeedCount })
+          : t('discover.like', { title: signal.seedTitle })
+      case 'list': {
+        const { listTitle, year } = signal
+        if (!listTitle) return null
+        return year === null || listTitle.endsWith(String(year)) ? listTitle : t('discover.awards.nameYear', { title: listTitle, year })
+      }
+      case 'rating': {
+        const count = formatNumber(signal.count, { notation: 'compact', maximumFractionDigits: 1 })
+        return t('discover.picks.audibleRating', {
+          average: formatNumber(signal.average, { maximumFractionDigits: 1 }),
+          count: count.replace(/K$/, 'k'),
+        })
+      }
+      case 'genre':
+        return t('discover.picks.genreFit', { genre: t(`discover.picks.lanes.${signal.lane}`) })
+      default:
+        return null
+    }
+  }
+
+  function learnedText(events: DiscoverLearned[] = []): string {
+    if (!events.length) return ''
+    const entries = events
+      .slice(0, 3)
+      .map(({ kind, title, rating }) =>
+        t(`discover.picks.events.${kind}`, { title, rating: rating === undefined ? '' : formatNumber(rating) }).trim(),
+      )
+    return t('discover.picks.learned', { events: entries.join(', ') }) + (events.length > 3 ? '…' : '')
+  }
+
+  return {
+    awardShortTitle,
+    sectionTitle,
+    sourceLabel,
+    sourceDescription,
+    headerDescription,
+    reasonText,
+    signalText,
+    learnedText,
+    authorsText: formatConjunctionList,
+  }
+}

@@ -13,12 +13,17 @@ const raw = {
   audibleId: null,
   status: 'read' as const,
   rating: null,
+  startedAt: null,
   finishedAt: '2026-01-02 12:00:00+00',
+  statusChangedAt: null,
+  ratedAt: null,
+  firstSessionAt: null,
+  lastSessionAt: '2026-01-02 11:00:00+00',
 };
 
 describe('mapReadingRow', () => {
-  it('preserves author order and null rating and converts the completion timestamp', () => {
-    expect(mapReadingRow(raw)).toEqual({ ...raw, finishedAt: new Date('2026-01-02T12:00:00Z') });
+  it('preserves author order and null rating and converts its dates', () => {
+    expect(mapReadingRow(raw)).toEqual({ ...raw, finishedAt: new Date('2026-01-02T12:00:00Z'), lastSessionAt: new Date('2026-01-02T11:00:00Z') });
   });
 
   it('uses unread for a rating without a status row', () => {
@@ -57,7 +62,9 @@ describe('DiscoverReadingRepository', () => {
     for (const table of ['user_book_status', 'user_book_ratings']) {
       expect(query).toMatch(new RegExp(String.raw`left join "${table}" on "${table}"\."book_id" = "books"\."id" and "${table}"\."user_id" = \$\d+`));
     }
-    expect(params).toEqual([42, 42, 42, 42]);
+    expect(params).toEqual([42, 42, 42, 42, 42]);
+    expect(query).toMatch(/case when "user_book_ratings"\."rating" is not null then "user_book_ratings"\."updated_at"::text end as "ratedAt"/);
+    expect(query).toMatch(/from "reading_sessions" where "reading_sessions"\."user_id" = \$\d+ group by "reading_sessions"\."book_id"/);
     expect(query).toContain('order by "book_authors"."display_order"');
     expect(query).toContain('FROM book_links bl');
     expect(query).not.toMatch(/\b(?:users|app_settings)\b/);

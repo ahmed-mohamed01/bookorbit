@@ -1,19 +1,52 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../../db';
+import type * as schema from '../../../db/schema';
 import { DISCOVER_IDLE_MS } from '../discover.constants';
 import type { BuiltItem } from '../pipeline/pick-scoring';
-import { discoverAwards, discoverUserState } from '../schema/discover.schema';
-import { AWARDS, type AwardId } from './award.config';
+import { discoverAwards, discoverAwardYears, discoverUserState } from '../schema/discover.schema';
+import { listedBook, nextAttempt, type AwardCatalogBook, type AwardCatalogYear, type AwardYear } from './award-year';
+import { AWARD_LANGUAGE, AWARDS, type AwardId } from './award.config';
 
 const CLAIM_LEASE_MS = 60 * 60 * 1000;
+const ids = AWARDS.map(({ id }) => id);
+const historyFields = {
+  awardId: discoverAwardYears.awardId,
+  year: discoverAwardYears.year,
+  books: discoverAwardYears.books,
+  details: discoverAwardYears.details,
+};
+
+export interface ClaimedAwardYear extends AwardYear {
+  awardId: AwardId;
+  leaseUntil: Date;
+}
+
+function recentView(now: Date) {
+  const viewedSince = new Date(now.getTime() - DISCOVER_IDLE_MS);
+  return sql`exists (select 1 from ${discoverUserState} where last_viewed_at >= ${viewedSince.toISOString()}::timestamptz)`;
+}
+
+async function claimLock(db: Pick<NodePgDatabase, 'execute'>): Promise<boolean> {
+  // Both claim paths must see the other's committed lease before deciding which work may start.
+  const { rows } = await db.execute<{ locked: boolean }>(sql`select pg_try_advisory_xact_lock(hashtext('bookorbit.discover.awards')) as locked`);
+  return rows[0]?.locked === true;
+}
 
 export interface AwardItem {
   item: BuiltItem;
   /** Whether a provider knew the book. One that did not is searched for again. */
   matched: boolean;
+  /** Set when a provider failed during the last search, so the book may lack details and is searched for again. */
+  failed?: true;
+}
+
+export interface OlderYear {
+  year: number;
+  /** When the page first gave this year, as an ISO time. */
+  since: string;
 }
 
 export interface StoredAward {
@@ -21,11 +54,13 @@ export interface StoredAward {
   year: number;
   items: AwardItem[];
   refreshedAt: Date;
+  /** An older year that the page has gone back to, until it has lasted long enough to be believed. */
+  older?: OlderYear;
 }
 
 @Injectable()
 export class AwardStoreRepository {
-  constructor(@Inject(DB) private readonly db: NodePgDatabase) {}
+  constructor(@Inject(DB) private readonly db: NodePgDatabase<typeof schema>) {}
 
   async current(since: Date): Promise<StoredAward[]> {
     return this.select().where(gte(discoverAwards.refreshedAt, since)).then(decode);
@@ -44,35 +79,167 @@ export class AwardStoreRepository {
       .values(AWARDS.map(({ id }) => ({ awardId: id, dueAt: now })))
       .onConflictDoNothing();
 
-    const ids = AWARDS.map(({ id }) => id);
-    const viewedSince = new Date(now.getTime() - DISCOVER_IDLE_MS);
+    const stamp = now.toISOString();
     const leaseEnd = new Date(now.getTime() + CLAIM_LEASE_MS);
-    const { rows } = await this.db.execute<{ awardId: AwardId }>(sql`
+    return this.db.transaction(async (tx) => {
+      if (!(await claimLock(tx))) return null;
+      const { rows } = await tx.execute<{ awardId: AwardId }>(sql`
       with due as (
         select award_id
         from ${table}
         where ${inArray(sql`award_id`, ids)}
-          and due_at <= ${now.toISOString()}::timestamptz
-          and exists (select 1 from ${discoverUserState} where last_viewed_at >= ${viewedSince.toISOString()}::timestamptz)
+          and due_at <= ${stamp}::timestamptz
+          and ${recentView(now)}
+          and not exists (select 1 from ${discoverAwardYears} where lease_until > ${stamp}::timestamptz)
         order by due_at, award_id
         limit 1
         for update skip locked
       )
       update ${table}
-      set due_at = ${leaseEnd.toISOString()}::timestamptz, attempted_at = ${now.toISOString()}::timestamptz
+      set due_at = ${leaseEnd.toISOString()}::timestamptz, attempted_at = ${stamp}::timestamptz
       from due
       where ${table.awardId} = due.award_id
       returning ${table.awardId} as "awardId"
     `);
-    return rows[0]?.awardId ?? null;
+      return rows[0]?.awardId ?? null;
+    });
   }
 
-  async save({ awardId, year, items, refreshedAt }: StoredAward, dueAt: Date): Promise<void> {
-    const result = { year, items: JSON.stringify(items), refreshedAt, dueAt };
+  async save({ awardId, year, items, refreshedAt, older }: StoredAward, dueAt: Date, earlier?: AwardYear[]): Promise<void> {
+    const books = items.map((entry) => ({ ...listedBook(entry), audibleId: entry.item.audibleId, isbn13: entry.item.isbn13 }));
+    const result = { year, items: JSON.stringify(older ? { items, older } : items), refreshedAt, dueAt, books };
+    const saveLatest = (db: Pick<NodePgDatabase, 'insert'>) =>
+      db
+        .insert(discoverAwards)
+        .values({ awardId, ...result })
+        .onConflictDoUpdate({ target: discoverAwards.awardId, set: result });
+    if (!earlier) {
+      await saveLatest(this.db);
+      return;
+    }
+
+    const table = discoverAwardYears;
+    const rows = earlier.filter((entry) => entry.year < year).map((entry) => ({ awardId, ...entry, nextAttemptAt: nextAttempt(entry, refreshedAt) }));
+    await this.db.transaction(async (tx) => {
+      await tx.delete(table).where(and(eq(table.awardId, awardId), gte(table.year, year)));
+      if (rows.length) {
+        await tx
+          .insert(table)
+          .values(rows)
+          .onConflictDoUpdate({
+            target: [table.awardId, table.year],
+            set: { books: sql`excluded.books`, details: sql`excluded.details`, nextAttemptAt: sql`excluded.next_attempt_at` },
+            setWhere: sql`(${table.books}, ${table.details}) is distinct from (excluded.books, excluded.details)`,
+          });
+      }
+      await saveLatest(tx);
+    });
+  }
+
+  async takeHistoryDue(now: Date): Promise<ClaimedAwardYear | null> {
+    const table = discoverAwardYears;
+    const stamp = now.toISOString();
+    const leaseUntil = new Date(now.getTime() + CLAIM_LEASE_MS);
+    return this.db.transaction(async (tx) => {
+      if (!(await claimLock(tx))) return null;
+      const { rows } = await tx.execute<Omit<ClaimedAwardYear, 'leaseUntil'>>(sql`
+        with due as (
+          select award_id, year
+          from ${table}
+          where ${inArray(sql`award_id`, ids)}
+            and next_attempt_at <= ${stamp}::timestamptz
+            and ${recentView(now)}
+            and not exists (
+              select 1 from ${discoverAwards}
+              where ${inArray(sql`award_id`, ids)}
+                and (due_at <= ${stamp}::timestamptz or due_at = attempted_at + make_interval(secs => ${CLAIM_LEASE_MS / 1000}))
+            )
+            and not exists (
+              select 1 from ${table} where lease_until > ${stamp}::timestamptz or outage_until > ${stamp}::timestamptz
+            )
+          order by year desc, award_id
+          limit 1
+          for update skip locked
+        )
+        update ${table}
+        set lease_until = ${leaseUntil.toISOString()}::timestamptz
+        from due
+        where ${table.awardId} = due.award_id and ${table.year} = due.year
+        returning ${table.awardId} as "awardId", ${table.year}, ${table.books}, ${table.details}
+      `);
+      return rows[0] ? { ...rows[0], leaseUntil } : null;
+    });
+  }
+
+  async saveHistoryProgress(claim: ClaimedAwardYear, now: Date, outageUntil?: Date): Promise<boolean> {
+    const table = discoverAwardYears;
+    const rows = await this.db
+      .update(table)
+      .set({
+        details: claim.details,
+        nextAttemptAt: nextAttempt(claim, now),
+        ...(outageUntil ? { outageUntil } : {}),
+      })
+      .where(
+        and(
+          eq(table.awardId, claim.awardId),
+          eq(table.year, claim.year),
+          eq(table.leaseUntil, claim.leaseUntil),
+          sql`${table.leaseUntil} > clock_timestamp()`,
+        ),
+      )
+      .returning({ year: table.year });
+    return rows.length > 0;
+  }
+
+  async releaseHistory({ awardId, year, leaseUntil }: ClaimedAwardYear): Promise<void> {
+    const table = discoverAwardYears;
     await this.db
-      .insert(discoverAwards)
-      .values({ awardId, ...result })
-      .onConflictDoUpdate({ target: discoverAwards.awardId, set: result });
+      .update(table)
+      .set({ leaseUntil: null })
+      .where(and(eq(table.awardId, awardId), eq(table.year, year), eq(table.leaseUntil, leaseUntil)));
+  }
+
+  async history(id: AwardId, years?: number[]): Promise<(AwardYear & { awardId: AwardId })[]> {
+    const table = discoverAwardYears;
+    return this.db
+      .select(historyFields)
+      .from(table)
+      .where(and(eq(table.awardId, id), years && inArray(table.year, years)))
+      .orderBy(desc(table.year));
+  }
+
+  async historyCatalog(id?: AwardId, includeIdentifiers = false, from?: number, limit?: number): Promise<AwardCatalogYear[]> {
+    const table = discoverAwardYears;
+    const books = includeIdentifiers
+      ? sql<AwardCatalogBook[]>`(
+      select jsonb_agg(book || jsonb_build_object(
+        'audibleId', ${table.details}->(position::integer - 1)->'metadata'->'audibleId',
+        'isbn13', ${table.details}->(position::integer - 1)->'metadata'->'isbn13'
+      ) order by position)
+      from jsonb_array_elements(${table.books}) with ordinality as listed(book, position)
+    )`
+      : table.books;
+    const query = this.db
+      .select({ awardId: table.awardId, year: table.year, books })
+      .from(table)
+      .where(and(id ? eq(table.awardId, id) : inArray(table.awardId, ids), from === undefined ? undefined : sql`${table.year} <= ${from}::bigint`))
+      .orderBy(desc(table.year));
+    return limit === undefined ? query : query.limit(limit);
+  }
+
+  async latestCatalog(id?: AwardId): Promise<AwardCatalogYear[]> {
+    const table = discoverAwards;
+    return this.db
+      .select({
+        awardId: table.awardId,
+        year: sql<number>`${table.year}`,
+        books: sql<AwardCatalogBook[]>`${table.books}`,
+      })
+      .from(table)
+      .where(
+        and(id ? eq(table.awardId, id) : inArray(table.awardId, ids), isNotNull(table.refreshedAt), isNotNull(table.year), isNotNull(table.books)),
+      );
   }
 
   async recordFailure(id: AwardId, retryAt: Date): Promise<void> {
@@ -88,7 +255,19 @@ export class AwardStoreRepository {
 type AwardRow = Pick<typeof discoverAwards.$inferSelect, 'awardId' | 'year' | 'items' | 'refreshedAt'>;
 
 function decode(rows: AwardRow[]): StoredAward[] {
-  return rows.flatMap(({ awardId, year, items, refreshedAt }) =>
-    year === null || items === null || refreshedAt === null ? [] : [{ awardId, year, items: JSON.parse(items) as AwardItem[], refreshedAt }],
-  );
+  return rows.flatMap(({ awardId, year, items, refreshedAt }) => {
+    if (year === null || items === null || refreshedAt === null) return [];
+    const saved = JSON.parse(items) as AwardItem[] | { items: AwardItem[]; older: OlderYear };
+    const { items: entries, older } = Array.isArray(saved) ? { items: saved, older: undefined } : saved;
+    return [
+      {
+        awardId,
+        year,
+        // Items saved before awards had a language lack one.
+        items: entries.map((entry) => ({ ...entry, item: { ...entry.item, language: AWARD_LANGUAGE } })),
+        refreshedAt,
+        ...(older ? { older } : {}),
+      },
+    ];
+  });
 }

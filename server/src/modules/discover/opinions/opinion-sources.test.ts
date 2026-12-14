@@ -1,0 +1,310 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { MemoryDiscoverCache } from '../discover-cache';
+import { DiscoverTitlesService } from '../discover-titles.service';
+import { GuardianClient } from '../lists/guardian.client';
+import { AudibleSimilarClient } from '../providers/audible-similar.client';
+import audibleFixture from './__fixtures__/audible-reviews-project-hail-mary.json';
+import { AudibleOpinionsService } from './audible-opinions.service';
+import { guardianOpinions } from './guardian-opinions';
+
+const book = { title: 'Project Hail Mary', author: 'Andy Weir' };
+const asin = 'B08G9PRS1K';
+const fetchMock = vi.fn<typeof fetch>();
+
+function catalogProduct(title: string, author: string, id: string) {
+  return { asin: id, title, authors: [{ name: author }] };
+}
+
+function createAudible() {
+  const client = new AudibleSimilarClient();
+  return new AudibleOpinionsService(client, new DiscoverTitlesService(client, new MemoryDiscoverCache()));
+}
+
+function guardianRow(id: string, title: string, bodyText: string, starRating?: string) {
+  return {
+    webTitle: title,
+    webUrl: `https://www.theguardian.com/books/${id}`,
+    webPublicationDate: '2026-01-01T12:00:00Z',
+    fields: { bodyText, starRating },
+  };
+}
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('Audible opinions', () => {
+  it('parses the supplied response and requests helpful and critical reviews with the same catalog transport', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(Response.json(audibleFixture)));
+    const answer = await createAudible().get({ ...book, audibleId: asin }, 'com');
+    expect(answer?.rating).toEqual({ rating: 4.9, count: 318946, url: `https://www.audible.com/pd/${asin}` });
+    expect(answer?.helpful).toHaveLength(6);
+    expect(answer?.readers).toEqual({
+      positive: 98,
+      mixed: 1,
+      negative: 1,
+      count: 318946,
+      counts: { positive: 312894, mixed: 4193, negative: 1859 },
+    });
+    expect(answer?.helpful[0]).toEqual({
+      id: audibleFixture.customer_reviews[0].id,
+      title: audibleFixture.customer_reviews[0].title.trim(),
+      body: expect.any(String),
+      ratings: { overall: 5, story: 5, performance: 5 },
+      submittedAt: '2021-06-25T02:12:24Z',
+    });
+    expect(answer?.helpful[0].body).toBeTruthy();
+    const urls = fetchMock.mock.calls.map(([url]) => url as URL);
+    expect(urls.map(({ pathname }) => pathname)).toEqual(Array(2).fill(`/1.0/catalog/products/${asin}/reviews`));
+    expect(urls.map(({ searchParams }) => Object.fromEntries(searchParams))).toEqual(
+      [
+        ['MostHelpful', '50'],
+        ['MostCritical', '20'],
+      ].map(([sort_by, num_results]) => ({ num_results, response_groups: 'review_attrs,rating', sort_by })),
+    );
+  });
+
+  it('uses the US store once when the configured store has fewer than five distinct reviews', async () => {
+    fetchMock.mockImplementation((input) =>
+      Promise.resolve(
+        Response.json(
+          (input as URL).hostname === 'api.audible.co.uk'
+            ? { ...audibleFixture, customer_reviews: audibleFixture.customer_reviews.slice(0, 4) }
+            : audibleFixture,
+        ),
+      ),
+    );
+    const answer = await createAudible().get({ ...book, audibleId: asin }, 'co.uk');
+    expect(answer?.rating?.url).toBe(`https://www.audible.com/pd/${asin}`);
+    expect(fetchMock.mock.calls.map(([url]) => (url as URL).hostname)).toEqual([
+      'api.audible.co.uk',
+      'api.audible.co.uk',
+      'api.audible.com',
+      'api.audible.com',
+    ]);
+  });
+
+  it('returns at most five critical reviews, not filled up with more, when helpful reviews are unavailable', async () => {
+    const critical = audibleFixture.customer_reviews.map((review) => ({ ...review, ratings: { ...review.ratings, overall_rating: 1 } }));
+    fetchMock
+      .mockResolvedValueOnce(Response.json({ ...audibleFixture, customer_reviews: [] }))
+      .mockResolvedValueOnce(Response.json({ ...audibleFixture, customer_reviews: critical }));
+    const answer = await createAudible().get({ ...book, audibleId: asin }, 'com');
+    expect(answer?.reviews).toHaveLength(5);
+    expect(answer?.reviews?.[0]).toMatchObject({ kind: 'critical', title: critical[0].title.trim(), rating: 1 });
+    expect(answer?.reviews?.every(({ kind }) => kind === 'critical')).toBe(true);
+  });
+
+  it('shows ten helpful and five critical reviews and keeps 25 and 15 for the summary', async () => {
+    const many = (prefix: string, overall: number, count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        ...audibleFixture.customer_reviews[1],
+        id: `${prefix}-${index}`,
+        ratings: { overall_rating: overall, story_rating: overall, performance_rating: overall },
+      }));
+    fetchMock
+      .mockResolvedValueOnce(Response.json({ ...audibleFixture, customer_reviews: many('h', 5, 50) }))
+      .mockResolvedValueOnce(Response.json({ ...audibleFixture, customer_reviews: many('c', 2, 20) }));
+    const answer = await createAudible().get({ ...book, audibleId: asin }, 'com');
+    expect(answer?.reviews?.map(({ kind }) => kind)).toEqual([...Array(10).fill('helpful'), ...Array(5).fill('critical')]);
+    expect(answer?.helpful).toHaveLength(25);
+    expect(answer?.critical).toHaveLength(15);
+  });
+
+  it('looks up the title and author without an ASIN and skips unrelated search hits', async () => {
+    fetchMock.mockImplementation((input) =>
+      Promise.resolve(
+        Response.json(
+          (input as URL).pathname.endsWith('/reviews')
+            ? { ...audibleFixture, rating: null }
+            : { products: [catalogProduct(book.title, 'Another Author', 'B000000001'), catalogProduct(book.title, book.author, asin)] },
+        ),
+      ),
+    );
+    const answer = await createAudible().get(book, 'com');
+    expect(answer?.rating).toBeNull();
+    expect(answer?.critical).toHaveLength(6);
+    const urls = fetchMock.mock.calls.map(([url]) => url as URL);
+    expect(Object.fromEntries(urls[0].searchParams)).toMatchObject(book);
+    expect(urls.slice(1).every(({ pathname }) => pathname.includes(asin))).toBe(true);
+  });
+
+  it('does not use a title match by a different author', async () => {
+    fetchMock.mockResolvedValue(Response.json({ products: [catalogProduct(book.title, 'Another Author', asin)] }));
+    await expect(createAudible().get(book, 'com')).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Guardian opinions', () => {
+  it("shows only this book's entry from a short-reviews round-up, not its standfirst about every book", () => {
+    const body =
+      'First Novel Ann Author Fourth Estate, £14.99, pp352 A moving first book about a family. It drags in the middle. ' +
+      'Second Book: What Should We Save? B.K. Writer Profile Books, £14.99, pp256 An illuminating study of rivers. ' +
+      'Crying in H Mart: A Memoir Michelle Zauner Picador, £9.99, pp256 (paperback) Zauner remembers the food of her childhood. A raw and tender portrayal of grief. ' +
+      '• To order these books go to guardianbookshop.com.';
+    const row = guardianRow('in-brief', 'In brief: First Novel, Second Book, Crying in H Mart – review', body);
+    const [result] = guardianOpinions([{ ...row, fields: { ...row.fields, trailText: 'A family drama; rivers; and grief through food' } }], {
+      title: 'Crying in H Mart',
+      author: 'Michelle Zauner',
+    });
+    expect(result.review.excerpt).toBe('Zauner remembers the food of her childhood. A raw and tender portrayal of grief.');
+    expect(result.excerpt).toBe(result.review.excerpt);
+    const [first] = guardianOpinions([row], { title: 'First Novel', author: 'Ann Author' });
+    expect(first.review.excerpt).toBe('A moving first book about a family. It drags in the middle.');
+    const [second] = guardianOpinions([row], { title: 'Second Book', author: 'B.K. Writer' });
+    expect(second.review.excerpt).toBe('An illuminating study of rivers.');
+  });
+
+  it('shows no standfirst for a round-up headline that lists several books when no entry is found', () => {
+    const row = guardianRow(
+      'in-brief-2',
+      'In brief: First Novel, Crying in H Mart – review',
+      'Short notices of new books, among them a memoir by Michelle Zauner.',
+    );
+    const [result] = guardianOpinions([{ ...row, fields: { ...row.fields, trailText: 'A family drama and grief through food' } }], {
+      title: 'Crying in H Mart',
+      author: 'Michelle Zauner',
+    });
+    expect(result.review.excerpt).toBeNull();
+  });
+
+  it('skips a round-up that names the book only in passing, and keeps one that lists it as reviewed', () => {
+    const passing = guardianRow(
+      'roundup-1',
+      'The best recent science fiction and fantasy – reviews roundup',
+      'Project Hail Mary by Andy Weir (Del Rey). The author of The Martian returns with another lone scientist in trouble.',
+    );
+    const listed = guardianRow(
+      'roundup-2',
+      'The best science fiction of the year',
+      'The Martian by Andy Weir (Del Rey). A stranded astronaut science-solves his way home, with jokes.',
+    );
+    const results = guardianOpinions(
+      [{ ...passing, fields: { ...passing.fields, trailText: 'Project Hail Mary by Andy Weir; Widowland by CJ Carey' } }, listed],
+      {
+        title: 'The Martian',
+        author: 'Andy Weir',
+      },
+    );
+    expect(results.map(({ review }) => review.url)).toEqual(['https://www.theguardian.com/books/roundup-2']);
+    expect(results[0].review.excerpt).toBe('The Martian by Andy Weir (Del Rey). A stranded astronaut science-solves his way home, with jokes.');
+    expect(results[0].excerpt).toContain('stranded astronaut');
+  });
+
+  it('cuts this book\'s entry from a round-up run together as "Title by Author (Publisher, £price) Review."', () => {
+    const body =
+      'Action-packed as well as thought-provoking, this is one of the best science-fiction books of the year. ' +
+      'When There Are Wolves Again by EJ Swift (Arcadia, £20) Like Swift’s previous novel, this book is powered by a love of nature. ' +
+      'Evocative and beautifully written, it inspires as an argument for rewilding in Britain. ' +
+      'The White Octopus Hotel by Alexandra Bell (Del Rey, £18.99) Eve has grown up feeling responsible for her sister’s death. ' +
+      'Last Book by Cy Third (Tor, £9.99) Fine.';
+    const row = guardianRow('sf-roundup-3', 'The best recent science fiction, fantasy and horror – review roundup', body);
+    const [wolves] = guardianOpinions([row], { title: 'When There Are Wolves Again', author: 'E. J. Swift' });
+    expect(wolves.review.excerpt).toBe(
+      'Like Swift’s previous novel, this book is powered by a love of nature. Evocative and beautifully written, it inspires as an argument for rewilding in Britain.',
+    );
+    const [octopus] = guardianOpinions([row], { title: 'The White Octopus Hotel', author: 'Alexandra Bell' });
+    expect(octopus.review.excerpt).toBe('Eve has grown up feeling responsible for her sister’s death.');
+  });
+
+  it('shows nothing from a round-up paragraph that only mentions the book after other text', () => {
+    const body = 'Also out this month, and worth a look: When There Are Wolves Again by EJ Swift (Arcadia, £20), plus three more.';
+    const row = guardianRow('sf-roundup-2', 'The best recent science fiction – review roundup', body);
+    const [result] = guardianOpinions([row], { title: 'When There Are Wolves Again', author: 'E. J. Swift' });
+    expect(result.review.excerpt).toBeNull();
+  });
+
+  it("does not take another book's review for this one when it names this book in passing", () => {
+    const sequel = guardianRow(
+      'phm',
+      'Project Hail Mary by Andy Weir review – lost in space',
+      'Andy Weir’s The Martian was a phenomenon. This new book is weaker and the jokes grate.',
+      '2',
+    );
+    expect(
+      guardianOpinions([{ ...sequel, fields: { ...sequel.fields, trailText: 'A lone astronaut wakes up' } }], {
+        title: 'The Martian',
+        author: 'Andy Weir',
+      }),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ['The Hunger Games', 'Suzanne Collins', 'Sunrise on the Reaping by Suzanne Collins review – The Hunger Games prequel'],
+    ['Dune', 'Frank Herbert', 'Dune Messiah by Frank Herbert review – the desert again'],
+    ['The Ministry for the Future', 'Kim Stanley Robinson', 'The Ministry for the Future meets cli-fi: Another Book by Jane Doe review'],
+  ])('does not match %s to a headline that reviews another book', (title, author, headline) => {
+    const row = guardianRow('other', headline, 'The author returns.', '3');
+    expect(guardianOpinions([{ ...row, fields: { ...row.fields, trailText: 'Another story' } }], { title, author })).toEqual([]);
+  });
+
+  it('keeps a round-up that lists the book in its body, without the round-up stars', () => {
+    const row = guardianRow('roundup-3', 'The best science fiction of the year', 'The Martian by Andy Weir (Del Rey). A stranded astronaut.', '4');
+    expect(guardianOpinions([row], { title: 'The Martian', author: 'Andy Weir' })).toMatchObject([{ review: { stars: null } }]);
+  });
+
+  it('does not join a sentence ending in ! or ? onto the next book in a short-reviews round-up', () => {
+    const body =
+      'Moon Book Ann Writer Gollancz, £16.99, pp400 A space romp. Fans of Andy Weir’s The Martian will love it! ' +
+      'Deep Sea Bo Fisher Orbit, £9.99, pp300 (paperback) A submarine thriller that sinks. ' +
+      'Third One Cy Third Tor, £20, pp200 Fine. • To order';
+    const row = guardianRow('ib', 'In brief: Moon Book, Deep Sea, Third One – review', body);
+    expect(guardianOpinions([row], { title: 'The Martian', author: 'Andy Weir' })).toEqual([]);
+    expect(guardianOpinions([row], { title: 'Deep Sea', author: 'Bo Fisher' })[0].review.excerpt).toBe('A submarine thriller that sinks.');
+    expect(guardianOpinions([row], { title: 'Moon Book', author: 'Ann Writer' })[0].review.excerpt).toBe(
+      'A space romp. Fans of Andy Weir’s The Martian will love it!',
+    );
+  });
+
+  it.each(['Tchaikovsky, Adrian', 'Adrian Tchaikovsky Jr.'])('reads the surname from the author credit %s', (author) => {
+    const row = guardianRow('cot', 'Children of Time review – spiders in space', 'Tchaikovsky builds a world.', '4');
+    expect(guardianOpinions([row], { title: 'Children of Time', author })).toMatchObject([{ review: { stars: 4 } }]);
+  });
+
+  it('searches the books review tag with the quoted title and leaves the API key in the header', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ response: { results: [] } }));
+    const client = new GuardianClient({ guardianApiKey: 'example-key' });
+    await expect(client.reviews(book.title)).resolves.toEqual([]);
+    const [[url, options]] = fetchMock.mock.calls;
+    expect(Object.fromEntries((url as URL).searchParams)).toEqual({
+      q: '"Project Hail Mary"',
+      section: 'books',
+      tag: 'tone/reviews',
+      'show-fields': 'starRating,trailText,bodyText',
+      'page-size': '5',
+    });
+    expect((url as URL).href).not.toContain('example-key');
+    expect(options?.headers).toMatchObject({ 'api-key': 'example-key' });
+    await expect(new GuardianClient({ guardianApiKey: null }).reviews(book.title)).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it.each(['Books of the month', 'Emma by Jane Austen and other books'])(
+    'filters unrelated books and extracts the body mention from %s',
+    (headline) => {
+      const title = 'Emma';
+      const paragraph = `Jane Austen’s Emma is sharp and funny. ${'The critic discusses the novel. '.repeat(85)}`;
+      const roundup = guardianRow('roundup', headline, `${'Unrelated introduction. '.repeat(120)}\n\n${paragraph}\n\nMore unrelated books.`);
+      const rows = [
+        guardianRow('wrong-book', 'Emma by another author', 'A completely different book.'),
+        guardianRow('substring', 'Emmaline by Jane Austen', 'A title substring.'),
+        roundup,
+        guardianRow('review', 'Emma: review', 'A dedicated review of Jane Austen’s enduring novel.', '4'),
+        guardianRow('extra', 'Emma by Jane Austen: another review', 'Another dedicated review.'),
+      ];
+      const results = guardianOpinions(rows, { title, author: 'Jane Austen' });
+      expect(results.map(({ review }) => review)).toMatchObject([
+        { source: 'guardian', url: roundup.webUrl, stars: null },
+        { source: 'guardian', url: rows[3].webUrl, stars: 4 },
+      ]);
+      expect(results[0].excerpt).toContain('Jane Austen’s Emma is sharp and funny.');
+      expect(results[0].excerpt.length).toBeLessThanOrEqual(2_000);
+      expect(results[0].excerpt).not.toMatch(/Unrelated introduction|More unrelated books/);
+    },
+  );
+});

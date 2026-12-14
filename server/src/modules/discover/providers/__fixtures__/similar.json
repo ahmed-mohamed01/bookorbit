@@ -15,7 +15,18 @@
       "publisher_summary": "<p>Epic fantasy.</p>",
       "is_adult_product": false,
       "content_delivery_type": "SinglePartBook",
-      "rating": { "overall_distribution": { "num_ratings": 1200 } }
+      "rating": { "overall_distribution": { "average_rating": 4.7, "num_ratings": 1200 } },
+      "category_ladders": [
+        {
+          "ladder": [
+            { "id": "18580606011", "name": "Science Fiction & Fantasy" },
+            { "id": "18580607011", "name": "Fantasy" },
+            { "id": "18580609011", "name": "Epic" }
+          ],
+          "root": "Genres"
+        },
+        { "ladder": [{ "id": "18574426011", "name": "Literature & Fiction" }], "root": "Genres" }
+      ]
     }
   ]
 }

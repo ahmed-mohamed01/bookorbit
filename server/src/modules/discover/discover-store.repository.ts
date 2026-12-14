@@ -1,17 +1,20 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lt, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
 import type { BuildResult } from './discover-builder.service';
-import type { DiscoverCache, DiscoverCacheKind } from './discover-cache';
-import { DISCOVER_CACHE_TTL_MS } from './discover.constants';
+import { cacheTtlMs, KEPT_CACHE_KINDS, KEPT_FOUND_CACHE_KINDS, longestTtlMs, type DiscoverCache, type DiscoverCacheKind } from './discover-cache';
+import { DISCOVER_CLAIM_LEASE_MS, DISCOVER_MAX_BUILD_AGE_MS, DISCOVER_SOURCE_FAILURE_RETRY_MS } from './discover.constants';
 import type { BuiltSection } from './pipeline/pick-scoring';
-import type { WorkRef } from './pipeline/work-identity';
+import type { DismissedWork } from './pipeline/dismissed-work';
 import { discoverDismissals, discoverProviderCache, discoverUserState } from './schema/discover.schema';
 
-const BUILD_INTERVAL_MS = 24 * 60 * 60 * 1000;
-const CLAIM_LEASE_MINUTES = 60;
+/** Picks are rebuilt weekly; rating, finishing or dismissing a book asks for a rebuild sooner. */
+const BUILD_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+const CLAIM_LEASE_MINUTES = DISCOVER_CLAIM_LEASE_MS / 60_000;
+// A deferred user keeps the time of the claim, so the wait can start as late as the end of the lease.
+const LONGEST_HOLD_SECONDS = (DISCOVER_CLAIM_LEASE_MS + DISCOVER_SOURCE_FAILURE_RETRY_MS) / 1000;
 
 export interface DiscoverUserState extends Omit<typeof discoverUserState.$inferSelect, 'sections'> {
   sections: BuiltSection[] | null;
@@ -22,30 +25,55 @@ export class DiscoverStoreRepository implements DiscoverCache {
   constructor(@Inject(DB) private readonly db: NodePgDatabase) {}
 
   async get<T>(kind: DiscoverCacheKind, domain: string, key: string): Promise<T | undefined> {
+    return (await this.getMany<T>(kind, domain, [key])).get(key);
+  }
+
+  async getMany<T>(kind: DiscoverCacheKind, domain: string, keys: string[]): Promise<Map<string, T>> {
+    const found = new Map<string, T>();
+    if (keys.length === 0) return found;
     const cache = discoverProviderCache;
-    const cutoff = new Date(Date.now() - DISCOVER_CACHE_TTL_MS);
-    const [row] = await this.db
-      .select({ payload: cache.payload })
+    const now = Date.now();
+    const cutoff = new Date(now - longestTtlMs(kind));
+    const rows = await this.db
+      .select({ key: cache.key, payload: cache.payload, fetchedAt: cache.fetchedAt })
       .from(cache)
-      .where(and(eq(cache.kind, kind), eq(cache.domain, domain), eq(cache.key, key), gt(cache.fetchedAt, cutoff)));
-    return row && (JSON.parse(row.payload) as T);
+      .where(and(eq(cache.kind, kind), eq(cache.domain, domain), inArray(cache.key, keys), gt(cache.fetchedAt, cutoff)));
+    for (const { key, payload, fetchedAt } of rows) {
+      const value = JSON.parse(payload) as T;
+      if (now - fetchedAt.getTime() < cacheTtlMs(kind, value)) found.set(key, value);
+    }
+    return found;
   }
 
   async set(kind: DiscoverCacheKind, domain: string, key: string, value: unknown): Promise<void> {
+    await this.setMany(kind, domain, new Map([[key, value]]));
+  }
+
+  async setMany(kind: DiscoverCacheKind, domain: string, values: ReadonlyMap<string, unknown>): Promise<void> {
+    if (values.size === 0) return;
     const cache = discoverProviderCache;
-    const payload = JSON.stringify(value);
     const fetchedAt = new Date();
     await this.db
       .insert(cache)
-      .values({ kind, domain, key, payload, fetchedAt })
+      .values([...values].map(([key, value]) => ({ kind, domain, key, payload: JSON.stringify(value), fetchedAt })))
       .onConflictDoUpdate({
         target: [cache.kind, cache.domain, cache.key],
         set: { payload: sql`excluded.payload`, fetchedAt: sql`excluded.fetched_at` },
       });
   }
 
+  /** Deletes entries older than `before`, except the kinds kept until they are replaced. */
   async purgeCache(before: Date): Promise<void> {
-    await this.db.delete(discoverProviderCache).where(lt(discoverProviderCache.fetchedAt, before));
+    const cache = discoverProviderCache;
+    await this.db
+      .delete(cache)
+      .where(
+        and(
+          lt(cache.fetchedAt, before),
+          notInArray(cache.kind, [...KEPT_CACHE_KINDS]),
+          or(ne(cache.kind, KEPT_FOUND_CACHE_KINDS[0]), eq(cache.payload, 'null')),
+        ),
+      );
   }
 
   async getState(userId: number): Promise<DiscoverUserState | null> {
@@ -57,16 +85,32 @@ export class DiscoverStoreRepository implements DiscoverCache {
   async saveBuild(userId: number, result: BuildResult, startedAt: Date, at: Date): Promise<void> {
     const state = discoverUserState;
     const sections = result.state === 'ready' ? JSON.stringify(result.sections) : null;
+    // A page that needs seeds has nothing learned; null clears the last ready build's line.
+    const summary = result.state === 'ready' ? result.summary : result.state === 'needs_seeds' ? null : undefined;
     const generatedAt = result.state === 'source_off' ? null : at;
     const dueAt = new Date(at.getTime() + BUILD_INTERVAL_MS);
+    const oldestShown = new Date(at.getTime() - DISCOVER_MAX_BUILD_AGE_MS);
+    const unlessUnanswered = (column: typeof state.sections | typeof state.generatedAt | typeof state.summary, built: SQL) =>
+      result.state === 'ready' && result.noAnswers
+        ? sql`case when ${state.sections} <> '[]' and ${state.generatedAt} > ${oldestShown.toISOString()}::timestamptz then ${column} else ${built} end`
+        : built;
     await this.db
       .insert(state)
-      .values({ userId, state: result.state, sections, generatedAt, attemptedAt: at, dueAt })
+      .values({ userId, state: result.state, sections, summary, generatedAt, attemptedAt: at, dueAt })
       .onConflictDoUpdate({
         target: state.userId,
         set: {
           state: result.state,
-          ...(result.state === 'source_off' ? {} : { sections, generatedAt }),
+          ...(result.state === 'source_off'
+            ? {}
+            : {
+                // A kept build keeps the summary that describes it.
+                ...(summary !== undefined
+                  ? { summary: result.state === 'ready' && result.noAnswers ? unlessUnanswered(state.summary, sql`excluded.summary`) : summary }
+                  : {}),
+                sections: unlessUnanswered(state.sections, sql`excluded.sections`),
+                generatedAt: unlessUnanswered(state.generatedAt, sql`excluded.generated_at`),
+              }),
           attemptedAt: at,
           // A claim advances due_at by the lease. Only a different due time can represent a new change.
           dueAt: sql`case
@@ -89,6 +133,21 @@ export class DiscoverStoreRepository implements DiscoverCache {
       .update(state)
       .set({ dueAt: at })
       .where(and(eq(state.userId, userId), or(isNull(state.dueAt), gt(state.dueAt, at))));
+  }
+
+  /** Schedules a build for a reader who is waiting, without repeating a running one or cutting short the wait after a failure. */
+  async requestBuild(userId: number, at: Date): Promise<void> {
+    const state = discoverUserState;
+    await this.db
+      .update(state)
+      .set({ dueAt: at })
+      .where(
+        and(
+          eq(state.userId, userId),
+          or(isNull(state.dueAt), gt(state.dueAt, at)),
+          sql`(${state.dueAt} between ${state.attemptedAt} and ${state.attemptedAt} + make_interval(secs => ${LONGEST_HOLD_SECONDS})) is not true`,
+        ),
+      );
   }
 
   async deferDue(userIds: number[], at: Date): Promise<void> {
@@ -130,7 +189,7 @@ export class DiscoverStoreRepository implements DiscoverCache {
     if (limit <= 0) return [];
 
     const state = discoverUserState;
-    const retryAt = new Date(now.getTime() + CLAIM_LEASE_MINUTES * 60 * 1000);
+    const retryAt = new Date(now.getTime() + DISCOVER_CLAIM_LEASE_MS);
     const { rows } = await this.db.execute<Pick<typeof state.$inferSelect, 'userId'>>(sql`
       with due as (
         select user_id
@@ -149,20 +208,20 @@ export class DiscoverStoreRepository implements DiscoverCache {
     return rows.map(({ userId }) => userId);
   }
 
-  async dismissals(userId: number, createdBefore?: Date): Promise<({ workKey: string } & WorkRef)[]> {
+  async dismissals(userId: number, createdBefore?: Date): Promise<({ workKey: string } & DismissedWork)[]> {
     const table = discoverDismissals;
     return this.db
-      .select({ workKey: table.workKey, title: table.title, authors: table.authors })
+      .select({ workKey: table.workKey, title: table.title, authors: table.authors, seriesName: table.seriesName })
       .from(table)
       .where(and(eq(table.userId, userId), createdBefore ? lt(table.createdAt, createdBefore) : undefined));
   }
 
-  async addDismissal(userId: number, work: { workKey: string } & WorkRef): Promise<void> {
+  async addDismissal(userId: number, work: { workKey: string } & DismissedWork): Promise<void> {
     const table = discoverDismissals;
     await this.db
       .insert(table)
       .values({ ...work, userId })
-      .onConflictDoNothing({ target: [table.userId, table.workKey] });
+      .onConflictDoUpdate({ target: [table.userId, table.workKey], set: { seriesName: sql`coalesce(excluded.series_name, ${table.seriesName})` } });
   }
 
   async removeDismissal(userId: number, workKey: string): Promise<void> {

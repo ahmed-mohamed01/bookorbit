@@ -1,11 +1,16 @@
 import { normalizeAudibleDomain } from '../../common/utils/metadata-provider-hosts.utils';
 
 import type { DiscoverCache, DiscoverCacheKind } from './discover-cache';
-import { EXCLUDED_PICK_TITLE_PATTERN, FIRST_SERIES_INDEX } from './discover.constants';
+import { AUDIBLE_PRODUCTS_BATCH_SIZE, DISCOVER_CACHE_VERSION, FIRST_SERIES_INDEX, READER_TITLE_DOMAINS } from './discover.constants';
+import { isOtherEdition } from './pipeline/pick-filter';
 import type { Seed } from './pipeline/seed-selection';
-import { sameWork, stripBracketedParts, workHash } from './pipeline/work-identity';
-import { normalizeDiscoverAsin, type AudibleSimilarClient, type DiscoverTitle } from './providers/audible-similar.client';
+import { sameWork, stripBracketedParts, workHash, workTitleParts } from './pipeline/work-identity';
+import { normalizeDiscoverAsin, opensASeries, type AudibleSimilarClient, type DiscoverTitle } from './providers/audible-similar.client';
 import { DiscoverSourceError } from './providers/discover-source';
+
+function versioned(key: string): string {
+  return `${key}@${DISCOVER_CACHE_VERSION}`;
+}
 
 export class DiscoverTitlesService {
   constructor(
@@ -13,21 +18,30 @@ export class DiscoverTitlesService {
     private readonly cache: DiscoverCache,
   ) {}
 
-  async matchSeed(seed: Seed, domain: string): Promise<DiscoverTitle | null> {
-    return this.lookup('match', domain, workHash(seed), async (region) => {
-      const asin = normalizeDiscoverAsin(seed.audibleId);
-      const matchesSeed = (title: DiscoverTitle) => !EXCLUDED_PICK_TITLE_PATTERN.test(title.title) && sameWork(seed, title);
+  matchSeed(seed: Seed, domain: string): Promise<DiscoverTitle | null> {
+    return this.matchTitle(seed, domain);
+  }
+
+  async matchTitle(seed: Pick<Seed, 'title' | 'authors' | 'audibleId'>, domain: string): Promise<DiscoverTitle | null> {
+    const asin = normalizeDiscoverAsin(seed.audibleId);
+    // With the ID in the key, a book that gets one or has it corrected is looked up again.
+    const key = asin ? `${workHash(seed)}:${asin}` : workHash(seed);
+    return this.lookup('match', domain, key, async (region) => {
+      const matchesSeed = (title: DiscoverTitle) => !isOtherEdition(title) && sameWork(seed, title);
       if (asin) {
         const stored = (await this.client.products([asin], region)).find(matchesSeed);
         if (stored) return stored;
       }
 
       const results = await this.client.search(stripBracketedParts(seed.title), seed.authors[0] ?? '', region);
-      let best: DiscoverTitle | null = null;
-      for (const title of results) {
-        if (matchesSeed(title) && (!best || title.ratingCount > best.ratingCount)) best = title;
-      }
-      return best;
+      const wanted = workTitleParts(seed.title);
+      const isExact = ({ title }: DiscoverTitle) => {
+        const { full, volume } = workTitleParts(title);
+        return full === wanted.full && volume === wanted.volume;
+      };
+      // "Title: Another Story" also passes as "Title", so an exact title goes before a more rated one.
+      const matches = results.filter(matchesSeed).sort((a, b) => Number(isExact(b)) - Number(isExact(a)) || b.ratingCount - a.ratingCount);
+      return matches[0] ?? null;
     });
   }
 
@@ -42,12 +56,59 @@ export class DiscoverTitlesService {
     if (!key) throw new DiscoverSourceError('Invalid Audible ASIN', 'lookup');
     return this.lookup('series', domain, key, async (region) => {
       const entries = await this.client.seriesBooks(key, region);
-      const first = entries.filter(({ sequence }) => sequence === FIRST_SERIES_INDEX).map(({ asin }) => asin);
+      const single = entries.filter(({ sequence }) => sequence === FIRST_SERIES_INDEX);
+      const first = (single.length ? single : entries.filter(({ sequence }) => opensASeries(sequence))).map(({ asin }) => asin);
       return first.length ? this.client.products(first, region) : [];
     });
   }
 
-  private async lookup<T>(kind: DiscoverCacheKind, domain: string, key: string, fetch: (region: string) => Promise<T>): Promise<T> {
+  /**
+   * The reader's own books by Audible ID, as far as Audible answers. Each store knows only its own IDs, and a library can
+   * hold another store's, so what the first one lacks is asked of the others. A failed batch is left out, since only genre
+   * weights use it.
+   */
+  async readerTitles(asins: string[], domain: string): Promise<Map<string, DiscoverTitle>> {
+    const regions = [...new Set([normalizeAudibleDomain(domain), ...READER_TITLE_DOMAINS])];
+    const titles = new Map<string, DiscoverTitle>();
+    let wanted = [...new Set(asins.flatMap((asin) => normalizeDiscoverAsin(asin) ?? []))];
+    for (const region of regions) {
+      if (!wanted.length) break;
+      const { found, unavailable } = await this.storeTitles(wanted, region);
+      for (const [asin, title] of found) titles.set(asin, title);
+      if (unavailable) break;
+      wanted = wanted.filter((asin) => !titles.has(asin));
+    }
+    return titles;
+  }
+
+  private async storeTitles(wanted: string[], region: string): Promise<{ found: Map<string, DiscoverTitle>; unavailable: boolean }> {
+    const cached = await this.cache.getMany<DiscoverTitle | null>('titles', region, wanted.map(versioned));
+    const found = new Map<string, DiscoverTitle>();
+    const missing: string[] = [];
+    for (const asin of wanted) {
+      const title = cached.get(versioned(asin));
+      if (title) found.set(asin, title);
+      else if (title === undefined) missing.push(asin);
+    }
+
+    for (let start = 0; start < missing.length; start += AUDIBLE_PRODUCTS_BATCH_SIZE) {
+      const batch = missing.slice(start, start + AUDIBLE_PRODUCTS_BATCH_SIZE);
+      try {
+        const answers = new Map((await this.client.products(batch, region)).map((title) => [title.asin, title]));
+        // A whole batch of nothing can be a fault at Audible, so it is asked for again next time.
+        if (!answers.size) continue;
+        for (const [asin, title] of answers) found.set(asin, title);
+        await this.cache.setMany('titles', region, new Map(batch.map((asin) => [versioned(asin), answers.get(asin) ?? null])));
+      } catch (error) {
+        if (!(error instanceof DiscoverSourceError)) throw error;
+        if (error.scope === 'source') return { found, unavailable: true };
+      }
+    }
+    return { found, unavailable: false };
+  }
+
+  private async lookup<T>(kind: DiscoverCacheKind, domain: string, unversionedKey: string, fetch: (region: string) => Promise<T>): Promise<T> {
+    const key = versioned(unversionedKey);
     const region = normalizeAudibleDomain(domain);
     const cached = await this.cache.get<T>(kind, region, key);
     if (cached !== undefined) return cached;

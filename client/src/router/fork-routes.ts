@@ -77,6 +77,24 @@ export const forkWebSerialSettingsRoutes: RouteRecordRaw[] = [
 
 export const forkLibraryRoutes: RouteRecordRaw[] = [
   {
+    path: '/discover',
+    name: 'discover',
+    component: () => import('@/features/discover/views/DiscoverView.vue'),
+    meta: { titleRow: true, title: () => t('titles.discover') },
+  },
+  {
+    path: '/discover/list/:id',
+    name: 'discover-header',
+    component: () => import('@/features/discover/views/DiscoverHeaderView.vue'),
+    meta: { titleRow: true, title: () => t('discover.browse.listTitle') },
+  },
+  {
+    path: '/discover/awards/:awardId',
+    name: 'discover-award',
+    component: () => import('@/features/discover/views/DiscoverAwardView.vue'),
+    meta: { titleRow: true, title: () => t('discover.awards.title') },
+  },
+  {
     path: '/monitored',
     redirect: (to) => ({ path: '/watchlist', query: to.query, hash: to.hash }),
   },

@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS "discover_user_state" (
   "user_id" integer PRIMARY KEY REFERENCES "public"."users"("id") ON DELETE CASCADE,
   "state" text NOT NULL,
   "sections" text,
+  "summary" jsonb,
   "generated_at" timestamp with time zone,
   "attempted_at" timestamp with time zone,
   "due_at" timestamp with time zone,
@@ -25,8 +26,18 @@ CREATE TABLE IF NOT EXISTS "discover_dismissals" (
   "work_key" text NOT NULL,
   "title" text NOT NULL,
   "authors" jsonb NOT NULL,
+  "series_name" text,
   "created_at" timestamp with time zone NOT NULL DEFAULT now(),
   PRIMARY KEY ("user_id", "work_key")
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_browse_settings" (
+  "user_id" integer PRIMARY KEY REFERENCES "public"."users"("id") ON DELETE CASCADE,
+  "sources_off" text[] NOT NULL DEFAULT '{}',
+  "awards_off" text[] NOT NULL DEFAULT '{}',
+  "page_size" integer NOT NULL DEFAULT 20,
+  "library_id" integer,
+  "updated_at" timestamp with time zone NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "discover_awards" (
@@ -35,6 +46,78 @@ CREATE TABLE IF NOT EXISTS "discover_awards" (
   "items" text,
   "refreshed_at" timestamp with time zone,
   "attempted_at" timestamp with time zone,
-  "due_at" timestamp with time zone NOT NULL
+  "due_at" timestamp with time zone NOT NULL,
+  "books" jsonb
+);
+--> statement-breakpoint
+ALTER TABLE "discover_awards" ADD COLUMN IF NOT EXISTS "books" jsonb;
+--> statement-breakpoint
+UPDATE "discover_awards" award
+SET "books" = coalesce((
+  SELECT jsonb_agg(jsonb_build_object(
+    'title', entry->'item'->'title',
+    'authors', entry->'item'->'authors',
+    'result', entry->'item'->'reason'->'result',
+    'audibleId', entry->'item'->'audibleId',
+    'isbn13', entry->'item'->'isbn13'
+  ) ORDER BY position)
+  FROM jsonb_array_elements(CASE
+    WHEN jsonb_typeof(award.items::jsonb) = 'array' THEN award.items::jsonb
+    WHEN jsonb_typeof(award.items::jsonb->'items') = 'array' THEN award.items::jsonb->'items'
+    ELSE '[]'::jsonb
+  END) WITH ORDINALITY AS listed(entry, position)
+), '[]'::jsonb), "due_at" = now()
+WHERE award.books IS NULL AND award.refreshed_at IS NOT NULL AND pg_input_is_valid(award.items, 'jsonb');
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_award_years" (
+  "award_id" text NOT NULL,
+  "year" integer NOT NULL,
+  "books" jsonb NOT NULL,
+  "details" jsonb NOT NULL,
+  "next_attempt_at" timestamp with time zone,
+  "lease_until" timestamp with time zone,
+  "outage_until" timestamp with time zone,
+  PRIMARY KEY ("award_id", "year")
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "discover_award_years_pending_idx" ON "discover_award_years" ("year" DESC, "award_id") WHERE "next_attempt_at" IS NOT NULL;
+--> statement-breakpoint
+ALTER TABLE "discover_dismissals" ADD COLUMN IF NOT EXISTS "series_name" text;
+--> statement-breakpoint
+ALTER TABLE "discover_user_state" ADD COLUMN IF NOT EXISTS "summary" jsonb;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_lists" (
+  "list_id" text PRIMARY KEY,
+  "source" text NOT NULL,
+  "title" text NOT NULL,
+  "lane" text,
+  "url" text NOT NULL,
+  "year" integer,
+  "published_at" timestamp with time zone,
+  "refreshed_at" timestamp with time zone,
+  "attempted_at" timestamp with time zone,
+  "due_at" timestamp with time zone NOT NULL,
+  "failed_since" timestamp with time zone,
+  "lease_until" timestamp with time zone,
+  "books" jsonb NOT NULL,
+  "details" jsonb NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_list_budget" (
+  "source" text PRIMARY KEY,
+  "state" jsonb NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_exposures" (
+  "user_id" integer NOT NULL REFERENCES "public"."users"("id") ON DELETE CASCADE,
+  "work_key" text NOT NULL,
+  "shown_days" integer NOT NULL DEFAULT 0,
+  "last_shown_on" date,
+  "first_offered_at" timestamp with time zone,
+  "last_offered_at" timestamp with time zone,
+  "requested_at" timestamp with time zone,
+  "rest_until" timestamp with time zone,
+  "skipped" boolean NOT NULL DEFAULT false,
+  PRIMARY KEY ("user_id", "work_key")
 );
 `;

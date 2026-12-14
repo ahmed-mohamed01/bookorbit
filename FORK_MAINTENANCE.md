@@ -1065,21 +1065,43 @@ book-move and scanner paths the slot and flag cascade together.
 
 ### Discover personal picks hooks
 
-Measured with `git diff -w --numstat upstream/main`.
+Measured with `git diff -w --numstat upstream/main`; the After column was measured again on 2026-12-13.
 
-| File                             | Before |  After | Hook                                        |
-| -------------------------------- | -----: | -----: | ------------------------------------------- |
-| `packages/types/src/index.ts`    |   15/3 |   16/3 | Re-exports the Discover response contract.  |
-| `packages/types/src/app-info.ts` |   2/16 |   6/14 | Advertises `discover` in `SERVER_FEATURES`. |
-| `server/src/app.module.ts`       |   22/0 |   24/0 | Imports and registers `DiscoverModule`.     |
-| `scripts/e2e/suite-registry.mjs` | 28/112 | 30/112 | Imports and registers the Discover suite.   |
+| File                                      |    Before |     After | Hook                                                                                              |
+| ----------------------------------------- | --------: | --------: | ------------------------------------------------------------------------------------------------- |
+| `packages/types/src/index.ts`             |      15/3 |      17/3 | Re-exports Discover responses, including the award catalog and mentions.                          |
+| `packages/types/src/app-info.ts`          |      2/16 |      7/21 | Advertises `discover` in `SERVER_FEATURES`.                                                       |
+| `server/src/app.module.ts`                |      22/0 |      24/0 | Imports and registers `DiscoverModule`.                                                           |
+| `scripts/e2e/suite-registry.mjs`          |    28/112 |    80/113 | Imports and registers the Discover suite.                                                         |
+| `uncovered-routes.fork.json`              |     193/0 |     195/0 | Records both Discover browse routes under the shared guards.                                      |
+| `client/src/router/fork-routes.ts`        |     132/0 |     138/0 | Registers the lazy full-list view in the existing fork routes spread.                             |
+| `client/src/composables/useSidebarNav.ts` |      28/1 |      37/1 | Adds the Discover row first in Browse, active in the award archive.                               |
+| `client/src/locales/en.json`              | 4613/2490 | 4618/2490 | Adds the Discover full-list title, back link, not-found message and the Awards heading and tally. |
+
+The AI registration is included in the table below. Before and after use the starting worktree and
+the updated worktree against `upstream/main`. Git's default alignment of repetitive locale JSON
+affects the total. This change replaces seven English AI locale lines in place.
+
+| File                                                     |    Before |     After | Hook                                                              |
+| -------------------------------------------------------- | --------: | --------: | ----------------------------------------------------------------- |
+| `packages/types/src/ai.ts`                               |      16/1 |      16/1 | Registers `discover-opinions` as a per-reader fast-slot request.  |
+| `client/src/locales/en.json`                             | 4579/2491 | 4579/2491 | Displays Book opinion summaries and its review-text privacy copy. |
+| `client/src/features/ai/lib/ai-settings-ui.ts`           |       3/1 |       3/1 | Maps `discover-opinions` to the existing feature icon.            |
+| `server/src/modules/ai/ai.setup-flow.test.ts`            |       1/1 |       1/1 | Expects six rows, including the book opinion summaries row.       |
+| `client/src/composables/__tests__/useSidebarNav.spec.ts` |      54/2 |      69/3 | Covers placement, custom layouts and active state in the archive. |
+| `client/src/router/__tests__/route-meta-title.spec.ts`   |       0/0 |      14/0 | Checks both routes and title rows.                                |
 
 The API, Audible lookups, cache, filtering, scoring, per-user build, refresh scheduler, ownership
-annotation, dismissal aging, award rows, preview and table bootstrap live in fork-owned files. Discover
+annotation, awards, curated lists, learning, rating strip, preview and table bootstrap live in fork-owned files. Discover
 uses the existing global guards and the services exported by the achievement, library, metadata fetch,
-metadata preferences and book request modules. Its routes are recorded in the fork authorization inventory gap
-(`server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json`).
-Lookup failure handling, retry ordering and dismissal scheduling live in the fork-owned module.
+metadata preferences and book request modules. The routes are recorded in the fork authorization
+inventory gap (`server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json`).
+The Discover e2e spec covers authentication for the award catalog and rating skip routes.
+Curated list refresh, genre rows, learning, rating skips, Goodreads votes and section source labels add no upstream hooks. The web UI
+lives in the fork-owned Discover feature; its messages are under `discover` in `client/src/locales/en.json`. Rating uses the existing book endpoint
+and achievement event.
+The Highly recommended browse ranking, award index extension and Guardian year grouping are fork-owned
+and add no upstream hooks.
 
 ### Late completion sweep and Watchlist pairing hooks
 
@@ -1927,69 +1949,168 @@ request names the book.
 
 ## Discover personal picks overlay
 
-Discover recommends Audible catalog titles based on each reader's finished and rated books. The
+Discover recommends catalog and curated titles based on each reader's finished and rated books. The
 fork owns `server/src/modules/discover/` (API, catalog pipeline, storage and scheduling) and
 `packages/types/src/discover.ts` (the response contract). The pure pipeline matches works with the shared title helpers and selects seeds from one user's reading rows, folding
 editions by database group key or by title and author, preferring the proper edition's title and
-Audible ID. Work matching ignores leading English articles and trailing edition phrases. The shared
-types barrel has one fork export for the response contract.
+Audible ID. Work matching ignores leading English articles and trailing edition phrases. Two titles
+whose brackets hold different volume, book or part numbers are different works, and that number is part
+of the work key; a title without one still matches either. The shared types barrel has one fork export for the response contract.
+
+The Highly recommended browse draft combines work mentions across the browse list window and the
+award archive. A work needs at least three distinct sources. NPR, Goodreads Choice, the Guardian,
+and each award ID count once. The draft ranks works by source count and then newest mention. Its
+source labels show each award's strongest result and newest year for that result, and each list
+source's newest year. The award index exposes its catalog books so works can qualify through awards
+alone. A list with no usable year still counts as a source without contributing to recency.
+
+The Discover settings routes save hidden sources and awards, page size, and the selected library
+per reader in the fork-owned `discover_browse_settings` table. The routes add no upstream hooks.
+
+`GET /discover/browse` searches, sorts and pages the historical list headers and newest award years.
+It has eight books per preview and keeps the rate strip, learning summary and pinned picks on page one.
+The learning summary uses the same reader and content visibility checks as the legacy endpoint.
+List headers on the browse page include every book on the list in Show all, unlike the legacy rows.
+`GET /discover/browse/headers/:id` serves 50 books per page. Both routes annotate reader state and
+attach saved opinion sentiment for returned books. The library picker scopes ownership to an
+accessible library, falling back to all accessible libraries for a stale ID. A serialized fixture
+guards the legacy `GET /discover` response and its existing list window.
+Each header also says where its books come from, with no later fetch: personal rows carry `sources`
+and a genre row its `lane`, and award headers carry `about`, the award's one-line summary. Clients
+word the line under the title; list headers need no field, as their source and year say it.
+
+The web browse API adapter and composable are fork-owned and add no upstream hooks. The composable
+keeps page, sort, search and explicit library selections in the URL. It saves source, award, row-count
+and library choices per reader and resets to page one after a save. Search preserves typed whitespace
+and sends a trimmed query after 300 ms. The last successful page stays visible while the next request
+runs or fails. A quiet refresh of the same page, sort, search, library and settings updates book
+annotations in place and saves the fresh rows and rating queue for the next visit. Content-filter
+changes and newly built personal picks are applied immediately. Failed quiet refreshes are silent.
+A failed user change shows a toast when content is visible. The Retry panel appears on initial load
+failure. A server-clamped page updates the URL without a second fetch. Card previews fit one line,
+with up to eight covers and a link to the full list when books are omitted.
 
 Discover uses the existing Audible throttled fetch helper for catalog lookups, with a serial request
-queue and a 14-day cache scoped by Audible domain. Seed match keys hash the folded title and first
-author. The pipeline filters dramatized editions and radio dramas and moves series votes to book one.
-It sums votes within each seed, then takes the best seed total per series voice. Because you read
-rows use the first ten suggestion positions, allow one row per voice and require five picks after filtering.
-Pick reasons and Because headings use the matched Audible title. The builder walks all ordered
-candidates, skipping those already over the library series or author caps before matching, then
-checking the matched Audible primary series as well. It stops at 40 match attempts or 20 accepted
+queue and a 14-day cache scoped by Audible domain. A missing seed match and an empty suggestion list are
+kept for one day. Seed match keys hash the folded title and first author, followed by the book's Audible
+ID when it has one, so adding or correcting the ID asks again. The pipeline filters dramatized editions,
+radio dramas and parts by title and subtitle, and moves series votes to book one. A collection that
+opens an unstarted series can be offered. The Because row uses the first ten suggestion positions,
+requires five picks after filtering and excludes seeds rated 3. A qualifying finish from the past
+30 days gets priority and supplies the title for "Because you finished".
+Pick reasons and Because headings use the matched Audible title. The builder walks the ordered
+candidates, giving every series or single book its first seed before any gets a second, and skipping
+those already over the library series or author caps before matching, then
+checking the matched Audible primary series as well. It stops at 60 match attempts or 30 accepted
 seeds, capped at two per series and three per author. Displayed titles omit bracketed edition,
 tie-in and narrator notes.
-Seed search strips bracketed title parts, skips excluded editions and uses the most-rated proper
-match, with ties settled by provider order.
+Seed search strips bracketed title parts, skips excluded editions and uses an exact title first, then
+the most-rated proper match, with ties settled by provider order. Two seeds never use one Audible title.
 
-An Audible 429, 5xx, network error or timeout stops the build. Other 4xx responses, malformed
-or missing lists and oversized bodies skip the affected seed or series. Failed lookups stay out of
+Ranking v2 scores a pick from 0 to 100 as `(45 S + 20 G + 15 Q + 20 L) * exposure * author`. All weights are in
+`discover.constants.ts`, and the formulas are pure code in `discover/pipeline/`.
+
+| File                | Job                                                                                                                                |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `seed-weight.ts`    | What the reader thinks of a book (-1 to 1), one capped weight per series, and the recency that halves in a year down to a quarter. |
+| `genre-lane.ts`     | LitRPG by words or shelves, then fiction and nonfiction by Audible categories and curated tags, and their fit (G).                 |
+| `score.ts`          | Similar-title votes (S), settled Audible rating (Q), list mentions (L) and the total.                                              |
+| `seed-selection.ts` | Folds editions into works and works into series units, and orders the liked and disliked seeds.                                    |
+
+S takes the best vote per series voice. The five newest disliked units (rated 1 or 2, or given up) have their
+similar titles looked up too and take half a vote off. They never add a pick. G reads the reader's finished
+books from Audible by ID, 40 a call and at most the newest 1,000, cached for 30 days. A failure there logs as
+`discover.reader_titles`. Lane fit uses a 120-day half-life. L counts each stored award or curated list
+once. An author is marked down to 0.5 when the reader rated one of their books 1, or 0.7 when they
+dismissed one. For you needs 35 points and S above 0 or L of at least 0.5. Genre lanes need 25 points
+and omit picks already in For you. The nonfiction lane uses curated mentions, rating and recency
+until the reader has finished five nonfiction works. Each pick stores up to three `signals`, strongest
+first. Seed titles in reasons and headings follow the reader's library access and content filters.
+
+Cache keys end in `DISCOVER_CACHE_VERSION`. Raise it whenever `DiscoverTitle` gains a field, or saved answers are read
+without that field for up to 30 days. Category names outside the two lists in `genre-lane.ts` count as "other", and the
+offline check prints any it meets.
+
+Goodreads readers' similar books provide a second vote at 0.7 of Audible's weight. The best votes
+per source and series voice combine with a 0.3 multiplier on the smaller vote. Goodreads book IDs
+come from reading metadata. Discover resolves work IDs and caches similar lists for 30 days, including
+a redirect to a book page as an empty result. A server build reads saved answers while a background
+fill shares the Goodreads list budget and robots rules. The preview can wait for a fill and save the
+same answers for offline evaluation. Rankings match Goodreads-only titles on Audible only within
+the provisional top 60, then apply the same filters and series rules. Section sources are computed
+from the personal items actually returned or from the curated list or award. The Goodreads detail
+signal names a seed only if the reader can still see it.
+
+An Audible 429 stops the build. A 5xx, network error or timeout skips the affected seed or series, and a
+second in a row stops the build. Other 4xx responses, malformed or missing lists, lists with no readable
+entry and oversized bodies also skip the seed or series. A product asked for by ID that comes back with
+only its ID is one Audible no longer sells. Failed lookups stay out of
 the cache. If lookup failures skip more than half the attempted seeds, the build stops with a
 source-wide failure and keeps the saved picks. A genuine match miss counts as an attempt and can
-be cached. Build logs report skipped seed and series counts without titles.
+be cached. A build whose seeds brought no suggestion at all is marked `noAnswers`: saving it keeps
+non-empty sections and their time while they are under 30 days old. Build logs report skipped seed and series counts without titles.
 
 The builder reads books with a status or rating for the requested user, including books with
 missing files, and reuses the shared database work key for linked editions. Known books are
 excluded by work identity or Audible ID. An unnumbered title also counts as a started-series
 companion when its title contains a known multiword series token as whole words and shares an author.
-Seeds alternate between rated books and recent unrated finishes. The fork-owned `server/src/scripts/preview-discover.ts`
+Seeds are ordered by weight and recency, so a recent unrated finish can go before an old five. The fork-owned `server/src/scripts/preview-discover.ts`
 runs it with an in-memory cache and a read-only pool. A domain override allows previewing on a
 database copy without provider settings. The command can also list user IDs and their reading
 counts from the same catalog, status and rating tables. Pick output lists each voting voice and
-its seeds' Audible suggestion positions.
+its seeds' Audible and Goodreads suggestion positions.
 
-`DiscoverModule` boots four fork-owned tables from idempotent SQL in `discover/schema/`.
+`DiscoverModule` boots fork-owned tables from idempotent SQL in `discover/schema/`.
 
-| Table                     | Contents                                                                                  |
-| ------------------------- | ----------------------------------------------------------------------------------------- |
-| `discover_provider_cache` | JSON text keyed by lookup kind, domain and key. Reads enforce the 14-day TTL.             |
-| `discover_user_state`     | State, sections as JSON text, generation, attempt, due and last-view timestamps per user. |
-| `discover_dismissals`     | Title, authors and creation time keyed by user and server-computed work key.              |
-| `discover_awards`         | Year, books as JSON text, refresh, attempt and due timestamps per award, for all users.   |
+| Table                     | Contents                                                                                                 |
+| ------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `discover_provider_cache` | JSON text keyed by lookup kind, domain and key. Reads enforce the 30, 14 and 1-day TTLs.                 |
+| `discover_user_state`     | Sections, lane weights, recent learning, and generation, attempt, due and last-view timestamps per user. |
+| `discover_dismissals`     | Title, authors, optional series and creation time keyed by user and server-computed work key.            |
+| `discover_awards`         | Newest result and refresh schedule per award, plus a light projection for catalog reads.                 |
+| `discover_award_years`    | Earlier results keyed by award and year, with separate page facts, provider details and retry state.     |
+| `discover_lists`          | List facts, provider details, dates, refresh claims and failure history.                                 |
+| `discover_list_budget`    | Per-source request history and pause state, shared across processes and retained across restarts.        |
+| `discover_exposures`      | Daily impressions, resting windows and permanent rating skips keyed by reader and work.                  |
 
-The user foreign keys cascade on deletion. The API uses the current signed-in user on all routes.
+The user foreign keys cascade on deletion. Bootstrap fills the light projection from both legacy
+newest-result formats and makes those awards due, so an upgraded server starts fetching earlier
+years at once. The API uses the current signed-in user on all routes.
 
-| Route                                         | Behavior                                                            |
-| --------------------------------------------- | ------------------------------------------------------------------- |
-| `GET /api/v1/discover`                        | Records the view and returns the current state and visible picks.   |
-| `POST /api/v1/discover/dismissals`            | Stores a dismissal from title and authors and returns its work key. |
-| `DELETE /api/v1/discover/dismissals/:workKey` | Undoes that user's dismissal and returns 204, including on repeat.  |
+| Route                                         | Behavior                                                                          |
+| --------------------------------------------- | --------------------------------------------------------------------------------- |
+| `GET /api/v1/discover`                        | Records the view and returns visible picks, recent learning and the rating strip. |
+| `GET /api/v1/discover/awards`                 | Lists awards and their saved years, with counts for the reader.                   |
+| `GET /api/v1/discover/awards/:awardId/years`  | Returns years at or below optional `from`, up to `limit` (1 to 8, default 4).     |
+| `POST /api/v1/discover/dismissals`            | Stores title, authors and an optional series name and returns the work key.       |
+| `DELETE /api/v1/discover/dismissals/:workKey` | Undoes that user's dismissal and returns 204, including on repeat.                |
+| `POST /api/v1/discover/rate-skips`            | Takes a book ID, skips the work for this reader and returns 204.                  |
 
 The GET reads the current Audible switch. While off it returns `source_off` and preserves the
 last saved build. An enabled first view records the view before making it due. A missing or
-over-30-day-old build returns `building` and becomes due. Re-enabling a stored `source_off`
+over-30-day-old build returns `building` and becomes due, unless a claim or the wait after a failure
+still holds the row (up to 125 minutes after the last attempt). Re-enabling a stored `source_off`
 makes it due and serves fresh saved sections if present. `generatedAt` reports the last good
 build, or null. A completed build without seeds returns `needs_seeds`. The GET hides all dismissed
-picks immediately by work identity, using the work key for author-less dismissals. POST leaves the
-refresh schedule alone. At build start, the refresh applies dismissals older than 24 hours so the
+picks immediately. A supplied series name also hides works by the same author in that series.
+Author-less dismissals use both the saved work key and one made from the saved title so dismissals from
+before a key change still hold. `restricted` is true for an account with content filters. For you needs
+four picks after filters, Because needs five, genre needs six, and curated lists need four.
+At build start, the refresh applies dismissals older than 24 hours so the
 daily build can fill those slots with eligible picks. Recent dismissals can stay in the saved build
 for immediate undo. DELETE marks the user due so a pick excluded from a saved build becomes eligible
 again on the next build.
+
+The first eight items in each served personal row count toward exposure, once per UTC day. After
+two days, each further day multiplies the score by 0.9. At ten days the work rests for 45 days and its
+counter resets. Recent requests are matched against works served by Discover because existing book
+requests carry no Discover source field. Up to five eligible requests contribute a 0.5 seed for 90
+days. The response names up to five visible recent learning events.
+
+The rating strip reads up to three visible, unrated works finished in the past 60 days, newest first.
+Editions collapse into one work. `POST /api/v1/discover/rate-skips` skips that work for the reader.
+The existing `PATCH /api/v1/books/:id/personal-rating` updates the strip and schedules the rebuild
+through the rating event.
 
 Status and rating events use the achievement event emitter and mark an existing row due within
 two minutes. A due mark only moves the timestamp earlier. The minute job claims at most five
@@ -2000,53 +2121,246 @@ A source-wide failure stops the batch and defers the remaining claimed users for
 failed user retries five minutes after them. The scheduler removes users who have neither viewed
 Discover nor had a session in 30 days until their next view. It uses `reading_sessions.started_at`
 for session activity.
-The daily 03:00 job purges provider cache entries older than 14 days.
+The daily 03:00 job purges provider cache entries older than 30 days. Failures log as `discover.refresh`,
+`discover.schedule` (marking a user due after an event) and `discover.cache_purge`.
 
 Ownership checks use a single page query over present books with eligible content files. The query
 uses the existing library scope and content filter clauses, and finds candidates by normalized Audible
-ID or author before checking work identity. Users with tag or genre filters see only picks they own
-in at least one format. Request annotation uses the request search permission and the existing
-availability service in batches of up to 50 format queries, independently of library ownership.
+ID, ISBN-13 or author. PostgreSQL folds both the stored and the wanted author names. An ID is a direct
+match; an author match also needs the same work, and skips a dramatization, part, collection, companion
+or graphic novel unless the pick is one. Users with tag or genre filters see only picks they own
+in at least one format. The reader's own book behind each pick is saved as `seed` for access checks.
+If that book is hidden, its Because row is omitted and other items lose the seed reason and signal.
+Request annotation uses the request search permission and the existing
+availability service in batches of up to 50 format queries, independently of library ownership. Both
+formats send the Audible ID. Only a request the reader made or joined is reported.
 If request availability fails, the response keeps picks and ownership with empty request fields.
 
-Award rows follow the personal rows in every `personal` state, one per award, newest first by year,
+The page puts For you first, then the best-fitting fiction lane, the Because row, nonfiction, the
+remaining fiction lanes, curated lists and awards. Curated rows use the newest year per list,
+preserve source order and include only books the reader can act on. Restricted readers see
+only works available to them through the library. The two Goodreads shelves contribute to LitRPG
+classification and ranking for both library and catalog titles. They have no rows of their own.
+A curated candidate without an Audible match is looked up only within the provisional top 60.
+Print-only books can still qualify for the nonfiction lane.
+
+List refresh claims run in the background. NPR reads one file per year for the last five years
+with at least two seconds between requests. Goodreads Choice reads four categories for the last
+three years. Both refresh weekly from November through January and monthly otherwise. Goodreads
+shelves refresh weekly. List refresh saves reusable provider details through the award title
+matcher and caps new matches per job. An NPR or Goodreads failure keeps the last good list for
+up to 30 days of failures. The Guardian contributes the newest qualifying recent science fiction
+and fantasy roundup. It checks at most daily with `GUARDIAN_API_KEY` in the request header and keeps
+title, author and publication data from the article. Its row is absent without the key or on
+refresh failure.
+
+Discover honors the admin Goodreads switch. Its shared budget allows 150 requests per 24 hours,
+with at least five seconds between them. A refusal pauses requests for 24 hours. Two refusals in
+seven days disable Goodreads in Discover for 30 days. The page client checks requested paths
+against cached robots rules. Choice and shelf refresh read response status from the existing provider
+call record. Similar-book requests use the same headers and timeout, read a bounded response body
+and check redirects before making another budgeted request.
+
+Award rows follow curated lists in every `personal` state, one per award, newest first by year,
 then by the month the award is given. They hold the latest result with a winner and at least three
 books, winner first. Dismissals do not hide award books, the ownership rules above apply, and a row
 not refreshed for 30 days is hidden. A failure reading them leaves the personal rows.
 
-| File in `discover/awards/`  | Job                                                                            |
-| --------------------------- | ------------------------------------------------------------------------------ |
-| `award.config.ts`           | The six awards: Hugo, Nebula, Clarke, World Fantasy, Booker and Women's Prize. |
-| `wikipedia.client.ts`       | Fetches one page's wikitext.                                                   |
-| `wikitext-table.ts`         | Reads wikitext tables into plain cells.                                        |
-| `award-parser.ts`           | Finds the latest complete result.                                              |
-| `award-matcher.service.ts`  | Adds a cover, IDs and description from the metadata providers.                 |
-| `award-store.repository.ts` | Claims and saves rows in `discover_awards`.                                    |
-| `award-refresh.service.ts`  | Runs the schedule.                                                             |
+| File in `discover/awards/`  | Job                                                                                 |
+| --------------------------- | ----------------------------------------------------------------------------------- |
+| `award.config.ts`           | The eight awards, including the Locus science fiction and fantasy novel categories. |
+| `award-about.ts`            | Supplies the summary and background for each catalog entry.                         |
+| `wikipedia.client.ts`       | Fetches one page's wikitext.                                                        |
+| `wikitext-table.ts`         | Reads wikitext tables into plain cells.                                             |
+| `award-parser.ts`           | Finds the complete results, newest first.                                           |
+| `award-matcher.service.ts`  | Adds a cover, IDs and description from the metadata providers.                      |
+| `award-store.repository.ts` | Claims and saves newest results and historical years.                               |
+| `award-refresh.service.ts`  | Runs the schedule.                                                                  |
+| `award-year.ts`             | Keeps page facts and provider details separate when years change.                   |
+| `award-detail-reuse.ts`     | Finds existing details for the same work in other awards.                           |
+| `award-catalog.service.ts`  | Counts and pages the years each reader can see.                                     |
+| `award-mentions.service.ts` | Indexes the light catalog for work matching on response items.                      |
 
-The results come from `en.wikipedia.org`, the one host Discover adds. It gets page names and a generic
-client name. The enabled metadata providers get titles and authors. A candidate in another language
+Award results come from `en.wikipedia.org`. It gets page names and a generic
+client name. Enabled metadata providers other than Goodreads get titles and authors. A candidate in another language
 is skipped, and only ISBNs starting 978-0, 978-1 or 979-8 are taken, since these awards are for books
 published in English.
 
-Each minute a job claims at most one due award with a one-hour lease and `for update skip locked`, so
-several server instances never refresh the same one. It claims nothing unless someone opened Discover
-in the last 30 days. An award is due again in a week, in a day while a book is unmatched, and in six
-hours after a failure. A failed fetch, an incomplete page, a result older than the saved one and one
-dated after this year all leave the saved row alone. Matched books keep their match and take their
-title, authors and result from the page; only new books and those without a match or a cover are searched. `app-info`
-advertises `discover` in `features`, and clients skip section kinds they do not know.
+Each minute a job claims at most one due award with a one-hour lease and `for update skip locked`,
+so several server instances never refresh the same one. It claims nothing unless someone opened
+Discover in the last 30 days. An award is due again in a week, in a day while a book is unmatched or
+a provider failed during its search, and in six hours after a failure. A failed fetch, an incomplete
+page and a year after the current one leave the saved row alone. So does a page whose newest result,
+or a later year, has an author inside a template the reader does not know. A newer year is taken
+when the saved winner is still listed under its own year, which also covers an award skipped for a
+year. If the saved winner is not listed at all, only the next year is taken. If it is listed only
+under another year, the page was relabelled and is refused; check `yearOffset`. An older year is
+taken once the page has given it for seven days. Until then it is noted as `older` beside the books
+in the `items` JSON, and any other answer from the page starts the wait again. Matched books keep
+their match and take their title, authors and result from the page; only new books and those without
+a match, without a cover or with a failed search are searched, and details already found are kept.
+An accepted page also saves its complete earlier years in the same transaction. Earlier years
+absent from the page remain, and a replaced newest result moves to history with its details. An
+accepted rollback removes historical rows at or above the accepted year. Each accepted correction
+keeps the details and retry state for unchanged works.
+
+Historical lookups run only after the newest-result claim finds no due work. A transaction advisory
+lock coordinates both claim paths. The active newest claims and the historical one-hour lease prevent
+overlap across instances. Historical claims run one year at a time, newest due year first across
+awards, and use the same recent-view rule as newest refreshes. Each book updates its details and
+next attempt under the held lease. Complete matches are done, provider failures retry after a day
+and genuine misses after 30 days. A failed lookup with no match pauses historical lookups for one
+day. A match from another award is reused. A partial match carries its details into the next retry.
+
+The catalog routes record views and use the same ownership and content filters as the Discover
+page. A restricted reader's empty years are omitted from both responses. Only the returned page
+gets ownership and request annotations. Historical books can be shown while provider details are
+pending. All returned items have award mentions, winners first and then newest first, including
+personal picks. A one-minute cache of page titles, authors and results keeps the lookup off the
+full provider payload and sees saves made by other instances after expiry.
+
+Award items always carry `language: "en"`. Match failures log as `discover.award_match`, newest
+refreshes as `discover.award_refresh` and historical lookups as `discover.award_history`.
+`app-info` advertises `discover` in `features`, and clients skip unknown section kinds and award IDs.
 
 From `server/`, list readers with `npx tsx --env-file-if-exists=.env src/scripts/preview-discover.ts`
 or append a user ID to preview picks. Append `--audible-domain=com` to supply a catalog domain
 when previewing a copy without provider settings. The preview uses Audible for catalog lookups.
+It also lists open books with no reading session for 60 days, which have no effect on the picks.
+`--as-of=2026-06-30` builds from the reading as it stood at the end of that day, and `--cache-dir=<dir>` keeps Audible's
+answers as files with no expiry.
+
+Check a ranking change against real reading with `<userId> --eval`. It cuts the history 270 and 180 days ago, builds
+from what was known then, and looks for the new starts of the next 90 days in the top 60. Stored curated
+lists qualify only when their publication date or year precedes the cut. Undated shelves are excluded.
+It compares with the ranking of 13 December 2026 and with rating count alone, then prints the
+design's pass or fail marks. Tune only on those two folds. `--folds=all` adds the newest fold for a
+single run at the end. Answers are kept in `--cache-dir`, or in `bookorbit-discover-eval` in the system's
+temporary directory. A run that reports failed lookups is incomplete.
+
+| File in `server/src/scripts/` | Job                                                    |
+| ----------------------------- | ------------------------------------------------------ |
+| `discover-eval.ts`            | Pure: history at a date, new starts, places and marks. |
+| `discover-eval-run.ts`        | Runs the folds and prints them.                        |
+| `discover-eval-baseline.ts`   | The old ranking, frozen for comparison.                |
+| `discover-file-cache.ts`      | The file cache for repeated runs.                      |
+
 Use `--awards` alone to print the latest book award results read from Wikipedia and their metadata
 matches. It reads provider settings from the database, bypasses the metadata cache and writes nothing.
 
 From the repository root, run `pnpm run e2e:run -- discover` against the dedicated PostgreSQL test
 database. The suite in `server/test/discover.e2e-spec.ts` uses `server/test/e2e/app-harness.ts`, stubs
-the Discover Audible client, seeds award rows and calls `DiscoverRefreshService.refreshDue()` directly.
-The intervals and purge job are disabled in test mode.
+the Discover Audible client, seeds award and curated rows, and calls `DiscoverRefreshService.refreshDue()`
+directly. It covers row order, access, dismissal and undo, exposure, the rating strip, the award archive,
+legacy bootstrap and competing claims with PostgreSQL. The intervals and purge job are disabled in test mode.
+
+The Locus rows use June and the ceremony year printed in the tables, so their offset is zero.
+The two parser fixtures reconstruct the table structure offline.
+
+### Book opinions
+
+`GET /api/v1/discover/opinions?title=&author=&audibleId=` uses the existing signed-in guards.
+The fork-owned opinions overlay uses Discover's Audible catalog client and matching search. It asks
+the configured store for helpful and critical reviews and checks the US store once when fewer than
+five distinct reviews are available. The rating links to the store that supplied it.
+The Guardian client uses `GUARDIAN_API_KEY` to look up book reviews. It requires the author's surname
+for short or common titles and excerpts the relevant text of a roundup before sending it to the model.
+
+Discover's shared provider cache holds source answers for seven days by normalized book and optional
+ASIN, and summaries for 30 days by the review IDs and article URLs for that book. This distinction
+lets two books mentioned in the same roundup have their own summary. Overlapping lookups share a
+request in each server process. The `discover-opinions` feature uses the fast slot. Existing AI
+settings and ledger enforce per-reader caps and account for the generating reader. Cached summaries
+incur no AI usage. The details sheet shows ratings and critic links alongside any available summary.
+
+"What readers say" opens with one header (`DiscoverOpinionsSentiment.vue`, `lib/discover-opinions-header.ts`):
+the Audible average with stars (or, with only critics, the share positive), the share positive with
+what it counts ("143 ratings · 1 critic"), one positive/mixed/negative bar with an exact legend, and a
+Listeners ("4.9 (143 ratings)") and a Critics line. The closed row names the same count as ratings.
+With critics alone and tones pending, a blank score stand-in and an empty bar hold the final height. Listeners count by stars (4-5 positive, 3 mixed, 1-2 negative) from
+`readers.counts`, which the server adds to the response; spreads saved before it get counts worked
+out from their whole percents. Critics count by their AI tone. The summary prompt names only the
+sources it sends ("No critic reviews are included"), so a summary without critic reviews never
+reports what critics think.
+Summaries saved by the older prompt stay until their reviews change, since the summary cache has no
+prompt version.
+
+### Web page
+
+The signed-in shell serves `/discover` through the existing fork route spread. The sidebar registry
+places it after Dashboard. Saved custom layouts insert it after Dashboard using the existing
+missing-row rule. Discover renders the pinned and paged headers from `GET /api/v1/discover/browse`.
+The bar reuses the shared browse controls for search, sort, library and display. Compact desktop
+search and toolbar spacing leave room for inline source tabs. Source and award
+switches and page size are saved through `PUT /api/v1/discover/settings`. The next response replaces
+the displayed page when it arrives. The view keeps the last matching page in memory for the active
+reader and uses the response's clamped page number for pagination. View mode, cover width, gap and
+row density use the existing display preferences.
+
+Opaque sticky headings sit directly below the bar and show each list's source and total above a
+cover rail or a responsive list index.
+Capped lists link to `/discover/list/:id` and awards link to the existing archive. The fork-owned
+`DiscoverHeaderView.vue` and `useDiscoverHeader.ts` use the header endpoint for debounced search and
+50-book pages. They keep the displayed results while a new page loads, put page and search in the
+URL, and share Discover's display preferences, book details and request controls. A failed refetch
+shows a toast when books are visible. An empty view offers Retry. Highly recommended
+items can show the stored reader and critic sentiment without an extra request. Titles and books
+still open the existing right-hand sheets for filters and details. Covers use HTTPS with no referrer
+and use the library's generated art when unavailable. Discover reserves square slots for Audible
+picks and portrait slots for awards, and fits the source art inside. When an Apple image URL ends
+in an Apple size filename, the display uses a 400×600 variant. The book request retains the original
+HTTPS URL.
+
+Book details show up to three signals. The rating strip uses the browse response, library thumbnails
+and the existing personal-rating API helper. Rating and skipping hide the book immediately and
+restore it with an error toast when the write fails. While personal picks on the first page are
+building, the view polls every 15 seconds for up to 12 attempts while the document is visible.
+The fork owns `client/src/features/discover/`. The only upstream change for this browse UI is the
+English catalog. Details, dismissals, request batches and history reuse the fork's Discover
+components and signed-in session.
+
+Book details have one Request control for both formats. Their Awards section (`DiscoverAwardsList.vue`) heads the mentions with a wins and nominations tally and lists wins first, then newest, in two columns when the sheet is wide enough. Each entry is a gold (win) or silver (nomination) medal in the Achievements medal metals, the award name and a year, result and category line, with no box or arrow; the name underlines on hover and focus. Each links to `/discover/awards/:awardId?year=2025`. The award shelf's
+row panel also links to All years. The archive shows the award and category, year range, sticky
+year strip and Winners only toggle. The toggle keeps years with winners and hides nominee cards.
+A link for an unavailable year picks the nearest earlier saved year, or the oldest saved year
+if the link predates the archive. Browser Back restores the Discover page and shelf scroll
+positions and reopens the panel that led to the archive.
+
+`DiscoverAwardView.vue` and `DiscoverAwardYear.vue` build the archive from
+`GET /api/v1/discover/awards` counts. The same fixed-height winner and nominee slots hold
+placeholders and loaded books. Nominees wrap to the available width. `useAwardYearNavigation.ts`
+jumps using the rendered year headings, tracks the active year and waits for scrolling to settle
+before loading around the viewport. `useDiscoverAward.ts` reads contiguous windows of at most
+four years through `/api/v1/discover/awards/:awardId/years`, with at most two windows in flight
+per award. Failed windows can be retried by year. The catalog and visited years stay in memory
+for the signed-in user and refresh quietly on return. User changes clear the cache and discard
+previous responses. Winner accents use the existing theme warning tokens.
+
+Requests use the Book Requests submission and pair planner, its destination defaults and
+library/folder resolver, and its sidebar summary refresh. A work with a request underway for one
+format keeps its Request control if the other format is still available to request. Settled requests
+do not count toward Requested. Discover and the archive share per-work format state in the session,
+with local submissions taking precedence over reads that are already in flight. The archive uses the
+same details sheet and individual request control. On Discover, a batch starts after confirmation
+and a destination choice if needed. It submits serially, keeps its progress across navigation, and stops
+on a user change or three consecutive failures. Dismissals hide the work and any books in its series
+from personal shelves. Undo restores the affected books and waits for the server's dismissal key
+before deleting it. The pure helpers in `lib/` handle format state, safe URLs, stable refreshes and
+restoring dismissed works.
+
+From the repository root, verify using:
+
+```sh
+pnpm --filter client exec node --max-old-space-size=10240 ./node_modules/vue-tsc/bin/vue-tsc.js --build
+pnpm --filter client run lint:check
+pnpm --filter client exec prettier --check src/features/discover src/composables/useSidebarNav.ts src/composables/__tests__/useSidebarNav.spec.ts src/router/fork-routes.ts src/router/__tests__/route-meta-title.spec.ts src/locales/en.json
+pnpm --filter client exec vitest run src/features/discover src/composables/__tests__/useSidebar src/components/sidebar src/components/ui/sidebar src/router src/i18n src/stores/__tests__/locale.spec.ts scripts/locale scripts/sync-crowdin-translations.spec.mjs src/features/book-requests
+```
+
+The Discover specs mock the API and cover page states, refresh, request payloads, batches, filter
+snapshots, dismissals and focus. Archive cases exercise deep links, stable slots, window planning,
+retry, award and user switches, navigation history and shared request state. These specs run without
+an app server or database.
 
 ## Web Serials overlay
 

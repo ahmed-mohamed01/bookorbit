@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -9,7 +10,7 @@ import type { BuildResult, DiscoverBuilderService } from './discover-builder.ser
 import { DiscoverRefreshService } from './discover-refresh.service';
 import type { DiscoverReadingRepository } from './discover-reading.repository';
 import type { DiscoverStoreRepository } from './discover-store.repository';
-import { DISCOVER_CACHE_TTL_MS } from './discover.constants';
+import { DISCOVER_READER_TITLE_TTL_MS } from './discover.constants';
 import { DiscoverSourceError } from './providers/discover-source';
 
 const MINUTE = 60_000;
@@ -165,10 +166,28 @@ describe('DiscoverRefreshService', () => {
     expect(store.deferDue).not.toHaveBeenCalled();
   });
 
-  it('purges at the cache TTL and skips both scheduled jobs in test mode', async () => {
+  it('logs a failed purge and a failed schedule under names of their own', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const { events, service, store } = setup();
+      store.markDue.mockRejectedValueOnce(new Error('Database unavailable'));
+      events.emit(ACHIEVEMENT_EVENT_BOOK_RATING_CHANGED, { userId: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      store.purgeCache.mockRejectedValueOnce(new Error('Database unavailable'));
+      await service.purgeCache();
+      expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
+        expect.stringMatching(/^\[discover\.schedule\] \[fail\] userId=1 durationMs=0 errorClass=Error /),
+        expect.stringMatching(/^\[discover\.cache_purge\] \[fail\] durationMs=0 errorClass=Error /),
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('purges at the longest cache TTL and skips both scheduled jobs in test mode', async () => {
     const normal = setup();
     await normal.service.purgeCache();
-    expect(normal.store.purgeCache).toHaveBeenCalledExactlyOnceWith(new Date(now.getTime() - DISCOVER_CACHE_TTL_MS));
+    expect(normal.store.purgeCache).toHaveBeenCalledExactlyOnceWith(new Date(now.getTime() - DISCOVER_READER_TITLE_TTL_MS));
     const test = setup('test');
     await test.service.tick();
     await test.service.purgeCache();

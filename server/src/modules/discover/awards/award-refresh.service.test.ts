@@ -5,7 +5,8 @@ import { DiscoverSourceError } from '../providers/discover-source';
 import { unmatchedAwardItem, type AwardMatcherService } from './award-matcher.service';
 import type { AwardBook } from './award-parser';
 import { AwardRefreshService } from './award-refresh.service';
-import type { AwardItem, AwardStoreRepository, StoredAward } from './award-store.repository';
+import type { AwardItem, AwardStoreRepository, ClaimedAwardYear, StoredAward } from './award-store.repository';
+import { bookDetail, yearFromLatest } from './award-year';
 import type { AwardId } from './award.config';
 import type { WikipediaClient } from './wikipedia.client';
 
@@ -40,6 +41,12 @@ function sharedClaims(ids: AwardId[]) {
 function setup({ saved = null as StoredAward | null, claims = sharedClaims(['hugo']), nodeEnv = 'production' } = {}) {
   const store = {
     takeDue: vi.fn<AwardStoreRepository['takeDue']>().mockImplementation(claims),
+    takeHistoryDue: vi.fn<AwardStoreRepository['takeHistoryDue']>().mockResolvedValue(null),
+    saveHistoryProgress: vi.fn<AwardStoreRepository['saveHistoryProgress']>().mockResolvedValue(true),
+    releaseHistory: vi.fn<AwardStoreRepository['releaseHistory']>().mockResolvedValue(undefined),
+    latestCatalog: vi.fn<AwardStoreRepository['latestCatalog']>().mockResolvedValue([]),
+    historyCatalog: vi.fn<AwardStoreRepository['historyCatalog']>().mockResolvedValue([]),
+    history: vi.fn<AwardStoreRepository['history']>().mockResolvedValue([]),
     find: vi.fn<AwardStoreRepository['find']>().mockResolvedValue(saved),
     save: vi.fn<AwardStoreRepository['save']>().mockResolvedValue(undefined),
     recordFailure: vi.fn<AwardStoreRepository['recordFailure']>().mockResolvedValue(undefined),
@@ -75,6 +82,7 @@ describe('AwardRefreshService', () => {
     expect(store.save).toHaveBeenCalledExactlyOnceWith(
       { awardId: 'hugo', year: 2026, items: books.map(matchedItem), refreshedAt: now },
       new Date(now.getTime() + 7 * DAY),
+      [],
     );
     expect(store.recordFailure).not.toHaveBeenCalled();
   });
@@ -136,7 +144,7 @@ describe('AwardRefreshService', () => {
     expect(matcher.match.mock.calls.map(([book]) => book.title)).toEqual([winner.title, second.title]);
     const { coverUrl } = matchedItem(second).item;
     const completed = { item: { ...bare(second).item, coverUrl }, matched: true };
-    expect(store.save.mock.calls[0][0].items).toEqual([bare(winner), completed, matchedItem(third)]);
+    expect(store.save.mock.calls[0][0].items).toEqual([{ ...bare(winner), failed: true }, completed, matchedItem(third)]);
   });
 
   it('keeps the IDs of an earlier match that a new one lacks', async () => {
@@ -160,16 +168,238 @@ describe('AwardRefreshService', () => {
     matcher.match.mockRejectedValueOnce(new Error('Unexpected'));
     await service.tick();
     const [award, dueAt] = store.save.mock.calls[0];
-    expect(award.items).toEqual([{ item: unmatchedAwardItem(winner), matched: false }, matchedItem(second), matchedItem(third)]);
+    expect(award.items).toEqual([{ item: unmatchedAwardItem(winner), matched: false, failed: true }, matchedItem(second), matchedItem(third)]);
     expect(dueAt).toEqual(new Date(now.getTime() + DAY));
     expect(store.recordFailure).not.toHaveBeenCalled();
+  });
+
+  it('searches a match again every day until no provider fails, keeping what it found', async () => {
+    const partial: AwardItem = { item: { ...matchedItem(winner).item, audibleId: 'B0F1DPWVHS' }, matched: true, failed: true };
+    const first = setup();
+    first.matcher.match.mockResolvedValueOnce({ item: partial.item, matched: true, failed: true });
+    await first.service.tick();
+    expect(first.store.save).toHaveBeenCalledExactlyOnceWith(
+      { awardId: 'hugo', year: 2026, items: [partial, matchedItem(second), matchedItem(third)], refreshedAt: now },
+      new Date(now.getTime() + DAY),
+      [],
+    );
+
+    const again = setup({ saved: first.store.save.mock.calls[0][0] });
+    again.matcher.match.mockResolvedValueOnce({ item: unmatchedAwardItem(winner), matched: false, failed: true });
+    await again.service.tick();
+    expect(again.matcher.match.mock.calls.map(([book]) => book.title)).toEqual([winner.title]);
+    expect(again.store.save.mock.calls[0][0].items[0]).toEqual(partial);
+    expect(again.store.save.mock.calls[0][1]).toEqual(new Date(now.getTime() + DAY));
+
+    const last = setup({ saved: again.store.save.mock.calls[0][0] });
+    await last.service.tick();
+    expect(last.matcher.match).toHaveBeenCalledOnce();
+    expect(last.store.save.mock.calls[0][0].items[0]).toEqual({ item: partial.item, matched: true });
+    expect(last.store.save.mock.calls[0][1]).toEqual(new Date(now.getTime() + 7 * DAY));
+  });
+
+  it('logs a book that could not be matched apart from the refresh, which succeeds', async () => {
+    const { service, matcher } = setup();
+    matcher.match.mockRejectedValueOnce(new Error('Unexpected'));
+    await service.tick();
+    const warnings = vi.mocked(Logger.prototype.warn).mock.calls.map(([message]) => String(message));
+    expect(warnings).toEqual([expect.stringMatching(/^\[discover\.award_match\] \[fail\] awardId=hugo durationMs=\d+ errorClass=Error error="/)]);
+  });
+
+  describe('when the page goes back to an older year', () => {
+    const since = (days: number) => ({ year: 2025, since: new Date(now.getTime() - days * DAY).toISOString() });
+    const retryAt = new Date(now.getTime() + 6 * HOUR);
+
+    it('keeps the saved year on the first read and notes the older one', async () => {
+      const saved = stored();
+      const { service, store, wikipedia, matcher } = setup({ saved });
+      wikipedia.wikitext.mockResolvedValue(page(2025));
+      await service.tick();
+      expect(store.save).toHaveBeenCalledExactlyOnceWith({ ...saved, older: since(0) }, retryAt);
+      expect(store.recordFailure).toHaveBeenCalledExactlyOnceWith('hugo', retryAt);
+      expect(matcher.match).not.toHaveBeenCalled();
+    });
+
+    it('goes on waiting within seven days', async () => {
+      const { service, store, wikipedia } = setup({ saved: stored({ older: since(6.9) }) });
+      wikipedia.wikitext.mockResolvedValue(page(2025));
+      await service.tick();
+      expect(store.save).not.toHaveBeenCalled();
+      expect(store.recordFailure).toHaveBeenCalledOnce();
+    });
+
+    it('takes the older year once it has been the answer for seven days', async () => {
+      const { service, store, wikipedia } = setup({ saved: stored({ older: since(7) }) });
+      wikipedia.wikitext.mockResolvedValue(page(2025));
+      await service.tick();
+      expect(store.save).toHaveBeenCalledExactlyOnceWith(
+        { awardId: 'hugo', year: 2025, items: books.map(matchedItem), refreshedAt: now },
+        new Date(now.getTime() + 7 * DAY),
+        [],
+      );
+    });
+
+    it.each([
+      ['another older year', page(2024), { year: 2024, since: now.toISOString() }],
+      ['no usable result', 'The page was replaced.', undefined],
+    ])('starts the wait again after %s', async (_name, wikitext, older) => {
+      const saved = stored({ older: since(8) });
+      const { service, store, wikipedia } = setup({ saved });
+      wikipedia.wikitext.mockResolvedValue(wikitext);
+      await service.tick();
+      expect(store.save).toHaveBeenCalledExactlyOnceWith({ ...saved, older }, retryAt);
+    });
+
+    it('forgets the older year when the saved one is back', async () => {
+      const { service, store } = setup({ saved: stored({ older: since(8) }) });
+      await service.tick();
+      expect(store.save.mock.calls[0][0]).toEqual({ awardId: 'hugo', year: 2026, items: books.map(matchedItem), refreshedAt: now });
+    });
+
+    it('leaves the wait alone when Wikipedia cannot be reached', async () => {
+      const { service, store, wikipedia } = setup({ saved: stored({ older: since(8) }) });
+      wikipedia.wikitext.mockRejectedValue(new DiscoverSourceError('Unavailable', 'source'));
+      await service.tick();
+      expect(store.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when the page has a newer year', () => {
+    const newer = [4, 5, 6].map((n): AwardBook => ({ title: `Book ${n}`, authors: [`Author ${n}`], result: n === 4 ? 'winner' : 'nominee' }));
+
+    it.each([
+      ['the next year', 2025, page(2026, newer)],
+      ['the next year, above the saved one', 2025, `${page(2026, newer)}\n${page(2025)}`],
+      ['a year after one that was skipped', 2024, `${page(2026, newer)}\n${page(2024)}`],
+    ])('saves %s', async (_name, year, wikitext) => {
+      const { service, store, wikipedia } = setup({ saved: stored({ year }) });
+      wikipedia.wikitext.mockResolvedValue(wikitext);
+      await service.tick();
+      expect(store.save.mock.calls.map(([award]) => award.year)).toEqual([2026]);
+    });
+
+    it.each([
+      ['jumps two years', 2024, page(2026, newer)],
+      ['jumps two years and has another winner in the saved one', 2024, `${page(2026, newer)}\n${page(2024, newer)}`],
+      ['has the saved books under the next year', 2025, page(2026)],
+      ['has the saved books under a year between', 2024, `${page(2026, newer)}\n${page(2025)}`],
+    ])('keeps the saved year when the page %s', async (_name, year, wikitext) => {
+      const { service, store, wikipedia } = setup({ saved: stored({ year }) });
+      wikipedia.wikitext.mockResolvedValue(wikitext);
+      await service.tick();
+      expect(store.save).not.toHaveBeenCalled();
+      expect(store.history).not.toHaveBeenCalled();
+      expect(store.recordFailure).toHaveBeenCalledOnce();
+    });
+
+    it('moves the saved newest year with its details even when it is missing from the new page', async () => {
+      const saved = stored({ year: 2025 });
+      const { service, store, wikipedia } = setup({ saved });
+      wikipedia.wikitext.mockResolvedValue(page(2026, newer));
+      await service.tick();
+      expect(store.save.mock.calls[0][2]).toEqual([yearFromLatest(saved)]);
+    });
+
+    it('uses the page for older years and keeps only details that still describe the listed work', async () => {
+      const saved = stored({ year: 2025 });
+      const { service, store, wikipedia } = setup({ saved });
+      const corrected = { ...second, title: `${second.title}: The Corrected Title` };
+      const changedAuthor = { ...third, authors: ['Corrected Author'] };
+      const historical = yearFromLatest(stored({ year: 2023 }));
+      store.history.mockResolvedValue([{ awardId: 'hugo', ...historical }]);
+      wikipedia.wikitext.mockResolvedValue([page(2026, newer), page(2025, [winner, corrected, changedAuthor]), page(2024)].join('\n'));
+      await service.tick();
+      expect(store.save.mock.calls[0][2]).toEqual([
+        { year: 2025, books: [winner, corrected, changedAuthor], details: [bookDetail(matchedItem(winner), saved.refreshedAt), null, null] },
+        { year: 2024, books, details: [null, null, null] },
+      ]);
+    });
+  });
+
+  describe('historical book lookups', () => {
+    function claim(overrides: Partial<ClaimedAwardYear> = {}): ClaimedAwardYear {
+      return { awardId: 'hugo', year: 2025, books, details: [null, null, null], leaseUntil: new Date(now.getTime() + HOUR), ...overrides };
+    }
+
+    it('gives a newest-year refresh the entire tick', async () => {
+      const { service, store } = setup();
+      store.takeHistoryDue.mockResolvedValue(claim());
+      await service.tick();
+      expect(store.takeHistoryDue).not.toHaveBeenCalled();
+      expect(store.save).toHaveBeenCalledOnce();
+    });
+
+    it('attempts one year and records progress before starting the next book', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const year = claim();
+      store.takeHistoryDue.mockResolvedValueOnce(year);
+      await service.tick();
+      expect(store.takeHistoryDue).toHaveBeenCalledExactlyOnceWith(now);
+      expect(store.saveHistoryProgress).toHaveBeenCalledTimes(3);
+      expect(store.saveHistoryProgress.mock.invocationCallOrder[0]).toBeLessThan(matcher.match.mock.invocationCallOrder[1]);
+      expect(year.details).toEqual(books.map((book) => bookDetail(matchedItem(book), now)));
+      expect(store.releaseHistory).toHaveBeenCalledExactlyOnceWith(year);
+    });
+
+    it('resumes unfinished work and retries a true miss 30 days after its attempt', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const miss = { matched: false, item: unmatchedAwardItem(second) };
+      const year = claim({ details: [bookDetail(matchedItem(winner), now), bookDetail(miss, now), null] });
+      store.takeHistoryDue.mockResolvedValueOnce(year);
+      await service.tick();
+      expect(matcher.match).toHaveBeenCalledExactlyOnceWith(third);
+      expect(year.details[1]?.retryAt).toBe(new Date(now.getTime() + 30 * DAY).toISOString());
+
+      const again = setup({ claims: sharedClaims([]) });
+      vi.setSystemTime(new Date(now.getTime() + 30 * DAY));
+      again.store.takeHistoryDue.mockResolvedValueOnce(claim({ details: year.details, leaseUntil: new Date(Date.now() + HOUR) }));
+      await again.service.tick();
+      expect(again.matcher.match).toHaveBeenCalledExactlyOnceWith(second);
+    });
+
+    it('stops after an outage, saves a one-day retry and leaves untried books for later', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const year = claim();
+      store.takeHistoryDue.mockResolvedValueOnce(year);
+      matcher.match.mockRejectedValueOnce(new Error('Providers unavailable'));
+      await service.tick();
+      const tomorrow = new Date(now.getTime() + DAY);
+      expect(matcher.match).toHaveBeenCalledExactlyOnceWith(winner);
+      expect(year.details).toEqual([{ metadata: null, retryAt: tomorrow.toISOString(), failed: true }, null, null]);
+      expect(store.saveHistoryProgress).toHaveBeenCalledExactlyOnceWith(year, now, tomorrow);
+      expect(store.releaseHistory).toHaveBeenCalledOnce();
+    });
+
+    it('waits a week before searching a match again when a provider failed', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const year = claim({ books: [winner], details: [null] });
+      store.takeHistoryDue.mockResolvedValueOnce(year);
+      matcher.match.mockResolvedValueOnce({ ...matchedItem(winner), failed: true });
+      await service.tick();
+      expect(year.details[0]).toMatchObject({ retryAt: new Date(now.getTime() + 7 * DAY).toISOString(), failed: true });
+      expect(store.saveHistoryProgress).toHaveBeenCalledExactlyOnceWith(year, now, undefined);
+    });
+
+    it('reuses a complete match from another award without calling the providers', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const title = `${winner.title}: A Novel`;
+      const authors = ['A Pen Name', winner.authors[0]];
+      const otherAward = stored({ awardId: 'nebula', items: [matchedItem({ ...winner, title, authors })] });
+      store.latestCatalog.mockResolvedValueOnce([{ awardId: 'nebula', year: otherAward.year, books: [{ ...winner, title, authors }] }]);
+      store.find.mockResolvedValueOnce(otherAward);
+      const year = claim({ books: [winner], details: [null] });
+      store.takeHistoryDue.mockResolvedValueOnce(year);
+      await service.tick();
+      expect(matcher.match).not.toHaveBeenCalled();
+      expect(year.details[0]?.metadata?.coverUrl).toBe(otherAward.items[0].item.coverUrl);
+      expect(year.details[0]?.retryAt).toBeNull();
+    });
   });
 
   it.each([
     ['no table', 'The page was replaced.'],
     ['no winner', page(2026, [second, third, { ...winner, result: 'nominee' }])],
     ['two books', page(2026, [winner, second])],
-    ['a result older than the saved one', page(2025)],
     ['a result dated after this year', page(2027)],
   ])('keeps the saved row when the page has %s', async (_name, wikitext) => {
     const { service, store, wikipedia, matcher } = setup({ saved: stored() });

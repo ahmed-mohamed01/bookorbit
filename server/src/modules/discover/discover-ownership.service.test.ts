@@ -35,7 +35,7 @@ const item: BuiltItem = {
   reason: { kind: 'seeds', seedTitle: 'Seed', otherSeedCount: 0 },
 };
 
-const owned = { bookId: 7, title: 'Another edition', authors: [], audibleId: ' b012345678 ', formats: ['epub', 'm4b'] };
+const owned = { bookId: 7, title: 'Another edition', subtitle: null, isbn13: null, authors: [], audibleId: ' b012345678 ', formats: ['epub', 'm4b'] };
 
 function setup(rows: unknown[] = []) {
   const query = vi.fn<(config: { text: string }, params: unknown[]) => Promise<{ rows: unknown[] }>>().mockResolvedValue({ rows });
@@ -66,7 +66,69 @@ describe('DiscoverOwnershipService', () => {
     ]);
     const [pick] = await service.annotate([item], viewer);
     expect(pick.ebook.ownedBookId).toBe(7);
-    expect(query.mock.calls[0][1]).toContain('dennisetaylor');
+    expect(query.mock.calls[0][1]).toContain('Dennis E. Taylor');
+  });
+
+  it('folds the wanted author names and the stored ones with the same SQL, so any script agrees', async () => {
+    const { service, query } = setup([{ ...owned, title: 'गोदान', authors: ['प्रेमचंद'], audibleId: null }]);
+    const [pick] = await service.annotate([{ ...item, title: 'गोदान', authors: ['प्रेमचंद', '?'], audibleId: null }], viewer);
+    expect(pick.ebook.ownedBookId).toBe(7);
+    const [{ text }, params] = query.mock.calls[0];
+    const fold = (value: string) => `regexp_replace(lower(normalize(${value}, NFKD)), '[^[:alnum:]]', '', 'g')`;
+    const position = params.indexOf('प्रेमचंद') + 1;
+    expect(position).toBeGreaterThan(0);
+    expect(text).toContain(`${fold('"authors"."name"')} in (${fold(`$${position}::text`)})`);
+    expect(params).not.toContain('?');
+  });
+
+  it.each([
+    { title: 'We Are Legion (Dramatized Adaptation)' },
+    { title: 'We Are Legion (Part 1 of 2)' },
+    { title: 'We Are Legion: The Graphic Novel' },
+    { title: 'We Are Legion', subtitle: 'Study Guide' },
+  ])('does not take $title $subtitle for the book, unless that is what was picked', async (edition) => {
+    const { service } = setup([{ ...owned, authors: item.authors, audibleId: null, ...edition }]);
+    const [pick, same] = await service.annotate([item, { ...item, ...edition }], viewer);
+    expect(pick).toMatchObject({ ebook: unowned, audiobook: unowned });
+    expect(same.ebook.ownedBookId).toBe(7);
+  });
+
+  it('does not take another numbered volume for the book', async () => {
+    const { service } = setup([{ ...owned, title: 'Saga (Volume 1)', authors: item.authors, audibleId: null }]);
+    const picks = await service.annotate(
+      ['Saga (Volume 2)', 'Saga (Volume 1)'].map((title) => ({ ...item, title })),
+      viewer,
+    );
+    expect(picks.map(({ ebook }) => ebook.ownedBookId)).toEqual([null, 7]);
+  });
+
+  it('matches an owned book by ISBN-13 however it is written', async () => {
+    const { service, query } = setup([{ ...owned, title: 'Translated title', audibleId: null, isbn13: '9780306406157' }]);
+    const [pick, other] = await service.annotate(
+      [
+        { ...item, audibleId: null, isbn13: '978-0-306-40615-7' },
+        { ...item, audibleId: null, isbn13: '9780306406158' },
+      ],
+      viewer,
+    );
+    expect(pick).toMatchObject({ ebook: { ownedBookId: 7 }, audiobook: { ownedBookId: 7 } });
+    expect(other.ebook.ownedBookId).toBeNull();
+    const [{ text }, params] = query.mock.calls[0];
+    expect(text).toContain(`regexp_replace("book_metadata"."isbn13", '[^0-9]', '', 'g') in (`);
+    expect(params).toContain('9780306406157');
+    expect(params).not.toContain('9780306406158');
+  });
+
+  it('names the works a reader can see now, under the same library and content filters', async () => {
+    const user = { ...viewer, contentFilters: { ...EMPTY_CONTENT_FILTER_RULES, excludeTagIds: [81] } };
+    const { service, query, checkAvailability } = setup([owned]);
+    const seen = { title: 'Seen', authors: ['A. Writer'], audibleId: item.audibleId };
+    const hidden = { title: 'Hidden', authors: ['A. Writer'], audibleId: null };
+    await expect(service.visibleWorks([hidden, seen], user)).resolves.toEqual([seen]);
+    expect(query.mock.calls[0][1]).toEqual(expect.arrayContaining([17, 23, 81]));
+    expect(checkAvailability).not.toHaveBeenCalled();
+    await expect(service.visibleWorks([], user)).resolves.toEqual([]);
+    expect(query).toHaveBeenCalledTimes(1);
   });
 
   it('marks only the format that is owned', async () => {
@@ -94,7 +156,12 @@ describe('DiscoverOwnershipService', () => {
   it('returns the same active request fields with an absent book or an inaccessible copy', async () => {
     const missing = setup();
     const hidden = setup();
-    const requested = { ...unavailable, existingRequestId: 34, existingRequestStatus: 'approved' } satisfies BookRequestAvailability;
+    const requested = {
+      ...unavailable,
+      existingRequestId: 34,
+      existingRequestStatus: 'approved',
+      alreadySubscribed: true,
+    } satisfies BookRequestAvailability;
     missing.checkAvailability.mockResolvedValueOnce([requested, requested]);
     hidden.checkAvailability.mockResolvedValueOnce([
       { ...requested, ownedBookId: 11 },
@@ -147,18 +214,27 @@ describe('DiscoverOwnershipService', () => {
     const { service, checkAvailability } = setup();
     checkAvailability.mockResolvedValueOnce([
       unavailable,
-      { ...unavailable, ownedBookId: 77, existingRequestId: 91, existingRequestStatus: 'pending' },
+      { ...unavailable, ownedBookId: 77, existingRequestId: 91, existingRequestStatus: 'pending', alreadySubscribed: true },
     ]);
     const [pick] = await service.annotate([item], viewer);
     expect(pick.ebook).toEqual(unowned);
     expect(pick.audiobook).toEqual({ ownedBookId: null, requestId: 91, requestStatus: 'pending' });
     expect(checkAvailability).toHaveBeenCalledExactlyOnceWith(
       [
-        { title: item.title, author: item.authors[0], isbn13: null, mediaKind: 'ebook' },
+        { title: item.title, author: item.authors[0], isbn13: null, mediaKind: 'ebook', providerKey: 'audible', providerId: item.audibleId },
         { title: item.title, author: item.authors[0], isbn13: null, mediaKind: 'audiobook', providerKey: 'audible', providerId: item.audibleId },
       ],
       viewer,
     );
+  });
+
+  it("sends another reader's request as no request", async () => {
+    const { service, checkAvailability } = setup();
+    const theirs = { ...unavailable, existingRequestId: 91, existingRequestStatus: 'pending' as const };
+    checkAvailability.mockResolvedValueOnce([theirs, { ...theirs, alreadySubscribed: true }]);
+    const [pick] = await service.annotate([item], viewer);
+    expect(pick.ebook).toEqual(unowned);
+    expect(pick.audiobook).toEqual({ ownedBookId: null, requestId: 91, requestStatus: 'pending' });
   });
 
   it('keeps ownership and empty request fields when a later availability batch fails', async () => {

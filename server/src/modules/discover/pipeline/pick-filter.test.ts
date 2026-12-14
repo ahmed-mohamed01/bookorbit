@@ -16,6 +16,8 @@ const title: DiscoverTitle = {
   adult: false,
   deliveryType: 'SinglePartBook',
   ratingCount: 20,
+  rating: null,
+  genres: [],
 };
 const languages = new Set(['english', 'spanish']);
 
@@ -44,12 +46,55 @@ describe('isShowable', () => {
     { title: 'Dune: The Complete Series' },
     { title: 'Dune Books 1-3' },
     { title: 'Dune Books 1–3' },
+    { title: 'Dune (Part 1 of 2)' },
+    { title: 'Dune [Part 2 of 2]' },
+    { title: 'Dune Boxset' },
+    { title: 'Dune Box-Set' },
+    { title: 'Dune: A BBC Dramatisation' },
+    { title: 'Dune', subtitle: 'Dramatized Adaptation' },
+    { title: 'Dune', subtitle: 'The Complete Trilogy' },
+    { title: 'Dune', subtitle: 'Books 1 to 3' },
+    { title: 'Dune', subtitle: 'Volumes 1-3' },
+    { title: 'Dune', collection: true },
   ])('drops %j', (overrides) => {
     expect(isShowable({ ...title, ...overrides }, languages)).toBe(false);
   });
 
-  it.each(['Undramatized Tales', 'The Radio Operator', 'A Family Drama'])('allows %s', (name) => {
-    expect(isShowable({ ...title, title: name }, languages)).toBe(true);
+  it.each([
+    ['Undramatized Tales'],
+    ['The Radio Operator'],
+    ['A Family Drama'],
+    ['The Dramatist'],
+    ['The New York Trilogy'],
+    ['Arcanum Unbounded: The Cosmere Collection'],
+    ['The Complete Stories'],
+    ['The Complete Maus'],
+    ['Boxed In'],
+    ['The Book of Two Ways'],
+    ['The Fellowship of the Ring (Book 1 of 3)'],
+    ['Harry Potter and the Cursed Child', 'Parts One and Two'],
+    ['Henry IV, Parts 1 and 2'],
+    ['1Q84', 'Books 1Q84'],
+    ['Wintering', 'The Power of Rest: A BBC Radio 4 Book of the Week'],
+    ["Why We Sleep (BBC Radio 4's Book of the Week)"],
+    ['Wolf Hall', 'As Dramatised by the BBC'],
+    ['The Three-Body Problem', 'Remembrance of Earth’s Past, Book 1'],
+  ])('allows %s %s', (name, subtitle = null) => {
+    expect(isShowable({ ...title, title: name, subtitle }, languages)).toBe(true);
+  });
+});
+
+describe('a collection that starts its series', () => {
+  const opener = { ...title, collection: true, series: [{ asin: null, name: 'Sylver Seeker', index: null, opens: true as const }] };
+
+  it('is offered, and counts as that series', () => {
+    expect(isShowable({ ...opener, title: 'Sylver Seeker, Books 1-4' }, languages)).toBe(true);
+    expect(primarySeries(opener)?.name).toBe('Sylver Seeker');
+  });
+
+  it('is still dropped as a box set or a dramatization', () => {
+    expect(isShowable({ ...opener, title: 'Sylver Seeker Box Set' }, languages)).toBe(false);
+    expect(isShowable({ ...opener, subtitle: 'Dramatized Adaptation' }, languages)).toBe(false);
   });
 });
 

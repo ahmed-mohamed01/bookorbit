@@ -1,4 +1,4 @@
-import { ArrayMaxSize, IsArray, IsString, Length, Matches, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
 
 export class CreateDiscoverDismissalDto {
   @IsString()
@@ -11,4 +11,9 @@ export class CreateDiscoverDismissalDto {
   @IsString({ each: true })
   @MaxLength(255, { each: true })
   authors!: string[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  seriesName?: string;
 }

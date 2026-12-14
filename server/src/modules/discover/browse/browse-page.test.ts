@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+
+import { unmatchedItem } from '../awards/award-matcher.service';
+import type { BrowseHeaderDraft } from './browse-header';
+import { browsePage } from './browse-page';
+import { normalizeSettings } from './browse-settings';
+
+const book = (title: string, author = 'Author') =>
+  unmatchedItem({ title, authors: [author] }, { kind: 'list', listTitle: 'Books', otherListCount: 0 });
+
+const draft = (id: string, source: BrowseHeaderDraft['source'], year: number | null): BrowseHeaderDraft => ({
+  id,
+  source,
+  kind: 'list',
+  year,
+  title: id,
+  items: [book('Other book')],
+});
+
+const pinned = [draft('highly_recommended', 'top_picks', null), draft('for-you', 'for_you', null), draft('genre', 'for_you', null)];
+const headers = Array.from({ length: 45 }, (_, i) => draft(`npr:${2010 + i}:sff`, 'npr', 2010 + i));
+headers[0] = { ...draft('choice:2009', 'goodreads', 2009), items: [book('Píranesi', 'Susánna Clarke'), book('Other book')] };
+headers[1] = draft('guardian:2011', 'guardian', 2011);
+headers[2] = { ...draft('award:hugo', 'awards', 2012), awardId: 'hugo' };
+headers[3] = { ...draft('award:nebula', 'awards', 2013), awardId: 'nebula' };
+
+const input: Parameters<typeof browsePage>[0] = { pinned, headers, settings: normalizeSettings(null), sort: 'newest', q: '', page: 1 };
+
+describe('browsePage', () => {
+  it('pages the 45 headers independently of the 3 pinned rows', () => {
+    const result = browsePage(input);
+    expect(result).toMatchObject({ pinned, page: 1, headerCount: 45, pageCount: 3 });
+    expect(result.headers).toHaveLength(20);
+
+    const last = browsePage({ ...input, page: 9 });
+    expect(last).toMatchObject({ pinned: [], page: 3, pageCount: 3 });
+    expect(last.headers).toHaveLength(5);
+  });
+
+  it('filters a source and a single award without changing other sources', () => {
+    const settings = normalizeSettings({ sourcesOff: ['guardian', 'top_picks'], awardsOff: ['hugo'], pageSize: 50 });
+    const result = browsePage({ ...input, settings });
+    expect(result.pinned.map(({ id }) => id)).toEqual(['for-you', 'genre']);
+    const ids = result.headers.map(({ id }) => id);
+    expect(ids).not.toContain('guardian:2011');
+    expect(ids).not.toContain('award:hugo');
+    expect(ids).toContain('award:nebula');
+  });
+
+  it.each(['piranesi', '  SUSANNA  '])('searches every header by folded title and author for %s', (q) => {
+    const result = browsePage({ ...input, q });
+    expect(result).toMatchObject({ pinned: [], headerCount: 1, pageCount: 1 });
+    expect(result.headers[0].items.map(({ title }) => title)).toEqual(['Píranesi']);
+  });
+
+  it('keeps matching pinned items and drops every row for an unmatched query', () => {
+    const matching = [{ ...pinned[0], items: [book('Piranesi'), book('Other book')] }, ...pinned.slice(1)];
+    expect(browsePage({ ...input, pinned: matching, q: 'piranesi' }).pinned[0].items).toHaveLength(1);
+    expect(browsePage({ ...input, page: 9, q: 'no matches' })).toEqual({
+      pinned: [],
+      headers: [],
+      headerCount: 0,
+      page: 1,
+      pageCount: 0,
+    });
+  });
+
+  it('returns an empty result when every source is off', () => {
+    const settings = normalizeSettings({ sourcesOff: ['for_you', 'top_picks', 'npr', 'goodreads', 'guardian', 'awards'] });
+    expect(browsePage({ ...input, settings })).toEqual({ pinned: [], headers: [], headerCount: 0, page: 1, pageCount: 0 });
+  });
+
+  it('sorts oldest first without reordering the pinned rows', () => {
+    const result = browsePage({ ...input, sort: 'oldest' });
+    expect(result.headers[0].year).toBe(2009);
+    expect(result.pinned).toEqual(pinned);
+  });
+
+  it('sorts by the configured source order, then newest within a source', () => {
+    const settings = normalizeSettings({ pageSize: 50 });
+    const result = browsePage({ ...input, settings, sort: 'source' });
+    expect(result.headers[0].id).toBe('npr:2054:sff');
+    expect(result.headers.slice(-4).map(({ id }) => id)).toEqual(['choice:2009', 'guardian:2011', 'award:hugo', 'award:nebula']);
+  });
+});

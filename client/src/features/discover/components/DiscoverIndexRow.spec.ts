@@ -1,0 +1,63 @@
+import { mount, RouterLinkStub } from '@vue/test-utils'
+import { describe, expect, it } from 'vitest'
+import type { DiscoverItemSentiment } from '@bookorbit/types'
+import { absent, pick } from '../__tests__/fixtures'
+import DiscoverIndexRow from './DiscoverIndexRow.vue'
+
+describe('DiscoverIndexRow', () => {
+  it.each<{ sentiment?: DiscoverItemSentiment; text: string }>([
+    { sentiment: { readersPositive: 86, critics: 'positive' }, text: 'Readers 86% | Critics Positive' },
+    { sentiment: { readersPositive: 0, critics: null }, text: 'Readers 0%' },
+    { sentiment: { readersPositive: null, critics: 'negative' }, text: 'Critics Negative' },
+    { sentiment: { readersPositive: null, critics: null }, text: '' },
+    { text: '' },
+  ])('shows only the sentiment parts present on Highly recommended rows ($text)', async ({ sentiment, text }) => {
+    const wrapper = mount(DiscoverIndexRow, {
+      props: {
+        book: pick('Nova', { authors: ['Samuel Delany'], sentiment, reason: { kind: 'seeds', seedTitle: 'Dune', otherSeedCount: 0 } }),
+        density: 'compact',
+        square: true,
+        showSentiment: true,
+        canRequest: true,
+        busy: false,
+        pending: null,
+      },
+      global: { stubs: { BookCoverPlaceholder: true, RouterLink: RouterLinkStub } },
+    })
+    expect(wrapper.text()).toBe(`NovaSamuel DelanyLike Dune${text}Request`)
+    await wrapper.setProps({ showSentiment: false })
+    expect(wrapper.text()).toBe('NovaSamuel DelanyLike DuneRequest')
+    wrapper.unmount()
+  })
+
+  it('uses the existing library action and marks a read book', () => {
+    const wrapper = mount(DiscoverIndexRow, {
+      props: {
+        book: pick('Nova', { ebook: { ...absent, ownedBookId: 8 }, read: true }),
+        density: 'compact',
+        square: true,
+        canRequest: true,
+        busy: false,
+        pending: null,
+      },
+      global: { stubs: { BookCoverPlaceholder: true, RouterLink: RouterLinkStub } },
+    })
+    expect(wrapper.get('[data-discover-read]').text()).toBe('Read')
+    expect(wrapper.getComponent(RouterLinkStub).text()).toBe('In library')
+    expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({ name: 'book-detail', params: { bookId: 8 } })
+    wrapper.unmount()
+  })
+
+  it('gives the action one fixed width in every state', () => {
+    const states = [pick('Nova'), pick('Nova', { ebook: { ...absent, ownedBookId: 8 } })]
+    for (const book of states) {
+      const wrapper = mount(DiscoverIndexRow, {
+        props: { book, density: 'compact', square: true, canRequest: true, busy: false, pending: null },
+        global: { stubs: { BookCoverPlaceholder: true, RouterLink: RouterLinkStub } },
+      })
+      const action = wrapper.find('button:not([data-discover-work]), a')
+      expect((action.exists() ? action : wrapper.getComponent(RouterLinkStub)).classes()).toContain('w-28')
+      wrapper.unmount()
+    }
+  })
+})

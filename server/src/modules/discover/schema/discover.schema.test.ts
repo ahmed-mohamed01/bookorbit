@@ -1,11 +1,39 @@
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 import { DISCOVER_SCHEMA_SQL } from './discover-schema';
-import { discoverAwards, discoverDismissals, discoverProviderCache, discoverUserState } from './discover.schema';
+import {
+  discoverAwards,
+  discoverAwardYears,
+  discoverBrowseSettings,
+  discoverDismissals,
+  discoverExposures,
+  discoverListBudget,
+  discoverLists,
+  discoverProviderCache,
+  discoverUserState,
+} from './discover.schema';
 
-const tables = [discoverProviderCache, discoverUserState, discoverDismissals, discoverAwards];
+const tables = [
+  discoverProviderCache,
+  discoverUserState,
+  discoverDismissals,
+  discoverAwards,
+  discoverBrowseSettings,
+  discoverAwardYears,
+  discoverLists,
+  discoverListBudget,
+  discoverExposures,
+];
 
 describe('Discover schema', () => {
+  it('keys browse settings by reader and defaults to all sources on with 20 rows', () => {
+    expect(discoverBrowseSettings.userId.primary).toBe(true);
+    expect(getTableConfig(discoverBrowseSettings).foreignKeys).toHaveLength(1);
+    expect(DISCOVER_SCHEMA_SQL).toContain('"sources_off" text[] NOT NULL DEFAULT \'{}\'');
+    expect(DISCOVER_SCHEMA_SQL).toContain('"awards_off" text[] NOT NULL DEFAULT \'{}\'');
+    expect(DISCOVER_SCHEMA_SQL).toContain('"page_size" integer NOT NULL DEFAULT 20');
+  });
+
   it.each(tables)('matches SQL columns to the Drizzle declaration', (table) => {
     const config = getTableConfig(table);
     const definition = DISCOVER_SCHEMA_SQL.split(`CREATE TABLE IF NOT EXISTS "${config.name}" (\n`)[1].split('\n);')[0];
@@ -37,6 +65,15 @@ describe('Discover schema', () => {
     expect(getTableConfig(discoverDismissals).foreignKeys).toHaveLength(1);
     expect(getTableConfig(discoverProviderCache).foreignKeys).toHaveLength(0);
     expect(discoverAwards.awardId.primary).toBe(true);
+    expect(getTableConfig(discoverAwardYears).primaryKeys[0].columns.map(({ name }) => name)).toEqual(['award_id', 'year']);
+  });
+
+  it('indexes pending historical years newest first', () => {
+    const [index] = getTableConfig(discoverAwardYears).indexes;
+    expect(index.config.columns.map((column) => 'name' in column && column.name)).toEqual(['year', 'award_id']);
+    expect(DISCOVER_SCHEMA_SQL).toContain(
+      `CREATE INDEX IF NOT EXISTS "${index.config.name}" ON "discover_award_years" ("year" DESC, "award_id") WHERE "next_attempt_at" IS NOT NULL;`,
+    );
   });
 
   it('indexes the due timestamp on both schema paths', () => {

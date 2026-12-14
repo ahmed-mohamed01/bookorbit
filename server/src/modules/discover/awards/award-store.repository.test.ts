@@ -1,8 +1,10 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { describe, expect, it, vi } from 'vitest';
 
+import * as schema from '../../../db/schema';
 import { unmatchedAwardItem } from './award-matcher.service';
 import { AwardStoreRepository, type StoredAward } from './award-store.repository';
+import { bookDetail, yearItems } from './award-year';
 import { AWARDS } from './award.config';
 
 const now = new Date('2026-12-12T12:00:00Z');
@@ -14,7 +16,8 @@ const award: StoredAward = { awardId: 'hugo', year: 2026, items: [{ item: unmatc
 
 function setup() {
   const query = vi.fn<(config: { text: string }, params: unknown[]) => Promise<{ rows: unknown[] }>>().mockResolvedValue({ rows: [] });
-  const store = new AwardStoreRepository(drizzle({ client: { query } as never }));
+  query.mockImplementation(({ text }) => Promise.resolve({ rows: text.includes('pg_try_advisory_xact_lock') ? [{ locked: true }] : [] }));
+  const store = new AwardStoreRepository(drizzle({ client: { query } as never, schema }));
   const statement = (index = 0) => {
     const [{ text }, params] = query.mock.calls[index];
     return { sql: text.replace(/\s+/g, ' ').trim(), params };
@@ -39,6 +42,24 @@ describe('AwardStoreRepository', () => {
     await expect(store.find('hugo')).resolves.toEqual(award);
   });
 
+  it('gives the language of items saved without one', async () => {
+    const { store, query } = setup();
+    const items = award.items.map((entry) => ({ ...entry, item: { ...entry.item, language: null } }));
+    query.mockResolvedValue({ rows: [['hugo', 2026, JSON.stringify(items), now.toISOString()]] });
+    expect((await store.current(idleCutoff))[0].items[0].item.language).toBe('en');
+    expect((await store.find('hugo'))?.items[0].item.language).toBe('en');
+  });
+
+  it('keeps an older year the page has gone back to beside the saved books', async () => {
+    const { store, query, statement } = setup();
+    const waiting: StoredAward = { ...award, older: { year: 2025, since: now.toISOString() } };
+    await store.save(waiting, leaseEnd);
+    const items = statement().params.find((param) => typeof param === 'string' && param.includes('workKey'));
+    query.mockResolvedValue({ rows: [['hugo', 2026, items, now.toISOString()]] });
+    await expect(store.find('hugo')).resolves.toEqual(waiting);
+    await expect(store.current(idleCutoff)).resolves.toEqual([waiting]);
+  });
+
   it('adds missing awards as due now without touching existing rows', async () => {
     const { store, statement } = setup();
     await store.takeDue(now);
@@ -48,19 +69,24 @@ describe('AwardStoreRepository', () => {
 
   it('locks and leases one due award, skipping any that another instance holds', async () => {
     const { store, query, statement } = setup();
-    query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ awardId: 'nebula' }] });
+    query.mockImplementation(({ text }) =>
+      Promise.resolve({
+        rows: text.includes('pg_try_advisory_xact_lock') ? [{ locked: true }] : text.includes('with due') ? [{ awardId: 'nebula' }] : [],
+      }),
+    );
     await expect(store.takeDue(now)).resolves.toBe('nebula');
-    const { sql, params } = statement(1);
+    const { sql, params } = statement(3);
     expect(sql).toMatch(/due_at <= \$\d+::timestamptz .*order by due_at, award_id limit 1 for update skip locked/);
     expect(sql).toMatch(/update "discover_awards" set due_at = \$\d+::timestamptz, attempted_at = \$\d+::timestamptz .*returning/);
-    expect(params).toEqual([...ids, now.toISOString(), idleCutoff.toISOString(), leaseEnd.toISOString(), now.toISOString()]);
+    expect(sql).toContain('not exists (select 1 from "discover_award_years" where lease_until >');
+    expect(params).toEqual([...ids, now.toISOString(), idleCutoff.toISOString(), now.toISOString(), leaseEnd.toISOString(), now.toISOString()]);
   });
 
   it('claims nothing until someone has opened Discover in the last 30 days', async () => {
     const { store, statement } = setup();
     await expect(store.takeDue(now)).resolves.toBeNull();
-    expect(statement(1).sql).toMatch(/exists \(select 1 from "discover_user_state" where last_viewed_at >= \$\d+::timestamptz\)/);
-    expect(statement(1).params).toContain(idleCutoff.toISOString());
+    expect(statement(3).sql).toMatch(/exists \(select 1 from "discover_user_state" where last_viewed_at >= \$\d+::timestamptz\)/);
+    expect(statement(3).params).toContain(idleCutoff.toISOString());
   });
 
   it('saves a result with its next due time', async () => {
@@ -79,5 +105,56 @@ describe('AwardStoreRepository', () => {
       sql: 'update "discover_awards" set "due_at" = $1 where "discover_awards"."award_id" = $2',
       params: [leaseEnd.toISOString(), 'hugo'],
     });
+  });
+
+  it('decodes history separately from the light catalog and attaches saved details to its book', async () => {
+    const { store, query, statement } = setup();
+    const matched = { item: { ...unmatchedAwardItem(book), description: 'Provider detail' }, matched: true };
+    const details = [bookDetail(matched, now)];
+    query.mockResolvedValueOnce({ rows: [['hugo', 2025, [book]]] }).mockResolvedValueOnce({ rows: [['hugo', 2025, [book], details]] });
+    await expect(store.historyCatalog('hugo')).resolves.toEqual([{ awardId: 'hugo', year: 2025, books: [book] }]);
+    expect(statement().sql).not.toContain('"details"');
+    expect((await store.history('hugo', [2025])).map(yearItems)).toEqual([[matched]]);
+    expect(statement(1).params).toEqual(['hugo', 2025]);
+  });
+
+  it('upserts earlier years and removes years at or above an accepted newest year in one transaction', async () => {
+    const { store, statement } = setup();
+    await store.save(award, leaseEnd, [
+      { year: 2025, books: [book], details: [null] },
+      { year: 2026, books: [book], details: [null] },
+    ]);
+    expect(statement().sql).toBe('begin');
+    expect(statement(1).sql).toMatch(/^delete from "discover_award_years".*"year" >= /);
+    expect(statement(1).params).toEqual(['hugo', 2026]);
+    expect(statement(2).sql).toMatch(/on conflict \("award_id","year"\) do update set "books" = excluded.books, "details" = excluded.details/);
+    expect(statement(2).params).toEqual(['hugo', 2025, JSON.stringify([book]), '[null]', now.toISOString()]);
+    expect(statement(3).sql).toContain('insert into "discover_awards"');
+    expect(statement(4).sql).toBe('commit');
+  });
+
+  it('only leases a pending historical year, with newest first and newest refreshes and outages taking precedence', async () => {
+    const { store, query, statement } = setup();
+    const row = { awardId: 'hugo', year: 2025, books: [book], details: [null] };
+    query.mockImplementation(({ text }) =>
+      Promise.resolve({ rows: text.includes('pg_try_advisory_xact_lock') ? [{ locked: true }] : text.includes('with due') ? [row] : [] }),
+    );
+    await expect(store.takeHistoryDue(now)).resolves.toEqual({ ...row, leaseUntil: leaseEnd });
+    expect(statement(1).sql).toContain('pg_try_advisory_xact_lock');
+    expect(statement(2).sql).toMatch(/next_attempt_at <= .*exists \(select 1 from "discover_user_state"/);
+    expect(statement(2).sql).toContain('due_at = attempted_at + make_interval');
+    expect(statement(2).sql).toMatch(/lease_until > .*outage_until > .*order by year desc, award_id limit 1 for update skip locked/);
+  });
+
+  it('clears due after the last match and fences writes to the held lease', async () => {
+    const { store, query, statement } = setup();
+    const details = [bookDetail(award.items[0], now)];
+    query.mockResolvedValueOnce({ rows: [[2025]] });
+    const claim = { awardId: 'hugo' as const, year: 2025, books: [book], details, leaseUntil: leaseEnd };
+    await expect(store.saveHistoryProgress(claim, now)).resolves.toBe(true);
+    expect(statement().params).toEqual([JSON.stringify(details), null, 'hugo', 2025, leaseEnd.toISOString()]);
+    expect(statement().sql).toContain('"discover_award_years"."lease_until" > clock_timestamp()');
+    await store.releaseHistory(claim);
+    expect(statement(1).params).toEqual([null, 'hugo', 2025, leaseEnd.toISOString()]);
   });
 });

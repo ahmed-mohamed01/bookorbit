@@ -14,6 +14,7 @@ function voiceIdentity({ seed, match }: SeedList) {
 }
 
 function sameVoice(a: ReturnType<typeof voiceIdentity>, b: ReturnType<typeof voiceIdentity>): boolean {
+  if (a.seed.unit === b.seed.unit) return true;
   return (!!a.asin && a.asin === b.asin) || (!!a.series && a.series === b.series && a.authors.some((author) => b.authors.includes(author)));
 }
 

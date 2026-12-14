@@ -1,0 +1,125 @@
+<script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+import { computed, ref, watch } from 'vue'
+import { ChevronDown, ThumbsDown } from '@lucide/vue'
+import type { DiscoverItem, DiscoverSection } from '@bookorbit/types'
+import { SheetTitle } from '@/components/ui/sheet'
+import { useDiscoverLabels } from '../composables/useDiscoverLabels'
+import { awardMentions } from '../lib/discover-awards'
+import { bookState, canDismiss, ownedBookId, usesSquareCover } from '../lib/discover-books'
+import { isLongDescription } from '../lib/discover-description'
+import DiscoverCover from './DiscoverCover.vue'
+import DiscoverBookAction from './DiscoverBookAction.vue'
+import DiscoverAwardsList from './DiscoverAwardsList.vue'
+import DiscoverOpinions from './DiscoverOpinions.vue'
+
+const props = defineProps<{ book: DiscoverItem; section: DiscoverSection; canRequest: boolean; busy: boolean; pending: string | null }>()
+const emit = defineEmits<{ request: [book: DiscoverItem]; dismiss: [book: DiscoverItem]; awardLink: [] }>()
+const { t } = useI18n()
+const { authorsText, reasonText, signalText } = useDiscoverLabels()
+
+const authors = computed(() => authorsText(props.book.authors))
+const reason = computed(() => reasonText(props.book))
+const signals = computed(() => props.book.signals?.slice(0, 3).map(signalText).filter(Boolean) ?? [])
+const awards = computed(() => awardMentions(props.book))
+const dismissible = computed(() => canDismiss(props.section, props.book))
+// The same cases DiscoverBookAction draws something for, so the footer is never an empty strip.
+const hasActions = computed(() => dismissible.value || props.canRequest || ownedBookId(props.book) !== null || bookState(props.book) === 'requested')
+const longDescription = computed(() => isLongDescription(props.book.description))
+const descriptionOpen = ref(false)
+watch(
+  () => props.book.workKey,
+  () => {
+    descriptionOpen.value = false
+  },
+)
+const series = computed(() => {
+  if (!props.book.seriesName) return null
+  if (!props.book.seriesIndex) return props.book.seriesName
+  return t('discover.seriesNumber', { series: props.book.seriesName, number: props.book.seriesIndex })
+})
+
+function handleRequest(book: DiscoverItem) {
+  emit('request', book)
+}
+
+function handleDismiss() {
+  emit('dismiss', props.book)
+}
+
+function handleAwardLink() {
+  emit('awardLink')
+}
+</script>
+
+<template>
+  <div class="flex min-h-0 flex-1 flex-col">
+    <div class="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+      <div class="flex gap-5">
+        <DiscoverCover
+          :book="book"
+          :square="usesSquareCover(section.kind)"
+          :winner="book.reason?.kind === 'award' && book.reason.result === 'winner'"
+          class="w-24 self-start sm:w-32"
+        />
+        <div class="min-w-0 flex-1 wrap-anywhere">
+          <SheetTitle tabindex="-1" class="outline-none text-xl leading-6 font-bold tracking-tight">{{ book.title }}</SheetTitle>
+          <p v-if="book.subtitle" class="mt-0.5 text-sm">{{ book.subtitle }}</p>
+          <p v-if="authors" class="mt-1 text-sm">{{ authors }}</p>
+          <p v-if="series" class="text-[13px] text-muted-foreground">{{ series }}</p>
+          <p v-if="book.year !== null" class="text-[13px] text-muted-foreground">{{ book.year }}</p>
+          <p v-if="reason" class="mt-2 text-[13px] text-muted-foreground">{{ reason }}</p>
+        </div>
+      </div>
+      <div v-if="signals.length" class="mt-5">
+        <h3 class="text-sm font-semibold">{{ t('discover.picks.why') }}</h3>
+        <ul class="mt-1 space-y-0.5 text-[13px] text-muted-foreground">
+          <li v-for="(signal, index) in signals" :key="index" class="wrap-anywhere">{{ signal }}</li>
+        </ul>
+      </div>
+      <DiscoverAwardsList :awards="awards" @award-link="handleAwardLink" />
+      <section v-if="book.description" class="mt-5 rounded-lg border border-border bg-card px-3 py-3" :aria-label="t('discover.about')">
+        <h3 class="text-sm font-medium">{{ t('discover.about') }}</h3>
+        <p
+          id="discover-book-description"
+          class="mt-1.5 text-sm leading-relaxed wrap-anywhere whitespace-pre-line text-muted-foreground"
+          :class="{ 'line-clamp-4': longDescription && !descriptionOpen }"
+          v-text="book.description"
+        />
+        <button
+          v-if="longDescription"
+          type="button"
+          class="mt-1 inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-md text-[13px] font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [@media(pointer:coarse)]:min-h-11"
+          aria-controls="discover-book-description"
+          :aria-expanded="descriptionOpen"
+          @click="descriptionOpen = !descriptionOpen"
+        >
+          {{ descriptionOpen ? t('discover.showLess') : t('discover.readMore') }}
+          <ChevronDown :size="14" :class="{ 'rotate-180': descriptionOpen }" aria-hidden="true" />
+        </button>
+      </section>
+      <DiscoverOpinions :key="book.workKey" :book="book" />
+    </div>
+    <!-- The book's actions stay in reach at the foot of the panel, as in the Requests panel, however long the page above runs. -->
+    <footer v-if="hasActions" class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-background px-5 py-3">
+      <DiscoverBookAction
+        :book="book"
+        :can-request="canRequest"
+        :busy="busy"
+        :submitting="pending === book.workKey"
+        class="h-9 px-4 text-[13px]"
+        @request="handleRequest"
+      />
+      <button
+        v-if="dismissible"
+        type="button"
+        class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md px-3 text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60 [@media(pointer:coarse)]:min-h-11"
+        :aria-label="t('discover.dismissBook', { title: book.title })"
+        :disabled="pending === book.workKey"
+        @click="handleDismiss"
+      >
+        <ThumbsDown :size="14" aria-hidden="true" />{{ t('discover.notInterested') }}
+      </button>
+    </footer>
+  </div>
+</template>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { authorToken, sameWork, seriesToken, workKey } from './work-identity';
+import { authorToken, sameWork, seriesToken, shownTitle, shownWorkKey, workKey } from './work-identity';
 
 const w = (title: string, ...authors: string[]) => ({ title, authors });
 
@@ -55,6 +55,44 @@ describe('sameWork', () => {
     expect(sameWork(w('The Newspaper: The Last Edition', 'A. Writer'), w('The Newspaper: The First Edition', 'A. Writer'))).toBe(false);
   });
 
+  it.each([
+    ['Saga (Volume 1)', 'Saga (Volume 2)'],
+    ['Saga [Vol. 1]', 'Saga [Vol. 2]'],
+    ['Saga (Book One)', 'Saga (Book Two)'],
+    ['Saga (Part I)', 'Saga (Part II)'],
+    ['Saga (Saga, #1)', 'Saga (Saga, #2)'],
+    ['Saga (Volume 1)', 'Saga (Volumes 1-3)'],
+    ['Saga (Part 1 of 2)', 'Saga (Part 2 of 2)'],
+  ])('keeps %s and %s apart', (one, other) => {
+    expect(sameWork(w(one, 'A. Writer'), w(other, 'A. Writer'))).toBe(false);
+    expect(workKey(w(one, 'A. Writer'))).not.toBe(workKey(w(other, 'A. Writer')));
+  });
+
+  it.each([
+    ['Dune (Dune Chronicles, Book 1)', 'Dune'],
+    ['Dune (Dune Chronicles, Book 1)', 'Dune: A Novel'],
+    ['Dune (Dune Chronicles, Book 1)', 'Dune (Dune, #1)'],
+    ['Dune (Book One)', 'Dune [Volume 01]'],
+  ])('still takes %s and %s for one work', (one, other) => {
+    expect(sameWork(w(one, 'Frank Herbert'), w(other, 'Frank Herbert'))).toBe(true);
+    expect(sameWork(w(other, 'Frank Herbert'), w(one, 'Frank Herbert'))).toBe(true);
+  });
+
+  it('leaves the key of a title without a bracketed number as it was', () => {
+    expect(workKey(w('We Are Legion (We Are Bob)', 'Dennis E. Taylor'))).toBe('f8c38aa3abc669d5c9fe6a314d3f8c8c');
+    expect(workKey(w('The Final Empire (1 of 3) [Dramatized Adaptation]', 'Brandon Sanderson'))).toBe(
+      workKey(w('The Final Empire', 'Brandon Sanderson')),
+    );
+  });
+
+  it('keeps a title that is entirely in brackets', () => {
+    const title = w('[Untitled]', 'A. Writer');
+    expect(sameWork(title, title)).toBe(true);
+    expect(sameWork(title, w('(Another)', 'A. Writer'))).toBe(false);
+    expect(workKey(title)).not.toBe(workKey(w('(Another)', 'A. Writer')));
+    expect(shownTitle('(Special Edition)')).toBe('(Special Edition)');
+  });
+
   it('requires a shared usable author token', () => {
     expect(sameWork(w('It', 'Stephen King'), w('It', 'Alexa Chung'))).toBe(false);
     expect(sameWork(w('Beowulf'), w('Beowulf'))).toBe(false);
@@ -86,4 +124,15 @@ describe('identity tokens', () => {
     expect(workKey(w('Shroud: A Novel', 'Adrian Tchaikovsky'))).not.toBe(key);
     expect(workKey(w('Shroud', 'Another Author', 'Adrian Tchaikovsky'))).not.toBe(key);
   });
+});
+
+describe('shownWorkKey', () => {
+  it.each(['Saga (Book 2, Special Edition)', 'Saga [Narrated by A Reader, Vol. 3]', 'Saga (Book 2)', 'Dune (Special Edition)', 'Plain'])(
+    'survives the round trip through the shown title for %s',
+    (title) => {
+      const work = w(title, 'A. Writer');
+      expect(shownWorkKey(work)).toBe(workKey({ ...work, title: shownTitle(work.title) }));
+      expect(shownWorkKey({ ...work, title: shownTitle(work.title) })).toBe(shownWorkKey(work));
+    },
+  );
 });

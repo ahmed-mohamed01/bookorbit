@@ -12,12 +12,16 @@ import {
 import { DiscoverBuilderService } from './discover-builder.service';
 import { DiscoverReadingRepository } from './discover-reading.repository';
 import { DiscoverStoreRepository } from './discover-store.repository';
-import { DISCOVER_CACHE_TTL_MS, DISCOVER_DISMISSAL_GRACE_PERIOD_MS, DISCOVER_IDLE_MS } from './discover.constants';
+import {
+  DISCOVER_DISMISSAL_GRACE_PERIOD_MS,
+  DISCOVER_IDLE_MS,
+  DISCOVER_READER_TITLE_TTL_MS,
+  DISCOVER_RETRY_MS,
+  DISCOVER_SOURCE_FAILURE_RETRY_MS,
+} from './discover.constants';
 import { DiscoverSourceError } from './providers/discover-source';
 
 const MINUTE_MS = 60_000;
-const RETRY_MS = 60 * MINUTE_MS;
-const SOURCE_FAILURE_RETRY_OFFSET_MS = 5 * MINUTE_MS;
 const MAX_CLAIMS = 5;
 
 @Injectable()
@@ -46,7 +50,7 @@ export class DiscoverRefreshService implements OnModuleInit, OnModuleDestroy {
   private readonly handleChange = ({ userId }: { userId: number }): void => {
     const at = Date.now();
     void this.store.markDue(userId, new Date(at + 2 * MINUTE_MS)).catch((error: unknown) => {
-      this.logFailure(at, error, 'Could not schedule picks', userId);
+      this.logFailure('discover.schedule', at, error, 'Could not schedule picks', userId);
     });
   };
 
@@ -77,13 +81,13 @@ export class DiscoverRefreshService implements OnModuleInit, OnModuleDestroy {
           else skipped++;
         } catch (error) {
           failed++;
-          this.logFailure(attemptAt, error, 'Could not refresh picks', userId);
+          this.logFailure('discover.refresh', attemptAt, error, 'Could not refresh picks', userId);
           const failedAt = new Date();
-          const retryAt = new Date(failedAt.getTime() + RETRY_MS);
+          const retryAt = new Date(failedAt.getTime() + DISCOVER_RETRY_MS);
           const sourceFailed = error instanceof DiscoverSourceError && error.scope === 'source';
-          const userRetryAt = sourceFailed ? new Date(retryAt.getTime() + SOURCE_FAILURE_RETRY_OFFSET_MS) : retryAt;
+          const userRetryAt = sourceFailed ? new Date(failedAt.getTime() + DISCOVER_SOURCE_FAILURE_RETRY_MS) : retryAt;
           await this.store.recordFailure(userId, userRetryAt, failedAt).catch((recordError: unknown) => {
-            this.logFailure(attemptAt, recordError, 'Could not record retry', userId);
+            this.logFailure('discover.refresh', attemptAt, recordError, 'Could not record retry', userId);
           });
           if (sourceFailed) {
             const remaining = users.slice(index + 1);
@@ -98,7 +102,7 @@ export class DiscoverRefreshService implements OnModuleInit, OnModuleDestroy {
         `[discover.refresh] [end] durationMs=${Date.now() - startedAt} claimed=${users.length} saved=${saved} skipped=${skipped} failed=${failed} deferred=${deferred} - scheduled refresh finished`,
       );
     } catch (error) {
-      this.logFailure(startedAt, error, 'Could not process claimed users');
+      this.logFailure('discover.refresh', startedAt, error, 'Could not process claimed users');
     } finally {
       this.running = false;
     }
@@ -128,17 +132,23 @@ export class DiscoverRefreshService implements OnModuleInit, OnModuleDestroy {
     if (this.app.nodeEnv === 'test') return;
     const startedAt = Date.now();
     try {
-      await this.store.purgeCache(new Date(startedAt - DISCOVER_CACHE_TTL_MS));
+      await this.store.purgeCache(new Date(startedAt - DISCOVER_READER_TITLE_TTL_MS));
     } catch (error) {
-      this.logFailure(startedAt, error, 'Could not purge the provider cache');
+      this.logFailure('discover.cache_purge', startedAt, error, 'Could not purge the provider cache');
     }
   }
 
-  private logFailure(startedAt: number, error: unknown, message: string, userId?: number): void {
+  private logFailure(
+    event: 'discover.refresh' | 'discover.schedule' | 'discover.cache_purge',
+    startedAt: number,
+    error: unknown,
+    message: string,
+    userId?: number,
+  ): void {
     const user = userId === undefined ? '' : `userId=${userId} `;
     const errorClass = error instanceof Error ? error.constructor.name : 'UnknownError';
     this.logger.warn(
-      `[discover.refresh] [fail] ${user}durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${sanitizeLogValue(message)}" - scheduled work failed`,
+      `[${event}] [fail] ${user}durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${sanitizeLogValue(message)}" - scheduled work failed`,
     );
   }
 }

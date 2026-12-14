@@ -1,3 +1,4 @@
+import { arrangeIds } from '@/components/sidebar/sidebar-layout'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Permission, type BrowseCounts, type JobsSummary } from '@bookorbit/types'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
@@ -93,6 +94,7 @@ describe('sidebar nav registry', () => {
       'statistics',
       'reading-history',
       'achievements',
+      'discover',
       'authors',
       'series',
       'genres',
@@ -100,10 +102,22 @@ describe('sidebar nav registry', () => {
     ])
   })
 
-  it('places Dashboard, Book Dock, Requests, Watchlist, Web Serials, Tools and Jobs in the primary zone, above the entity sections', () => {
-    const primary = SIDEBAR_NAV_REGISTRY.filter((candidate) => candidate.zone === 'primary').map((candidate) => candidate.id)
+  it('places Discover first in Browse, above Authors, and leaves the primary zone as upstream has it', () => {
+    const zone = (name: string) => SIDEBAR_NAV_REGISTRY.filter((candidate) => candidate.zone === name).map((candidate) => candidate.id)
 
-    expect(primary).toEqual(['dashboard', 'book-dock', 'book-requests', 'monitored', 'web-serials', 'tools', 'jobs'])
+    expect(zone('primary')).toEqual(['dashboard', 'book-dock', 'book-requests', 'monitored', 'web-serials', 'tools', 'jobs'])
+    expect(zone('browse').slice(0, 2)).toEqual(['discover', 'authors'])
+  })
+
+  it('adds Discover at the top of a saved Browse order from before Discover', () => {
+    const defaults = SIDEBAR_NAV_REGISTRY.filter(({ zone }) => zone === 'browse').map(({ id }) => id)
+    const saved = defaults.filter((id) => id !== 'discover').reverse()
+    expect(arrangeIds(defaults, saved)).toEqual(['discover', ...saved])
+  })
+
+  it.each(['discover-award', 'discover-header'])('keeps Discover active on its %s child page', (name) => {
+    const discover = SIDEBAR_NAV_REGISTRY.find(({ id }) => id === 'discover')!
+    expect(discover.isActive({ name } as RouteLocationNormalizedLoaded)).toBe(true)
   })
 
   it('shows Jobs to anyone holding a permission that sees jobs, whatever the story-guide switches', () => {
