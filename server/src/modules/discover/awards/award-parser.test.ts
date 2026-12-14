@@ -14,6 +14,12 @@ const FIXTURES: Record<AwardId, string> = {
   womens_prize: 'womens-prize',
   locus_sf: 'locus-sf',
   locus_fantasy: 'locus-fantasy',
+  national_book: 'national-book',
+  pulitzer: 'pulitzer',
+  edgar: 'edgar',
+  stoker: 'stoker',
+  bsfa: 'bsfa',
+  rita: 'rita',
 };
 
 const config = (id: AwardId) => AWARDS.find((award) => award.id === id)!;
@@ -284,5 +290,91 @@ describe('parseAward', () => {
     const started = performance.now();
     expect(parseAward(`{|\n! Year !! Author !! Novel\n|-\n| ${'{{'.repeat(500_000)}`, config('hugo'))).toBeNull();
     expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+
+describe('parseAwardYears for the awards added later', () => {
+  const years = (id: AwardId) => parseAwardYears(page(id), config(id));
+  const summary = (id: AwardId, year: number) =>
+    years(id)
+      .find((result) => result.year === year)
+      ?.books.map(({ title, authors, result }) => [title, authors.join(', '), result]);
+
+  it.each([
+    ['national_book', [2026, 2025, 2024, 1981, 1980], 'Paradiso 17', 'Hannah Lillith Assadi'],
+    ['pulitzer', [2026, 2025, 2024, 2023, 2022, 1919, 1918], 'Angel Down', 'Daniel Kraus'],
+    ['edgar', [2026, 2025, 2024], 'The Big Empty', 'Robert Crais'],
+    ['stoker', [2026, 2025, 2024, 1988], 'The Buffalo Hunter Hunter', 'Stephen Graham Jones'],
+    ['bsfa', [2026, 2025, 2024, 2014], 'When There Are Wolves Again', 'E. J. Swift'],
+    ['rita', [2019, 2018, 1990], 'Lady in Waiting', 'Marie Tremayne'],
+  ] as const)('reads the %s page', (id, expected, title, author) => {
+    const results = years(id);
+
+    expect(results.map(({ year }) => year)).toEqual(expected);
+    expect(results[0].books[0]).toEqual({ title, authors: [author], result: 'winner' });
+    for (const { books } of results) {
+      for (const book of books) {
+        expect(book.authors.length).toBeGreaterThan(0);
+        for (const field of [book.title, ...book.authors]) expect(field).not.toMatch(/[[\]{}<>|§]|''/);
+      }
+    }
+  });
+
+  it('tells Pulitzer winners from finalists by the genre only winners carry', () => {
+    expect(summary('pulitzer', 2025)).toEqual([
+      ['James', 'Percival Everett', 'winner'],
+      ['Headshot: A Novel', 'Rita Bullwinkel', 'nominee'],
+      ['Mice 1961', 'Stacey Levine', 'nominee'],
+      ['The Unicorn Woman', 'Gayl Jones', 'nominee'],
+    ]);
+    expect(summary('pulitzer', 2023)).toEqual([
+      ['Demon Copperhead', 'Barbara Kingsolver', 'winner'],
+      ['Trust', 'Hernan Diaz', 'winner'],
+      ['The Immortal King Rao', 'Vauhini Vara', 'nominee'],
+    ]);
+  });
+
+  it('keeps the early Pulitzer years that named only a winner, and skips a year with none', () => {
+    expect(summary('pulitzer', 1918)).toEqual([['His Family', 'Ernest Poole', 'winner']]);
+    expect(years('pulitzer').some(({ year }) => year === 1920)).toBe(false);
+  });
+
+  it('reads the hardcover and paperback National Book Award winners of one year', () => {
+    const winners = years('national_book')
+      .find(({ year }) => year === 1980)
+      ?.books.filter(({ result }) => result === 'winner')
+      .map(({ title }) => title);
+    expect(winners).toEqual(["Sophie's Choice", 'The World According to Garp']);
+  });
+
+  it('dates the Stoker and BSFA awards by their ceremony, a year after publication', () => {
+    expect(summary('stoker', 1988)?.filter(([, , result]) => result === 'winner')).toEqual([
+      ['Misery', 'Stephen King', 'winner'],
+      ['Swan Song', 'Robert R. McCammon', 'winner'],
+    ]);
+    expect(summary('bsfa', 2014)?.slice(0, 2)).toEqual([
+      ['Ancillary Justice', 'Ann Leckie', 'winner'],
+      ['Ack-Ack Macaque', 'Gareth L. Powell', 'winner'],
+    ]);
+  });
+
+  it('drops the mark of a declined nomination from the author', () => {
+    expect(summary('bsfa', 2025)).toContainEqual(['Alien Clay', 'Adrian Tchaikovsky', 'nominee']);
+  });
+
+  it('lists one winner for each RITA category', () => {
+    const latest = years('rita')[0];
+    expect(latest.books).toHaveLength(13);
+    expect(latest.books.every(({ result }) => result === 'winner')).toBe(true);
+  });
+
+  it('skips a note that spans the author and title columns', () => {
+    const text = `{|\n! Year !! Author !! Title !! Result\n|-\n| 2026 || A || One || Winner\n|-\n| 2026 || colspan="3" | No finalists were named\n|-\n| 2026 || B || Two || Finalist\n|-\n| 2026 || C || Three || Finalist\n|}`;
+    expect(parseAward(text, config('national_book'))?.books.map(({ title }) => title)).toEqual(['One', 'Two', 'Three']);
+  });
+
+  it('skips a Pulitzer table without its genre column, since it could not tell the winner', () => {
+    const text = tableOf('Year !! Author !! Work', ['2026 || A || One', '2026 || B || Two', '2026 || C || Three']);
+    expect(parseAward(text, config('pulitzer'))).toBeNull();
   });
 });

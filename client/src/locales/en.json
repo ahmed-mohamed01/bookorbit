@@ -19462,7 +19462,13 @@
         "booker": "Booker Prize",
         "womens_prize": "Women’s Prize",
         "locus_sf": "Locus Award: Science Fiction",
-        "locus_fantasy": "Locus Award: Fantasy"
+        "locus_fantasy": "Locus Award: Fantasy",
+        "national_book": "National Book Award",
+        "pulitzer": "Pulitzer Prize",
+        "edgar": "Edgar Award",
+        "stoker": "Bram Stoker Award",
+        "bsfa": "BSFA Award",
+        "rita": "RITA Award"
       },
       "sort": {
         "newest": "Newest",

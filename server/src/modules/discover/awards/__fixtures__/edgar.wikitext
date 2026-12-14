@@ -1,0 +1,87 @@
+=== 2020s ===
+ {| class="wikitable sortable mw-collapsible" style="width:80%"
+|+2020s Best Novel winners<ref name=":62" />
+! scope="col" width="5%"|Year
+! scope="col" width="30%"|Author
+! scope="col" width="50%"|Title
+! scope="col" width="10%"|Result
+! scope="col" width="5%"|{{Abbreviation|Ref.|References}}
+|- style="background:lightyellow;"
+! rowspan="7" |[[2024 in literature|2024]]
+|[[James Lee Burke]]
+|''[[Flags on the Bayou]]''
+|Winner
+|<ref>{{Cite web |title=MWA Announces the 2024 Edgar Award Winners – Mystery Writers of America |date=2 May 2024 |url=https://mysterywriters.org/mwa-announces-the-2024-edgar-award-winners/ |access-date=2024-05-04 |language=en-US |archive-date=2024-05-02 |archive-url=https://web.archive.org/web/20240502200704/https://mysterywriters.org/mwa-announces-the-2024-edgar-award-winners/ |url-status=live }}</ref><ref name=":12">{{Cite web |last=Schaub |first=Michael |date=2024-05-02 |title=Winners of the 2024 Edgar Awards Are Revealed |url=https://www.kirkusreviews.com/news-and-features/articles/winners-of-the-2024-edgar-awards-are-revealed/ |access-date=2024-05-05 |website=[[Kirkus Reviews]] |language=en |archive-date=2024-05-02 |archive-url=https://web.archive.org/web/20240502180017/https://www.kirkusreviews.com/news-and-features/articles/winners-of-the-2024-edgar-awards-are-revealed/ |url-status=live }}</ref>
+|-
+|{{sortname|S. A.|Cosby}}
+|''[[All the Sinners Bleed]]''
+| rowspan="6" |Shortlist
+| rowspan="6" |<ref>{{Cite web |date=May 4, 2024 |title=2024 Edgar Winners |url=https://mysterywriters.org/wp-content/uploads/2024/05/EdWinners2024.pdf |website=Edgar Awards |access-date=May 4, 2024 |archive-date=May 2, 2024 |archive-url=https://web.archive.org/web/20240502174228/https://mysterywriters.org/wp-content/uploads/2024/05/EdWinners2024.pdf |url-status=live }}</ref>
+|-
+|{{sortname|Jennifer Cody|Epstein}}
+|{{Sort|Mad Women of Paris, The|''The Mad Women of Paris''}}
+|-
+|{{sortname|Jessica|Knoll}}
+|''Bright Young Women''
+|-
+|{{sortname|Michael|Koryta}}
+|{{Sort|Honest Man, An|''An Honest Man''}}
+|-
+|{{sortname|William Kent|Krueger}}
+|{{Sort|River We Remember, The|''The River We Remember''}}
+|-
+|{{sortname|Colson|Whitehead}}
+|''[[Crook Manifesto]]''
+|- style="background:lightyellow;"
+! rowspan="7" |[[2025 in literature|2025]]
+|{{Sortname|Charlotte|Vassell}}
+|''{{Sort|In Crowd, The|[[The In Crowd (novel)|The In Crowd]]}}''
+|Winner
+|<ref>{{Cite web |url=https://mysterywriters.org/mystery-writers-of-america-announces-the-2025-edgar-award-winners/ |access-date=2025-09-16 |title=2025 Edgar Award Winners Announced |website=mysterywriters.org |archive-date=2025-07-12 |archive-url=https://web.archive.org/web/20250712090508/https://mysterywriters.org/mystery-writers-of-america-announces-the-2025-edgar-award-winners/ |url-status=live }}</ref>
+|-
+|{{Sortname|Robert Jackson|Bennett}}
+|''{{Sort|Tainted Cup, The|[[The Tainted Cup]]}}''
+| rowspan="6" |Shortlist
+| rowspan="6" |<ref>{{Cite web |last=Schaub |first=Michael |date=2025-01-22 |title=Finalists for the 2025 Edgar Awards Are Revealed |url=https://www.kirkusreviews.com/news-and-features/articles/finalists-for-the-2025-edgar-awards-are-revealed/ |access-date=2026-05-27 |website=Kirkus Reviews |language=en}}</ref>
+|-
+|{{Sortname|Katrina|Carrasco}}
+|''Rough Trade''
+|-
+|{{Sortname|Sarah Easter|Collins}}
+|''Things Don't Break on Their Own''
+|-
+|{{Sortname|Nicolás|Ferraro}}
+|''My Favorite Scar''
+|-
+|{{Sortname|Liz|Moore|dab=author}}
+|''{{sort|God of the Woods, The|[[The God of the Woods]]}}''
+|-
+|{{Sortname|Amy|Tintera}}
+|''Listen for the Lie''
+|- style="background:lightyellow;"
+! rowspan="7" |[[2026 in literature|2026]]
+|{{Sortname|Robert|Crais}}
+|''{{sort|Big Empty, The|[[The Big Empty (novel)|The Big Empty]]}}''
+|Winner
+|<ref name="Edgars2026">{{Cite web |date=2026-04-30|title=Awards: Edgar Winners|url=https://www.shelf-awareness.com/issue.html?issue=5219|access-date=2026-05-26|website=[[Shelf Awareness ]]}}</ref>
+|-
+|{{Sortname|Allison|Epstein}}
+|''Fagin the Thief''
+| rowspan="6" |Shortlist
+| rowspan="6" |<ref>{{Cite web|url=https://mysterywriters.org/2026-edgar-award-nominations/|title=2026 Edgar Award Nominations announced|access-date=2026-01-20|website=Mystery Writers of America}}</ref>
+|-
+|{{Sortname|Laila|Lalami}}
+|''[[The Dream Hotel]]''
+|-
+|{{Sortname|Charlotte|McConaghy}}
+|''Wild Dark Shore''
+|-
+|{{Sortname|Adam|Plantinga}}
+|''Hard Town''
+|-
+|{{Sortname|Trisha|Sakhlecha}}
+|''The Inheritance''
+|-
+|{{Sortname|Scott|Turow}}
+|''[[Presumed Guilty (novel)|Presumed Guilty]]''
+|}

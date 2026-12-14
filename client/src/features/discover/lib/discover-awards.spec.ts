@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { pick } from '../__tests__/fixtures'
-import { awardBookSlots, awardHeadingYear, awardIndexAt, awardMentions, awardWindows, displayAwardYears, isDiscoverAwardId } from './discover-awards'
+import {
+  awardBookSlots,
+  awardHeadingYear,
+  awardIdFromParam,
+  awardIndexAt,
+  awardMentions,
+  awardSlug,
+  awardWindows,
+  displayAwardYears,
+  isDiscoverAwardId,
+} from './discover-awards'
 
 const years = Array.from({ length: 12 }, (_, index) => ({ year: 2026 - index, winners: index === 3 ? 0 : 1, nominees: 2 }))
 
@@ -44,5 +54,10 @@ describe('award archive layout and navigation', () => {
     expect(
       awardMentions({ ...book, awards: [{ awardId: 'new-award' as never, title: 'Unknown', year: 2026, category: null, result: 'winner' }] }),
     ).toEqual([])
+  })
+
+  it.each(['national_book', 'pulitzer', 'edgar', 'stoker', 'bsfa', 'rita'] as const)('opens the %s award by its address', (id) => {
+    expect(isDiscoverAwardId(id)).toBe(true)
+    expect(awardIdFromParam(awardSlug(id))).toBe(id)
   })
 })

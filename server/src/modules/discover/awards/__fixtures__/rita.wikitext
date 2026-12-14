@@ -1,0 +1,231 @@
+==RITA Award winners==
+{| class="wikitable sortable"
+|-
+! scope="col" | Year<ref name="pastritawinners" />
+! scope="col" | Category
+! scope="col" | Sorting Category
+! scope="col" | Title
+! scope="col" | Author
+|-
+|1990
+|Best First Book
+|
+|''Out of the Blue''
+| Alaina Hawthorne
+|-
+|2018
+|Best First Book
+|
+|''Take the Lead''
+| [[Alexis Daria]]
+|-
+|2019
+|Best First Book
+|
+|''Lady in Waiting''
+| Marie Tremayne
+|-
+|1990
+|Long Contemporary Series Romance
+|Contemporary Romance
+|''The Ice Cream Man''
+|[[Eileen Dreyer|Kathleen Korbel]]
+|-
+|1990
+|Short Contemporary Series Romance
+|Contemporary Romance
+|''	Night of the Hunter''
+|[[Jennifer Greene]]
+|-
+|1990
+|Single Title Contemporary Romance
+|Contemporary Romance
+|''Private Relations''
+|[[Diane Chamberlain]]
+|-
+|1990
+|Traditional Romance
+|Contemporary Romance
+|''Rhapsody in Bloom''
+|[[Mona Van Wieren]]
+|-
+|2018
+|Contemporary Romance: Long
+|Contemporary Romance
+|''Falling Hard''
+|Lexi Ryan
+|-
+|2018
+|Contemporary Romance: Mid-Length
+|Contemporary Romance
+|''Tell Me''
+|Abigail Strom
+|-
+|2018
+|Contemporary Romance: Short
+|Contemporary Romance
+|''Second Chance Summer''
+|Kait Nolan
+|-
+|2019
+|Contemporary Romance: Long
+|Contemporary Romance
+|''Long Shot''
+|[[Kennedy Ryan]]<ref name="Flood2020" />
+|-
+|2019
+|Contemporary Romance: Mid-Length
+|Contemporary Romance
+|''Advanced Physical Chemistry''
+|Susannah Nix
+|-
+|2019
+|Contemporary Romance: Short
+|Contemporary Romance
+|''The Bachelor’s Baby Surprise''
+|Teri Wilson
+|-
+|2018
+|Erotic Romance
+|
+|''Wicked Dirty''
+|[[Julie Kenner|J. Kenner]]
+|-
+|2019
+|Erotic Romance
+|
+|''Three-Way Split''
+|Elia Winters
+|-
+|1990
+|Series Historical Romance
+|Historical Romance
+|''Silver Noose''
+|Patricia Gardner
+|-
+|1990
+|Single Title Historical Romance
+|Historical Romance
+|''[[The Bride (novel)|The Bride]]''
+|[[Julie Garwood]]
+|-
+|1990
+|Regency Romance
+|Historical Romance
+|''The Rake and the Reformer''
+|[[Mary Jo Putney]]
+|-
+|2018
+|Historical Romance: Long
+|Historical Romance
+|''Between the Devil and the Duke''
+|Kelly Bowen
+|-
+|2018
+|Historical Romance: Short
+|Historical Romance
+|''Waltzing with the Earl''
+|[[Catherine Tinley]]
+|-
+|2019
+|Historical Romance: Long
+|Historical Romance
+|''A Wicked Kind of Husband''
+|Mia Vincy
+|-
+|2019
+|Historical Romance: Short
+|Historical Romance
+|''A Duke in the Night''
+|Kelly Bowen
+|-
+|2018
+|Mainstream Fiction with a Central Romance
+|Mainstream Fiction with a Central Romance
+|''Now that You Mention It''
+|[[Kristan Higgins]]
+|-
+|2019
+|Mainstream Fiction with a Central Romance
+|Mainstream Fiction with a Central Romance
+|''How to Keep a Secret''
+|[[Sarah Morgan (writer)|Sarah Morgan]]
+|-
+|2018
+|Paranormal Romance
+|Paranormal Romance
+|''Hunt the Darkness''
+|Stephanie Rowe
+|-
+|2019
+|Paranormal Romance
+|Paranormal Romance
+|''Dearest Ivie''
+|[[J.R. Ward]]
+|-
+|2018
+|Romance Novella
+|
+|''Forbidden River''
+|Brynn Kelly
+|-
+|2019
+|Romance Novella
+|
+|''Bad Blood''
+|M. Malone
+|-
+|2018
+|Romance with Religious or Spiritual Elements
+|Romance with Religious or Spiritual Elements
+|''Then There Was You''
+|Kara Isaac
+|-
+|2019
+|Romance with Religious or Spiritual Elements
+|Romance with Religious or Spiritual Elements
+|''The Saturday Night Supper Club''
+|[[Carla Laureano]]
+|-
+|1990
+|Romantic Suspense
+|
+|''Perchance to Dream''
+|[[Eileen Dreyer|Kathleen Korbel]]
+|-
+|2018
+|Romantic Suspense
+|
+|''The Fixer''
+|[[HelenKay Dimon]]
+|-
+|2019
+|Romantic Suspense
+|
+|''Fearless''
+|Elizabeth Dyer
+|-
+|1990
+|Young Adult Romance
+|
+|''Renee''
+|Vivan Schurfranz
+|-
+|2018
+|Young Adult Romance
+|
+|''Seize Today''
+|[[Pintip Dunn]]
+|-
+|2019
+|Young Adult Romance
+|
+|''My So-Called Bollywood Life''
+|[[Nisha Sharma (author)|Nisha Sharma]]
+|-
+|1990
+|Best Romance of 1989
+|Best Romance
+|''Morning Glory''
+|[[LaVyrle Spencer]]
+|}

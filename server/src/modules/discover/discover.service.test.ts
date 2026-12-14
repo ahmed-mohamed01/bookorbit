@@ -441,6 +441,12 @@ describe('DiscoverService award rows', () => {
     ]);
   });
 
+  it('leave out an award that is no longer given', async () => {
+    const { service, awards } = setup();
+    awards.current.mockResolvedValue([award('rita', 2019), award('hugo')]);
+    expect((await service.get(user)).sections.map(({ id }) => id)).toEqual(['award:hugo']);
+  });
+
   it('are read only if refreshed in the last 30 days', async () => {
     const { service, awards, store } = setup();
     await service.get(user);

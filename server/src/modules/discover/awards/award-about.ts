@@ -41,4 +41,34 @@ export const AWARD_ABOUT: Record<DiscoverAwardId, NonNullable<DiscoverAward['abo
     details:
       "Locus has run its readers' poll since 1971. Anyone can vote, and subscribers' votes count double. It has separate novel awards for science fiction, fantasy, horror, first novels and young adult; this one is for fantasy.",
   },
+  national_book: {
+    summary: "A judged prize for the year's best fiction by an American author.",
+    details:
+      'Given by the National Book Foundation since 1950. A panel of five writers and critics names a longlist, five finalists and a winner each autumn. Mostly literary fiction, with an eye for new voices.',
+  },
+  pulitzer: {
+    summary: 'The best known American prize for a novel, given by Columbia University.',
+    details:
+      'Awarded since 1918 for distinguished fiction by an American author, preferably about American life. A jury recommends finalists, and the Pulitzer board picks the winner and sometimes gives no award at all. Finalists have been named since 1980.',
+  },
+  edgar: {
+    summary: "The Mystery Writers of America's prize for the year's best crime novel.",
+    details:
+      'Named after Edgar Allan Poe and given since 1954. Committees of mystery writers read the hardcover novels by American authors published that year and pick a shortlist and a winner. It covers detective, suspense and thriller fiction.',
+  },
+  stoker: {
+    summary: "The Horror Writers Association's award for the best horror novel.",
+    details:
+      'Given since 1987 and named after Bram Stoker, the author of Dracula. Members of the association recommend books, a jury adds its picks to the ballot, and members vote on the winner. It is presented the year after the books came out.',
+  },
+  bsfa: {
+    summary: 'Voted by members of the British Science Fiction Association.',
+    details:
+      'Given since 1970 for a science fiction or fantasy novel first published in the UK the year before. Members nominate and vote, so it reflects what British fans read. It is often given to the same books as the Clarke Award, but by vote rather than by jury.',
+  },
+  rita: {
+    summary: 'The Romance Writers of America award, given in many romance categories until 2019.',
+    details:
+      'Given from 1982 to 2019, with one winner for each kind of romance, such as historical, contemporary, paranormal and romantic suspense. Romance writers judged the entries. It ended after a dispute over diversity, and its successor, the Vivian, was given only once.',
+  },
 };

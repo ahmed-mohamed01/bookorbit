@@ -2166,20 +2166,20 @@ then by the month the award is given. They hold the latest result with a winner 
 books, winner first. Dismissals do not hide award books, the ownership rules above apply, and a row
 not refreshed for 30 days is hidden. A failure reading them leaves the personal rows.
 
-| File in `discover/awards/`  | Job                                                                                 |
-| --------------------------- | ----------------------------------------------------------------------------------- |
-| `award.config.ts`           | The eight awards, including the Locus science fiction and fantasy novel categories. |
-| `award-about.ts`            | Supplies the summary and background for each catalog entry.                         |
-| `wikipedia.client.ts`       | Fetches one page's wikitext.                                                        |
-| `wikitext-table.ts`         | Reads wikitext tables into plain cells.                                             |
-| `award-parser.ts`           | Finds the complete results, newest first.                                           |
-| `award-matcher.service.ts`  | Adds a cover, IDs and description from the metadata providers.                      |
-| `award-store.repository.ts` | Claims and saves newest results and historical years.                               |
-| `award-refresh.service.ts`  | Runs the schedule.                                                                  |
-| `award-year.ts`             | Keeps page facts and provider details separate when years change.                   |
-| `award-detail-reuse.ts`     | Finds existing details for the same work in other awards.                           |
-| `award-catalog.service.ts`  | Counts and pages the years each reader can see.                                     |
-| `award-mentions.service.ts` | Indexes the light catalog for work matching on response items.                      |
+| File in `discover/awards/`  | Job                                                                                      |
+| --------------------------- | ---------------------------------------------------------------------------------------- |
+| `award.config.ts`           | The fourteen awards, with the header names, winner column and minimum size a page needs. |
+| `award-about.ts`            | Supplies the summary and background for each catalog entry.                              |
+| `wikipedia.client.ts`       | Fetches one page's wikitext.                                                             |
+| `wikitext-table.ts`         | Reads wikitext tables into plain cells.                                                  |
+| `award-parser.ts`           | Finds the complete results, newest first.                                                |
+| `award-matcher.service.ts`  | Adds a cover, IDs and description from the metadata providers.                           |
+| `award-store.repository.ts` | Claims and saves newest results and historical years.                                    |
+| `award-refresh.service.ts`  | Runs the schedule.                                                                       |
+| `award-year.ts`             | Keeps page facts and provider details separate when years change.                        |
+| `award-detail-reuse.ts`     | Finds existing details for the same work in other awards.                                |
+| `award-catalog.service.ts`  | Counts and pages the years each reader can see.                                          |
+| `award-mentions.service.ts` | Indexes the light catalog for work matching on response items.                           |
 
 Award results come from `en.wikipedia.org`. It gets page names and a generic
 client name. Enabled metadata providers other than Goodreads get titles and authors. A candidate in another language
@@ -2256,6 +2256,14 @@ legacy bootstrap and competing claims with PostgreSQL. The intervals and purge j
 
 The Locus rows use June and the ceremony year printed in the tables, so their offset is zero.
 The two parser fixtures reconstruct the table structure offline.
+
+The National Book Award (Fiction), Pulitzer Prize (Fiction), Edgar (Best Novel), Bram Stoker (Novel),
+BSFA (Best Novel) and RITA pages use the same reader. The Stoker and BSFA tables print the year of
+publication, so their offset is one. The Pulitzer table marks winners by row colour alone, so a filled
+genre cell marks the winner, and its early years count with a winner alone. Stoker names its author
+column "Recipient", and the BSFA and Pulitzer tables name the title column "Work". A row whose one cell
+spans the author and title is a note and is skipped. The RITA Award ended in 2019; it stays in the award
+archive but gets no Discover shelf. Its successor, the Vivian, has no table on Wikipedia and is not read.
 
 ### Book opinions
 

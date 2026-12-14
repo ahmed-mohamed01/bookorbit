@@ -14,6 +14,15 @@ export interface AwardConfig {
   yearOffset: 0 | 1;
   /** The month the award is usually given, from 1. */
   month: number;
+  /** Header names this page uses in place of the usual author and title columns. */
+  authorHeader?: string;
+  titleHeader?: string;
+  /** A column filled only on a winner's row, for a page that marks winners by row colour alone. */
+  winnerHeader?: string;
+  /** The fewest books a complete year lists, for an award that named no finalists in its early years. */
+  minBooks?: number;
+  /** No longer given, so its last year stays in the archive but out of the shelves. */
+  ended?: true;
 }
 
 /** These awards are for books published in English. */
@@ -77,5 +86,58 @@ export const AWARDS: readonly AwardConfig[] = [
     winnersOnly: true,
     yearOffset: 0,
     month: 6,
+  },
+  {
+    id: 'national_book',
+    title: 'National Book Award',
+    shortTitle: 'National Book Award',
+    category: 'Fiction',
+    page: 'National Book Award for Fiction',
+    yearOffset: 0,
+    month: 11,
+  },
+  {
+    id: 'pulitzer',
+    title: 'Pulitzer Prize',
+    shortTitle: 'Pulitzer',
+    category: 'Fiction',
+    page: 'Pulitzer Prize for Fiction',
+    titleHeader: 'work',
+    winnerHeader: 'genre(s)',
+    minBooks: 1,
+    yearOffset: 0,
+    month: 5,
+  },
+  { id: 'edgar', title: 'Edgar Award', shortTitle: 'Edgar', category: 'Best Novel', page: 'Edgar Award for Best Novel', yearOffset: 0, month: 4 },
+  {
+    id: 'stoker',
+    title: 'Bram Stoker Award',
+    shortTitle: 'Bram Stoker',
+    category: 'Novel',
+    page: 'Bram Stoker Award for Novel',
+    authorHeader: 'recipient',
+    yearOffset: 1,
+    month: 6,
+  },
+  {
+    id: 'bsfa',
+    title: 'BSFA Award',
+    shortTitle: 'BSFA',
+    category: 'Best Novel',
+    page: 'BSFA Award for Best Novel',
+    titleHeader: 'work',
+    yearOffset: 1,
+    month: 4,
+  },
+  {
+    id: 'rita',
+    title: 'RITA Award',
+    shortTitle: 'RITA',
+    category: null,
+    page: 'RITA Award',
+    winnersOnly: true,
+    ended: true,
+    yearOffset: 0,
+    month: 7,
   },
 ];

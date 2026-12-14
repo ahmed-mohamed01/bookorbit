@@ -3,7 +3,21 @@ import type { BookRequestStatus } from "./book-request";
 export type DiscoverPersonalState = "ready" | "building" | "needs_seeds" | "source_off";
 export type DiscoverSectionKind = "for_you" | "because_you_read" | "genre" | "list" | "award";
 
-export type DiscoverAwardId = "hugo" | "nebula" | "clarke" | "world_fantasy" | "booker" | "womens_prize" | "locus_sf" | "locus_fantasy";
+export type DiscoverAwardId =
+  | "hugo"
+  | "nebula"
+  | "clarke"
+  | "world_fantasy"
+  | "booker"
+  | "womens_prize"
+  | "locus_sf"
+  | "locus_fantasy"
+  | "national_book"
+  | "pulitzer"
+  | "edgar"
+  | "stoker"
+  | "bsfa"
+  | "rita";
 
 export interface DiscoverAwardMention {
   awardId: DiscoverAwardId;

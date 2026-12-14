@@ -1,0 +1,59 @@
+{| class="wikitable sortable" width="85%" style="margin: 1em auto 1em auto"
+|-
+! scope="col"|Year
+! scope="col"|Author(s)
+! scope="col"|Work
+! scope="col"|Publisher/Publication
+! class="unsortable"|Ref.
+|- style="background:lightyellow;"
+!scope="row" align="center" style="font-weight:normal;" rowspan=5| [[2013 in literature|2013]]
+|| {{sortname|Ann|Leckie}}* || {{sort|Ancillary Justice|''[[Ancillary Justice]]''}}|| [[Orbit Books|Orbit]]
+|align="center"| <ref name="BSFA2013">{{cite web |url=https://www.sfadb.com/British_SF_Association_Awards_2014 |title=2013 BSFA Awards |publisher=sfadb.com}}</ref>
+|- style="background:lightyellow;"
+|| {{sortname|Gareth L.|Powell}}* || {{sort|Ack-Ack Macaque|''[[Ack-Ack Macaque]]''}}|| [[Solaris Books|Solaris]]
+|align="center"| <ref name="BSFA2013"/>
+|- 
+|| {{sortname|Christopher|Priest|Christopher Priest (novelist)}} || {{sort|Adjacent|''The Adjacent''}}|| [[Victor Gollancz Ltd|Gollancz]]
+|align="center" rowspan=3| <ref name="BSFA2013"/>
+|- 
+|| {{sortname|Paul|McAuley}} || {{sort|Evening's Empires|''[[Evening's Empires]]''}}|| [[Victor Gollancz Ltd|Gollancz]]
+|- 
+|| {{sortname|Kameron|Hurley}} || {{sort|God's War|''God's War''}}|| [[Del Rey Books|Del Rey]]
+|- style="background:lightyellow;"
+!scope="row" align="center" style="font-weight:normal;" rowspan=5 | [[2023 in literature|2023]]
+|| {{sortname|Juliet E.|McKenna}}* || {{sort|Green Man’s Quarry, The|''The Green Man’s Quarry''}}|| [[Wizard's Tower Press]]
+|align="center" rowspan=1| <ref name="BSFA2023">{{cite web |url=https://www.youtube.com/watch?v=k0evJAMutRs |title=2023 BSFA Awards Announcement|publisher=BSFA|access-date=2024-04-01}}</ref>
+|-
+|| {{sortname|Christopher|Priest|Christopher Priest (novelist)}} || {{sort|Airside|''Airside''}}|| [[Victor Gollancz Ltd|Gollancz]]
+|align="center" rowspan=4| <ref name="BSFA2023"/>
+|-
+|| {{sortname|Gareth L.|Powell}} || {{sort|Descendant Machine|''Descendant Machine''}}|| [[Titan Books|Titan]]
+|-
+|| {{sortname|Geoff|Ryman}} || {{sort|HIM|''HIM''}}|| [[Angry Robot]]
+|-
+|| {{sortname|Wole|Talabi}} || {{sort|Shigidi And The Brass Head Of Obalufon|''[[Shigidi and the Brass Head of Obalufon]]''}}|| [[Victor Gollancz Ltd|Gollancz]]
+|-
+|- style="background:lightyellow;"
+!scope="row" align="center" style="font-weight:normal;" rowspan=4 | [[2024 in literature|2024]]
+|| {{sortname|Aliya|Whiteley}}* || {{sort|Three Eight One|''Three Eight One''}}|| [[Solaris Books]]
+|align="center" rowspan=1| <ref name=BSFA2024>{{cite web |url=https://locusmag.com/2025/04/2024-bsfa-awards-winners/ |title=2024 BSFA Awards Winners |publisher=[[Locus (magazine)|Locus]] |date=21 Apr 2025 |accessdate=9 May 2025}}</ref>
+|-
+|| {{sortname|Oliver K.|Langmead}} || {{sort|Calypso|''Calypso''}}|| [[Titan Books|Titan]] || align="center" rowspan=3 | <ref name=BSFA2024/>
+|-
+|| {{sortname|Fiona|Moore}} || {{sort|Rabbit in the Moon|''Rabbit in the Moon''}}|| Epic Publishing
+|-
+|| {{sortname|Adrian|Tchaikovsky}}<sub>'''§'''</sub>{{efn|''Alien Clay'' was removed from the ballot at the request of the author.}} || {{sort|Alien Clay|''[[Alien Clay]]''}}|| [[Orbit Books]]
+|-
+|- style="background:lightyellow;"
+!scope="row" align="center" style="font-weight:normal;" rowspan=5 | [[2025 in literature|2025]]
+|| {{sortname|E. J.|Swift}}* || {{sort|When There Are Wolves Again|''When There Are Wolves Again''}}|| Arcadia
+|align="center" rowspan=1| <ref name=bsfa2025>{{cite web |url=https://locusmag.com/2026/04/2025-bsfa-awards-winners/ |title=2025 BSFA Awards Winners |publisher=[[Locus (magazine)|Locus]] |date=6 Apr 2026 |accessdate=16 Apr 2026}}</ref>
+|-
+|| {{sortname|Lorraine|Wilson|nolink=1}} || {{sort|Salt Oracle, The|''The Salt Oracle''}}|| [[Solaris Books]] || align="center" rowspan=4 | <ref name=bsfa2025/>
+|-
+|| {{sortname|Kirk|Weddell}} || {{sort|Edge of Oblivion|''Edge of Oblivion''}}|| Troubador Publishing
+|-
+|| {{sortname|Stewart|Hotston}} || {{sort|Project Hanuman|''Project Hanuman''}}|| [[Angry Robot]]
+|-
+|| {{sortname|Nina|Allan}} || {{sort|Granite Silence, A|''A Granite Silence''}}|| Riverrun
+|}

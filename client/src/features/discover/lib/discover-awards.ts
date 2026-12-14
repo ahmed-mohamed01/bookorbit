@@ -9,6 +9,12 @@ const awardIds: ReadonlySet<string> = new Set<DiscoverAwardId>([
   'womens_prize',
   'locus_sf',
   'locus_fantasy',
+  'national_book',
+  'pulitzer',
+  'edgar',
+  'stoker',
+  'bsfa',
+  'rita',
 ])
 
 export function isDiscoverAwardId(value: unknown): value is DiscoverAwardId {
@@ -25,6 +31,12 @@ const awardSlugs: Readonly<Record<DiscoverAwardId, string>> = {
   womens_prize: 'womens-prize',
   locus_sf: 'locus-award-science-fiction',
   locus_fantasy: 'locus-award-fantasy',
+  national_book: 'national-book-award',
+  pulitzer: 'pulitzer-prize',
+  edgar: 'edgar-award',
+  stoker: 'bram-stoker-award',
+  bsfa: 'bsfa-award',
+  rita: 'rita-award',
 }
 
 export function awardSlug(awardId: DiscoverAwardId): string {

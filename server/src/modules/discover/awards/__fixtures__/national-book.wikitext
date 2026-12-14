@@ -1,0 +1,225 @@
+=== 1950s ===
+{| class="wikitable sortable mw-collapsible"
+|+National Book Award for Fiction winners and finalists, 1950-1959
+! scope="col" width="5%" | Year
+! scope="col" width="30%" | Author
+! scope="col" width="50%" | Title
+! scope="col" width="10%" | Result 
+! scope="col" width="5%" | {{Abbreviation|Ref.|Reference}}
+|-style=background:LemonChiffon; color:black
+! rowspan="2" |1950
+|{{sortname|last=Algren|first=Nelson}}
+|''{{sortname|2=Man with the Golden Arm|1=The|link=The Man with the Golden Arm (novel)}}''
+|Winner
+|<ref name="nba19502">{{cite web |title=National Book Awards – 1950 |url=https://www.nationalbook.org/awards-prizes/national-book-awards-1950/?cat=fiction |access-date=March 18, 2018 |publisher=National Book Foundation |archive-date=November 14, 2018 |archive-url=https://web.archive.org/web/20181114060212/https://www.nationalbook.org/awards-prizes/national-book-awards-1950/?cat=fiction |url-status=live }}</ref>
+|-
+| colspan="3" |No runners up were recognized. There were five honorable mentions in the non-fiction category only.
+|<ref>{{cite news |date=March 17, 1950 |title=Book Publishers Make 3 Awards: Nelson Algren, Dr. Ralph L. Rusk and Dr. W. C. Williams Receive Gold Plaques |page=21 |work=[[The New York Times]]}}</ref><ref>{{cite web |author=Rachel Kushner |date=June 18, 2009 |title=The Man with the Golden Arm |url=http://www.nbafictionblog.org/nba-winning-books-blog/2009/6/18/1950.html |url-status=dead |archive-url=https://web.archive.org/web/20090912054230/http://www.nbafictionblog.org/nba-winning-books-blog/2009/6/18/1950.html |archive-date=2009-09-12 |work=NBA Fiction Blog}}</ref>
+|}
+
+==== 1980-1983 ====
+{| class="wikitable sortable mw-collapsible"
+|+National Book Award for Fiction winners and finalists, 1980-1983
+! scope="col" width="5%" | Year
+! scope="col" width="10%" | Category
+! scope="col" width="30%" | Author
+! scope="col" width="30%" | Title
+! scope="col" width="10%" | Result 
+! scope="col" width="5%" | {{Abbreviation|Ref.|Reference}}
+|- style=background:LemonChiffon; color:black
+! rowspan="10" |1980
+! rowspan="5" |Hardcover
+|{{sortname|last=Styron|first=William}}
+|''[[Sophie's Choice (novel)|Sophie's Choice]]''
+|Winner
+| <ref>{{cite web |author=Robert Weil |date=August 14, 2009 |title=Sophie's Choice |url=http://www.nbafictionblog.org/nba-winning-books-blog/1980-5.html |url-status=live |archive-url=https://web.archive.org/web/20161031084428/http://www.nbafictionblog.org/nba-winning-books-blog/1980-5.html |archive-date=October 31, 2016 |access-date=January 25, 2012 |work=NBA Fiction Blog}}</ref><ref name="nba1980">{{cite web |title=National Book Awards – 1980 |url=https://www.nationalbook.org/awards-prizes/national-book-awards-1980/?cat=fiction |access-date=March 18, 2018 |publisher=National Book Foundation |archive-date=November 14, 2018 |archive-url=https://web.archive.org/web/20181114010945/https://www.nationalbook.org/awards-prizes/national-book-awards-1980/?cat=fiction |url-status=live }}</ref>
+|-
+|{{sortname|last=Baldwin|first=James}}
+|''[[Just Above My Head]]''
+|Finalist
+|
+|-
+|{{sortname|last=Mailer|first=Norman}}
+|''{{sortname|2=Executioner's Song|1=The}}''
+|Finalist
+|
+|-
+|{{sortname|last=Roth|first=Philip}}
+|''{{sortname|2=Ghost Writer|1=The}}''
+|Finalist
+|
+|-
+|{{sortname|last=Spencer|first=Scott|link=Scott Spencer (writer)}}
+|''Endless Love''
+|Finalist
+|<ref name=":5">{{Cite web |last= |first= |date=October 6, 2010 |title=5 Under 35 |url=https://www.shelf-awareness.com/issue.html?issue=1299 |access-date=2022-10-08 |website=[[Shelf Awareness]] |archive-date=October 8, 2022 |archive-url=https://web.archive.org/web/20221008181812/https://www.shelf-awareness.com/issue.html?issue=1299 |url-status=live }}</ref>
+|- style=background:LemonChiffon; color:black
+! rowspan="5" |Paperback
+|{{sortname|last=Irving|first=John}}
+|''{{sortname|2=World According to Garp|1=The}}''
+|Winner
+|<ref>{{cite web |author=Deb Caletti |date=August 9, 2009 |title=The World According to Garp |url=http://www.nbafictionblog.org/nba-winning-books-blog/1980-1.html |url-status=live |archive-url=https://web.archive.org/web/20170818154254/http://www.nbafictionblog.org/nba-winning-books-blog/1980-1.html |archive-date=August 18, 2017 |access-date=January 25, 2012 |work=NBA Fiction Blog}}</ref><ref name="nba1980" />
+|-
+|{{sortname|last=Bowles|first=Paul}}
+|''Collected Stories''
+|Finalist
+|
+|-
+|{{sortname|last=Godwin|first=Gail}}
+|''Violet Clay''
+|Finalist
+|
+|-
+|{{sortname|last=Updike|first=John}}
+|''[[Too Far to Go]]''
+|Finalist
+|
+|-
+|{{sortname|last=Young|first=Marguerite}}
+|''[[Miss MacIntosh, My Darling]],'' Volumes 1 and 2
+|Finalist
+|
+|- style=background:LemonChiffon; color:black
+! rowspan="10" |1981
+! rowspan="5" |Hardcover
+|{{sortname|last=Morris|first=Wright}}
+|''Plains Song''
+|Winner
+|<ref>{{cite web |author=Patricia Smith |date=August 19, 2009 |title=Plains Song |url=http://www.nbafictionblog.org/nba-winning-books-blog/1981-2.html |url-status=live |archive-url=https://web.archive.org/web/20170815081230/http://www.nbafictionblog.org/nba-winning-books-blog/1981-2.html |archive-date=August 15, 2017 |access-date=January 25, 2012 |work=NBA Fiction Blog}}</ref><ref name="nba1981">{{cite web |title=National Book Awards – 1981 |url=https://www.nationalbook.org/awards-prizes/national-book-awards-1981/?cat=fiction |access-date=March 18, 2018 |publisher=National Book Foundation |archive-date=November 14, 2018 |archive-url=https://web.archive.org/web/20181114010838/https://www.nationalbook.org/awards-prizes/national-book-awards-1981/?cat=fiction |url-status=live }}</ref>
+|-
+|{{sortname|last=Hazzard|first=Shirley}}
+|''{{sortname|2=Transit of Venus|1=The}}''
+|Finalist
+|
+|-
+|{{sortname|last=Maxwell|first=William|link=William Keepers Maxwell Jr.}}
+|''[[So Long, See You Tomorrow (novel)|So Long, See You Tomorrow]]''
+|Finalist
+|
+|-
+|{{sortname|last=Percy|first=Walker}}
+|''{{sortname|2=Second Coming|1=The|link=The Second Coming (Percy novel)}}''
+|Finalist
+|
+|-
+|{{sortname|last=Welty|first=Eudora}}
+|''{{sortname|2=Collected Stories of Eudora Welty|1=The}}''
+|Finalist
+|<ref>{{Cite web |last= |first= |date=April 18, 2016 |title=Obituary Notes: James Cross Giblin; John Ferrone |url=https://www.shelf-awareness.com/issue.html?issue=2734 |access-date=2022-10-08 |website=[[Shelf Awareness]] |archive-date=October 8, 2022 |archive-url=https://web.archive.org/web/20221008181816/https://www.shelf-awareness.com/issue.html?issue=2734 |url-status=live }}</ref>
+|- style=background:LemonChiffon; color:black
+! rowspan="5" |Paperback
+|{{sortname|last=Cheever|first=John}}
+|''{{sortname|2=Stories of John Cheever|1=The}}''
+|Winner
+|<ref>{{cite web |author=Willie Perdomo |date=August 18, 2009 |title=The Stories of John Cheever |url=http://www.nbafictionblog.org/nba-winning-books-blog/1981-1.html |url-status=live |archive-url=https://web.archive.org/web/20170818153956/http://www.nbafictionblog.org/nba-winning-books-blog/1981-1.html |archive-date=August 18, 2017 |access-date=January 25, 2012 |work=NBA Fiction Blog}}</ref><ref name="nba1981" />
+|-
+|{{sortname|last=Flanagan|first=Thomas|link=Thomas Flanagan (writer)}}
+|''{{sortname|2=Year of the French|1=The|nolink=1}}''
+|Finalist
+|
+|-
+|{{sortname|last=Mailer|first=Norman}}
+|''{{sortname|2=Executioner's Song|1=The}}''
+|Finalist
+|
+|-
+|{{sortname|last=Spencer|first=Scott|link=Scott Spencer (writer)}}
+|''Endless Love''
+|Finalist
+|<ref name=":5" />
+|-
+|{{sortname|last=Wouk|first=Herman}}
+|''[[War and Remembrance]]''
+|Finalist
+|
+|}1983 entries were published during 1982; winners in 27 categories were announced April 13 and privately celebrated April 28, 1983.<ref>{{cite web |url=https://www.nytimes.com/1983/04/14/books/american-book-awards-announced.html |title=American Book Awards Announced |work=The New York Times |author=Edwin McDowell |page=C30 |date=April 14, 1983 |archive-url=https://archive.today/20180318155301/https://www.nytimes.com/1983/04/14/books/american-book-awards-announced.html |archive-date=18 March 2018 |url-status=live |access-date=18 March 2018 }}{{webarchive|format=addlarchives|url=https://web.archive.org/web/20150524140252/http://www.nytimes.com/1983/04/14/books/american-book-awards-announced.html?gwh=621DF082F901685AA4C05DFEF4D7F493&gwt=pay|date=2015-05-24}}</ref>
+
+=== 2020s ===
+{| class="wikitable sortable mw-collapsible"
+|+National Book Award for Fiction winners and finalists, 2020–present
+! scope="col" width="5%" | Year
+! scope="col" width="30%" | Author
+! scope="col" width="50%" | Title
+! scope="col" width="10%" | Result 
+! scope="col" width="5%" | {{Abbreviation|Ref.|Reference}}
+|- style=background:LemonChiffon; color:black
+! rowspan="5" |2024
+|{{sortname|Percival|Everett}}
+|''[[James (novel)|James]]''
+|Winner
+|<ref>{{Cite news |last=Alter |first=Alexandra |date=20 November 2024 |title=Percival Everett, Author of 'James,' Wins National Book Award for Fiction |url=https://www.nytimes.com/2024/11/20/books/booksupdate/national-book-award-2024.html |access-date=20 November 2024 |work=The New York Times}}</ref><ref name=":15" /><ref name=":16" />
+|-
+|{{sortname|'Pemi|Aguda|link=Pemi Aguda}}
+|''[[Ghostroots]]''
+|Finalist
+|<ref name=":15">{{Cite news |last=Nguyen |first=Sophia |date=2024-10-01 |title=National Book Awards finalists announced for 2024 |url=https://www.washingtonpost.com/books/2024/10/01/national-book-awards-shortlist-2024/ |access-date=2024-10-04 |newspaper=Washington Post |language=en}}</ref><ref name=":16">{{Cite news |last=Lee |first=Benjamin |date=2024-10-01 |title=Salman Rushdie and Miranda July among National Book award finalists |url=https://www.theguardian.com/books/2024/oct/01/national-book-award-finalists-salman-rushdie-miranda-july |access-date=2024-10-04 |work=The Guardian |language=en-GB |issn=0261-3077}}</ref>
+|-
+|{{sortname|Kaveh|Akbar}}
+|''[[Martyr!]]''
+|Finalist
+|<ref name=":15" /><ref name=":16" />
+|-
+|{{sortname|Miranda|July}}
+|''[[All Fours (novel)|All Fours]]''
+|Finalist
+|<ref name=":15" /><ref name=":16" />
+|-
+|{{sortname|Hisham|Matar}}
+|''[[My Friends (Matar novel)|My Friends]]''
+|Finalist
+|<ref name=":15" /><ref name=":16" />
+|-
+! rowspan="6" |2025
+|- style=background:LemonChiffon; color:black
+|{{sortname|Rabih|Alameddine}}
+|''{{sortname|2=True True Story of Raja the Gullible (and His Mother)|1=The}}''
+|Winner
+|<ref>{{Cite web|title=A Look at the 2025 National Book Award Winners|url=https://www.publishersweekly.com/pw/by-topic/industry-news/tip-sheet/article/99152-a-look-at-the-2025-national-book-award-winners.html|website=Publishers Weekly|access-date=2025-11-27|language=en|date=2025-11-21}}</ref><ref name=":17">{{cite news |last1=Tsioulcas |first1=Anastasia |title=Here are the finalists for the 2025 National Book Awards |url=https://www.npr.org/2025/10/07/nx-s1-5563894/national-book-awards-finalists-2025 |access-date=7 October 2025 |work=[[NPR]] |date=7 October 2025 |language=en}}</ref>
+|-
+|{{sortname|Megha|Majumdar}}
+|''{{sortname|2=Guardian and a Thief|1=A}}''
+|Finalist
+|<ref name=":17" />
+|-
+|{{sortname|Karen|Russell}}
+|''{{sortname|2=Antidote|1=The|nolink=1}}''
+|Finalist
+|<ref name=":17" />
+|-
+|{{sortname|Ethan|Rutherford}}
+|''[[North Sun, or, the Voyage of the Whaleship Esther]]''
+|Finalist
+|<ref name=":17" />
+|-
+|{{sortname|Bryan|Washington}}
+|''Palaver''
+|Finalist
+|<ref name=":17" />
+|-
+! rowspan="7" |2026
+|- style=background:LemonChiffon; color:black
+| {{sortname|Hannah Lillith|Assadi}}
+|''[[Paradiso 17]]''
+|Winner
+|<ref>{{Cite web|title=Here are the winners of the 2026 National Book Awards. |url=https://lithub.com/here-are-the-winners-of-the-2026-national-book-awards/ |website=Literary Hub |date=November 19, 2026 |access-date=November 19, 2026}}</ref>
+|-
+|{{sortname|Edwidge|Danticat}}
+|''Dèy''
+|Finalist
+|<ref name=2026Nom>{{cite web|url=https://www.nationalbook.org/2026-national-book-award-finalists-announced/|title=77th National Book Awards Finalists|publisher=[[National Book Foundation]]|access-date=October 6, 2026}}</ref>
+|-
+|{{sortname|Julián|Delgado Lopera}}
+|''Pretend You’re Dead and I Carry You''
+|Finalist
+|<ref name=2026Nom/>
+|-
+|{{sortname|Valeria|Luiselli}}
+|''Beginning Middle End''
+|Finalist
+|<ref name=2026Nom/>
+|-
+|Morgan Thomas
+|''Mad Eden''
+|Finalist
+|<ref name=2026Nom/>
+|}

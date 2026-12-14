@@ -20,7 +20,7 @@ const MIN_BOOKS = 3;
 function authorNames(cells: string[]): string[] {
   const penNames: string[] = [];
   const names = cells.map((cell) => {
-    const [name, note] = cell.replaceAll('*', '').split(' (');
+    const [name, note] = cell.replace(/[*§]/g, '').split(' (');
     if (note?.startsWith('as ')) penNames.push(note.slice(3).replace(')', '').trim());
     return name.trim();
   });
@@ -33,17 +33,20 @@ function authorNames(cells: string[]): string[] {
  */
 export function parseAwardYears(wikitext: string, config: AwardConfig): AwardResult[] {
   const years = new Map<number, { books: AwardBook[]; byKey: Map<string, AwardBook>; previous?: AwardBook }>();
-  const minBooks = config.winnersOnly ? 1 : MIN_BOOKS;
+  const minBooks = config.minBooks ?? (config.winnersOnly ? 1 : MIN_BOOKS);
   const titleNote = config.winnersOnly ? / \((?:also|i\.e\.) / : ' (also ';
   let unreadableYear = 0;
 
   for (const { header, rows } of readWikiTables(wikitext)) {
-    const authorColumn = header.findIndex((name) => name.startsWith('author'));
-    const titleColumn = header.findIndex((name) => name === 'novel' || name === 'title' || (config.winnersOnly && name === 'work'));
+    const authorColumn = header.findIndex((name) => name.startsWith('author') || name === config.authorHeader);
+    const titleColumn = header.findIndex(
+      (name) => name === 'novel' || name === 'title' || name === config.titleHeader || (config.winnersOnly && name === 'work'),
+    );
+    const winnerColumn = config.winnerHeader ? header.indexOf(config.winnerHeader) : -1;
     const resultColumn = header.findIndex((name) => name === 'award' || name === 'result');
     // Retro-Hugos carry a second year column, and their first one repeats years of the main table.
     const awardedLater = header.slice(1).some((name) => name.startsWith('year'));
-    if (header[0] !== 'year' || authorColumn === -1 || titleColumn === -1 || awardedLater) continue;
+    if (header[0] !== 'year' || authorColumn === -1 || titleColumn === -1 || awardedLater || (config.winnerHeader && winnerColumn === -1)) continue;
 
     for (const row of rows) {
       const year = Number(/^\d{4}\b/.exec(row[0].text)?.[0]);
@@ -54,13 +57,21 @@ export function parseAwardYears(wikitext: string, config: AwardConfig): AwardRes
       // A title it cannot read would drop the book, and with a winner the whole year, as an author would.
       if (year && row[titleColumn].unreadable) unreadableYear = Math.max(unreadableYear, year);
       if (!year || !title || (config.winnersOnly && title.toLowerCase() === 'not awarded')) continue;
+      // One cell across the author and title is a note, such as "not awarded" or "no runners up".
+      if (row[authorColumn] === row[titleColumn]) continue;
 
       const label = resultColumn === -1 ? '' : row[resultColumn].text.toLowerCase();
       if (label.startsWith('longlist')) continue;
       if (author.unreadable) unreadableYear = Math.max(unreadableYear, year);
       // A row whose cells have shifted shows a year in the author column.
       if (!/\p{L}/u.test(author.text)) continue;
-      const isWinner = config.winnersOnly || (resultColumn === -1 ? author.text.includes('*') || title !== titleText : label.includes('winner'));
+      const isWinner =
+        config.winnersOnly ||
+        (winnerColumn !== -1
+          ? !!row[winnerColumn].text
+          : resultColumn === -1
+            ? author.text.includes('*') || title !== titleText
+            : label.includes('winner'));
       const result = isWinner ? 'winner' : 'nominee';
 
       const listed = years.get(year) ?? { books: [], byKey: new Map<string, AwardBook>() };

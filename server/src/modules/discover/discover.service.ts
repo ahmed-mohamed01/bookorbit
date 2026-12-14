@@ -272,7 +272,7 @@ export class DiscoverService {
       const rows = new Map((await this.awards.current(new Date(now.getTime() - DISCOVER_MAX_BUILD_AGE_MS))).map((row) => [row.awardId, row]));
       return AWARDS.flatMap((award) => {
         const row = rows.get(award.id);
-        return row ? [{ award, row }] : [];
+        return row && !award.ended ? [{ award, row }] : [];
       })
         .sort((a, b) => b.row.year - a.row.year || b.award.month - a.award.month)
         .map(({ award, row }) => ({

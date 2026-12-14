@@ -1,0 +1,94 @@
+==Winners==
+{| class="wikitable sortable"
+!Year
+!Author
+!Work
+!Genre(s)
+|-
+|- style="background:#fff7c9"
+! scope="row"|'''[[1917 in literature|1918]]'''
+|[[Ernest Poole]]
+|'''''[[His Family]]'''''{{efn|group=notes|The 1918 jury gave honorable mention to ''Bromley Neighborhood'' by [[Alice Brown (writer)|Alice Brown]].<ref>{{cite book |last1=Fischer |first1=Heinz-D. |last2=Fischer |first2=Erika J. |title=The Pulitzer Prize Archive: A History and Anthology of Award-winning Material in Journalism, Letters and Arts — Chronicle of the Pulitzer Prizes for Fiction: Discussions, Decision and Documents |date=2007 |publisher=K.G. Saur |location=Berlin |isbn=9783598301919 |pages=3}}</ref>}}
+|[[Novel]]
+|-
+|- style="background:#fff7c9"
+! scope="row"|'''[[1918 in literature|1919]]'''
+|[[Booth Tarkington]]
+|'''''[[The Magnificent Ambersons]]'''''
+|Novel
+|-
+! scope="row"|'''[[1919 in literature|1920]]'''
+|colspan=3 align=center |''Not awarded''{{efn|group=notes|In 1920, first-time fiction juror Stuart P. Sherman initially recommended ''Java Head'' by [[Joseph Hergesheimer]] for the award; he rescinded his recommendation when the other jurors informed him that the word "whole" in a key phrase of the original description of the award, "the whole atmosphere of American life", had subsequently been changed to "whole''some''".<ref name="hohenberg">{{cite book |last1=Hohenberg |first1=John |title=The Pulitzer Prizes: A History of the Awards in Books, Drama, Music, and Journalism, Based on the Private Files Over Six Decades |url=https://archive.org/details/pulitzerprizeshi00hohe |url-access=registration |date=1974 |publisher=Columbia University Press |location=New York |isbn=0231038879 |pages=[https://archive.org/details/pulitzerprizeshi00hohe/page/55 55], 143–44, 198, 204, 258}}</ref>}}
+|-
+|- style="background:#fff7c9"
+! rowspan="3" scope="row"|[[2021 in literature|2022]]
+|[[Joshua Cohen (writer)|Joshua Cohen]]
+|'''''[[The Netanyahus: An Account of a Minor and Ultimately Even Negligible Episode in the History of a Very Famous Family]]'''''{{efn|group=notes|"A mordant, linguistically deft historical novel about the ambiguities of the Jewish American experience, presenting ideas and disputes as volatile as its tightly-wound plot."<ref>{{cite web|url=https://www.pulitzer.org/prize-winners-by-year|title=2022 Pulitzer Prize Winners & Finalists|website=The Pulitzer Prizes (pulitzer.org)|accessdate=9 May 2022}}</ref>}}
+|Novel
+|-
+|[[Francisco Goldman]]
+|''Monkey Boy''
+|
+|-
+|[[Gayl Jones]]
+|''[[Palmares (Jones novel)|Palmares]]''
+|
+|- style="background:#fff7c9"
+! rowspan="3" scope="row"|[[2022 in literature|2023]]
+|[[Barbara Kingsolver]]
+|'''''[[Demon Copperhead]]'''''{{efn|group=notes|"A masterful recasting of "David Copperfield," narrated by an Appalachian boy whose wise, unwavering voice relates his encounters with poverty, addiction, institutional failures and moral collapse–and his efforts to conquer them."<ref>{{cite web|url=http://www.pulitzer.org/prize-winners-by-year/2023|title=2023 Pulitzer Prize Winners & Finalists|website=The Pulitzer Prizes (pulitzer.org) |access-date=8 May 2023}}</ref>}}
+|Novel
+|- style="background:#fff7c9"
+|[[Hernan Diaz (writer)|Hernan Diaz]]
+|'''''[[Trust (novel)|Trust]]'''''{{efn|group=notes|"A riveting novel set in a bygone America that explores family, wealth and ambition through linked narratives rendered in different literary styles, a complex examination of love and power in a country where capitalism is king."<ref>{{cite web|url=http://www.pulitzer.org/prize-winners-by-year/2023|title=2023 Pulitzer Prize Winners & Finalists|website=The Pulitzer Prizes (pulitzer.org) |access-date=8 May 2023}}</ref>}}
+|Novel
+|-
+|[[Vauhini Vara]]
+|''[[The Immortal King Rao]]''
+|
+|- style="background:#fff7c9"
+! rowspan="3" scope="row"|[[2023 in literature|2024]]
+|[[Jayne Anne Phillips]]
+|'''''[[Night Watch (Phillips novel)|Night Watch]]'''''{{efn|group=notes|"A beautifully rendered novel set in West Virginia's Trans-Allegheny Lunatic Asylum in the aftermath of the Civil War, where a severely wounded Union veteran, a 12-year-old girl and her mother, long abused by a Confederate soldier, struggle to heal."<ref>{{cite web|url=https://www.pulitzer.org/prize-winners-by-year|title=2024 Pulitzer Prize Winners & Finalists|website=The Pulitzer Prizes (pulitzer.org)|accessdate=6 May 2024}}</ref>}}
+|Novel
+|-
+|[[Ed Park]]
+|''[[Same Bed Different Dreams (novel)|Same Bed Different Dreams]]''
+|
+|-
+|[[Yiyun Li]]
+|''[[Wednesday's Child (short story collection)|Wednesday's Child]]''
+|
+|-
+|- style="background:#fff7c9"
+! rowspan="4" scope="row"|[[2024 in literature|2025]]
+|[[Percival Everett]]
+|'''''[[James (novel)|James]]'''''{{efn|group=notes|"An accomplished reconsideration of 'Huckleberry Finn' that gives agency to Jim to illustrate the absurdity of racial supremacy and provide a new take on the search for family and freedom."<ref>{{cite web|url=https://www.pulitzer.org/prize-winners-by-year|title=2025 Pulitzer Prize Winners & Finalists|website=The Pulitzer Prizes (pulitzer.org)|accessdate=5 May 2024}}</ref>}}
+|Novel
+|-
+|[[Rita Bullwinkel]]
+|''Headshot: A Novel''
+|
+|-
+|[[Stacey Levine]]
+|''Mice 1961''
+|
+|-
+|[[Gayl Jones]]
+|''The Unicorn Woman''
+|
+|-
+|- style="background:#fff7c9"
+! rowspan="4" scope="row"|[[2025 in literature|2026]]
+|[[Daniel Kraus (author)|Daniel Kraus]]
+|'''''[[Angel Down (novel)|Angel Down]]'''''{{efn|group=notes|"A breathless novel of World War I, a stylistic tour-de-force that blends such genres as allegory, magical realism and science fiction into a cohesive whole, told in a single sentence."<ref>{{cite web|url=https://www.pulitzer.org/prize-winners-by-year|title=2026 Pulitzer Prize Winners & Finalists|website=The Pulitzer Prizes (pulitzer.org)|accessdate=4 May 2026}}</ref>}}
+|Novel
+|-
+|[[Katie Kitamura]]
+|''[[Audition (Kitamura novel)|Audition]]''
+|
+|-
+|[[Torrey Peters]]
+|''[[Stag Dance (novel)|Stag Dance: A Quartet]]''
+|
+|}

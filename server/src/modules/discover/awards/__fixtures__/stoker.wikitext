@@ -1,0 +1,86 @@
+==Winners and nominees==
+{|class="sortable wikitable"
+|+ Bram Stoker Award for Novel<ref name="winners">{{cite web |title=Past Bram Stoker Nominees & Winners |url=http://horror.org/past-award-nominees-winners/ |website=Horror Writer's Association |date=15 June 2000 |accessdate=26 November 2018 |archive-date=5 June 2021 |archive-url=https://web.archive.org/web/20210605010606/https://horror.org/2000/06/past-award-nominees-winners/ |url-status=live }}</ref>
+|-
+! Year
+! Recipient
+! Title
+! {{refh}}
+|- style="background:lightyellow; color:black"
+! rowspan="5" style="text-align:center" |[[1987 in literature|1987]]
+| {{sortname|Stephen|King}}*
+| ''[[Misery (novel)|Misery]]''
+| rowspan=2 | <ref name=stoker1987>{{Cite web |title=1987 Bram Stoker Award Nominees & Winners |url=https://www.thebramstokerawards.com/uncategorized/1987-bram-stoker-award-nominees-winner/ |url-status=live |archive-url=https://web.archive.org/web/20220621020947/https://www.thebramstokerawards.com/uncategorized/1987-bram-stoker-award-nominees-winner/ |archive-date=2022-06-21 |access-date=2022-06-21 |website=The Bram Stoker Awards |language=en-US}}</ref>
+|- style="background:lightyellow; color:black"
+| {{sortname|Robert R.|McCammon}}*
+| ''[[Swan Song (McCammon novel)|Swan Song]]''
+|- 
+|  {{sortname|Ray|Garton}}
+| ''Live Girls''
+| rowspan="3" | <ref name=stoker1987/>
+|- 
+|  {{sortname|Kem|Nunn}}
+| ''Unassigned Territory''
+|- 
+|  {{sortname|Chet|Williamson}}
+| ''Ash Wednesday''
+|- style="background:lightyellow; color:black"
+! rowspan="6" |[[2023 in literature|2023]]
+| {{sortname|Tananarive|Due}}*
+| {{sort|Reformatory|''[[The Reformatory]]''}}
+| <ref name=stoker2023>{{cite web |url=https://locusmag.com/2024/06/2023-stoker-awards-winners/ |title=2023 Stoker Awards Winners |publisher=[[Locus (magazine)|Locus]] |date=3 Jun 2024 |accessdate=30 Nov 2026}}</ref>
+|-
+| {{sortname|Grady|Hendrix}}
+| ''[[How to Sell a Haunted House]]''
+| rowspan=5 | <ref name=stoker2023/>
+|-
+| {{sortname|Stephen Graham|Jones}}
+| ''[[Don't Fear the Reaper (novel)|Don't Fear the Reaper]]''
+|-
+| {{sortname|Victor|LaValle}}
+| ''Lone Women''
+|-
+| {{sortname|Chuck|Tingle}}
+| ''Camp Damascus''{{efn|''Camp Damascus'' was originally nominated for the Bram Stoker Award for Best Young Adult novel. However, it is "an adult novel in a young adult novel's clothing" according to Tingle. The Horror Writers Association subsequently recategorized it to the Best Novel category, and ''You're Not Supposed to Die Tonight'' by Kalynn Bayron was included as a new finalist in the Best Young Adult novel category instead.<ref>{{Cite web |url=https://www.instagram.com/p/C38-1LFJMAz/?img_index=1 |title=Chuck Tingle Instagram Post |publisher=instagram.com |language=en |access-date=2024-06-24 |mode=cs2}}.</ref>}}
+|-
+| {{sortname|Chuck|Wendig}}
+|''Black River Orchard''
+|-
+|- style="background:lightyellow; color:black"
+! rowspan="5" |[[2024 in literature|2024]]
+| {{sortname|Gwendolyn|Kiste}}*
+| {{sort|Haunting of Velkwood|''[[The Haunting of Velkwood]]''}}
+| <ref name=stoker2024>{{cite web |url=https://locusmag.com/2025/06/2024-stoker-awards-winners/ |title=2024 Stoker Awards Winners |publisher=[[Locus (magazine)|Locus]] |date=16 Jun 2025 |accessdate=30 Nov 2026}}</ref>
+|-
+| {{sortname|Gabino|Iglesias}}
+| ''House of Bone and Rain''
+| rowspan=4 | <ref name=stoker2024/>
+|-
+| {{sortname|Stephen Graham|Jones}}
+| ''I Was a Teenage Slasher''
+|-
+| {{sortname|Josh|Malerman}}
+| ''[[Incidents Around the House]]''
+|-
+| {{sortname|Paul G.|Tremblay}}
+|''Horror Movie''
+|-style="background:lightyellow; color:black"
+! rowspan="5" |[[2025 in literature|2025]]
+| {{sortname|Stephen Graham|Jones}}*
+| ''{{Sort|Buffalo Hunter Hunter|[[The Buffalo Hunter Hunter]]}}''
+| <ref name=stoker2025>{{cite web |url=https://locusmag.com/2026/06/2025-stoker-awards-winners/ |title=2025 Stoker Awards Winners |publisher=[[Locus (magazine)|Locus]] |date=June 8, 2026 |accessdate=June 8, 2026}}</ref>
+|-
+| {{sortname|Grady|Hendrix}}
+| ''[[Witchcraft for Wayward Girls]]''
+| rowspan=4 | <ref name=stoker2025/>
+|-
+| {{sortname|Joe|Hill|dab=writer}}
+| ''[[King Sorrow]]''
+|-
+| {{sortname|Silvia|Moreno-Garcia}}
+| {{sort|Bewitching|''The Bewitching''}}
+|-
+| {{sort|Wagner, Wendy N.|Wendy N. Wagner}}
+| ''Girl in the Creek''
+|-
+|}
