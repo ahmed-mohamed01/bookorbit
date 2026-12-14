@@ -45,6 +45,7 @@ function setup(nodeEnv = 'production') {
     saveBuild: vi.fn<DiscoverStoreRepository['saveBuild']>().mockResolvedValue(undefined),
     purgeCache: vi.fn<DiscoverStoreRepository['purgeCache']>().mockResolvedValue(undefined),
     dismissals: vi.fn<DiscoverStoreRepository['dismissals']>().mockResolvedValue([]),
+    likes: vi.fn<DiscoverStoreRepository['likes']>().mockResolvedValue([]),
   };
   const reading = {
     hasRecentActivity: vi.fn<(id: number, cutoff: Date) => Promise<boolean>>().mockImplementation((id, cutoff) => {
@@ -80,7 +81,7 @@ describe('DiscoverRefreshService', () => {
     vi.advanceTimersByTime(2 * MINUTE);
     await service.tick();
     await service.tick();
-    expect(builder.build).toHaveBeenCalledExactlyOnceWith(1, []);
+    expect(builder.build).toHaveBeenCalledExactlyOnceWith(1, [], undefined, undefined, []);
     expect(store.saveBuild).toHaveBeenCalledExactlyOnceWith(
       1,
       result,
@@ -110,7 +111,19 @@ describe('DiscoverRefreshService', () => {
     await service.tick();
 
     expect(store.dismissals).toHaveBeenCalledExactlyOnceWith(1, new Date(now.getTime() - DAY));
-    expect(builder.build).toHaveBeenCalledExactlyOnceWith(1, dismissals);
+    expect(builder.build).toHaveBeenCalledExactlyOnceWith(1, dismissals, undefined, undefined, []);
+  });
+
+  it('passes the ten newest likes to the builder as seeds', async () => {
+    const { service, store, builder, due } = setup();
+    const likes = [{ workKey: 'work-two', title: 'Liked', authors: ['An Author'], seriesName: null, audibleId: 'B000000001', createdAt: now }];
+    store.likes.mockResolvedValue(likes);
+    due.set(1, now);
+
+    await service.tick();
+
+    expect(store.likes).toHaveBeenCalledExactlyOnceWith(1, 10);
+    expect(builder.build).toHaveBeenCalledExactlyOnceWith(1, [], undefined, undefined, likes);
   });
 
   it('never overlaps itself and claims at most five users', async () => {

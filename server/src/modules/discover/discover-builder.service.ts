@@ -10,10 +10,13 @@ import { ListStoreRepository } from './lists/list-store.repository';
 import { unmatchedItem } from './awards/award-matcher.service';
 import { indexLists, listTitle } from './lists/list-ranking';
 import { dismissalFilter, type DismissedWork } from './pipeline/dismissed-work';
+import type { LikedWork } from './pipeline/liked-work';
 import { DiscoverReadingRepository } from './discover-reading.repository';
 import { DiscoverTitlesService } from './discover-titles.service';
 import {
   DISMISSED_AUTHOR_PENALTY,
+  LIKED_AUTHOR_BOOST,
+  LIKED_SEED_WEIGHT,
   MAX_CURATED_LOOKUPS,
   REQUEST_SEED_WEIGHT,
   FIRST_SERIES_INDEX,
@@ -111,14 +114,16 @@ function indexKnownWorks(works: WorkRef[]): Map<string, WorkRef[]> {
   return byAuthor;
 }
 
-function authorPenalties(rows: ReadingRow[], dismissed: DismissedWork[]): (title: DiscoverTitle) => number {
+function authorPenalties(rows: ReadingRow[], dismissed: DismissedWork[], liked: WorkRef[] = []): (title: DiscoverTitle) => number {
   const tokens = (works: WorkRef[]) => new Set(works.flatMap(({ authors }) => authors.map(authorToken).filter(Boolean)));
   const ratedOne = tokens(rows.filter(({ rating }) => rating !== null && rating <= 1));
   const turnedDown = tokens(dismissed);
+  const likedAuthors = tokens(liked);
   return ({ authors }) => {
     const names = authors.map(authorToken);
     if (names.some((name) => ratedOne.has(name))) return RATED_ONE_AUTHOR_PENALTY;
-    return names.some((name) => turnedDown.has(name)) ? DISMISSED_AUTHOR_PENALTY : 1;
+    if (names.some((name) => turnedDown.has(name))) return DISMISSED_AUTHOR_PENALTY;
+    return names.some((name) => likedAuthors.has(name)) ? LIKED_AUTHOR_BOOST : 1;
   };
 }
 
@@ -140,7 +145,8 @@ export class DiscoverBuilderService {
     @Optional() @Inject(GoodreadsSimilarService) private readonly goodreads?: Pick<GoodreadsSimilarService, 'forSeeds'>,
   ) {}
 
-  async build(userId: number, dismissed: DismissedWork[], observer?: BuildObserver, now = new Date()): Promise<BuildResult> {
+  /** `liked` holds the reader's most recent likes, newest first; each seeds the build ahead of the library. */
+  async build(userId: number, dismissed: DismissedWork[], observer?: BuildObserver, now = new Date(), liked: LikedWork[] = []): Promise<BuildResult> {
     const { audible, goodreads } = await this.providerConfig.getConfig();
     if (!audible.enabled) return { state: 'source_off' };
 
@@ -148,7 +154,7 @@ export class DiscoverBuilderService {
     const skipped: BuildSkips = { seeds: 0, series: new Set(), unavailable: false };
     this.logger.debug(`[discover.build] [start] userId=${userId} - picks build started`);
     try {
-      const result = await this.buildEnabled(userId, dismissed, audible.domain, skipped, observer, now, goodreads?.enabled !== false);
+      const result = await this.buildEnabled(userId, dismissed, liked, audible.domain, skipped, observer, now, goodreads?.enabled !== false);
       this.logger.debug(
         `[discover.build] [end] userId=${userId} durationMs=${Date.now() - startedAt} state=${result.state} skippedSeeds=${skipped.seeds} skippedSeries=${skipped.series.size} - picks build completed`,
       );
@@ -166,6 +172,7 @@ export class DiscoverBuilderService {
   private async buildEnabled(
     userId: number,
     dismissed: DismissedWork[],
+    liked: LikedWork[],
     domain: string,
     skipped: BuildSkips,
     observer: BuildObserver | undefined,
@@ -191,7 +198,22 @@ export class DiscoverBuilderService {
         weight: REQUEST_SEED_WEIGHT * recency(at, now),
         lukewarm: true,
       }));
+    // A like is the reader asking for more like it, so its seeds are tried before the library's.
+    const likedSeeds: Seed[] = liked
+      .filter((work) => !hidden(work) && !known.works.some((own) => sameWork(work, own)))
+      .map(({ title, authors, seriesName, audibleId, createdAt }, i) => ({
+        title,
+        authors,
+        seriesName,
+        audibleId,
+        unit: units.length + requestSeeds.length + i,
+        rank: i,
+        weight: LIKED_SEED_WEIGHT * recency(createdAt, now),
+        // The reader has not read it, so no row may say "Because you read" it.
+        lukewarm: true,
+      }));
     eligible.push(...requestSeeds);
+    eligible.unshift(...likedSeeds);
     if (!eligible.length && !curated.candidates.length) return { state: 'needs_seeds' };
 
     const lists: SeedList[] = [];
@@ -299,7 +321,7 @@ export class DiscoverBuilderService {
       year: now.getUTCFullYear(),
       mentions: curated.mentions,
       awards: await this.awards.lookup(),
-      authorPenalty: authorPenalties(rows, dismissed),
+      authorPenalty: authorPenalties(rows, dismissed, liked),
       exposure: exposure && ((title) => exposure(shownWorkKey(title))),
     };
     const listCandidates = curated.candidates.filter(({ title }) => {

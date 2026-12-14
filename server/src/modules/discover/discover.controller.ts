@@ -14,6 +14,7 @@ import type { RequestUser } from '../../common/types/request-user';
 import { DiscoverBrowseService } from './browse/discover-browse.service';
 import { DiscoverService } from './discover.service';
 import { CreateDiscoverDismissalDto } from './dto/create-discover-dismissal.dto';
+import { CreateDiscoverLikeDto } from './dto/create-discover-like.dto';
 import { CreateDiscoverRateSkipDto } from './dto/create-discover-rate-skip.dto';
 import { DiscoverAwardParamDto, DiscoverAwardYearsQueryDto } from './dto/discover-award-years.dto';
 import { DiscoverBrowseQueryDto, DiscoverHeaderQueryDto } from './dto/discover-browse-query.dto';
@@ -89,5 +90,16 @@ export class DiscoverController {
   @HttpCode(HttpStatus.NO_CONTENT)
   undoDismissal(@Param() params: DiscoverDismissalParamDto, @CurrentUser() user: RequestUser): Promise<void> {
     return this.discover.undoDismissal(user, params.workKey.toLowerCase());
+  }
+
+  @Post('likes')
+  like(@Body() { title, authors, seriesName, audibleId }: CreateDiscoverLikeDto, @CurrentUser() user: RequestUser): Promise<{ workKey: string }> {
+    return this.discover.like(user, { title, authors, seriesName, audibleId });
+  }
+
+  @Delete('likes/:workKey')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  undoLike(@Param() params: DiscoverDismissalParamDto, @CurrentUser() user: RequestUser): Promise<void> {
+    return this.discover.undoLike(user, params.workKey.toLowerCase());
   }
 }

@@ -58,6 +58,8 @@ export interface DiscoverItem {
   audiobook: DiscoverFormatState;
   /** True when the reader has finished this book. Only list and award rows keep such books; absent from older servers. */
   read?: boolean;
+  /** True when the reader liked this book ("more like this"); absent otherwise and from older servers. */
+  liked?: boolean;
   /** Why-line names for a Highly recommended book, for example "Hugo winner" or "NPR 2020". */
   sources?: string[];
   /** Sentiment from saved opinions, when available. */

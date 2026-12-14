@@ -24,10 +24,12 @@ import { DiscoverLearningRepository, type LearnedEvent } from './discover-learni
 import { ListStoreRepository } from './lists/list-store.repository';
 import { listDismissed, listRows, listTitle, rawItem } from './lists/list-ranking';
 import { dismissalFilter, type DismissedWork } from './pipeline/dismissed-work';
+import { likedFilter } from './pipeline/liked-work';
 import { isShowable, primarySeries } from './pipeline/pick-filter';
 import { DiscoverOwnershipService } from './discover-ownership.service';
 import { DiscoverStoreRepository } from './discover-store.repository';
 import {
+  DISCOVER_LIKE_BUILD_DELAY_MS,
   DISCOVER_MAX_BUILD_AGE_MS,
   FIRST_SERIES_INDEX,
   MAX_PICKS_PER_SECTION,
@@ -36,12 +38,13 @@ import {
   MIN_LANE_PICKS,
   MIN_LIST_PICKS,
 } from './discover.constants';
+import { normalizeDiscoverAsin } from './providers/audible-similar.client';
 import { toBuiltItem, type BuiltItem, type BuiltSection } from './pipeline/pick-scoring';
 import { sameWork, workKey } from './pipeline/work-identity';
 
 type DiscoverApiStore = Pick<
   DiscoverStoreRepository,
-  'getState' | 'markViewed' | 'markDue' | 'requestBuild' | 'dismissals' | 'addDismissal' | 'removeDismissal'
+  'getState' | 'markViewed' | 'markDue' | 'requestBuild' | 'dismissals' | 'addDismissal' | 'removeDismissal' | 'likes' | 'addLike' | 'removeLike'
 >;
 type AudibleConfigReader = { getConfig(): Promise<{ audible: { enabled: boolean } }> };
 
@@ -216,9 +219,30 @@ export class DiscoverService {
 
   async dismiss(user: RequestUser, work: DismissedWork): Promise<{ workKey: string }> {
     const key = workKey(work);
+    // A book is liked or turned down, never both.
+    await this.store.removeLike(user.id, key);
     await this.store.addDismissal(user.id, { ...work, workKey: key });
     await this.learning?.clearExposure(user.id, key);
     return { workKey: key };
+  }
+
+  async like(user: RequestUser, work: DismissedWork & { audibleId?: string | null }): Promise<{ workKey: string }> {
+    const key = workKey(work);
+    await this.store.removeDismissal(user.id, key);
+    await this.store.addLike(user.id, {
+      workKey: key,
+      title: work.title,
+      authors: work.authors,
+      seriesName: work.seriesName ?? null,
+      audibleId: normalizeDiscoverAsin(work.audibleId ?? null),
+    });
+    await this.store.requestBuild(user.id, new Date(Date.now() + DISCOVER_LIKE_BUILD_DELAY_MS));
+    return { workKey: key };
+  }
+
+  async undoLike(user: RequestUser, key: string): Promise<void> {
+    await this.store.removeLike(user.id, key);
+    await this.store.requestBuild(user.id, new Date(Date.now() + DISCOVER_LIKE_BUILD_DELAY_MS));
   }
 
   async skipRate(user: RequestUser, bookId: number): Promise<void> {
@@ -345,7 +369,7 @@ export class DiscoverService {
         }
       : undefined;
     const works = [...unique.values()];
-    const [items, mayNameSeed, mentions] = await Promise.all([
+    const [items, mayNameSeed, mentions, likes] = await Promise.all([
       browse
         ? this.ownership.annotate(works, user, selectLists, browse.libraryId)
         : selectLists
@@ -353,7 +377,9 @@ export class DiscoverService {
           : this.ownership.annotate(works, user),
       this.seedVisibility(sections, user),
       browse?.mentions ?? this.mentions.lookup(),
+      this.store.likes(user.id),
     ]);
+    const liked = likedFilter(likes);
     const annotated = new Map(items.map((item) => [annotationKey(item), item]));
     const mayName = ({ reason, seed }: BuiltItem) => reason.kind !== 'seeds' || mayNameSeed(seed);
     return sections.flatMap((section) => {
@@ -382,6 +408,7 @@ export class DiscoverService {
           ebook: state.ebook,
           audiobook: state.audiobook,
           ...((section.kind === 'list' || section.kind === 'award') && readKeys.has(annotationKey(item)) ? { read: true } : {}),
+          ...(liked(item) ? { liked: true } : {}),
         };
         delete shown.seed;
         delete shown.goodreads;

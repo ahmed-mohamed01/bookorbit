@@ -16,6 +16,7 @@ import { DiscoverService } from './discover.service';
 import type { ListStoreRepository, StoredList } from './lists/list-store.repository';
 import type { PermissionService } from '../../common/services/permission.service';
 import type { BuiltItem, BuiltSection } from './pipeline/pick-scoring';
+import type { LikedWork } from './pipeline/liked-work';
 import { workKey } from './pipeline/work-identity';
 
 const user = { id: 42, contentFilters: EMPTY_CONTENT_FILTER_RULES } as RequestUser;
@@ -61,6 +62,7 @@ function setup(overrides?: Partial<DiscoverUserState>) {
         ...overrides,
       }
     : null;
+  const liked = new Map<string, LikedWork>();
   const store = {
     getState: vi.fn<DiscoverStoreRepository['getState']>().mockResolvedValue(state),
     markViewed: vi.fn<DiscoverStoreRepository['markViewed']>().mockResolvedValue(undefined),
@@ -73,6 +75,15 @@ function setup(overrides?: Partial<DiscoverUserState>) {
     }),
     removeDismissal: vi.fn<DiscoverStoreRepository['removeDismissal']>().mockImplementation(() => {
       store.dismissals.mockResolvedValue([]);
+      return Promise.resolve();
+    }),
+    likes: vi.fn<DiscoverStoreRepository['likes']>().mockImplementation(() => Promise.resolve([...liked.values()])),
+    addLike: vi.fn<DiscoverStoreRepository['addLike']>().mockImplementation((_userId, work) => {
+      liked.set(work.workKey, { ...work, createdAt: new Date() });
+      return Promise.resolve();
+    }),
+    removeLike: vi.fn<DiscoverStoreRepository['removeLike']>().mockImplementation((_userId, key) => {
+      liked.delete(key);
       return Promise.resolve();
     }),
   };
@@ -246,6 +257,52 @@ describe('DiscoverService', () => {
     expect(store.markDue).not.toHaveBeenCalled();
     expect(store.requestBuild).toHaveBeenCalledExactlyOnceWith(user.id, expect.any(Date));
     await expect(service.get(user)).resolves.toMatchObject({ personal: 'ready', sections: [{ items: [{ workKey: item.workKey }, {}, {}, {}, {}] }] });
+  });
+
+  it('marks a liked pick on the page, drops its dismissal, and asks for a build shortly', async () => {
+    const { service, store } = setup({});
+    const work = { title: item.title, authors: item.authors, audibleId: ' b08g9prs1k ' };
+    await service.dismiss(user, work);
+    store.requestBuild.mockClear();
+    const before = Date.now();
+    await expect(service.like(user, work)).resolves.toEqual({ workKey: item.workKey });
+    expect(store.removeDismissal).toHaveBeenCalledWith(user.id, item.workKey);
+    expect(store.addLike).toHaveBeenCalledWith(user.id, {
+      workKey: item.workKey,
+      title: item.title,
+      authors: item.authors,
+      seriesName: null,
+      audibleId: 'B08G9PRS1K',
+    });
+    const [[, at]] = store.requestBuild.mock.calls;
+    expect(at.getTime()).toBeGreaterThanOrEqual(before + 2 * 60_000);
+    expect(store.markDue).not.toHaveBeenCalled();
+
+    const [{ items }] = (await service.get(user)).sections;
+    expect(items[0]).toMatchObject({ workKey: item.workKey, liked: true });
+    expect(items.slice(1).some((shown) => 'liked' in shown)).toBe(false);
+
+    store.requestBuild.mockClear();
+    await service.undoLike(user, item.workKey);
+    expect(store.removeLike).toHaveBeenCalledWith(user.id, item.workKey);
+    expect(store.requestBuild).toHaveBeenCalledOnce();
+    expect((await service.get(user)).sections[0].items[0]).not.toHaveProperty('liked');
+  });
+
+  it('matches a like sent with a shorter title by its author, as a dismissal does', async () => {
+    const { service } = setup({});
+    await service.like(user, { title: 'The Pick', authors: ['A. Writer'] });
+    const [{ items }] = (await service.get(user)).sections;
+    expect(items.map(({ liked }) => liked ?? false)).toEqual([true, false, false, false, false]);
+  });
+
+  it('drops a like when the same book is dismissed', async () => {
+    const { service, store } = setup({});
+    await service.like(user, item);
+    await service.dismiss(user, item);
+    expect(store.removeLike).toHaveBeenCalledWith(user.id, item.workKey);
+    expect(store.removeLike).toHaveBeenCalledBefore(store.addDismissal);
+    await expect(store.likes(user.id)).resolves.toEqual([]);
   });
 
   it('hides an author-less pick by its work key', async () => {

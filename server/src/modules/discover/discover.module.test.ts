@@ -89,8 +89,9 @@ describe('DiscoverModule', () => {
         'discover_lists',
         'discover_list_budget',
         'discover_exposures',
+        'discover_likes',
       ]);
-      expect(statements.slice(2).filter(({ sql }) => sql.startsWith('CREATE TABLE IF NOT EXISTS'))).toHaveLength(9);
+      expect(statements.slice(2).filter(({ sql }) => sql.startsWith('CREATE TABLE IF NOT EXISTS'))).toHaveLength(10);
 
       const cached = vi.spyOn(module.get(DiscoverStoreRepository), 'get').mockResolvedValue([]);
       const fetch = vi.spyOn(module.get(AudibleSimilarClient), 'similar').mockRejectedValue(new Error('Unexpected provider request'));

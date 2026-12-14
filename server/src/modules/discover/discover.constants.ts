@@ -37,6 +37,8 @@ export const LANE_PRIOR = 1;
 export const UNKNOWN_LANE_PART = 0.5;
 export const AWARD_WEIGHTS = { winner: 1, nominee: 0.6 } as const;
 export const DISMISSED_AUTHOR_PENALTY = 0.7;
+/** A liked book's author gets a small lift; any penalty on the author wins over it. */
+export const LIKED_AUTHOR_BOOST = 1.1;
 export const RATED_ONE_AUTHOR_PENALTY = 0.5;
 export const MIN_FOR_YOU_SCORE = 35;
 export const MIN_CURATED_WITHOUT_VOTES = 0.5;
@@ -107,5 +109,10 @@ export const EXPOSURE_REST_DAYS = 45;
 export const REQUEST_SEED_LIMIT = 5;
 export const REQUEST_SEED_DAYS = 90;
 export const REQUEST_SEED_WEIGHT = 0.5;
+/** A like is the reader saying "more like this", as strong as a recent five-star read. */
+export const LIKED_SEED_WEIGHT = SEED_WEIGHTS.ratedFive;
+export const MAX_LIKED_SEEDS = 10;
+/** A like asks for a rebuild after a short wait, so a run of likes becomes one build. */
+export const DISCOVER_LIKE_BUILD_DELAY_MS = 2 * 60 * 1000;
 export const RATE_NEXT_DAYS = 60;
 export const RATE_NEXT_LIMIT = 3;

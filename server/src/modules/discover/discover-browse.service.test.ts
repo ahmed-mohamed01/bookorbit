@@ -74,9 +74,12 @@ function setup(count = 38) {
     dismissals: vi.fn().mockResolvedValue([]),
     addDismissal: vi.fn(),
     removeDismissal: vi.fn(),
+    likes: vi.fn().mockResolvedValue([]),
+    addLike: vi.fn(),
+    removeLike: vi.fn(),
   } satisfies Pick<
     DiscoverStoreRepository,
-    'getState' | 'markViewed' | 'markDue' | 'requestBuild' | 'dismissals' | 'addDismissal' | 'removeDismissal'
+    'getState' | 'markViewed' | 'markDue' | 'requestBuild' | 'dismissals' | 'addDismissal' | 'removeDismissal' | 'likes' | 'addLike' | 'removeLike'
   >;
   const awards = { current: vi.fn<AwardStoreRepository['current']>().mockResolvedValue([]) };
   const catalog = { list: vi.fn<AwardCatalogService['list']>(), years: vi.fn<AwardCatalogService['years']>() };

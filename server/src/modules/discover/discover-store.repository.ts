@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, gt, inArray, isNull, lt, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, lt, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
@@ -8,7 +8,8 @@ import { cacheTtlMs, KEPT_CACHE_KINDS, KEPT_FOUND_CACHE_KINDS, longestTtlMs, typ
 import { DISCOVER_CLAIM_LEASE_MS, DISCOVER_MAX_BUILD_AGE_MS, DISCOVER_SOURCE_FAILURE_RETRY_MS } from './discover.constants';
 import type { BuiltSection } from './pipeline/pick-scoring';
 import type { DismissedWork } from './pipeline/dismissed-work';
-import { discoverDismissals, discoverProviderCache, discoverUserState } from './schema/discover.schema';
+import type { LikedWork } from './pipeline/liked-work';
+import { discoverDismissals, discoverLikes, discoverProviderCache, discoverUserState } from './schema/discover.schema';
 
 /** Picks are rebuilt weekly; rating, finishing or dismissing a book asks for a rebuild sooner. */
 const BUILD_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -226,6 +227,43 @@ export class DiscoverStoreRepository implements DiscoverCache {
 
   async removeDismissal(userId: number, workKey: string): Promise<void> {
     const table = discoverDismissals;
+    await this.db.delete(table).where(and(eq(table.userId, userId), eq(table.workKey, workKey)));
+  }
+
+  /** The reader's liked books, newest first. */
+  async likes(userId: number, limit?: number): Promise<LikedWork[]> {
+    const table = discoverLikes;
+    const query = this.db
+      .select({
+        workKey: table.workKey,
+        title: table.title,
+        authors: table.authors,
+        seriesName: table.seriesName,
+        audibleId: table.audibleId,
+        createdAt: table.createdAt,
+      })
+      .from(table)
+      .where(eq(table.userId, userId))
+      .orderBy(desc(table.createdAt), table.workKey);
+    return limit === undefined ? query : query.limit(limit);
+  }
+
+  async addLike(userId: number, work: Omit<LikedWork, 'createdAt'>): Promise<void> {
+    const table = discoverLikes;
+    await this.db
+      .insert(table)
+      .values({ ...work, userId })
+      .onConflictDoUpdate({
+        target: [table.userId, table.workKey],
+        set: {
+          seriesName: sql`coalesce(excluded.series_name, ${table.seriesName})`,
+          audibleId: sql`coalesce(excluded.audible_id, ${table.audibleId})`,
+        },
+      });
+  }
+
+  async removeLike(userId: number, workKey: string): Promise<void> {
+    const table = discoverLikes;
     await this.db.delete(table).where(and(eq(table.userId, userId), eq(table.workKey, workKey)));
   }
 }

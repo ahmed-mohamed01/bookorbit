@@ -120,4 +120,15 @@ CREATE TABLE IF NOT EXISTS "discover_exposures" (
   "skipped" boolean NOT NULL DEFAULT false,
   PRIMARY KEY ("user_id", "work_key")
 );
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_likes" (
+  "user_id" integer NOT NULL REFERENCES "public"."users"("id") ON DELETE CASCADE,
+  "work_key" text NOT NULL,
+  "title" text NOT NULL,
+  "authors" jsonb NOT NULL,
+  "series_name" text,
+  "audible_id" text,
+  "created_at" timestamp with time zone NOT NULL DEFAULT now(),
+  PRIMARY KEY ("user_id", "work_key")
+);
 `;

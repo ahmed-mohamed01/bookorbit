@@ -57,6 +57,23 @@ export const discoverDismissals = pgTable(
   (table) => [primaryKey({ columns: [table.userId, table.workKey] })],
 );
 
+/** Books a reader marked "more like this": each seeds the next build and lifts its author a little. */
+export const discoverLikes = pgTable(
+  'discover_likes',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    workKey: text('work_key').notNull(),
+    title: text('title').notNull(),
+    authors: jsonb('authors').$type<string[]>().notNull(),
+    seriesName: text('series_name'),
+    audibleId: text('audible_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.workKey] })],
+);
+
 export const discoverBrowseSettings = pgTable('discover_browse_settings', {
   userId: integer('user_id')
     .primaryKey()

@@ -281,6 +281,38 @@ describe('DiscoverStoreRepository', () => {
     expect(statement().params).toEqual([42, work.workKey, work.title, JSON.stringify(work.authors)]);
   });
 
+  it('saves a like once per user and work, keeping its series and Audible ID when omitted later', async () => {
+    const { store, statement } = setup();
+    const work = { workKey: 'work-one', title: 'A book', authors: ['An Author'], seriesName: null, audibleId: 'B08G9PRS1K' };
+    await store.addLike(42, work);
+    expect(statement().sql).toContain('insert into "discover_likes"');
+    expect(statement().sql).toContain('on conflict ("user_id","work_key") do update set "series_name" = coalesce(excluded.series_name');
+    expect(statement().sql).toContain('"audible_id" = coalesce(excluded.audible_id');
+    expect(statement().params).toEqual(expect.arrayContaining([42, 'work-one', 'A book', JSON.stringify(['An Author']), 'B08G9PRS1K']));
+  });
+
+  it("lists a user's likes newest first, optionally capped, and removes one for that user only", async () => {
+    const { store, query, statement } = setup();
+    const createdAt = new Date('2026-12-10T00:00:00Z');
+    query.mockResolvedValueOnce({ rows: [['work-one', 'A book', ['An Author'], null, 'B08G9PRS1K', createdAt.toISOString()]] });
+    await expect(store.likes(42)).resolves.toEqual([
+      { workKey: 'work-one', title: 'A book', authors: ['An Author'], seriesName: null, audibleId: 'B08G9PRS1K', createdAt },
+    ]);
+    expect(statement().sql).toContain(
+      'where "discover_likes"."user_id" = $1 order by "discover_likes"."created_at" desc, "discover_likes"."work_key"',
+    );
+    expect(statement().sql).not.toContain('limit');
+    expect(statement().params).toEqual([42]);
+
+    await store.likes(42, 10);
+    expect(statement(1).sql).toMatch(/limit \$2$/);
+    expect(statement(1).params).toEqual([42, 10]);
+
+    await store.removeLike(43, 'work-one');
+    expect(statement(2).sql).toContain('delete from "discover_likes" where ("discover_likes"."user_id" = $1 and "discover_likes"."work_key" = $2)');
+    expect(statement(2).params).toEqual([43, 'work-one']);
+  });
+
   it('scopes dismissal reads and removal to the user', async () => {
     const { store, query, statement } = setup();
     query.mockResolvedValueOnce({ rows: [['work-one', 'A book', ['An Author']]] });

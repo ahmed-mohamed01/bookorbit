@@ -18,6 +18,7 @@ import {
   DISCOVER_READER_TITLE_TTL_MS,
   DISCOVER_RETRY_MS,
   DISCOVER_SOURCE_FAILURE_RETRY_MS,
+  MAX_LIKED_SEEDS,
 } from './discover.constants';
 import { DiscoverSourceError } from './providers/discover-source';
 
@@ -117,8 +118,8 @@ export class DiscoverRefreshService implements OnModuleInit, OnModuleDestroy {
     const startedAt = new Date();
     this.logger.debug(`[discover.refresh] [start] userId=${userId} - picks refresh started`);
     const dismissalCutoff = new Date(startedAt.getTime() - DISCOVER_DISMISSAL_GRACE_PERIOD_MS);
-    const dismissals = await this.store.dismissals(userId, dismissalCutoff);
-    const result = await this.builder.build(userId, dismissals);
+    const [dismissals, likes] = await Promise.all([this.store.dismissals(userId, dismissalCutoff), this.store.likes(userId, MAX_LIKED_SEEDS)]);
+    const result = await this.builder.build(userId, dismissals, undefined, undefined, likes);
     const finishedAt = new Date();
     await this.store.saveBuild(userId, result, startedAt, finishedAt);
     this.logger.debug(

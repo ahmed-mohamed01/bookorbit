@@ -197,6 +197,61 @@ describe('DiscoverBuilderService', () => {
     );
   });
 
+  it('seeds a liked book ahead of the library and ranks its similar titles first', async () => {
+    const now = new Date('2026-12-14T00:00:00Z');
+    const read = book('Read Long Ago');
+    const liked = book('Liked Pick');
+    const fromRead = book('From Read');
+    const fromLiked = book('From Liked');
+    const byLikedAuthor = book('Same Author', { authors: liked.authors });
+    reading.readingRows.mockResolvedValue([row(read, { rating: 4, finishedAt: new Date('2024-01-01T00:00:00Z') })]);
+    titles.matchSeed.mockImplementation((seed) => Promise.resolve([read, liked].find(({ title }) => title === seed.title) ?? null));
+    titles.similarTo.mockImplementation((asin) =>
+      Promise.resolve(asin === liked.asin ? [fromLiked] : asin === read.asin ? [fromRead, byLikedAuthor] : []),
+    );
+    const like = { workKey: 'k'.repeat(32), title: liked.title, authors: liked.authors, seriesName: null, audibleId: liked.asin, createdAt: now };
+
+    const result = await builder.build(7, [], undefined, now, [like]);
+
+    expect(result).toMatchObject({
+      state: 'ready',
+      seeds: [
+        { seed: { title: liked.title, lukewarm: true }, matched: true },
+        { seed: { title: read.title }, matched: true },
+      ],
+    });
+    if (result.state !== 'ready') throw new Error('not ready');
+    const [likedSeed, readSeed] = result.seeds.map(({ seed }) => seed);
+    expect(likedSeed.weight).toBeGreaterThan(readSeed.weight);
+    expect(result.picks[0].title.title).toBe(fromLiked.title);
+
+    const plain = await builder.build(7, [], undefined, now);
+    if (plain.state !== 'ready') throw new Error('not ready');
+    const score = (picks: typeof plain.picks, title: string) => picks.find((pick) => pick.title.title === title)!.score;
+    expect(score(result.picks, byLikedAuthor.title)).toBeCloseTo(score(plain.picks, byLikedAuthor.title) * 1.1);
+  });
+
+  it('does not seed a liked book that is dismissed or already read', async () => {
+    const read = book('Read');
+    const liked = book('Liked');
+    reading.readingRows.mockResolvedValue([row(read, { rating: 5 })]);
+    titles.matchSeed.mockResolvedValue(read);
+    titles.similarTo.mockResolvedValue([book('Pick')]);
+    const like = (work: DiscoverTitle) => ({
+      workKey: 'k'.repeat(32),
+      title: work.title,
+      authors: work.authors,
+      seriesName: null,
+      audibleId: null,
+      createdAt: new Date(),
+    });
+
+    const result = await builder.build(7, [liked], undefined, undefined, [like(liked), like(read)]);
+
+    expect(result).toMatchObject({ state: 'ready', seeds: [{ seed: { title: read.title } }] });
+    if (result.state === 'ready') expect(result.seeds).toHaveLength(1);
+  });
+
   it('excludes an author-less dismissal by work key', async () => {
     const seed = book('Seed');
     const dismissed = book('Dismissed', { authors: [] });

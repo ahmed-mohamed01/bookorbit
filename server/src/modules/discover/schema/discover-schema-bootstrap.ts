@@ -28,6 +28,7 @@ export class DiscoverSchemaBootstrap implements OnApplicationBootstrap {
           'discover_lists',
           'discover_list_budget',
           'discover_exposures',
+          'discover_likes',
         ]);
         await applySchemaStatements(tx, splitSchemaStatements(DISCOVER_SCHEMA_SQL));
         return tables;

@@ -24,7 +24,15 @@ describe('DiscoverController', () => {
   };
   const opinions = { get: vi.fn() };
   const browse = { browse: vi.fn(), header: vi.fn(), getSettings: settings.get, saveSettings: settings.save };
-  const service = { get: vi.fn(), getAwards: vi.fn(), getAwardYears: vi.fn(), dismiss: vi.fn(), undoDismissal: vi.fn() };
+  const service = {
+    get: vi.fn(),
+    getAwards: vi.fn(),
+    getAwardYears: vi.fn(),
+    dismiss: vi.fn(),
+    undoDismissal: vi.fn(),
+    like: vi.fn(),
+    undoLike: vi.fn(),
+  };
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
@@ -244,5 +252,34 @@ describe('DiscoverController', () => {
     const response = await app.inject({ method: 'DELETE', url: `/discover/dismissals/${workKey}` });
     expect(response.statusCode).toBe(204);
     expect(service.undoDismissal).toHaveBeenCalledWith(user, workKey);
+  });
+
+  it('posts a like with the shown work key and Audible ID, and undoes it with 204', async () => {
+    const workKey = 'b'.repeat(32);
+    service.like.mockResolvedValue({ workKey });
+    const payload = { workKey, title: 'Liked', authors: ['An Author'], seriesName: 'Saga', audibleId: 'B08G9PRS1K' };
+    const response = await app.inject({ method: 'POST', url: '/discover/likes', payload });
+    expect(response.statusCode).toBe(201);
+    expect(response.json()).toEqual({ workKey });
+    expect(service.like).toHaveBeenCalledWith(user, { title: 'Liked', authors: ['An Author'], seriesName: 'Saga', audibleId: 'B08G9PRS1K' });
+
+    const undo = await app.inject({ method: 'DELETE', url: `/discover/likes/${workKey.toUpperCase()}` });
+    expect(undo.statusCode).toBe(204);
+    expect(service.undoLike).toHaveBeenCalledWith(user, workKey);
+  });
+
+  it.each([{ title: 'Title', authors: [], workKey: 'client-key' }, { title: 'Title', authors: [], audibleId: 'a'.repeat(33) }, { title: 'Title' }])(
+    'rejects an invalid like payload',
+    async (payload) => {
+      service.like.mockClear();
+      const response = await app.inject({ method: 'POST', url: '/discover/likes', payload });
+      expect(response.statusCode).toBe(400);
+      expect(service.like).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects a malformed liked work key with 400', async () => {
+    const response = await app.inject({ method: 'DELETE', url: '/discover/likes/not-a-work-key' });
+    expect(response.statusCode).toBe(400);
   });
 });
