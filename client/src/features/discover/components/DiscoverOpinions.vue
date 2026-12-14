@@ -53,6 +53,8 @@ const contents = computed(() => {
   if (line) return line
   return t(limited.value ? 'discover.opinions.limit' : 'discover.opinions.none')
 })
+// A status (looking, none, limit) rather than a list; the open body says it too, so the open row keeps only its space.
+const contentsIsStatus = computed(() => loading.value || !(summary.value || ratingCount.value || critics.value.length || readerReviews.value.length))
 const criticCards = computed(() =>
   critics.value.map((review) => {
     const year = new Date(review.publishedAt).getUTCFullYear()
@@ -104,7 +106,12 @@ function toggleReview(index: number) {
     >
       <span class="min-w-0">
         <span class="block text-sm font-semibold">{{ t('discover.opinions.title') }}</span>
-        <span class="block text-xs text-muted-foreground">{{ contents }}</span>
+        <span
+          class="block text-xs text-muted-foreground"
+          :class="{ invisible: expanded && contentsIsStatus }"
+          :aria-hidden="expanded && contentsIsStatus ? 'true' : undefined"
+          >{{ contents }}</span
+        >
       </span>
       <ChevronDown :size="16" class="shrink-0 text-muted-foreground" :class="{ 'rotate-180': expanded }" aria-hidden="true" />
     </button>

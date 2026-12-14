@@ -443,10 +443,17 @@ describe('Discover page', () => {
     const toggle = button('What readers say', sheet())
     const row = toggle.parentElement!
     const shape = () => [...toggle.querySelectorAll('span')].map((node) => node.className)
-    const before = shape()
+    const status = () => toggle.querySelectorAll('span')[2]!
     expect(toggle.textContent).toBe('What readers sayLooking for reviews…')
     expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.textContent?.trim()).toBe('Looking for reviews…')
+    // Open, the body says it, so the row keeps the line's space but hides its copy.
+    expect(status().classList.contains('invisible')).toBe(true)
+    expect(status().getAttribute('aria-hidden')).toBe('true')
     await click(toggle)
+    // Closed, the row says it.
+    expect(status().classList.contains('invisible')).toBe(false)
+    expect(status().hasAttribute('aria-hidden')).toBe(false)
+    const before = shape()
     flight.resolve(Response.json({ ...noOpinions, reviews: readerReviews }))
     await flushPromises()
     expect(button('What readers say', sheet())).toBe(toggle)
