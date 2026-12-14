@@ -50,6 +50,16 @@ describe('ListStoreRepository windows', () => {
     expect(read.params).toContain(JSON.stringify({ now: now.toISOString() }));
   });
 
+  it('asks only for the work the tick can still do', async () => {
+    const { store, statements } = setup();
+    await store.nextUnmatched([], now, { lookups: false, covers: true });
+    const [read] = statements();
+    expect(read.sql).toContain(`'$[*] ? ((!(exists(@.coverChecked ? (@ == 2)))`);
+    expect(read.sql).not.toContain('@ == null');
+    expect(await store.nextUnmatched([], now, { lookups: false, covers: false })).toBeUndefined();
+    expect(statements()).toHaveLength(1);
+  });
+
   it('matches the newest lists first', async () => {
     const { store, statements } = setup();
     await store.nextUnmatched();

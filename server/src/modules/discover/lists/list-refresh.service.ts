@@ -13,7 +13,7 @@ import { sameWork, workKey } from '../pipeline/work-identity';
 import { GoodreadsPagesClient } from './goodreads-pages.client';
 import { GuardianClient } from './guardian.client';
 import type { ListSource, ParsedList } from './list-book';
-import { ListStoreRepository, type ListClaim, type ListDetail, type StoredList } from './list-store.repository';
+import { ListStoreRepository, type ListClaim, type ListDetail, type ListWork, type StoredList } from './list-store.repository';
 import { listInterval, listYears } from './list-schedule';
 import { CHOICE_CATEGORIES, GOODREADS_CHOICE_FIRST_YEAR, GOODREADS_SHELVES, LIST_DAY_MS, NPR_FIRST_YEAR } from './list.config';
 import { NprClient } from './npr.client';
@@ -26,6 +26,16 @@ export const LOOKUPS_PER_TICK = 20;
 export const COVER_CHECKS_PER_TICK = 30;
 export const TICK_BUDGET_MS = 45_000;
 const MATCH_RETRY_MS = 60 * 60 * 1000;
+/** Failed lookups in one tick, with none succeeding, that count as an outage rather than a few unknown books. */
+export const OUTAGE_LOOKUPS = 3;
+
+/** What one matching tick has spent so far. */
+interface MatchTick {
+  started: number;
+  lookups: number;
+  covers: number;
+  failed: number;
+}
 
 interface Job {
   id: string;
@@ -171,84 +181,118 @@ export class ListRefreshService {
   }
 
   /** Looks up a few books a minute, so covers arrive within hours of a list and no source gets a burst. */
+  /** Looks up list books and judges their saved covers, list after list, until the tick's lookups, cover checks or time run out. */
   private async matchBooks(): Promise<void> {
     const { audible } = await this.providers.getConfig();
     if (!audible.enabled) return;
-    const started = Date.now();
-    for (const [key, until] of this.failedUntil) if (until <= started) this.failedUntil.delete(key);
-    const waiting = (listId: string, book: ParsedList['books'][number]) => this.failedUntil.has(`${listId}\n${workKey(book)}`);
-    // A book matched while a provider was down, or that no provider knew yet, is looked up again when its retry is due.
-    // A coverless book saved before every provider was asked gets one more look.
-    const lookupDue = (detail: ListDetail | null | undefined) =>
-      !detail || (!!detail.retryAt && Date.parse(detail.retryAt) <= started) || needsCoverSearch(detail.coverUrl, detail, started);
-    // A Google Books cover saved before Discover judged them may be the "image not available" picture.
-    const coverDue = (detail: ListDetail | null | undefined) => !!detail && needsCoverCheck(detail.coverUrl, detail, started);
-    const due = (detail: ListDetail | null | undefined) => lookupDue(detail) || coverDue(detail);
+    const tick: MatchTick = { started: Date.now(), lookups: 0, covers: 0, failed: 0 };
+    for (const [key, until] of this.failedUntil) if (until <= tick.started) this.failedUntil.delete(key);
     const passed: string[] = [];
     let list: StoredList | undefined;
-    while ((list = await this.store.nextUnmatched(passed, new Date(started)))) {
-      const { listId, books, details } = list;
-      if (books.some((book, index) => due(details[index]) && !waiting(listId, book))) break;
-      passed.push(listId);
+    while (Date.now() - tick.started < TICK_BUDGET_MS && (list = await this.nextListToMatch(tick, passed))) {
+      await this.matchList(list, tick, audible.domain);
     }
-    if (!list) return;
+    // A failed book waits a day on its own; only several lookups failing together look like an outage worth a pause.
+    if (tick.failed >= OUTAGE_LOOKUPS && tick.failed === tick.lookups) this.matchAfter = Date.now() + MATCH_RETRY_MS;
+  }
 
+  /** The next list with a book this tick can still serve, passing over lists whose only due books failed today. */
+  private async nextListToMatch(tick: MatchTick, passed: string[]): Promise<StoredList | undefined> {
+    const want = { lookups: tick.lookups < LOOKUPS_PER_TICK, covers: tick.covers < COVER_CHECKS_PER_TICK };
+    let list: StoredList | undefined;
+    while ((list = await this.store.nextUnmatched(passed, new Date(tick.started), want))) {
+      passed.push(list.listId);
+      const { listId, books, details } = list;
+      if (books.some((book, index) => this.workFor(details[index], tick, want) && !this.failedToday(listId, book))) return list;
+    }
+    return undefined;
+  }
+
+  /** What a saved book needs this tick, if the tick still has room for it. */
+  private workFor(detail: ListDetail | null | undefined, tick: MatchTick, want: ListWork): 'lookup' | 'cover' | null {
+    if (!detail || (!!detail.retryAt && Date.parse(detail.retryAt) <= tick.started) || needsCoverSearch(detail.coverUrl, detail, tick.started)) {
+      return want.lookups ? 'lookup' : null;
+    }
+    // A Google Books cover saved before Discover judged them may be the "image not available" picture.
+    if (needsCoverCheck(detail.coverUrl, detail, tick.started)) return want.covers ? 'cover' : null;
+    return null;
+  }
+
+  /** Works through one list's due books within what the tick has left, then saves what changed. */
+  private async matchList(list: StoredList, tick: MatchTick, domain: string): Promise<void> {
+    const listStarted = Date.now();
     const details = list.books.map((_, index) => list.details[index] ?? null);
     const found: ListDetail[] = [];
     let failed = 0;
     let judged = 0;
     for (const [index, book] of list.books.entries()) {
-      if (!due(details[index]) || waiting(list.listId, book)) continue;
-      if (Date.now() - started >= TICK_BUDGET_MS) break;
-      const saved = details[index];
-      if (saved && !lookupDue(saved)) {
-        if (judged === COVER_CHECKS_PER_TICK) continue;
-        details[index] = await this.judgeCover(saved);
+      if (Date.now() - tick.started >= TICK_BUDGET_MS) break;
+      const want = { lookups: tick.lookups < LOOKUPS_PER_TICK, covers: tick.covers < COVER_CHECKS_PER_TICK };
+      const work = this.workFor(details[index], tick, want);
+      if (!work || this.failedToday(list.listId, book)) continue;
+      if (work === 'cover') {
+        details[index] = await this.judgeCover(details[index]!);
+        tick.covers++;
         judged++;
         continue;
       }
-      if (found.length + failed === LOOKUPS_PER_TICK) {
-        if (judged === COVER_CHECKS_PER_TICK) break;
-        continue;
-      }
-      try {
-        const fallback = unmatchedItem(book, { kind: 'list', listTitle: list.title, otherListCount: 0 });
-        const result = await this.matcher.matchTitle(book, fallback);
-        if (result.failed && !result.matched) {
-          failed++;
-          this.failedUntil.set(`${list.listId}\n${workKey(book)}`, Date.now() + LIST_DAY_MS);
-          continue;
-        }
-        const earlier = details[index];
-        const merged = earlier ? withEarlierDetails(result.item, earlier, coverJudged(earlier)) : result.item;
-        const { description, coverUrl } = merged;
-        const item: ListDetail = {
-          ...merged,
-          description: description?.slice(0, 8000) ?? null,
-          coverUrl: coverUrl && coverUrl.length <= 2048 ? coverUrl : null,
-          ...(result.matched && !result.failed ? {} : { retryAt: new Date(Date.now() + retryAfter(result.matched, result.failed)).toISOString() }),
-        };
-        if (!item.coverUrl && !result.failed) item.coverSought = true;
-        if (result.coverChecked && item.coverUrl) item.coverChecked = result.coverChecked;
+      tick.lookups++;
+      const item = await this.lookUp(list, book, details[index]);
+      if (item) {
         details[index] = item;
         found.push(item);
-      } catch {
+      } else {
         failed++;
-        this.failedUntil.set(`${list.listId}\n${workKey(book)}`, Date.now() + LIST_DAY_MS);
+        tick.failed++;
+        this.failedUntil.set(this.failedKey(list.listId, book), Date.now() + LIST_DAY_MS);
       }
     }
-    await this.addCatalog(found, audible.domain);
-    if (found.length || judged) await this.store.saveDetails({ ...list, details });
-    // A failed book stays first in line, so without a pause it would be asked for every minute.
-    if (failed) this.matchAfter = Date.now() + MATCH_RETRY_MS;
+    if (!found.length && !judged) return;
+    try {
+      await this.addCatalog(found, domain);
+    } catch {
+      // The catalog only enriches a card; what the lookups found is still worth keeping.
+      this.logger.warn(`[discover.list_match] [catalog] list=${list.listId} - catalog titles unavailable, saved without them`);
+    }
+    await this.store.saveDetails({ ...list, details });
     this.logger.debug(
-      `[discover.list_match] [end] list=${list.listId} durationMs=${Date.now() - started} matched=${found.length} failed=${failed} covers=${judged} - list books looked up`,
+      `[discover.list_match] [end] list=${list.listId} durationMs=${Date.now() - listStarted} matched=${found.length} failed=${failed} covers=${judged} - list books looked up`,
     );
+  }
+
+  /** One book's details from the providers, or null when the lookup failed and found nothing. */
+  private async lookUp(list: StoredList, book: ParsedList['books'][number], earlier: ListDetail | null): Promise<ListDetail | null> {
+    try {
+      const fallback = unmatchedItem(book, { kind: 'list', listTitle: list.title, otherListCount: 0 });
+      const result = await this.matcher.matchTitle(book, fallback);
+      if (result.failed && !result.matched) return null;
+      const merged = earlier ? withEarlierDetails(result.item, earlier, coverJudged(earlier)) : result.item;
+      const { description, coverUrl } = merged;
+      const item: ListDetail = {
+        ...merged,
+        description: description?.slice(0, 8000) ?? null,
+        coverUrl: coverUrl && coverUrl.length <= 2048 ? coverUrl : null,
+        ...(result.matched && !result.failed ? {} : { retryAt: new Date(Date.now() + retryAfter(result.matched, result.failed)).toISOString() }),
+      };
+      if (!item.coverUrl && !result.failed) item.coverSought = true;
+      if (result.coverChecked && item.coverUrl) item.coverChecked = result.coverChecked;
+      return item;
+    } catch {
+      return null;
+    }
+  }
+
+  private failedKey(listId: string, book: ParsedList['books'][number]): string {
+    return `${listId}\n${workKey(book)}`;
+  }
+
+  private failedToday(listId: string, book: ParsedList['books'][number]): boolean {
+    return this.failedUntil.has(this.failedKey(listId, book));
   }
 
   /** A placeholder cover is dropped and the book looked up again; an indefinite answer keeps the cover and asks again a day later. */
   private async judgeCover(detail: ListDetail): Promise<ListDetail> {
-    const verdict = await this.covers.verdict(detail.coverUrl!);
+    const verdict = await this.covers.verdict(detail.coverUrl!).catch(() => 'unknown' as const);
     const rest = { ...detail };
     delete rest.coverRetryAt;
     if (verdict === 'real') return { ...rest, coverChecked: 2 };

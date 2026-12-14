@@ -30,6 +30,17 @@ export interface ListClaim {
   at: Date;
 }
 
+/** Which kinds of work a caller can still do: provider lookups, Google cover judgements, or both. */
+export interface ListWork {
+  lookups: boolean;
+  covers: boolean;
+}
+// Kept in step with needsCoverSearch and needsCoverCheck in pipeline/cover-check.ts.
+const LOOKUP_DUE_PATH =
+  '@ == null || @.retryAt <= $now || (!(exists(@.coverSought)) && (!(exists(@.coverUrl)) || @.coverUrl == null) && (!(exists(@.retryAt)) || @.retryAt <= $now))';
+const COVER_DUE_PATH =
+  '(!(exists(@.coverChecked ? (@ == 2))) && @.coverUrl like_regex "^https://books[.]google[.]com/books/content" && (!(exists(@.coverRetryAt)) || @.coverRetryAt <= $now))';
+
 @Injectable()
 export class ListStoreRepository {
   constructor(
@@ -151,7 +162,9 @@ export class ListStoreRepository {
   }
 
   /** The newest list, other than those passed over, that still has books nobody has looked up. Shelves are never shown, so theirs stay that way. */
-  async nextUnmatched(passed: string[] = [], now = new Date()): Promise<StoredList | undefined> {
+  async nextUnmatched(passed: string[] = [], now = new Date(), want: ListWork = { lookups: true, covers: true }): Promise<StoredList | undefined> {
+    const due = [want.lookups && LOOKUP_DUE_PATH, want.covers && COVER_DUE_PATH].filter(Boolean).join(' || ');
+    if (!due) return undefined;
     const table = discoverLists;
     const [next] = await this.db
       .select({ listId: table.listId })
@@ -160,7 +173,7 @@ export class ListStoreRepository {
         and(
           isNotNull(table.refreshedAt),
           inArray(table.source, ['npr', 'goodreads_choice', 'guardian']),
-          sql`jsonb_path_exists(${table.details}, '$[*] ? (@ == null || @.retryAt <= $now || (!(exists(@.coverSought)) && (!(exists(@.coverUrl)) || @.coverUrl == null) && (!(exists(@.retryAt)) || @.retryAt <= $now)) || (!(exists(@.coverChecked ? (@ == 2))) && @.coverUrl like_regex "^https://books[.]google[.]com/books/content" && (!(exists(@.coverRetryAt)) || @.coverRetryAt <= $now)))', ${JSON.stringify({ now: now.toISOString() })}::jsonb)`,
+          sql`jsonb_path_exists(${table.details}, ${sql.raw(`'$[*] ? (${due})'`)}, ${JSON.stringify({ now: now.toISOString() })}::jsonb)`,
           passed.length ? notInArray(table.listId, passed) : undefined,
         ),
       )
