@@ -28,7 +28,7 @@ function deferred<T>() {
 const api = vi.hoisted(() => vi.fn<(path: string) => Promise<Response>>())
 const account = { id: 1, permissions: [] }
 const user = shallowRef<typeof account | null>(account)
-vi.mock('vue-sonner', () => ({ toast: { error: vi.fn() } }))
+vi.mock('vue-sonner', () => ({ toast: { error: vi.fn<(message: string) => void>() } }))
 vi.mock('@/features/auth/composables/useAuth', () => ({ useAuth: () => ({ user }) }))
 vi.mock('@/lib/api', async (original) => ({ ...(await original<object>()), api }))
 

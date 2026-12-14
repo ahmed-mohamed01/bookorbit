@@ -30,7 +30,7 @@ describe('DiscoverAwardsList', () => {
   it('has no box, border or arrow', () => {
     const wrapper = mountList(witchKing)
     const link = wrapper.findComponent(RouterLinkStub)
-    for (const element of [link, ...link.findAll('*')]) expect(element.classes().filter((name) => /^border/.test(name))).toEqual([])
+    for (const element of [link, ...link.findAll('*')]) expect(element.classes().filter((name) => name.startsWith('border'))).toEqual([])
     expect(wrapper.html()).not.toContain('chevron')
     wrapper.unmount()
   })

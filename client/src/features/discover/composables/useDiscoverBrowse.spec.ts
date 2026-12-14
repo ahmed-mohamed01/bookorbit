@@ -141,7 +141,7 @@ describe('useDiscoverBrowse', () => {
     const { browse, router } = await openBrowse()
     vi.useFakeTimers()
     const landing = pendingResponse()
-    const started = vi.fn()
+    const started = vi.fn<() => void>()
     router.beforeEach((to) => {
       if (to.query.q !== 'd') return
       started()
