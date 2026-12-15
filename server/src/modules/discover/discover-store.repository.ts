@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, gt, inArray, isNull, lt, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, lt, lte, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
@@ -61,6 +61,29 @@ export class DiscoverStoreRepository implements DiscoverCache {
         target: [cache.kind, cache.domain, cache.key],
         set: { payload: sql`excluded.payload`, fetchedAt: sql`excluded.fetched_at` },
       });
+  }
+
+  /**
+   * Takes a lease held in one cache row until `until`, if no other process holds it at `now`. The row's time is the
+   * lease's end, so it is never read as a cached answer and the purge leaves it while it is in use.
+   */
+  async claimLease(kind: DiscoverCacheKind, domain: string, key: string, now: Date, until: Date): Promise<boolean> {
+    const cache = discoverProviderCache;
+    const rows = await this.db
+      .insert(cache)
+      .values({ kind, domain, key, payload: 'null', fetchedAt: until })
+      .onConflictDoUpdate({ target: [cache.kind, cache.domain, cache.key], set: { fetchedAt: until }, where: lte(cache.fetchedAt, now) })
+      .returning({ key: cache.key });
+    return rows.length > 0;
+  }
+
+  /** Ends a lease taken with `claimLease`, leaving it held until `next`. Does nothing once another process holds it. */
+  async releaseLease(kind: DiscoverCacheKind, domain: string, key: string, held: Date, next: Date): Promise<void> {
+    const cache = discoverProviderCache;
+    await this.db
+      .update(cache)
+      .set({ fetchedAt: next })
+      .where(and(eq(cache.kind, kind), eq(cache.domain, domain), eq(cache.key, key), eq(cache.fetchedAt, held)));
   }
 
   /** Deletes entries older than `before`, except the kinds kept until they are replaced. */

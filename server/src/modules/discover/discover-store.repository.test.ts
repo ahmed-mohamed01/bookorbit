@@ -22,6 +22,21 @@ function setup() {
 }
 
 describe('DiscoverStoreRepository', () => {
+  it('takes a lease only when no one holds it, and ends only the lease it took', async () => {
+    const { store, statement, query } = setup();
+    const until = new Date(at.getTime() + 600_000);
+    await expect(store.claimLease('opinion-warm', 'lease', 'turn', at, until)).resolves.toBe(false);
+    expect(statement().sql).toMatch(
+      /on conflict \("kind","domain","key"\) do update set "fetched_at" = \$\d+ where "discover_provider_cache"\."fetched_at" <= \$\d+ returning "key"$/,
+    );
+    expect(statement().params).toContain(at.toISOString());
+    query.mockResolvedValueOnce({ rows: [['turn']] });
+    await expect(store.claimLease('opinion-warm', 'lease', 'turn', at, until)).resolves.toBe(true);
+    await store.releaseLease('opinion-warm', 'lease', 'turn', until, new Date(at.getTime() + 50_000));
+    expect(statement(2).sql).toMatch(/"fetched_at" = \$\d+\)$/);
+    expect(statement(2).params).toEqual([new Date(at.getTime() + 50_000).toISOString(), 'opinion-warm', 'lease', 'turn', until.toISOString()]);
+  });
+
   it('reads a cache entry only inside its TTL and scopes it by kind, domain and key', async () => {
     vi.useFakeTimers({ now: at });
     try {

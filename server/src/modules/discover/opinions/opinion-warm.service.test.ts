@@ -160,6 +160,31 @@ describe('OpinionWarmService', () => {
     expect(warmed).toEqual([{ title: 'Mine', withSummary: false }]);
   });
 
+  it('plans again only after an hour, even when the last plan found nothing to warm', async () => {
+    pages.savedPages.mockResolvedValue([]);
+    vi.mocked(highlyRecommended).mockReturnValue({ items: [] } as unknown as ReturnType<typeof highlyRecommended>);
+    const service = create();
+    for (let minute = 0; minute < 60; minute++) await service.warmNext(NOW + minute * 60_000);
+    expect(pages.savedPages).toHaveBeenCalledOnce();
+    await service.warmNext(NOW + 60 * 60_000);
+    expect(pages.savedPages).toHaveBeenCalledTimes(2);
+  });
+
+  it('warms only on the process that takes the turn, and hands the turn on for the next minute', async () => {
+    const lease = { claimLease: vi.fn().mockResolvedValue(false), releaseLease: vi.fn() };
+    Object.assign(cache, lease);
+    vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    const service = create();
+    await service.tick();
+    expect(pages.savedPages).not.toHaveBeenCalled();
+    lease.claimLease.mockResolvedValue(true);
+    await service.tick();
+    expect(warmed).toHaveLength(1);
+    const [[, , , claimedAt, until]] = lease.claimLease.mock.calls as [string, string, string, Date, Date][];
+    expect(lease.releaseLease).toHaveBeenCalledExactlyOnceWith('opinion-warm', 'lease', 'turn', until, new Date(NOW + 50_000));
+    expect(until.getTime()).toBeGreaterThan(claimedAt.getTime());
+  });
+
   it('does nothing on its timer in the test environment', async () => {
     await create('test').tick();
     expect(pages.savedPages).not.toHaveBeenCalled();

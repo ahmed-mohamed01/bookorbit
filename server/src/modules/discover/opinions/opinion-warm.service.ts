@@ -25,6 +25,10 @@ const MAX_PAGES = 500;
 const MAX_PLANNED = 2_000;
 /** A book tried and still not done waits this long before the next try. */
 const RETRY_MS = DAY_MS;
+/** How long one process may hold the warm-up's turn before another may take it, in case it stopped mid-book. */
+const TURN_LEASE_MS = 10 * MINUTE_MS;
+/** After a turn the next one waits this long, so two processes ticking in the same minute warm one book between them. */
+const TURN_GAP_MS = 50_000;
 /** Guardian searches the warm-up may make a day, well under the key's 500, leaving the rest to readers and lists. */
 export const WARM_GUARDIAN_DAILY_CAP = 150;
 /** AI summaries the warm-up may write a day across the server, charged to the server rather than any reader. */
@@ -76,8 +80,18 @@ export class OpinionWarmService {
   async tick(): Promise<void> {
     if (this.app.nodeEnv === 'test' || this.running) return;
     this.running = true;
+    const now = Date.now();
+    const until = new Date(now + TURN_LEASE_MS);
     try {
-      await this.warmNext(Date.now());
+      // The plan, the tried books and the daily count read-then-write all assume one process warms at a time.
+      if (!(await this.cache.claimLease('opinion-warm', 'lease', 'turn', new Date(now), until))) return;
+      try {
+        await this.warmNext(now);
+      } finally {
+        await this.cache.releaseLease('opinion-warm', 'lease', 'turn', until, new Date(now + TURN_GAP_MS));
+      }
+    } catch (error) {
+      this.logFailure('operation=turn', now, error, 'Could not take or end the warm-up turn');
     } finally {
       this.running = false;
     }
@@ -85,7 +99,8 @@ export class OpinionWarmService {
 
   /** Warms the next book that fits today's caps. Returns what was done, or null when nothing was due or allowed. */
   async warmNext(now: number): Promise<'sources' | 'summary' | null> {
-    if (!this.tasks.length || now - this.plannedAt >= PLAN_MS) await this.plan(now);
+    // An empty plan stays empty until the next one, or each minute would read every saved page again for nothing.
+    if (now - this.plannedAt >= PLAN_MS) await this.plan(now);
     const day = new Date(now).toISOString().slice(0, 10);
     const count = await this.readCount(day);
     const guardianLeft = !this.guardian.enabled || count.guardian < WARM_GUARDIAN_DAILY_CAP;
