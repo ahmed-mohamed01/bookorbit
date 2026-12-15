@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 
 import { languageSubtagOf, type DiscoverAwardMention, type DiscoverLane } from '@bookorbit/types';
 
+import { queryFailureReason } from '../../common/utils/db-error.utils';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { ProviderConfigService } from '../metadata-preferences/provider-config.service';
 import { AwardMentionsService } from './awards/award-mentions.service';
@@ -161,7 +162,7 @@ export class DiscoverBuilderService {
       return result;
     } catch (error) {
       const errorClass = error instanceof Error ? error.name : 'UnknownError';
-      const message = error instanceof Error && error.message ? error.message : 'Could not build picks';
+      const message = queryFailureReason(error) ?? (error instanceof Error && error.message ? error.message : 'Could not build picks');
       this.logger.warn(
         `[discover.build] [fail] userId=${userId} durationMs=${Date.now() - startedAt} skippedSeeds=${skipped.seeds} skippedSeries=${skipped.series.size} errorClass=${errorClass} error="${sanitizeLogValue(message)}" - picks build failed`,
       );

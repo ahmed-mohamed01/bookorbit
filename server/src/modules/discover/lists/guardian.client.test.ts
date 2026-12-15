@@ -13,8 +13,15 @@ describe('GuardianClient', () => {
 
   /** Requests are a second apart, so a call that waits for its turn needs the clock moved on. */
   async function settle<T>(promise: Promise<T>): Promise<T> {
+    // Settled before the clock moves, so a rejection is never left unhandled while the timers run.
+    const outcome = promise.then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    );
     await vi.runAllTimersAsync();
-    return promise;
+    const settled = await outcome;
+    if ('error' in settled) throw settled.error;
+    return settled.value;
   }
 
   beforeEach(() => {
@@ -124,6 +131,18 @@ describe('GuardianClient', () => {
     fetchMock.mockResolvedValueOnce(new Response('', { status: 503 })).mockResolvedValueOnce(Response.json({ response: { results: [] } }));
     await expect(flaky.reviews('Piranesi')).rejects.toMatchObject({ name: 'DiscoverSourceError' });
     await expect(settle(flaky.reviews('Piranesi'))).resolves.toEqual([]);
+  });
+
+  it('does not send a review already queued when a refusal pauses reviews', async () => {
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const queued = new GuardianClient({ guardianApiKey: KEY });
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 429 }));
+    const first = queued.reviews('Piranesi').catch((error: unknown) => error);
+    const second = queued.reviews('Jonathan Strange').catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    expect(await first).toMatchObject({ name: 'DiscoverSourceError' });
+    expect(await second).toMatchObject({ name: 'DiscoverSourceError', throttled: true });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it('waits a second between requests', async () => {

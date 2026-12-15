@@ -71,13 +71,19 @@ export class GuardianClient {
     if (!this.enabled) return [];
     if (Date.now() < this.reviewsPausedUntil) throw new DiscoverSourceError('The Guardian is paused after a refused request', 'source', true);
     return requestSearch(this.logger, { event: 'discover.guardian', source: SOURCE, fields: 'operation=reviews' }, async () => {
-      const body = await this.search({
-        q: `"${title.replaceAll('"', ' ').trim()}"`,
-        section: 'books',
-        tag: 'tone/reviews',
-        'show-fields': 'starRating,trailText,bodyText',
-        'page-size': '5',
-      });
+      const body = await this.search(
+        {
+          q: `"${title.replaceAll('"', ' ').trim()}"`,
+          section: 'books',
+          tag: 'tone/reviews',
+          'show-fields': 'starRating,trailText,bodyText',
+          'page-size': '5',
+        },
+        // A review queued behind others is not sent once a refusal has paused reviews.
+        () => {
+          if (Date.now() < this.reviewsPausedUntil) throw new DiscoverSourceError('The Guardian is paused after a refused request', 'source', true);
+        },
+      );
       const value = asRecord(body?.response)?.results;
       if (!Array.isArray(value)) throw new DiscoverSourceError('The Guardian response is missing search results', 'lookup');
       return { value: (value as unknown[]).slice(0, 5), outcome: `entries=${value.length}` };
@@ -90,18 +96,20 @@ export class GuardianClient {
     });
   }
 
-  private search(params: Record<string, string>) {
+  private search(params: Record<string, string>, guard?: () => void) {
     const key = this.config.guardianApiKey;
     if (key === null) throw new DiscoverSourceError('The Guardian is off without an API key', 'source');
 
     const url = new URL('/search', GUARDIAN_API_ORIGIN);
     url.search = new URLSearchParams(params).toString();
-    return this.spacer.run(() =>
-      fetchSourceJson(SOURCE, url, GUARDIAN_RESPONSE_MAX_BYTES, {
-        headers: { 'User-Agent': LIST_USER_AGENT, 'api-key': key },
-        redirect: 'error',
-        signal: buildRequestSignal(LIST_TIMEOUT_MS),
-      }),
+    return this.spacer.run(
+      () =>
+        fetchSourceJson(SOURCE, url, GUARDIAN_RESPONSE_MAX_BYTES, {
+          headers: { 'User-Agent': LIST_USER_AGENT, 'api-key': key },
+          redirect: 'error',
+          signal: buildRequestSignal(LIST_TIMEOUT_MS),
+        }),
+      guard,
     );
   }
 }

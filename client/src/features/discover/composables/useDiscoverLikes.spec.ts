@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(),
-  toast: vi.fn(),
-  error: vi.fn(),
+  toast: vi.fn<(message: string) => void>(),
+  error: vi.fn<(message: string) => void>(),
 }))
 const user = shallowRef<{ id: number } | null>({ id: 1 })
 

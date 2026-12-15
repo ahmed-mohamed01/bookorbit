@@ -71,7 +71,7 @@ function asBuiltSection({ id, kind, title, subtitle, sourceUrl, items }: BrowseH
 @Injectable()
 export class DiscoverService {
   private readonly logger = new Logger(DiscoverService.name);
-  private readonly visibility = new Map<number, { at: number; checked: Map<string, boolean> }>();
+  private readonly visibility = new Map<string, { at: number; checked: Map<string, boolean> }>();
 
   constructor(
     @Inject(DiscoverStoreRepository) private readonly store: DiscoverApiStore,
@@ -169,7 +169,7 @@ export class DiscoverService {
   async browseVisible(rows: BrowseHeaderDraft[], user: RequestUser): Promise<BrowseHeaderDraft[]> {
     let visible: Set<string> | undefined;
     if (this.isRestricted(user)) {
-      const checked = this.checkedWorks(user.id);
+      const checked = this.checkedWorks(user);
       const unique = [...new Map(rows.flatMap(({ items }) => items.map((item) => [annotationKey(item), item]))).values()];
       const unchecked = unique.filter((item) => !checked.has(annotationKey(item)));
       visible = new Set(unique.flatMap((item) => (checked.get(annotationKey(item)) ? [annotationKey(item)] : [])));
@@ -206,14 +206,16 @@ export class DiscoverService {
   }
 
   /** The works already checked for a restricted reader in the last few minutes, keeping a bounded number of readers. */
-  private checkedWorks(userId: number): Map<string, boolean> {
+  private checkedWorks(user: RequestUser): Map<string, boolean> {
     const now = Date.now();
-    const saved = this.visibility.get(userId);
+    // Keyed by the filters too, so changing them takes effect at once rather than after the five minutes.
+    const key = `${user.id}:${JSON.stringify(user.contentFilters)}`;
+    const saved = this.visibility.get(key);
     if (saved && now - saved.at < VISIBILITY_TTL_MS) return saved.checked;
     for (const [id, entry] of this.visibility) if (now - entry.at >= VISIBILITY_TTL_MS) this.visibility.delete(id);
     if (this.visibility.size >= VISIBILITY_READERS) this.visibility.delete(this.visibility.keys().next().value!);
     const fresh = { at: now, checked: new Map<string, boolean>() };
-    this.visibility.set(userId, fresh);
+    this.visibility.set(key, fresh);
     return fresh.checked;
   }
 

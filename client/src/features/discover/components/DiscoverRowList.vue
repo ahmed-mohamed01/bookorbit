@@ -39,7 +39,9 @@ const total = computed(() => Math.max(props.total ?? 0, props.section.items.leng
 const partial = computed(() => total.value > props.section.items.length)
 const countsText = computed(() => {
   const values = { count: counts.value.all, owned: formatNumber(counts.value.owned), requested: formatNumber(counts.value.requested) }
-  return partial.value ? t('discover.rowCountsPartial', { ...values, total: total.value }) : t('discover.rowCounts', values)
+  return partial.value
+    ? t('discover.rowCountsPartial', { ...values, count: formatNumber(counts.value.all), total: formatNumber(total.value) })
+    : t('discover.rowCounts', values)
 })
 const showAll = computed(() => (partial.value && !awardId.value ? headerLocation(props.section) : null))
 const sourceUrl = computed(() => (props.section.kind === 'list' ? httpsUrl(props.section.sourceUrl)?.href : undefined))

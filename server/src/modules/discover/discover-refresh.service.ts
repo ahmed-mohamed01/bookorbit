@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } f
 import type { ConfigType } from '@nestjs/config';
 import { Cron, CronExpression, Interval } from '@nestjs/schedule';
 
+import { queryFailureReason } from '../../common/utils/db-error.utils';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { appConfig } from '../../config/config';
 import {
@@ -148,7 +149,7 @@ export class DiscoverRefreshService implements OnModuleInit, OnModuleDestroy {
   ): void {
     const user = userId === undefined ? '' : `userId=${userId} `;
     const errorClass = error instanceof Error ? error.constructor.name : 'UnknownError';
-    const detail = error instanceof Error && error.message ? error.message : message;
+    const detail = queryFailureReason(error) ?? (error instanceof Error && error.message ? error.message : message);
     this.logger.warn(
       `[${event}] [fail] ${user}durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${sanitizeLogValue(detail)}" - ${message}`,
     );
