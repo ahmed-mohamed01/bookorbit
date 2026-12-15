@@ -10,7 +10,7 @@ describe('list schedule', () => {
     expect(npr.at(-1)).toBe(2013);
     expect(npr).toHaveLength(14);
     expect(choice[0]).toBe(2026);
-    expect(choice.at(-1)).toBe(2009);
+    expect(choice.at(-1)).toBe(2011);
   });
 
   it('asks for the current year often and for past years once a quarter', () => {

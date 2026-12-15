@@ -23,7 +23,10 @@ export const GOODREADS_REQUEST_SPACING_MS = 60 * SECOND_MS;
 export const GOODREADS_REQUESTS_PER_DAY = 150;
 export const GOODREADS_BUDGET_WINDOW_MS = DAY_MS;
 export const GOODREADS_STOP_MS = DAY_MS;
-export const GOODREADS_CHOICE_FIRST_YEAR = 2009;
+// The first Choice year Goodreads still serves; 2009 and 2010 answer 404.
+export const GOODREADS_CHOICE_FIRST_YEAR = 2011;
+/** Category pages are named readers-favorite-<slug> from this year on, best-<oldSlug> before it. */
+export const CHOICE_RENAMED_YEAR = 2024;
 export const CHOICE_MIN_BOOKS = 10;
 export const SHELF_MIN_BOOKS = 10;
 
@@ -58,6 +61,8 @@ export interface ChoiceCategory {
   /** As the page's own title names it. */
   name: string;
   slug: string;
+  /** The slug before CHOICE_RENAMED_YEAR, when it differs. */
+  oldSlug?: string;
   lane: ListLane;
 }
 
@@ -65,7 +70,7 @@ export const CHOICE_CATEGORIES = [
   { id: 'fantasy', name: 'Fantasy', slug: 'fantasy-books', lane: 'fantasy' },
   { id: 'science_fiction', name: 'Science Fiction', slug: 'science-fiction-books', lane: 'science_fiction' },
   { id: 'nonfiction', name: 'Nonfiction', slug: 'nonfiction-books', lane: 'nonfiction' },
-  { id: 'history', name: 'History & Biography', slug: 'history-bio-books', lane: 'nonfiction' },
+  { id: 'history', name: 'History & Biography', slug: 'history-bio-books', oldSlug: 'history-biography-books', lane: 'nonfiction' },
 ] as const satisfies readonly ChoiceCategory[];
 
 export interface GoodreadsShelf {

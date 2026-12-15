@@ -13,7 +13,10 @@
 
 The Goodreads selectors are therefore tested against their expected shape only. A markup change on Goodreads shows as
 "could not be read", which keeps the last saved list. Replace these with trimmed saved pages when Goodreads lists are
-next switched on. `providers/__fixtures__` holds saved Goodreads book and similar pages for the similar-votes source.
+next switched on. The Choice parser and page names were checked by hand on 2026-12-15 against the live 2011 Fantasy,
+2017 History & Biography and 2025 Fantasy pages: each read 20 books with the right winner. Pages were named
+`best-<category>-<year>` until 2023 and `readers-favorite-<category>-<year>` from 2024; 2009 and 2010 answer 404.
+`providers/__fixtures__` holds saved Goodreads book and similar pages for the similar-votes source.
 
 The Hardcover fixtures follow the field names in Hardcover's API documentation (hardcoverapp/hardcover-docs on GitHub,
 read 14 December 2026); they were not checked against a live answer, since that needs an API key. Replace them with

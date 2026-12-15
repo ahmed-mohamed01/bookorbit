@@ -4,13 +4,14 @@ import type { CheerioAPI } from 'cheerio';
 import { asRecord } from '../providers/discover-source';
 import { cleanText, splitSeriesTitle, uniqueBooks } from './list-book';
 import type { ListBook, ParsedList } from './list-book';
-import { CHOICE_MIN_BOOKS, GOODREADS_ORIGIN, SHELF_MIN_BOOKS } from './list.config';
+import { CHOICE_MIN_BOOKS, CHOICE_RENAMED_YEAR, GOODREADS_ORIGIN, SHELF_MIN_BOOKS } from './list.config';
 import type { ChoiceCategory, GoodreadsShelf } from './list.config';
 
 const OTHER_ROLE = /\((?!goodreads author|editor)[^)]+\)/i;
 
 export function choiceUrl(category: ChoiceCategory, year: number): string {
-  return `${GOODREADS_ORIGIN}/choiceawards/readers-favorite-${category.slug}-${year}`;
+  const page = year >= CHOICE_RENAMED_YEAR ? `readers-favorite-${category.slug}` : `best-${category.oldSlug ?? category.slug}`;
+  return `${GOODREADS_ORIGIN}/choiceawards/${page}-${year}`;
 }
 
 export function shelfUrl(shelf: GoodreadsShelf): string {

@@ -147,7 +147,8 @@ export class ListRefreshService {
           fetch: () => this.npr.year(published),
         });
       }
-      if (await this.store.goodreadsEnabled(now)) {
+      // While Goodreads is paused or its budget is spent its jobs stay due, rather than failing and waiting a week.
+      if (await this.store.goodreadsEnabled(now, true)) {
         for (const shelf of GOODREADS_SHELVES) {
           const id = `goodreads-shelf:${shelf.tag}`;
           jobs.push({

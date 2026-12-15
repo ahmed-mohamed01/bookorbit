@@ -332,9 +332,17 @@ describe('ListRefreshService', () => {
     await service.tick();
     const ids = (store.claim.mock.calls[0][0] as { id: string }[]).map(({ id }) => id);
     expect(ids).toContain('refresh:npr:2013');
-    expect(ids).toContain('refresh:goodreads-choice:2009:fantasy');
+    expect(ids).toContain('refresh:goodreads-choice:2011:fantasy');
     expect(ids.indexOf('refresh:npr:2026')).toBeLessThan(ids.indexOf('refresh:npr:2013'));
-    expect(store.prune).toHaveBeenCalledWith(2013, 2009);
+    expect(store.prune).toHaveBeenCalledWith(2013, 2011);
+  });
+
+  it('schedules no Goodreads jobs while its requests are blocked, so they stay due', async () => {
+    store.goodreadsEnabled.mockImplementation((_now: Date, forVotes?: boolean) => Promise.resolve(!forVotes));
+    await service.tick();
+    const ids = (store.claim.mock.calls[0][0] as { id: string }[]).map(({ id }) => id);
+    expect(ids.some((id) => id.includes('goodreads'))).toBe(false);
+    expect(ids).toContain('refresh:npr:2025');
   });
 
   describe('Hardcover', () => {

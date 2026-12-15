@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { parseChoicePage, parseShelfPage, parseSimilarPage } from './goodreads-pages.parser';
+import { choiceUrl, parseChoicePage, parseShelfPage, parseSimilarPage } from './goodreads-pages.parser';
 import { CHOICE_CATEGORIES, GOODREADS_SHELVES } from './list.config';
 
 const fixture = (name: string) => readFileSync(join(__dirname, '__fixtures__', name), 'utf8');
@@ -10,6 +10,16 @@ const [FANTASY, SCIENCE_FICTION] = CHOICE_CATEGORIES;
 const [LITRPG, PROGRESSION] = GOODREADS_SHELVES;
 const WORK_ID = '79106958';
 const CHALLENGE = '<html><head><title></title></head><body><div id="challenge-container"></div></body></html>';
+
+describe('choiceUrl', () => {
+  it('uses the readers-favorite pages from 2024 and the older best-of pages before', () => {
+    const [fantasy, , , history] = CHOICE_CATEGORIES;
+    expect(choiceUrl(fantasy, 2025)).toBe('https://www.goodreads.com/choiceawards/readers-favorite-fantasy-books-2025');
+    expect(choiceUrl(history, 2024)).toBe('https://www.goodreads.com/choiceawards/readers-favorite-history-bio-books-2024');
+    expect(choiceUrl(fantasy, 2023)).toBe('https://www.goodreads.com/choiceawards/best-fantasy-books-2023');
+    expect(choiceUrl(history, 2011)).toBe('https://www.goodreads.com/choiceawards/best-history-biography-books-2011');
+  });
+});
 
 describe('parseChoicePage', () => {
   const html = fixture('goodreads-choice.html');
