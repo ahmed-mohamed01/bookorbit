@@ -1962,7 +1962,9 @@ award archive. A work needs at least three distinct sources. NPR, Goodreads Choi
 and each award ID count once. The draft ranks works by source count and then newest mention. Its
 source labels show each award's strongest result and newest year for that result, and each list
 source's newest year. The award index exposes its catalog books so works can qualify through awards
-alone. A list with no usable year still counts as a source without contributing to recency.
+alone. A list with no usable year still counts as a source without contributing to recency. Browse
+reads the saved lists and ranks this draft once for five minutes across readers
+(`SHARED_ROWS_TTL_MS`); each reader's dismissals are applied on top.
 
 The Discover settings routes save hidden sources and awards, page size, and the selected library
 per reader in the fork-owned `discover_browse_settings` table. The routes add no upstream hooks.
@@ -2062,20 +2064,24 @@ its seeds' Audible and Goodreads suggestion positions.
 
 `DiscoverModule` boots fork-owned tables from idempotent SQL in `discover/schema/`.
 
-| Table                     | Contents                                                                                                 |
-| ------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `discover_provider_cache` | JSON text keyed by lookup kind, domain and key. Reads enforce the 30, 14 and 1-day TTLs.                 |
-| `discover_user_state`     | Sections, lane weights, recent learning, and generation, attempt, due and last-view timestamps per user. |
-| `discover_dismissals`     | Title, authors, optional series and creation time keyed by user and server-computed work key.            |
-| `discover_awards`         | Newest result and refresh schedule per award, plus a light projection for catalog reads.                 |
-| `discover_award_years`    | Earlier results keyed by award and year, with separate page facts, provider details and retry state.     |
-| `discover_lists`          | List facts, provider details, dates, refresh claims and failure history.                                 |
-| `discover_list_budget`    | Per-source request history and pause state, shared across processes and retained across restarts.        |
-| `discover_exposures`      | Daily impressions, resting windows and permanent rating skips keyed by reader and work.                  |
+| Table                     | Contents                                                                                                    |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `discover_provider_cache` | JSON text keyed by lookup kind, domain and key. Reads enforce the 30, 14 and 1-day TTLs.                    |
+| `discover_user_state`     | Sections, lane weights, recent learning, and generation, attempt, due and last-view timestamps per user.    |
+| `discover_dismissals`     | Title, authors, optional series and creation time keyed by user and server-computed work key.               |
+| `discover_awards`         | Newest result and refresh schedule per award, plus a light projection for catalog reads.                    |
+| `discover_award_years`    | Earlier results keyed by award and year, with separate page facts, provider details and retry state.        |
+| `discover_lists`          | List facts, provider details, dates, refresh claims and failure history.                                    |
+| `discover_list_budget`    | Per-source request history and pause state, shared across processes and retained across restarts.           |
+| `discover_exposures`      | Daily impressions, resting windows and permanent rating skips keyed by reader and work.                     |
+| `discover_likes`          | Title, authors, optional series and Audible ID keyed by user and work key, newest first ("More like this"). |
 
 The user foreign keys cascade on deletion. Bootstrap fills the light projection from both legacy
 newest-result formats and makes those awards due, so an upgraded server starts fetching earlier
-years at once. The API uses the current signed-in user on all routes.
+years at once. It also indexes, on the upstream `book_metadata` and `authors` tables, the normalized
+Audible ID, ISBN-13 and author-name expressions the ownership query compares. Those three indexes sit
+in one `DO` block that raises a warning instead of failing startup. The API uses the current signed-in
+user on all routes.
 
 | Route                                         | Behavior                                                                          |
 | --------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -2084,6 +2090,8 @@ years at once. The API uses the current signed-in user on all routes.
 | `GET /api/v1/discover/awards/:awardId/years`  | Returns years at or below optional `from`, up to `limit` (1 to 8, default 4).     |
 | `POST /api/v1/discover/dismissals`            | Stores title, authors and an optional series name and returns the work key.       |
 | `DELETE /api/v1/discover/dismissals/:workKey` | Undoes that user's dismissal and returns 204, including on repeat.                |
+| `POST /api/v1/discover/likes`                 | Stores a liked work (as a dismissal is posted) and returns the work key.          |
+| `DELETE /api/v1/discover/likes/:workKey`      | Undoes that user's like and returns 204, including on repeat.                     |
 | `POST /api/v1/discover/rate-skips`            | Takes a book ID, skips the work for this reader and returns 204.                  |
 
 The GET reads the current Audible switch. While off it returns `source_off` and preserves the
@@ -2097,9 +2105,12 @@ Author-less dismissals use both the saved work key and one made from the saved t
 before a key change still hold. `restricted` is true for an account with content filters. For you needs
 four picks after filters, Because needs five, genre needs six, and curated lists need four.
 At build start, the refresh applies dismissals older than 24 hours so the
-daily build can fill those slots with eligible picks. Recent dismissals can stay in the saved build
+next build can fill those slots with eligible picks. Recent dismissals can stay in the saved build
 for immediate undo. DELETE marks the user due so a pick excluded from a saved build becomes eligible
-again on the next build.
+again on the next build. A like and a dismissal of the same work undo each other: liking removes the
+dismissal and dismissing removes the like. A like asks for a rebuild shortly after, and the ten newest
+likes seed the build ahead of the library. Items carry `liked` when the reader liked them. The likes
+routes are listed in `uncovered-routes.fork.json` with the other Discover routes.
 
 The first eight items in each served personal row count toward exposure, once per UTC day. After
 two days, each further day multiplies the score by 0.9. At ten days the work rests for 45 days and its
@@ -2115,21 +2126,23 @@ through the rating event.
 Status and rating events use the achievement event emitter and mark an existing row due within
 two minutes. A due mark only moves the timestamp earlier. The minute job claims at most five
 users atomically with a one-hour lease and builds serially. Success schedules the next run in
-24 hours and preserves an earlier due time set during the build. A failed attempt keeps the
+seven days (rating, finishing, liking or dismissing a book asks for one sooner) and preserves an earlier due time set during the build. A failed attempt keeps the
 saved build. An unexpected error retries the affected user in one hour and lets the batch continue.
 A source-wide failure stops the batch and defers the remaining claimed users for one hour. The
 failed user retries five minutes after them. The scheduler removes users who have neither viewed
 Discover nor had a session in 30 days until their next view. It uses `reading_sessions.started_at`
 for session activity.
-The daily 03:00 job purges provider cache entries older than 30 days. Failures log as `discover.refresh`,
-`discover.schedule` (marking a user due after an event) and `discover.cache_purge`.
+The daily 03:00 job purges provider cache entries older than 30 days, except the opinion and NPR kinds
+kept until they are replaced. Failures log as `discover.refresh`, `discover.schedule` (marking a user
+due after an event) and `discover.cache_purge`, with the error's own message.
 
 Ownership checks use a single page query over present books with eligible content files. The query
 uses the existing library scope and content filter clauses, and finds candidates by normalized Audible
 ID, ISBN-13 or author. PostgreSQL folds both the stored and the wanted author names. An ID is a direct
 match; an author match also needs the same work, and skips a dramatization, part, collection, companion
 or graphic novel unless the pick is one. Users with tag or genre filters see only picks they own
-in at least one format. The reader's own book behind each pick is saved as `seed` for access checks.
+in at least one format. Their checked works are kept in memory for five minutes, for up to 200
+readers, so paging and searching check only books not seen yet. The reader's own book behind each pick is saved as `seed` for access checks.
 If that book is hidden, its Because row is omitted and other items lose the seed reason and signal.
 Request annotation uses the request search permission and the existing
 availability service in batches of up to 50 format queries, independently of library ownership. Both
@@ -2144,15 +2157,19 @@ classification and ranking for both library and catalog titles. They have no row
 A curated candidate without an Audible match is looked up only within the provisional top 60.
 Print-only books can still qualify for the nonfiction lane.
 
-List refresh claims run in the background. NPR reads one file per year for the last five years
-with at least two seconds between requests. Goodreads Choice reads four categories for the last
-three years. Both refresh weekly from November through January and monthly otherwise. Goodreads
-shelves refresh weekly. List refresh saves reusable provider details through the award title
-matcher and caps new matches per job. An NPR or Goodreads failure keeps the last good list for
-up to 30 days of failures. The Guardian contributes the newest qualifying recent science fiction
-and fantasy roundup. It checks at most daily with `GUARDIAN_API_KEY` in the request header and keeps
-title, author and publication data from the article. Its row is absent without the key or on
-refresh failure.
+List refresh claims run in the background, one job a minute. NPR keeps one file per year back to 2013,
+with at least two seconds between requests. Goodreads Choice keeps four categories per year back to
+2011, the first year Goodreads still serves; its pages are `best-<category>-<year>` until 2023 and
+`readers-favorite-<category>-<year>` from 2024. The current year refreshes weekly from November
+through January and monthly otherwise, and past years quarterly; ranking reads only the last five NPR
+and three Choice years. Goodreads shelves refresh weekly. While Goodreads is paused or its budget is
+spent, its jobs are not scheduled, so they stay due rather than fail. List matching saves reusable
+provider details through the award title matcher, up to 20 lookups and 30 cover checks in 45 seconds
+each minute, and pauses for an hour when three or more lookups in a tick fail with none found. A list
+whose refresh fails keeps the last good copy, shown for up to 30 days of failures. The Guardian
+contributes the newest qualifying recent science fiction and fantasy roundup. It checks at most daily
+with `GUARDIAN_API_KEY` in the request header, one request a second shared with book reviews, and
+keeps title, author and publication data from the article. Its row is absent without the key.
 
 Hardcover lists come through the metadata provider's `HardcoverClient`, with its key, rate limiter and
 host, and only while that provider is on with a key. Every three days one request reads the ids of the
@@ -2163,7 +2180,7 @@ and count as list mentions with weight 0.5, like a Goodreads shelf. Their books 
 queue and its per-tick budget. A Hardcover list not refreshed for 30 days is hidden and then deleted.
 
 Discover honors the admin Goodreads switch. Its shared budget allows 150 requests per 24 hours,
-with at least five seconds between them. A refusal pauses requests for 24 hours. Two refusals in
+with at least a minute between them. A refusal pauses requests for 24 hours. Two refusals in
 seven days disable Goodreads in Discover for 30 days. The page client checks requested paths
 against cached robots rules. Choice and shelf refresh read response status from the existing provider
 call record. Similar-book requests use the same headers and timeout, read a bounded response body
@@ -2219,6 +2236,10 @@ awards, and use the same recent-view rule as newest refreshes. Each book updates
 next attempt under the held lease. Complete matches are done, provider failures retry after a day
 and genuine misses after 30 days. A failed lookup with no match pauses historical lookups for one
 day. A match from another award is reused. A partial match carries its details into the next retry.
+Historical lookups pause for a day only when three or more lookups in one tick fail with none found;
+a single failed book waits for its own retry. A claimed year with nothing due yet (a cover waiting out
+its retry time) has its next attempt moved forward, so it is not claimed again at once. The startup
+pass that makes years with unchecked covers due skips covers still inside their retry time.
 
 The catalog routes record views and use the same ownership and content filters as the Discover
 page. A restricted reader's empty years are omitted from both responses. Only the returned page
@@ -2282,8 +2303,9 @@ five distinct reviews are available. The rating links to the store that supplied
 The Guardian client uses `GUARDIAN_API_KEY` to look up book reviews. It requires the author's surname
 for short or common titles and excerpts the relevant text of a roundup before sending it to the model.
 
-Discover's shared provider cache holds source answers for seven days by normalized book and optional
-ASIN, and summaries for 30 days by the review IDs and article URLs for that book. This distinction
+Discover's shared provider cache keeps source answers by normalized book and optional ASIN, and
+summaries by the review IDs and article URLs for that book, until they are replaced. Sources are
+fetched again in the background after 30 days, and a failed fetch keeps the saved copy. This distinction
 lets two books mentioned in the same roundup have their own summary. Overlapping lookups share a
 request in each server process. The `discover-opinions` feature uses the fast slot. Existing AI
 settings and ledger enforce per-reader caps and account for the generating reader. Cached summaries
@@ -2300,6 +2322,14 @@ sources it sends ("No critic reviews are included"), so a summary without critic
 reports what critics think.
 Summaries saved by the older prompt stay until their reviews change, since the summary cache has no
 prompt version.
+
+`OpinionWarmService` fetches opinions ahead of readers, one book a minute. Each hour it plans from the
+saved pages of up to 500 readers active in 30 days (personal rows first, then list and award rows) and
+from Highly recommended, which also gets AI summaries. It makes at most 150 Guardian searches and 100
+server-charged summaries a day, and tries a book again after a day. A lease row in the provider cache
+lets one server process warm per minute. `NprWriteupsService` keeps NPR's staff write-ups, reading one
+year's file a minute: the current year weekly and past years every 14 days, retrying a failure the next
+day and keeping the saved copy.
 
 ### Web page
 
