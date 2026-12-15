@@ -189,8 +189,8 @@ describe('DiscoverRefreshService', () => {
       store.purgeCache.mockRejectedValueOnce(new Error('Database unavailable'));
       await service.purgeCache();
       expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
-        expect.stringMatching(/^\[discover\.schedule\] \[fail\] userId=1 durationMs=0 errorClass=Error /),
-        expect.stringMatching(/^\[discover\.cache_purge\] \[fail\] durationMs=0 errorClass=Error /),
+        '[discover.schedule] [fail] userId=1 durationMs=0 errorClass=Error error="Database unavailable" - Could not schedule picks',
+        '[discover.cache_purge] [fail] durationMs=0 errorClass=Error error="Database unavailable" - Could not purge the provider cache',
       ]);
     } finally {
       warn.mockRestore();

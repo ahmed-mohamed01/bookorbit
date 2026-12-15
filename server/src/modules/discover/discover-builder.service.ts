@@ -161,7 +161,7 @@ export class DiscoverBuilderService {
       return result;
     } catch (error) {
       const errorClass = error instanceof Error ? error.name : 'UnknownError';
-      const message = error instanceof DiscoverSourceError ? error.message : 'Could not build picks';
+      const message = error instanceof Error && error.message ? error.message : 'Could not build picks';
       this.logger.warn(
         `[discover.build] [fail] userId=${userId} durationMs=${Date.now() - startedAt} skippedSeeds=${skipped.seeds} skippedSeries=${skipped.series.size} errorClass=${errorClass} error="${sanitizeLogValue(message)}" - picks build failed`,
       );

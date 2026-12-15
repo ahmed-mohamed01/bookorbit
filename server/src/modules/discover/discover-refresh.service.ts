@@ -148,8 +148,9 @@ export class DiscoverRefreshService implements OnModuleInit, OnModuleDestroy {
   ): void {
     const user = userId === undefined ? '' : `userId=${userId} `;
     const errorClass = error instanceof Error ? error.constructor.name : 'UnknownError';
+    const detail = error instanceof Error && error.message ? error.message : message;
     this.logger.warn(
-      `[${event}] [fail] ${user}durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${sanitizeLogValue(message)}" - scheduled work failed`,
+      `[${event}] [fail] ${user}durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${sanitizeLogValue(detail)}" - ${message}`,
     );
   }
 }
