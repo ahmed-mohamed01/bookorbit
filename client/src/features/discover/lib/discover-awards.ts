@@ -54,6 +54,12 @@ export function awardLocation(awardId: DiscoverAwardId, year?: number) {
   return { name: 'discover-award', params: { awardId: awardSlug(awardId) }, query: year === undefined ? {} : { year: String(year) } }
 }
 
+/** Where a browse header's whole list is: its year in the award archive, or its own list page. */
+export function headerLocation({ id, awardId, year }: { id: string; awardId?: DiscoverAwardId; year?: number | null }) {
+  const award = awardId ?? shelfAwardId(id)
+  return award ? awardLocation(award, year ?? undefined) : `/discover/list/${encodeURIComponent(id)}`
+}
+
 export function shelfAwardId(sectionId: string): DiscoverAwardId | null {
   const id = sectionId.startsWith('award:') ? sectionId.slice(6) : null
   return isDiscoverAwardId(id) ? id : null

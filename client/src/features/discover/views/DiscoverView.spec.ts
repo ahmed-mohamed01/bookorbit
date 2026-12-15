@@ -991,6 +991,18 @@ describe('Discover requests', () => {
     expect(document.body.textContent).not.toContain('Choose request destinations')
   })
 
+  it('says when a shelf panel holds only its first books and links to the whole list', async () => {
+    const base = browseAnswer(answer)
+    browseOverrides = { pinned: base.pinned.map((header) => ({ ...header, total: 300 })) }
+    const page = render()
+    await flushPromises()
+    await click(button('For you, 300 books'))
+    const panel = sheet()
+    expect(panel.textContent).toContain('2 of 300 books shown, 0 in your library, 0 requested')
+    const showAll = page.findAllComponents(RouterLinkStub).find((link) => link.text().includes('Show all 300'))
+    expect(showAll?.props('to')).toBe(`/discover/list/${base.pinned[0].id}`)
+  })
+
   it('holds the current To request results after requesting a book and updates live counts', async () => {
     render()
     await flushPromises()

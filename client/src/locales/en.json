@@ -19557,6 +19557,7 @@
     "openShelf": "{count, plural, one {{shelf}, # book} other {{shelf}, # books}}",
     "backToShelf": "Back to {shelf}",
     "rowCounts": "{count, plural, one {# book} other {# books}}, {owned} in your library, {requested} requested",
+    "rowCountsPartial": "{count} of {total} books shown, {owned} in your library, {requested} requested",
     "authorYear": "{authors}, {year}",
     "seriesNumber": "{series}, book {number}",
     "requestAll": "Request all {count}",

@@ -2364,8 +2364,9 @@ from personal shelves. Undo restores the affected books and waits for the server
 before deleting it. More like this, beside Not interested in the details footer, posts to and deletes
 from `/discover/likes`, starts from each item's `liked` flag and keeps the reader's choice for the
 session (`useDiscoverLikes`); a dismissal clears it, as the server drops the like. The footer is therefore
-always shown. The pure helpers in `lib/` handle format state, safe URLs, stable refreshes and
-restoring dismissed works.
+always shown. A shelf's panel holds only the first books the browse page sent; when the shelf has more
+it says how many of the total it shows and links to the whole list (`headerLocation`). The pure
+helpers in `lib/` handle format state, safe URLs, stable refreshes and restoring dismissed works.
 
 From the repository root, verify using:
 

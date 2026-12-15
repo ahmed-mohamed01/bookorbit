@@ -6,7 +6,7 @@ import type { DiscoverBrowseHeader, DiscoverItem, TableDensity } from '@bookorbi
 import type { BookViewMode } from '@/composables/useDisplaySettings'
 import { formatNumber } from '@/i18n/formatters'
 import { useDiscoverLabels } from '../composables/useDiscoverLabels'
-import { awardLocation, shelfAwardId } from '../lib/discover-awards'
+import { headerLocation } from '../lib/discover-awards'
 import { usesSquareCover } from '../lib/discover-books'
 import DiscoverCard from './DiscoverCard.vue'
 import DiscoverIndexRow from './DiscoverIndexRow.vue'
@@ -46,11 +46,7 @@ const visibleCount = computed(() => {
   return Math.min(8, Math.floor((width.value + props.gridGap) / (coverWidth.value + props.gridGap)))
 })
 const shown = computed(() => props.header.items.slice(0, visibleCount.value))
-const showAll = computed(() => {
-  const { id, awardId, year } = props.header
-  const award = awardId ?? shelfAwardId(id)
-  return award ? awardLocation(award, year ?? undefined) : `/discover/list/${encodeURIComponent(id)}`
-})
+const showAll = computed(() => headerLocation(props.header))
 
 function handleRow(event: MouseEvent) {
   emit('row', props.header.id, event.currentTarget as HTMLElement)

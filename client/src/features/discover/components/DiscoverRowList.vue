@@ -7,12 +7,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { formatNumber } from '@/i18n/formatters'
 import { useDiscoverLabels } from '../composables/useDiscoverLabels'
 import { bookState, httpsUrl, isPersonalSection, sectionCounts, usesSquareCover, type DiscoverFilter } from '../lib/discover-books'
-import { awardLocation, shelfAwardId } from '../lib/discover-awards'
+import { awardLocation, headerLocation, shelfAwardId } from '../lib/discover-awards'
 import DiscoverCover from './DiscoverCover.vue'
 import DiscoverBookAction from './DiscoverBookAction.vue'
 import DiscoverRequestButton from './DiscoverRequestButton.vue'
 
-const props = defineProps<{ section: DiscoverSection; canRequest: boolean; busy: boolean; pending: string | null }>()
+// `total` is the whole list's size when the panel holds only the shelf's first books.
+const props = defineProps<{ section: DiscoverSection; canRequest: boolean; busy: boolean; pending: string | null; total?: number }>()
 const emit = defineEmits<{
   detail: [book: DiscoverItem, trigger: HTMLElement]
   request: [book: DiscoverItem]
@@ -34,6 +35,13 @@ const batchLabel = computed(() =>
 )
 const square = computed(() => usesSquareCover(props.section.kind))
 const awardId = computed(() => (props.section.kind === 'award' ? shelfAwardId(props.section.id) : null))
+const total = computed(() => Math.max(props.total ?? 0, props.section.items.length))
+const partial = computed(() => total.value > props.section.items.length)
+const countsText = computed(() => {
+  const values = { count: counts.value.all, owned: formatNumber(counts.value.owned), requested: formatNumber(counts.value.requested) }
+  return partial.value ? t('discover.rowCountsPartial', { ...values, total: total.value }) : t('discover.rowCounts', values)
+})
+const showAll = computed(() => (partial.value && !awardId.value ? headerLocation(props.section) : null))
 const sourceUrl = computed(() => (props.section.kind === 'list' ? httpsUrl(props.section.sourceUrl)?.href : undefined))
 const books = computed(() =>
   props.section.items
@@ -73,7 +81,7 @@ function handleRequestAll() {
   <div class="flex min-h-0 flex-1 flex-col">
     <div class="border-b border-border px-5 pb-4">
       <p class="text-[13px] text-muted-foreground tabular-nums">
-        {{ t('discover.rowCounts', { count: counts.all, owned: formatNumber(counts.owned), requested: formatNumber(counts.requested) }) }}
+        {{ countsText }}
       </p>
       <div class="mt-4 flex flex-wrap items-center gap-2">
         <RouterLink
@@ -82,6 +90,14 @@ function handleRequestAll() {
           class="inline-flex min-h-11 items-center gap-1 rounded-lg border border-input px-3 text-[13px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           {{ t('discover.awards.allYears') }}
+          <ChevronRight :size="14" class="rtl:rotate-180" aria-hidden="true" />
+        </RouterLink>
+        <RouterLink
+          v-if="showAll"
+          :to="showAll"
+          class="inline-flex min-h-11 items-center gap-1 rounded-lg border border-input px-3 text-[13px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          {{ t('discover.browse.showAll', { count: formatNumber(total) }) }}
           <ChevronRight :size="14" class="rtl:rotate-180" aria-hidden="true" />
         </RouterLink>
         <a

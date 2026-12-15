@@ -16,6 +16,7 @@ const props = defineProps<{
   busy: boolean
   pending: string | null
   progressLabel: string
+  total?: number
 }>()
 const emit = defineEmits<{
   close: []
@@ -160,6 +161,7 @@ watch(open, (value) => {
           :can-request="canRequest"
           :busy="busy"
           :pending="pending"
+          :total="total"
           @detail="handleDetail"
           @request="handleRequest"
           @request-all="handleRequestAll"

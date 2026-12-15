@@ -158,6 +158,7 @@ watch(
 )
 const picked = shallowRef<DiscoverSelection | null>(null)
 const selectedSection = computed(() => sections.value.find(({ id }) => id === picked.value?.sectionId) ?? null)
+const selectedTotal = computed(() => headers.value.find(({ id }) => id === picked.value?.sectionId)?.total)
 const detail = computed(() => selectedSection.value?.items.find(({ workKey }) => workKey === picked.value?.workKey) ?? null)
 const confirming = shallowRef(false)
 const count = computed(() => (selectedSection.value ? requestableBooks(selectedSection.value).length : 0))
@@ -356,6 +357,7 @@ watch([selectedSection, detail], ([section, book]) => {
       :busy="busy"
       :pending="pending"
       :progress-label="progressLabel"
+      :total="selectedTotal"
       @close="closePanel"
       @restore-focus="restoreFocus"
       @request="requestBook"
