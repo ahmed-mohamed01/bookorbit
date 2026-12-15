@@ -9,7 +9,7 @@ import { indexAwardMentions } from './awards/award-mentions.service';
 import type { AwardCatalogService } from './awards/award-catalog.service';
 import type { AwardStoreRepository } from './awards/award-store.repository';
 import { normalizeSettings } from './browse/browse-settings';
-import { DiscoverBrowseService } from './browse/discover-browse.service';
+import { DiscoverBrowseService, SHARED_ROWS_TTL_MS } from './browse/discover-browse.service';
 import type { DiscoverOwnershipRepository } from './discover-ownership.repository';
 import { DiscoverOwnershipService } from './discover-ownership.service';
 import type { DiscoverLearningRepository } from './discover-learning.repository';
@@ -127,6 +127,22 @@ describe('DiscoverBrowseService', () => {
     expect(result.headers[0].items[0].sentiment).toEqual({ readersPositive: 85, critics: 'positive' });
     expect(result.headers[0].items[1]).not.toHaveProperty('sentiment');
     expect(lists.current).not.toHaveBeenCalled();
+  });
+
+  it('reads the saved lists once for every reader within five minutes', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-12T12:00:00Z') });
+    try {
+      const { service, lists } = setup();
+      await service.browse(user, browseQuery);
+      await service.browse(user, { ...browseQuery, page: 2 });
+      await service.header(user, 'npr:2025:sff', { page: 1 });
+      expect(lists.browse).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(SHARED_ROWS_TTL_MS);
+      await service.browse(user, browseQuery);
+      expect(lists.browse).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('offers Hardcover, with a header for each of its lists, once Hardcover lists are stored', async () => {

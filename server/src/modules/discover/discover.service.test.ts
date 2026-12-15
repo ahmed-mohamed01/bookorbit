@@ -12,7 +12,8 @@ import type { AwardId } from './awards/award.config';
 import type { DiscoverLearningRepository, LearnedEvent } from './discover-learning.repository';
 import type { DiscoverOwnershipService } from './discover-ownership.service';
 import type { DiscoverStoreRepository, DiscoverUserState } from './discover-store.repository';
-import { DiscoverService } from './discover.service';
+import type { BrowseHeaderDraft } from './browse/browse-header';
+import { DiscoverService, VISIBILITY_TTL_MS } from './discover.service';
 import type { ListStoreRepository, StoredList } from './lists/list-store.repository';
 import type { PermissionService } from '../../common/services/permission.service';
 import type { BuiltItem, BuiltSection } from './pipeline/pick-scoring';
@@ -102,6 +103,29 @@ function setup(overrides?: Partial<DiscoverUserState>) {
 }
 
 describe('DiscoverService', () => {
+  it('checks a restricted reader only for works not checked in the last few minutes', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-12T12:00:00Z') });
+    try {
+      const { service, ownership } = setup({});
+      ownership.isRestricted.mockReturnValue(true);
+      ownership.visibleWorks.mockImplementation((works) => Promise.resolve(works.filter(({ title }) => title !== 'Two')));
+      const row = (items: BuiltItem[]) => ({ id: 'npr:2025:sff', source: 'npr', kind: 'list', title: 'NPR', year: 2025, items }) as BrowseHeaderDraft;
+      const [first] = await service.browseVisible([row(others.slice(0, 2))], user);
+      expect(first.items.map(({ title }) => title)).toEqual(['One']);
+      const [second] = await service.browseVisible([row(others)], user);
+      expect(second.items.map(({ title }) => title)).toEqual(['One', 'Three', 'Four']);
+      expect(ownership.visibleWorks.mock.calls.map(([works]) => works.map(({ title }) => title))).toEqual([
+        ['One', 'Two'],
+        ['Three', 'Four'],
+      ]);
+      vi.advanceTimersByTime(VISIBILITY_TTL_MS);
+      await service.browseVisible([row(others)], user);
+      expect(ownership.visibleWorks).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('names the lists, most used first, on a row no reader votes filled', async () => {
     const listed = (title: string, listSources: DiscoverSource[]) =>
       pick(title, { reason: { kind: 'list', listTitle: 'A list', otherListCount: 0 }, listSources });

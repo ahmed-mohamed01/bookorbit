@@ -48,6 +48,10 @@ type DiscoverApiStore = Pick<
 >;
 type AudibleConfigReader = { getConfig(): Promise<{ audible: { enabled: boolean } }> };
 
+/** How long a restricted reader's checked works are reused, so paging and searching do not check every shelf again. */
+export const VISIBILITY_TTL_MS = 5 * 60_000;
+const VISIBILITY_READERS = 200;
+
 const MIN_ITEMS: Record<DiscoverSectionKind, number> = {
   for_you: MIN_FOR_YOU_PICKS,
   because_you_read: MIN_BECAUSE_PICKS,
@@ -67,6 +71,7 @@ function asBuiltSection({ id, kind, title, subtitle, sourceUrl, items }: BrowseH
 @Injectable()
 export class DiscoverService {
   private readonly logger = new Logger(DiscoverService.name);
+  private readonly visibility = new Map<number, { at: number; checked: Map<string, boolean> }>();
 
   constructor(
     @Inject(DiscoverStoreRepository) private readonly store: DiscoverApiStore,
@@ -164,15 +169,18 @@ export class DiscoverService {
   async browseVisible(rows: BrowseHeaderDraft[], user: RequestUser): Promise<BrowseHeaderDraft[]> {
     let visible: Set<string> | undefined;
     if (this.isRestricted(user)) {
+      const checked = this.checkedWorks(user.id);
       const unique = [...new Map(rows.flatMap(({ items }) => items.map((item) => [annotationKey(item), item]))).values()];
-      visible = new Set();
-      if (unique.length) {
+      const unchecked = unique.filter((item) => !checked.has(annotationKey(item)));
+      visible = new Set(unique.flatMap((item) => (checked.get(annotationKey(item)) ? [annotationKey(item)] : [])));
+      if (unchecked.length) {
         const startedAt = Date.now();
-        this.logger.debug(`[discover.browse_visibility] [start] userId=${user.id} works=${unique.length} - Checking browse visibility`);
+        this.logger.debug(`[discover.browse_visibility] [start] userId=${user.id} works=${unchecked.length} - Checking browse visibility`);
         try {
-          for (const batch of chunk(unique, 500)) {
-            const works = await this.ownership.visibleWorks(batch, user);
-            for (const item of works) visible.add(annotationKey(item));
+          for (const batch of chunk(unchecked, 500)) {
+            const works = new Set((await this.ownership.visibleWorks(batch, user)).map(annotationKey));
+            for (const item of batch) checked.set(annotationKey(item), works.has(annotationKey(item)));
+            for (const key of works) visible.add(key);
           }
           this.logger.debug(
             `[discover.browse_visibility] [end] userId=${user.id} durationMs=${Date.now() - startedAt} visible=${visible.size} - Checked browse visibility`,
@@ -195,6 +203,18 @@ export class DiscoverService {
       if (row.source === 'for_you' && row.kind !== 'highly_recommended' && items.length < MIN_ITEMS[row.kind]) return [];
       return [{ ...row, items }];
     });
+  }
+
+  /** The works already checked for a restricted reader in the last few minutes, keeping a bounded number of readers. */
+  private checkedWorks(userId: number): Map<string, boolean> {
+    const now = Date.now();
+    const saved = this.visibility.get(userId);
+    if (saved && now - saved.at < VISIBILITY_TTL_MS) return saved.checked;
+    for (const [id, entry] of this.visibility) if (now - entry.at >= VISIBILITY_TTL_MS) this.visibility.delete(id);
+    if (this.visibility.size >= VISIBILITY_READERS) this.visibility.delete(this.visibility.keys().next().value!);
+    const fresh = { at: now, checked: new Map<string, boolean>() };
+    this.visibility.set(userId, fresh);
+    return fresh.checked;
   }
 
   annotateBrowse(

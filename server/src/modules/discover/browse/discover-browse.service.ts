@@ -17,7 +17,7 @@ import { BROWSE_HEADER_CAP, BROWSE_SHOW_ALL_PAGE_SIZE } from '../discover.consta
 import { DiscoverService } from '../discover.service';
 import { GuardianClient } from '../lists/guardian.client';
 import { listDismissed, rawItem } from '../lists/list-ranking';
-import { ListStoreRepository, type ListDetail } from '../lists/list-store.repository';
+import { ListStoreRepository, type ListDetail, type StoredList } from '../lists/list-store.repository';
 import { DiscoverOpinionsService } from '../opinions/discover-opinions.service';
 import { primarySeries } from '../pipeline/pick-filter';
 import type { BrowseHeaderDraft } from './browse-header';
@@ -36,12 +36,22 @@ interface BrowseQuery extends HeaderQuery {
   library?: number;
 }
 
+/** How long the saved lists and Highly recommended are reused between browse requests. Lists change daily at most. */
+export const SHARED_ROWS_TTL_MS = 5 * 60_000;
+
+interface SharedRows {
+  lists: StoredList[];
+  highly: BrowseHeaderDraft;
+}
+
 function isPinned({ source }: BrowseHeaderDraft): boolean {
   return source === 'for_you' || source === 'top_picks';
 }
 
 @Injectable()
 export class DiscoverBrowseService {
+  private shared?: { at: number; guardian: boolean; rows: Promise<SharedRows> };
+
   constructor(
     private readonly discover: DiscoverService,
     @Inject(BrowseSettingsRepository) private readonly settings: Pick<BrowseSettingsRepository, 'get' | 'save'>,
@@ -159,14 +169,31 @@ export class DiscoverBrowseService {
     return { settings, libraryId: requested === undefined ? settings.libraryId : ids.includes(requested) ? requested : null };
   }
 
+  /** Every reader's browse starts from the same saved lists, so they are read and ranked once for a few minutes. */
+  private sharedRows(now: Date): Promise<SharedRows> {
+    const guardian = this.guardian.enabled;
+    const cached = this.shared;
+    if (cached && cached.guardian === guardian && now.getTime() - cached.at < SHARED_ROWS_TTL_MS) return cached.rows;
+    const rows = (async () => {
+      const [stored, mentions] = await Promise.all([this.lists.browse(now), this.awards.lookup()]);
+      const lists = guardian ? stored : stored.filter(({ source }) => source !== 'guardian');
+      return { lists, highly: highlyRecommended(lists, mentions) };
+    })();
+    const entry = { at: now.getTime(), guardian, rows };
+    this.shared = entry;
+    rows.catch(() => {
+      if (this.shared === entry) this.shared = undefined;
+    });
+    return rows;
+  }
+
   private async rows(user: RequestUser, now: Date, headerId?: string) {
-    const [build, awardRows, stored, mentions] = await Promise.all([
+    const [build, awardRows, { lists, highly }, mentions] = await Promise.all([
       this.discover.personalBuild(user, now),
       this.discover.awardRows(now),
-      this.lists.browse(now),
+      this.sharedRows(now),
       this.awards.lookup(),
     ]);
-    const lists = this.guardian.enabled ? stored : stored.filter(({ source }) => source !== 'guardian');
     const curated = (row: BrowseHeaderDraft): BrowseHeaderDraft => ({
       ...row,
       items: row.items.flatMap(({ catalog, ...item }: ListDetail) =>
@@ -204,7 +231,7 @@ export class DiscoverBrowseService {
     ];
 
     const pinned: BrowseHeaderDraft[] = [
-      ...(!headerId || headerId === 'highly_recommended' ? [curated(highlyRecommended(lists, mentions))] : []),
+      ...(!headerId || headerId === 'highly_recommended' ? [curated(highly)] : []),
       ...build.picks.map(({ id, kind, title, subtitle, lane, items }): BrowseHeaderDraft => ({
         id,
         kind,
