@@ -6,6 +6,32 @@ import DiscoverBrowseBar from './DiscoverBrowseBar.vue'
 const sources: DiscoverBrowseSource[] = ['for_you', 'top_picks', 'npr', 'goodreads', 'guardian', 'awards']
 
 describe('DiscoverBrowseBar', () => {
+  it('keeps the library picker on phones, where the saved library still scopes what is owned', async () => {
+    const wrapper = mount(DiscoverBrowseBar, {
+      attachTo: document.body,
+      props: {
+        q: '',
+        sort: 'newest',
+        offered: { sources, awards: [] },
+        settings: { sourcesOff: [], awardsOff: [], libraryId: 2, pageSize: 20 },
+        libraries: [
+          { id: 1, name: 'Fiction' },
+          { id: 2, name: 'Audio' },
+        ],
+        viewMode: 'list',
+        coverSize: 120,
+        gridGap: 12,
+        rowDensity: 'comfortable',
+      },
+      global: { stubs: { BrowseInlineGroup: { template: '<div><slot /></div>' } } },
+    })
+    await flushPromises()
+    const picker = wrapper.get('button[aria-label="Library"]')
+    expect(picker.classes()).not.toContain('hidden')
+    expect(picker.element.parentElement?.className).not.toMatch(/(^|\s)hidden(\s|$)/)
+    wrapper.unmount()
+  })
+
   it('shows offered tabs in order and emits the pressed source when clicked', async () => {
     const wrapper = mount(DiscoverBrowseBar, {
       attachTo: document.body,

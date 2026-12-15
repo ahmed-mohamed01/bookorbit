@@ -161,13 +161,9 @@ function handleRowDensity(value: TableDensity) {
           @toggle-award="handleAward"
         />
       </BrowseInlineGroup>
-      <div v-if="libraries && libraries.length > 1" class="hidden shrink-0 md:block [&_button>span]:max-w-24 [&_button>span]:max-2xl:hidden">
-        <BrowseLibraryPicker
-          hide-on-phone
-          :libraries="libraries"
-          :model-value="libraryId ?? settings?.libraryId ?? null"
-          @update:model-value="handleLibrary"
-        />
+      <!-- Shown on phones too: the saved library scopes what counts as owned on every device. -->
+      <div v-if="libraries && libraries.length > 1" class="shrink-0 [&_button>span]:max-w-24 [&_button>span]:max-2xl:hidden">
+        <BrowseLibraryPicker :libraries="libraries" :model-value="libraryId ?? settings?.libraryId ?? null" @update:model-value="handleLibrary" />
       </div>
       <BrowsePanel v-if="settings" v-model:open="rowsOpen" :title="t('discover.browse.rowsPerPage')" content-class="w-32 p-2">
         <template #trigger>
