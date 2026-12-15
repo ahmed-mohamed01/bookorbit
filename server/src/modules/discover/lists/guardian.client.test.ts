@@ -11,12 +11,20 @@ describe('GuardianClient', () => {
   const fetchMock = vi.fn<typeof fetch>();
   const client = new GuardianClient({ guardianApiKey: KEY });
 
+  /** Requests are a second apart, so a call that waits for its turn needs the clock moved on. */
+  async function settle<T>(promise: Promise<T>): Promise<T> {
+    await vi.runAllTimersAsync();
+    return promise;
+  }
+
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
@@ -24,7 +32,7 @@ describe('GuardianClient', () => {
 
   it('reads every round-up in one search and sends the key only in its header', async () => {
     fetchMock.mockResolvedValueOnce(Response.json(search));
-    const lists = await client.lists();
+    const lists = await settle(client.lists());
     expect(lists.length).toBeGreaterThan(1);
     expect(lists[0]).toMatchObject({ publishedAt: expect.stringMatching(/^2026-12-11/) });
     expect(fetchMock).toHaveBeenCalledOnce();
@@ -47,7 +55,7 @@ describe('GuardianClient', () => {
     const [roundup] = search.response.results;
     const page = (count: number) => Response.json({ response: { results: Array.from({ length: count }, () => roundup) } });
     fetchMock.mockResolvedValueOnce(page(50)).mockResolvedValueOnce(page(3));
-    const lists = await client.lists();
+    const lists = await settle(client.lists());
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(new URL(fetchMock.mock.calls[1][0] as URL).searchParams.get('page')).toBe('2');
     expect(lists).toHaveLength(1);
@@ -56,7 +64,7 @@ describe('GuardianClient', () => {
   it('stops after ten pages', async () => {
     const [roundup] = search.response.results;
     fetchMock.mockImplementation(() => Promise.resolve(Response.json({ response: { results: Array.from({ length: 50 }, () => roundup) } })));
-    await client.lists();
+    await settle(client.lists());
     expect(fetchMock).toHaveBeenCalledTimes(10);
   });
 
@@ -69,7 +77,7 @@ describe('GuardianClient', () => {
         },
       }),
     );
-    const lists = await client.lists();
+    const lists = await settle(client.lists());
     expect(lists.map(({ listId }) => listId)).toContain(`guardian:${roundup.id}`);
     expect(lists.every(({ year }) => year === null)).toBe(true);
   });
@@ -84,7 +92,7 @@ describe('GuardianClient', () => {
     const logged = (['warn', 'debug', 'log', 'error'] as const).map((level) => vi.spyOn(Logger.prototype, level).mockImplementation(() => undefined));
     fetchMock.mockImplementationOnce(answer);
 
-    const error: unknown = await client.lists().catch((reason: unknown) => reason);
+    const error: unknown = await settle(client.lists()).catch((reason: unknown) => reason);
 
     expect(error).toMatchObject({ name: 'DiscoverSourceError', scope });
     expect((error as Error).message).not.toContain(KEY);
@@ -115,7 +123,19 @@ describe('GuardianClient', () => {
     const flaky = new GuardianClient({ guardianApiKey: KEY });
     fetchMock.mockResolvedValueOnce(new Response('', { status: 503 })).mockResolvedValueOnce(Response.json({ response: { results: [] } }));
     await expect(flaky.reviews('Piranesi')).rejects.toMatchObject({ name: 'DiscoverSourceError' });
-    await expect(flaky.reviews('Piranesi')).resolves.toEqual([]);
+    await expect(settle(flaky.reviews('Piranesi'))).resolves.toEqual([]);
+  });
+
+  it('waits a second between requests', async () => {
+    const spaced = new GuardianClient({ guardianApiKey: KEY });
+    fetchMock.mockImplementation(() => Promise.resolve(Response.json({ response: { results: [] } })));
+    await spaced.reviews('Piranesi');
+    const second = spaced.reviews('Piranesi');
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    await second;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it.each([undefined, '', '  '])('is off with the key %j and asks nothing', async (value) => {

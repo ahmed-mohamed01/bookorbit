@@ -6,6 +6,7 @@ import { asRecord, DiscoverSourceError, fetchSourceJson } from '../providers/dis
 import { parseGuardianLists } from './guardian.parser';
 import type { ParsedList } from './list-book';
 import { requestLists, requestSearch } from './list-request';
+import { RequestSpacer } from './request-spacer';
 import {
   discoverListsConfig,
   GUARDIAN_API_ORIGIN,
@@ -22,11 +23,14 @@ const GUARDIAN_MAX_PAGES = 10;
 /** How long book pages stop asking after the Guardian refuses the key or asks for fewer requests. */
 const REVIEWS_PAUSE_MS = 60 * 60_000;
 const REFUSED = new Set([401, 403, 429]);
+/** The developer key allows one call a second; list pages and book reviews share it. */
+const GUARDIAN_SPACING_MS = 1_000;
 
 @Injectable()
 export class GuardianClient {
   private readonly logger = new Logger(GuardianClient.name);
   private reviewsPausedUntil = 0;
+  private readonly spacer = new RequestSpacer(GUARDIAN_SPACING_MS);
 
   constructor(@Inject(discoverListsConfig.KEY) private readonly config: ConfigType<typeof discoverListsConfig>) {}
 
@@ -92,10 +96,12 @@ export class GuardianClient {
 
     const url = new URL('/search', GUARDIAN_API_ORIGIN);
     url.search = new URLSearchParams(params).toString();
-    return fetchSourceJson(SOURCE, url, GUARDIAN_RESPONSE_MAX_BYTES, {
-      headers: { 'User-Agent': LIST_USER_AGENT, 'api-key': key },
-      redirect: 'error',
-      signal: buildRequestSignal(LIST_TIMEOUT_MS),
-    });
+    return this.spacer.run(() =>
+      fetchSourceJson(SOURCE, url, GUARDIAN_RESPONSE_MAX_BYTES, {
+        headers: { 'User-Agent': LIST_USER_AGENT, 'api-key': key },
+        redirect: 'error',
+        signal: buildRequestSignal(LIST_TIMEOUT_MS),
+      }),
+    );
   }
 }
