@@ -78,6 +78,14 @@ describe('Discover schema', () => {
     );
   });
 
+  it('indexes the normalized ownership keys in a block that cannot stop startup', () => {
+    const block = DISCOVER_SCHEMA_SQL.slice(DISCOVER_SCHEMA_SQL.indexOf('DO $$ BEGIN'));
+    expect(block).toContain(`ON "book_metadata" ((upper(trim("audible_id"))))`);
+    expect(block).toContain(`ON "book_metadata" ((regexp_replace("isbn13", '[^0-9]', '', 'g')))`);
+    expect(block).toContain(`ON "authors" ((regexp_replace(lower(normalize("name", NFKD)), '[^[:alnum:]]', '', 'g')))`);
+    expect(block).toMatch(/EXCEPTION WHEN OTHERS THEN\n {2}RAISE WARNING .+\nEND \$\$;\n$/);
+  });
+
   it('indexes the due timestamp on both schema paths', () => {
     const [index] = getTableConfig(discoverUserState).indexes;
     expect(index.config.columns).toEqual([expect.objectContaining({ name: 'due_at' })]);

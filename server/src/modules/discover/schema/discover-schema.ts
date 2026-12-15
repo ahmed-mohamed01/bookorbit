@@ -131,4 +131,14 @@ CREATE TABLE IF NOT EXISTS "discover_likes" (
   "created_at" timestamp with time zone NOT NULL DEFAULT now(),
   PRIMARY KEY ("user_id", "work_key")
 );
+--> statement-breakpoint
+-- Discover finds owned books by the same normalized keys discover-ownership.repository.ts compares, so each page
+-- reads an index rather than every book and author. A database that refuses one keeps starting without it.
+DO $$ BEGIN
+  CREATE INDEX IF NOT EXISTS "discover_bm_audible_key_idx" ON "book_metadata" ((upper(trim("audible_id"))));
+  CREATE INDEX IF NOT EXISTS "discover_bm_isbn13_key_idx" ON "book_metadata" ((regexp_replace("isbn13", '[^0-9]', '', 'g')));
+  CREATE INDEX IF NOT EXISTS "discover_authors_name_key_idx" ON "authors" ((regexp_replace(lower(normalize("name", NFKD)), '[^[:alnum:]]', '', 'g')));
+EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'Discover ownership indexes were not created: %', SQLERRM;
+END $$;
 `;
