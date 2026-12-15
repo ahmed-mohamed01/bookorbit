@@ -86,7 +86,7 @@ export const MIN_FOR_YOU_PICKS = 4;
 export const MIN_BECAUSE_PICKS = 5;
 export const BECAUSE_POSITION_LIMIT = 10;
 
-export const CURATED_LIST_WEIGHTS = { winner: 0.8, nominee: 0.4, npr: 0.6, guardian: 0.7, shelf: 0.5 } as const;
+export const CURATED_LIST_WEIGHTS = { winner: 0.8, nominee: 0.4, npr: 0.6, guardian: 0.7, shelf: 0.5, hardcover: 0.5 } as const;
 export const BROWSE_HEADER_CAP = 8;
 export const BROWSE_SHOW_ALL_PAGE_SIZE = 50;
 export const HIGHLY_RECOMMENDED_MIN_SOURCES = 3;

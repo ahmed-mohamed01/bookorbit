@@ -93,6 +93,7 @@ export class DiscoverBrowseService {
 
     const sources: DiscoverBrowseSource[] = ['for_you', 'top_picks', 'npr', 'goodreads'];
     if (this.guardian.enabled) sources.push('guardian');
+    if (rows.hardcover) sources.push('hardcover');
     if (rows.awardIds.length) sources.push('awards');
     const rateNext = rows.build.rateNext;
     const anySourceOn = sources.some(
@@ -173,11 +174,11 @@ export class DiscoverBrowseService {
       ),
     });
     const listHeaders = lists.flatMap((list): BrowseHeaderDraft[] => {
-      if (list.source !== 'npr' && list.source !== 'goodreads_choice') return [];
+      if (list.source !== 'npr' && list.source !== 'goodreads_choice' && list.source !== 'hardcover') return [];
       return [
         {
           id: list.listId,
-          source: list.source === 'npr' ? 'npr' : 'goodreads',
+          source: list.source === 'goodreads_choice' ? 'goodreads' : list.source,
           kind: 'list',
           title: list.title,
           year: list.year,
@@ -215,6 +216,13 @@ export class DiscoverBrowseService {
         source: 'for_you',
       })),
     ];
-    return { build, pinned, headers, mentions, awardIds: awardRows.map(({ awardId }) => awardId) };
+    return {
+      build,
+      pinned,
+      headers,
+      mentions,
+      awardIds: awardRows.map(({ awardId }) => awardId),
+      hardcover: lists.some(({ source }) => source === 'hardcover'),
+    };
   }
 }

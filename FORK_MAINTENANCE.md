@@ -1958,7 +1958,7 @@ whose brackets hold different volume, book or part numbers are different works, 
 of the work key; a title without one still matches either. The shared types barrel has one fork export for the response contract.
 
 The Highly recommended browse draft combines work mentions across the browse list window and the
-award archive. A work needs at least three distinct sources. NPR, Goodreads Choice, the Guardian,
+award archive. A work needs at least three distinct sources. NPR, Goodreads Choice, the Guardian, Hardcover,
 and each award ID count once. The draft ranks works by source count and then newest mention. Its
 source labels show each award's strongest result and newest year for that result, and each list
 source's newest year. The award index exposes its catalog books so works can qualify through awards
@@ -2153,6 +2153,14 @@ up to 30 days of failures. The Guardian contributes the newest qualifying recent
 and fantasy roundup. It checks at most daily with `GUARDIAN_API_KEY` in the request header and keeps
 title, author and publication data from the article. Its row is absent without the key or on
 refresh failure.
+
+Hardcover lists come through the metadata provider's `HardcoverClient`, with its key, rate limiter and
+host, and only while that provider is on with a key. Every three days one request reads the ids of the
+40 books Hardcover readers finished most this month and a second reads those books; weekly, one request
+reads the five most liked public lists with at least ten books, 40 books each. Hardcover's own cover is
+the book's `coverUrl`. Trending gets a home row and a browse header; the popular lists get browse headers
+and count as list mentions with weight 0.5, like a Goodreads shelf. Their books join the shared lookup
+queue and its per-tick budget. A Hardcover list not refreshed for 30 days is hidden and then deleted.
 
 Discover honors the admin Goodreads switch. Its shared budget allows 150 requests per 24 hours,
 with at least five seconds between them. A refusal pauses requests for 24 hours. Two refusals in

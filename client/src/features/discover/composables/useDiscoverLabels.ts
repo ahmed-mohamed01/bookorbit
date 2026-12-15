@@ -19,6 +19,7 @@ const LABELLED_SOURCES: ReadonlySet<string> = new Set<DiscoverSource>([
   'goodreads_choice',
   'goodreads_shelf',
   'guardian',
+  'hardcover',
   'wikipedia',
 ])
 
@@ -76,6 +77,7 @@ export function useDiscoverLabels() {
         return header.about ?? t('discover.picks.sourceFrom', { sources: t('discover.picks.sourceDetails.wikipedia') })
       case 'list': {
         if (header.source === 'guardian') return t('discover.picks.header.guardian')
+        if (header.source === 'hardcover') return t('discover.picks.header.hardcover')
         if (header.source !== 'npr' && header.source !== 'goodreads') return ''
         const name = t(`discover.picks.sourceDetails.${header.source === 'npr' ? 'npr' : 'goodreads_choice'}`)
         return t(`discover.picks.header.${header.source}`, { list: header.year === null ? name : `${name} ${header.year}` })

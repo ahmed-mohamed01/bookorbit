@@ -4,7 +4,7 @@ import { htmlToPlainText } from '../../../common/utils/html-to-text.utils';
 import { shownTitle, workKey } from '../pipeline/work-identity';
 
 export type ListLane = 'litrpg' | 'science_fiction' | 'fantasy' | 'nonfiction';
-export type ListSource = 'npr' | 'goodreads_choice' | 'goodreads_shelf' | 'goodreads_similar' | 'guardian';
+export type ListSource = 'npr' | 'goodreads_choice' | 'goodreads_shelf' | 'goodreads_similar' | 'guardian' | 'hardcover';
 
 export interface ListBook {
   title: string;

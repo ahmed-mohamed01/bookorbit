@@ -3,7 +3,7 @@ import type { DiscoverBrowseSettings, DiscoverBrowseSort, DiscoverBrowseSource }
 import { AWARDS } from '../awards/award.config';
 import type { BrowseHeaderDraft } from './browse-header';
 
-const sourceOrder: DiscoverBrowseSource[] = ['npr', 'goodreads', 'guardian', 'awards'];
+const sourceOrder: DiscoverBrowseSource[] = ['npr', 'goodreads', 'guardian', 'hardcover', 'awards'];
 const awardTitles = new Map(AWARDS.map(({ id, title }) => [id, title]));
 
 function fold(value: string): string {

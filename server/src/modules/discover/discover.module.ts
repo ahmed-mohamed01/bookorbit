@@ -24,6 +24,7 @@ import { GoodreadsBudget } from './lists/goodreads-budget';
 import { GoodreadsPagesClient } from './lists/goodreads-pages.client';
 import { GoodreadsRobots } from './lists/goodreads-robots';
 import { GuardianClient } from './lists/guardian.client';
+import { HardcoverListsClient } from './lists/hardcover-lists.client';
 import { ListRefreshService } from './lists/list-refresh.service';
 import { ListStoreRepository } from './lists/list-store.repository';
 import { discoverListsConfig } from './lists/list.config';
@@ -71,6 +72,7 @@ import { DiscoverSchemaBootstrap } from './schema/discover-schema-bootstrap';
     ListStoreRepository,
     ListRefreshService,
     GuardianClient,
+    HardcoverListsClient,
     NprClient,
     NprWriteupsService,
     OpinionWarmRepository,

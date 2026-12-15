@@ -15,6 +15,7 @@ import { BookRequestService } from '../book-request/book-request.service';
 import { LibraryModule } from '../library/library.module';
 import { LibraryService } from '../library/library.service';
 import { GoodreadsProvider } from '../metadata-fetch/providers/goodreads/goodreads.provider';
+import { HardcoverClient } from '../metadata-fetch/providers/hardcover/hardcover.client';
 import { MetadataFetchModule } from '../metadata-fetch/metadata-fetch.module';
 import { MetadataFetchService } from '../metadata-fetch/metadata-fetch.service';
 import { MetadataHttpProviderService } from '../metadata-http-provider/metadata-http-provider.service';
@@ -43,8 +44,9 @@ class StubLibraryModule {}
   providers: [
     { provide: MetadataFetchService, useValue: { search: vi.fn() } },
     { provide: GoodreadsProvider, useValue: {} },
+    { provide: HardcoverClient, useValue: {} },
   ],
-  exports: [MetadataFetchService, GoodreadsProvider],
+  exports: [MetadataFetchService, GoodreadsProvider, HardcoverClient],
 })
 class StubMetadataFetchModule {}
 

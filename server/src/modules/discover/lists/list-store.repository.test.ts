@@ -6,9 +6,10 @@ import { ListStoreRepository } from './list-store.repository';
 
 const now = new Date('2026-12-13T12:00:00Z');
 
-function setup() {
+function setup(hardcover?: { enabled: boolean; apiKey: string }) {
   const query = vi.fn<(config: { text: string }, params: unknown[]) => Promise<{ rows: unknown[] }>>().mockResolvedValue({ rows: [] });
-  const store = new ListStoreRepository(drizzle({ client: { query } as never, schema }));
+  const config = hardcover && { getConfig: () => Promise.resolve({ goodreads: { enabled: true }, hardcover }) };
+  const store = new ListStoreRepository(drizzle({ client: { query } as never, schema }), config as never);
   const statements = () => query.mock.calls.map(([{ text }, params]) => ({ sql: text.replace(/\s+/g, ' ').trim(), params }));
   return { store, statements };
 }
@@ -66,5 +67,30 @@ describe('ListStoreRepository windows', () => {
     expect(statements()[0].sql).toMatch(
       /order by coalesce\("discover_lists"\."year", extract\(year from "discover_lists"\."published_at"\)\) desc nulls last, "discover_lists"\."published_at" desc nulls last, "discover_lists"\."list_id"/,
     );
+  });
+
+  it('reads Hardcover lists only while Hardcover is on, and only those refreshed in the last 30 days', async () => {
+    const on = setup({ enabled: true, apiKey: 'key' });
+    await on.store.browse(now);
+    const read = on.statements().at(-1)!;
+    expect(read.params).toContain('hardcover');
+    expect(read.params).toContain('2026-11-13T12:00:00.000Z');
+
+    const off = setup({ enabled: true, apiKey: ' ' });
+    await off.store.browse(now);
+    expect(off.statements().at(-1)!.params).not.toContain('hardcover');
+  });
+
+  it('keeps Hardcover trending, but no popular list, on the Discover page', async () => {
+    const { store, statements } = setup({ enabled: true, apiKey: 'key' });
+    await store.current(now, 'page');
+    const years = statements().find(({ sql }) => sql.startsWith('select "list_id", "year", "source"'));
+    expect(years?.params).toContain('hardcover:trending');
+  });
+
+  it('looks up the books on Hardcover lists refreshed in the last 30 days', async () => {
+    const { store, statements } = setup();
+    await store.nextUnmatched([], now);
+    expect(statements()[0].params).toEqual(expect.arrayContaining(['npr', 'goodreads_choice', 'guardian', 'hardcover', '2026-11-13T12:00:00.000Z']));
   });
 });

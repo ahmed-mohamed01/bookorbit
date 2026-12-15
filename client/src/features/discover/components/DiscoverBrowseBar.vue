@@ -52,7 +52,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const sourceOrder = ['for_you', 'top_picks', 'npr', 'goodreads', 'guardian', 'awards'] as const
+const sourceOrder = ['for_you', 'top_picks', 'npr', 'goodreads', 'guardian', 'hardcover', 'awards'] as const
 const sortOptions = ['newest', 'oldest', 'source'] as const
 const rowsOpen = ref(false)
 const pageSizes = [10, 20, 50] as const

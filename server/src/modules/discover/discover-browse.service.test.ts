@@ -129,6 +129,18 @@ describe('DiscoverBrowseService', () => {
     expect(lists.current).not.toHaveBeenCalled();
   });
 
+  it('offers Hardcover, with a header for each of its lists, once Hardcover lists are stored', async () => {
+    const { service, lists, saved } = setup(12);
+    lists.browse.mockResolvedValue([
+      saved,
+      { ...saved, source: 'hardcover', listId: 'hardcover:trending', title: 'Hardcover: trending this month', year: null, lane: null },
+      { ...saved, source: 'hardcover', listId: 'hardcover-list:3', title: 'Hardcover list: Cozy reads', year: null, lane: null },
+    ]);
+    const result = await service.browse(user, browseQuery);
+    expect(result.offered.sources).toEqual(['for_you', 'top_picks', 'npr', 'goodreads', 'hardcover']);
+    expect(result.headers.filter(({ source }) => source === 'hardcover').map(({ id }) => id)).toEqual(['hardcover-list:3', 'hardcover:trending']);
+  });
+
   it('returns the legacy learning summary on the first browse page only', async () => {
     const { service, store, lists, saved, learning } = setup();
     lists.browse.mockResolvedValue(Array.from({ length: 21 }, (_, i) => ({ ...saved, listId: `npr:${2025 - i}:sff`, year: 2025 - i })));

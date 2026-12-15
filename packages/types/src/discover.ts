@@ -98,7 +98,7 @@ export interface DiscoverSection {
  * audible: Audible listeners also enjoyed; goodreads: Goodreads readers also enjoyed; the rest name a list or award page.
  * Clients show a source they do not know by nothing, so a newer server can add one.
  */
-export type DiscoverSource = "audible" | "goodreads" | "npr" | "goodreads_choice" | "goodreads_shelf" | "guardian" | "wikipedia";
+export type DiscoverSource = "audible" | "goodreads" | "npr" | "goodreads_choice" | "goodreads_shelf" | "guardian" | "hardcover" | "wikipedia";
 
 /** A finished book the reader has not rated yet. */
 export interface DiscoverRateBook {
@@ -233,7 +233,7 @@ export interface DiscoverOpinionsResponse {
 }
 
 /** A tab on the Discover browse page. `awards` also covers each single award id. */
-export type DiscoverBrowseSource = "for_you" | "top_picks" | "npr" | "goodreads" | "guardian" | "awards";
+export type DiscoverBrowseSource = "for_you" | "top_picks" | "npr" | "goodreads" | "guardian" | "hardcover" | "awards";
 
 /** newest: latest year first; oldest: earliest first; source: grouped by source. */
 export type DiscoverBrowseSort = "newest" | "oldest" | "source";

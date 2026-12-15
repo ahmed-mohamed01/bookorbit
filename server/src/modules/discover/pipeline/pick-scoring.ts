@@ -392,6 +392,7 @@ const LIST_ID_SOURCES: [prefix: string, source: DiscoverSource][] = [
   ['goodreads-choice:', 'goodreads_choice'],
   ['goodreads-shelf:', 'goodreads_shelf'],
   ['guardian:', 'guardian'],
+  ['hardcover', 'hardcover'],
 ];
 
 function listSourcesOf(mentions: ListMention[]): DiscoverSource[] {

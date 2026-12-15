@@ -1,0 +1,252 @@
+{
+  "data": {
+    "books": [
+      {
+        "id": 1000,
+        "title": "The Way of Kings",
+        "cached_contributors": [
+          {
+            "author": {
+              "id": 50,
+              "name": "Brandon Sanderson"
+            },
+            "contribution": null
+          }
+        ],
+        "featured_book_series": {
+          "position": 1,
+          "series": {
+            "name": "The Stormlight Archive"
+          }
+        },
+        "image": {
+          "url": "https://assets.hardcover.app/edition/2000/cover.jpg"
+        }
+      },
+      {
+        "id": 1001,
+        "title": "Project Hail Mary",
+        "cached_contributors": [
+          {
+            "author": {
+              "id": 51,
+              "name": "Andy Weir"
+            },
+            "contribution": null
+          },
+          {
+            "author": {
+              "id": 9,
+              "name": "Ray Porter"
+            },
+            "contribution": "Narrator"
+          }
+        ],
+        "featured_book_series": null,
+        "image": {
+          "url": "https://assets.hardcover.app/edition/2001/cover.jpg"
+        }
+      },
+      {
+        "id": 1002,
+        "title": "Fourth Wing",
+        "cached_contributors": [
+          {
+            "author": {
+              "id": 52,
+              "name": "Rebecca Yarros"
+            },
+            "contribution": null
+          }
+        ],
+        "featured_book_series": {
+          "position": 1,
+          "series": {
+            "name": "The Empyrean"
+          }
+        },
+        "image": {
+          "url": "https://assets.hardcover.app/edition/2002/cover.jpg"
+        }
+      },
+      {
+        "id": 1003,
+        "title": "Piranesi",
+        "cached_contributors": [
+          {
+            "author": {
+              "id": 53,
+              "name": "Susanna Clarke"
+            },
+            "contribution": null
+          }
+        ],
+        "featured_book_series": null,
+        "image": null
+      },
+      {
+        "id": 1004,
+        "title": "The Name of the Wind",
+        "cached_contributors": [
+          {
+            "author": {
+              "id": 54,
+              "name": "Patrick Rothfuss"
+            },
+            "contribution": null
+          }
+        ],
+        "featured_book_series": {
+          "position": 1,
+          "series": {
+            "name": "The Kingkiller Chronicle"
+          }
+        },
+        "image": {
+          "url": "https://assets.hardcover.app/edition/2004/cover.jpg"
+        }
+      },
+      {
+        "id": 1005,
+        "title": "Babel",
+        "cached_contributors": [
+          {
+            "author": {
+              "id": 55,
+              "name": "R. F. Kuang"
+            },
+            "contribution": null
+          }
+        ],
+        "featured_book_series": null,
+        "image": {
+          "url": "https://assets.hardcover.app/edition/2005/cover.jpg"
+        }
+      },
+      {
+        "id": 1006,
+        "title": "Dungeon Crawler Carl",
+        "cached_contributors": [
+          {
+            "author": {
+              "id": 56,
+              "name": "Matt Dinniman"
+            },
+            "contribution": null
+          }
+        ],
+        "featured_book_series": {
+          "position": 1,
+          "series": {
+            "name": "Dungeon Crawler Carl"
+          }
+        },
+        "image": {
+          "url": "https://assets.hardcover.app/edition/2006/cover.jpg"
+        }
+      },
+      {
+        "id": 1007,
+        "title": "Mistborn: The Final Empire",
+        "cached_contributors": [
+          {
+            "author": {
+              "id": 57,
+              "name": "Brandon Sanderson"
+            },
+            "contribution": null
+          }
+        ],
+        "featured_book_series": {
+          "position": 1,
+          "series": {
+            "name": "Mistborn"
+          }
+        },
+        "image": {
+          "url": "https://assets.hardcover.app/edition/2007/cover.jpg"
+        }
+      },
+      {
+        "id": 1008,
+        "title": "The Hobbit",
+        "cached_contributors": [
+          {
+            "author": {
+              "id": 58,
+              "name": "J. R. R. Tolkien"
+            },
+            "contribution": null
+          }
+        ],
+        "featured_book_series": null,
+        "image": {
+          "url": "https://assets.hardcover.app/edition/2008/cover.jpg"
+        }
+      },
+      {
+        "id": 1009,
+        "title": "Iron Flame",
+        "cached_contributors": [
+          {
+            "author": {
+              "id": 59,
+              "name": "Rebecca Yarros"
+            },
+            "contribution": null
+          }
+        ],
+        "featured_book_series": {
+          "position": 2,
+          "series": {
+            "name": "The Empyrean"
+          }
+        },
+        "image": {
+          "url": "https://assets.hardcover.app/edition/2009/cover.jpg"
+        }
+      },
+      {
+        "id": 1010,
+        "title": "Tomorrow, and Tomorrow, and Tomorrow",
+        "cached_contributors": [
+          {
+            "author": {
+              "id": 60,
+              "name": "Gabrielle Zevin"
+            },
+            "contribution": null
+          }
+        ],
+        "featured_book_series": null,
+        "image": {
+          "url": "https://assets.hardcover.app/edition/2010/cover.jpg"
+        }
+      },
+      {
+        "id": 1011,
+        "title": "The Martian",
+        "cached_contributors": [
+          {
+            "author": {
+              "id": 61,
+              "name": "Andy Weir"
+            },
+            "contribution": null
+          }
+        ],
+        "featured_book_series": null,
+        "image": {
+          "url": "https://assets.hardcover.app/edition/2011/cover.jpg"
+        }
+      },
+      {
+        "id": 4040,
+        "title": "Untitled",
+        "cached_contributors": [],
+        "featured_book_series": null,
+        "image": null
+      }
+    ]
+  }
+}

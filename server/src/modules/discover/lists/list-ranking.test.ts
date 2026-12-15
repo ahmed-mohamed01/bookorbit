@@ -65,4 +65,14 @@ describe('curated lists', () => {
     });
     expect(rows.find(({ id }) => id === 'list:npr-sff')?.sources).toEqual(['npr']);
   });
+
+  it('gives Hardcover trending a row of its own, while its popular lists only count as mentions', () => {
+    const trending = list('hardcover:trending', { source: 'hardcover', year: null, title: 'Hardcover: trending this month' });
+    const popular = list('hardcover-list:3', { source: 'hardcover', year: null, books: [{ ...book, title: 'Listed' }] });
+    const rows = listRows([trending, popular], rawItem);
+    expect(rows.map(({ id, title, sources }) => [id, title, sources])).toEqual([
+      ['list:hardcover-trending', 'Hardcover: trending this month', ['hardcover']],
+    ]);
+    expect(indexLists([popular]).mentions({ ...book, title: 'Listed' })).toMatchObject([{ list: 'hardcover-list:3', weight: 0.5 }]);
+  });
 });

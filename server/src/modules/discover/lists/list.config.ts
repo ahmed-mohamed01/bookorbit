@@ -35,6 +35,18 @@ export const GUARDIAN_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
 export const GUARDIAN_MIN_BOOKS = 3;
 export const GUARDIAN_YEARS = 20;
 
+export const HARDCOVER_SITE_ORIGIN = 'https://hardcover.app';
+/** Books Hardcover readers finished most this month, in its own ranked order. */
+export const HARDCOVER_TRENDING_BOOKS = 40;
+export const HARDCOVER_POPULAR_LISTS = 5;
+export const HARDCOVER_LIST_BOOKS = 40;
+export const HARDCOVER_MIN_BOOKS = 10;
+/** Trending is two requests and the popular lists one; both change slowly, so the cost is a few requests a week. */
+export const HARDCOVER_TRENDING_INTERVAL_MS = 3 * DAY_MS;
+export const HARDCOVER_LISTS_INTERVAL_MS = 7 * DAY_MS;
+/** A Hardcover list not refreshed for this long has dropped out of the popular ones, or Hardcover was turned off. */
+export const HARDCOVER_STALE_MS = 30 * DAY_MS;
+
 /** Past years rarely change, so they are asked for once a quarter. */
 export const PAST_LIST_INTERVAL_MS = 90 * DAY_MS;
 /** "For you" keeps reading only the recent lists, however far back they are stored. */

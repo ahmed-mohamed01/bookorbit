@@ -13,6 +13,7 @@ const listSources = new Map<ListSource, { name: string; order: number }>([
   ['npr', { name: 'NPR', order: 0 }],
   ['goodreads_choice', { name: 'Goodreads Choice', order: 1 }],
   ['guardian', { name: 'Guardian', order: 2 }],
+  ['hardcover', { name: 'Hardcover', order: 3 }],
 ]);
 const awardNames = new Map(AWARDS.map(({ id, shortTitle }) => [id, shortTitle]));
 

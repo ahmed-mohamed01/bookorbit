@@ -11,7 +11,16 @@ import { discoverListBudget, discoverLists } from '../schema/discover.schema';
 import { goodreadsRequestBlock, type GoodreadsBudgetState } from './goodreads-budget';
 import { GuardianClient } from './guardian.client';
 import type { ListSource, ParsedList } from './list-book';
-import { GUARDIAN_YEARS, LIST_DAY_MS, LIST_REFRESH_LEASE_MS, NPR_REQUEST_SPACING_MS, RANKING_CHOICE_YEARS, RANKING_NPR_YEARS } from './list.config';
+import { HARDCOVER_TRENDING_ID } from './hardcover-lists.parser';
+import {
+  GUARDIAN_YEARS,
+  HARDCOVER_STALE_MS,
+  LIST_DAY_MS,
+  LIST_REFRESH_LEASE_MS,
+  NPR_REQUEST_SPACING_MS,
+  RANKING_CHOICE_YEARS,
+  RANKING_NPR_YEARS,
+} from './list.config';
 
 export interface ListDetail extends BuiltItem, CoverCheckState {
   catalog?: DiscoverTitle;
@@ -70,15 +79,22 @@ export class ListStoreRepository {
     });
   }
 
+  /** Hardcover lists show only while its metadata provider is on with a key, as they are refreshed only then. */
+  async hardcoverEnabled(): Promise<boolean> {
+    const config = await this.config?.getConfig();
+    return !!config?.hardcover.enabled && !!config.hardcover.apiKey.trim();
+  }
+
   /** Every current list in the window, however old, with all Guardian round-ups. Shelves are never browsed. */
   async browse(now = new Date()): Promise<StoredList[]> {
-    return this.read(this.currentFilter(now, await this.goodreadsEnabled(now), false));
+    const [goodreads, hardcover] = await Promise.all([this.goodreadsEnabled(now), this.hardcoverEnabled()]);
+    return this.read(this.currentFilter(now, goodreads, false, hardcover));
   }
 
   async current(now = new Date(), profile: 'ranking' | 'page' = 'ranking'): Promise<StoredList[]> {
-    const goodreads = await this.goodreadsEnabled(now);
+    const [goodreads, hardcover] = await Promise.all([this.goodreadsEnabled(now), this.hardcoverEnabled()]);
     const table = discoverLists;
-    const current = this.currentFilter(now, goodreads, profile === 'ranking');
+    const current = this.currentFilter(now, goodreads, profile === 'ranking', hardcover);
     const guardian = await this.db
       .select({ listId: table.listId })
       .from(table)
@@ -116,6 +132,7 @@ export class ListStoreRepository {
           or(
             eq(table.source, 'npr'),
             goodreads ? eq(table.source, 'goodreads_choice') : undefined,
+            eq(table.listId, HARDCOVER_TRENDING_ID),
             inArray(
               table.listId,
               guardian.map(({ listId }) => listId),
@@ -132,7 +149,9 @@ export class ListStoreRepository {
             ? /(?:nonfiction|history)$/.test(list.listId)
               ? 'choice-nonfiction'
               : 'choice-sff'
-            : 'guardian';
+            : list.source === 'hardcover'
+              ? 'hardcover'
+              : 'guardian';
       const existing = grouped.get(family);
       if (!existing || (existing[0].year ?? 0) < (list.year ?? 0)) grouped.set(family, [list]);
       else if (existing[0].year === list.year) existing.push(list);
@@ -148,7 +167,7 @@ export class ListStoreRepository {
     );
   }
 
-  private currentFilter(now: Date, goodreads: boolean, shelves: boolean): SQL | undefined {
+  private currentFilter(now: Date, goodreads: boolean, shelves: boolean, hardcover: boolean): SQL | undefined {
     const table = discoverLists;
     return and(
       isNotNull(table.refreshedAt),
@@ -157,6 +176,7 @@ export class ListStoreRepository {
         eq(table.source, 'npr'),
         goodreads ? or(eq(table.source, 'goodreads_choice'), shelves ? eq(table.source, 'goodreads_shelf') : undefined) : undefined,
         this.guardian?.enabled ? eq(table.source, 'guardian') : undefined,
+        hardcover ? and(eq(table.source, 'hardcover'), gt(table.refreshedAt, new Date(now.getTime() - HARDCOVER_STALE_MS))) : undefined,
       ),
     );
   }
@@ -172,7 +192,11 @@ export class ListStoreRepository {
       .where(
         and(
           isNotNull(table.refreshedAt),
-          inArray(table.source, ['npr', 'goodreads_choice', 'guardian']),
+          or(
+            inArray(table.source, ['npr', 'goodreads_choice', 'guardian']),
+            // A stale Hardcover list is no longer shown, so its books are not worth a lookup.
+            and(eq(table.source, 'hardcover'), gt(table.refreshedAt, new Date(now.getTime() - HARDCOVER_STALE_MS))),
+          ),
           sql`jsonb_path_exists(${table.details}, ${sql.raw(`'$[*] ? (${due})'`)}, ${JSON.stringify({ now: now.toISOString() })}::jsonb)`,
           passed.length ? notInArray(table.listId, passed) : undefined,
         ),
@@ -283,6 +307,18 @@ export class ListStoreRepository {
           .update(table)
           .set({ attemptedAt: claim.at, dueAt, failedSince: sql`coalesce(${table.failedSince}, ${claim.at.toISOString()}::timestamptz)` })
           .where(eq(table.listId, listId));
+      }
+      // A list that has left Hardcover's most liked is no longer refreshed, so it goes once it is stale.
+      if (claim.source === 'hardcover' && lists.length) {
+        await tx
+          .delete(table)
+          .where(
+            and(
+              eq(table.source, 'hardcover'),
+              isNotNull(table.refreshedAt),
+              lte(table.refreshedAt, new Date(claim.at.getTime() - HARDCOVER_STALE_MS)),
+            ),
+          );
       }
       if (claim.source === 'guardian' && lists.length) {
         await tx

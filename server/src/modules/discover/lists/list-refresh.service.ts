@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import { Interval } from '@nestjs/schedule';
 
@@ -12,10 +12,20 @@ import { coverJudged, coverSearched, needsCoverCheck, needsCoverSearch, retryCov
 import { sameWork, workKey } from '../pipeline/work-identity';
 import { GoodreadsPagesClient } from './goodreads-pages.client';
 import { GuardianClient } from './guardian.client';
+import { HardcoverListsClient } from './hardcover-lists.client';
+import { HARDCOVER_TRENDING_ID } from './hardcover-lists.parser';
 import type { ListBook, ListSource, ParsedList } from './list-book';
 import { ListStoreRepository, type ListClaim, type ListDetail, type ListWork, type StoredList } from './list-store.repository';
 import { listInterval, listYears } from './list-schedule';
-import { CHOICE_CATEGORIES, GOODREADS_CHOICE_FIRST_YEAR, GOODREADS_SHELVES, LIST_DAY_MS, NPR_FIRST_YEAR } from './list.config';
+import {
+  CHOICE_CATEGORIES,
+  GOODREADS_CHOICE_FIRST_YEAR,
+  GOODREADS_SHELVES,
+  HARDCOVER_LISTS_INTERVAL_MS,
+  HARDCOVER_TRENDING_INTERVAL_MS,
+  LIST_DAY_MS,
+  NPR_FIRST_YEAR,
+} from './list.config';
 import { NprClient } from './npr.client';
 
 const MAX_LIST_BOOKS = 500;
@@ -78,6 +88,7 @@ export class ListRefreshService {
     private readonly providers: ProviderConfigService,
     @Inject(appConfig.KEY) private readonly app: Pick<ConfigType<typeof appConfig>, 'nodeEnv'>,
     @Inject(DiscoverCoverCheck) private readonly covers: Pick<DiscoverCoverCheck, 'verdict'>,
+    @Optional() private readonly hardcover?: HardcoverListsClient,
   ) {}
 
   @Interval(60_000)
@@ -105,6 +116,25 @@ export class ListRefreshService {
           targets: [],
           fetch: () => this.guardian.lists(),
         });
+      if (await this.hardcover?.enabled()) {
+        const hardcover = this.hardcover!;
+        jobs.push(
+          {
+            id: 'refresh:hardcover:trending',
+            source: 'hardcover',
+            interval: HARDCOVER_TRENDING_INTERVAL_MS,
+            targets: [HARDCOVER_TRENDING_ID],
+            fetch: () => hardcover.trending(),
+          },
+          {
+            id: 'refresh:hardcover:lists',
+            source: 'hardcover',
+            interval: HARDCOVER_LISTS_INTERVAL_MS,
+            targets: [],
+            fetch: () => hardcover.popularLists(),
+          },
+        );
+      }
       for (const published of years.npr) {
         if (published === notYet) continue;
         const interval = listInterval(published, now);

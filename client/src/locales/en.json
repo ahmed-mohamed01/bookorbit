@@ -19452,6 +19452,7 @@
         "npr": "NPR",
         "goodreads": "Goodreads",
         "guardian": "Guardian",
+        "hardcover": "Hardcover",
         "awards": "Awards"
       },
       "awards": {
@@ -19620,6 +19621,7 @@
         "goodreads_choice": "Goodreads Choice",
         "goodreads_shelf": "Goodreads lists",
         "guardian": "Guardian",
+        "hardcover": "Hardcover",
         "wikipedia": "Wikipedia"
       },
       "sourceDetails": {
@@ -19629,6 +19631,7 @@
         "goodreads_choice": "the Goodreads Choice Awards",
         "goodreads_shelf": "Goodreads lists",
         "guardian": "The Guardian’s book lists",
+        "hardcover": "Hardcover’s trending books and popular lists",
         "wikipedia": "Wikipedia's award lists"
       },
       "sourceRecommendations": "what {readers} who liked your books also enjoyed",
@@ -19639,6 +19642,7 @@
         "npr": "From {list}: picks by NPR staff and critics",
         "goodreads": "From {list}: voted by Goodreads readers",
         "guardian": "From The Guardian’s round-ups of the best new science fiction and fantasy",
+        "hardcover": "From Hardcover: what its readers are finishing, and their most liked lists",
         "moreAbout": "More about {award}"
       },
       "rateFinished": "Rate what you finished",

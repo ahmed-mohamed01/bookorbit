@@ -48,7 +48,9 @@ export function indexLists(lists: StoredList[]) {
             ? CURATED_LIST_WEIGHTS[book.result ?? 'nominee']
             : list.source === 'guardian'
               ? CURATED_LIST_WEIGHTS.guardian
-              : CURATED_LIST_WEIGHTS.npr;
+              : list.source === 'hardcover'
+                ? CURATED_LIST_WEIGHTS.hardcover
+                : CURATED_LIST_WEIGHTS.npr;
       const mention = { list: list.listId, title: list.title, weight, lane: list.lane, year: list.year, result: book.result ?? null };
       for (const token of new Set(book.authors.map(authorToken).filter(Boolean))) {
         const entries = indexed.get(token) ?? [];
@@ -86,6 +88,7 @@ const ROWS = [
     filter: /^goodreads-choice:\d+:(?:nonfiction|history)$/,
     title: (year: number | null) => `Goodreads Choice ${year}: Nonfiction & history`,
   },
+  { id: 'hardcover-trending', filter: /^hardcover:trending$/, title: () => 'Hardcover: trending this month' },
   {
     id: 'guardian',
     filter: /^guardian:/,
