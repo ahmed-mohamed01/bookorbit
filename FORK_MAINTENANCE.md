@@ -2361,7 +2361,10 @@ same details sheet and individual request control. On Discover, a batch starts a
 and a destination choice if needed. It submits serially, keeps its progress across navigation, and stops
 on a user change or three consecutive failures. Dismissals hide the work and any books in its series
 from personal shelves. Undo restores the affected books and waits for the server's dismissal key
-before deleting it. The pure helpers in `lib/` handle format state, safe URLs, stable refreshes and
+before deleting it. More like this, beside Not interested in the details footer, posts to and deletes
+from `/discover/likes`, starts from each item's `liked` flag and keeps the reader's choice for the
+session (`useDiscoverLikes`); a dismissal clears it, as the server drops the like. The footer is therefore
+always shown. The pure helpers in `lib/` handle format state, safe URLs, stable refreshes and
 restoring dismissed works.
 
 From the repository root, verify using:

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { computed, ref, watch } from 'vue'
-import { ChevronDown, ThumbsDown } from '@lucide/vue'
+import { ChevronDown, ThumbsDown, ThumbsUp } from '@lucide/vue'
 import type { DiscoverItem, DiscoverSection } from '@bookorbit/types'
 import { SheetTitle } from '@/components/ui/sheet'
 import { useDiscoverLabels } from '../composables/useDiscoverLabels'
+import { useDiscoverLikes } from '../composables/useDiscoverLikes'
 import { awardMentions } from '../lib/discover-awards'
-import { bookState, canDismiss, ownedBookId, usesSquareCover } from '../lib/discover-books'
+import { canDismiss, usesSquareCover } from '../lib/discover-books'
 import { isLongDescription } from '../lib/discover-description'
 import DiscoverCover from './DiscoverCover.vue'
 import DiscoverBookAction from './DiscoverBookAction.vue'
@@ -17,14 +18,15 @@ const props = defineProps<{ book: DiscoverItem; section: DiscoverSection; canReq
 const emit = defineEmits<{ request: [book: DiscoverItem]; dismiss: [book: DiscoverItem]; awardLink: [] }>()
 const { t } = useI18n()
 const { authorsText, reasonText, signalText } = useDiscoverLabels()
+const { isLiked, toggleLike } = useDiscoverLikes()
+const liked = computed(() => isLiked(props.book))
+const liking = ref(false)
 
 const authors = computed(() => authorsText(props.book.authors))
 const reason = computed(() => reasonText(props.book))
 const signals = computed(() => props.book.signals?.slice(0, 3).map(signalText).filter(Boolean) ?? [])
 const awards = computed(() => awardMentions(props.book))
 const dismissible = computed(() => canDismiss(props.section, props.book))
-// The same cases DiscoverBookAction draws something for, so the footer is never an empty strip.
-const hasActions = computed(() => dismissible.value || props.canRequest || ownedBookId(props.book) !== null || bookState(props.book) === 'requested')
 const longDescription = computed(() => isLongDescription(props.book.description))
 const descriptionOpen = ref(false)
 watch(
@@ -45,6 +47,16 @@ function handleRequest(book: DiscoverItem) {
 
 function handleDismiss() {
   emit('dismiss', props.book)
+}
+
+async function handleLike() {
+  if (liking.value) return
+  liking.value = true
+  try {
+    await toggleLike(props.book)
+  } finally {
+    liking.value = false
+  }
 }
 
 function handleAwardLink() {
@@ -101,7 +113,7 @@ function handleAwardLink() {
       <DiscoverOpinions :key="book.workKey" :book="book" />
     </div>
     <!-- The book's actions stay in reach at the foot of the panel, as in the Requests panel, however long the page above runs. -->
-    <footer v-if="hasActions" class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-background px-5 py-3">
+    <footer class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-background px-5 py-3">
       <DiscoverBookAction
         :book="book"
         :can-request="canRequest"
@@ -119,6 +131,17 @@ function handleAwardLink() {
         @click="handleDismiss"
       >
         <ThumbsDown :size="14" aria-hidden="true" />{{ t('discover.notInterested') }}
+      </button>
+      <button
+        type="button"
+        class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md px-3 text-[13px] hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60 [@media(pointer:coarse)]:min-h-11"
+        :class="liked ? 'text-primary' : 'text-muted-foreground'"
+        :aria-label="t('discover.likeBook', { title: book.title })"
+        :aria-pressed="liked"
+        :disabled="liking"
+        @click="handleLike"
+      >
+        <ThumbsUp :size="14" aria-hidden="true" :fill="liked ? 'currentColor' : 'none'" />{{ t('discover.moreLikeThis') }}
       </button>
     </footer>
   </div>

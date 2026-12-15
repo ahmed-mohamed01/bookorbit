@@ -18,6 +18,8 @@ function createSession() {
     summarizing: shallowReactive(new Set<string>()),
     discoverHistory: new Map<number, DiscoverHistoryPosition>(),
     dismissals: shallowRef(new Map<string, DismissedSeries | null>()),
+    // Likes changed since the page loaded, over each item's own `liked`.
+    likes: shallowReactive(new Map<string, boolean>()),
     handledRatings: shallowReactive(new Set<number>()),
     pending: shallowRef<string | null>(null),
     progress: shallowRef<{ index: number; total: number } | null>(null),

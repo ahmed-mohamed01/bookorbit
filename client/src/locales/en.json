@@ -19591,6 +19591,10 @@
     "undo": "Undo",
     "dismissFailed": "The book could not be removed from your picks.",
     "undoFailed": "The book could not be restored to your picks.",
+    "moreLikeThis": "More like this",
+    "likeBook": "More books like {title}",
+    "liked": "Your next picks will lean toward books like this",
+    "likeFailed": "Your choice could not be saved.",
     "picks": {
       "otherLists": "{count, plural, one {{title} +# other list} other {{title} +# other lists}}",
       "similar": "{count, plural, one {Like {title} and # other} other {Like {title} and # others}}",

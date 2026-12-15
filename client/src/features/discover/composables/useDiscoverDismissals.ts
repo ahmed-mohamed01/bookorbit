@@ -97,6 +97,8 @@ export async function dismissBook(current: DiscoverSession, book: DiscoverItem, 
       toast.dismiss(notice)
       return
     }
+    // The server drops a like with the dismissal, and undoing the dismissal does not bring it back.
+    current.likes.set(key, false)
     undoRequest = async () => {
       try {
         await undoDiscoverDismissal(savedKey)

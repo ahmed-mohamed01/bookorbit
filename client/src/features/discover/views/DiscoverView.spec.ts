@@ -872,12 +872,14 @@ describe('Discover page', () => {
     },
   )
 
-  it('leaves out the details footer when the reader has no action for the book', async () => {
+  it('offers only More like this in the details footer when the reader has no other action for the book', async () => {
     user.value = { id: 1, permissions: [] }
     const page = render()
     await flushPromises()
     await click(button('Details for Nova, award winner', page.get('[data-discover-shelf="award:hugo"]').element))
-    expect(sheet().querySelector('footer')).toBeNull()
+    const actions = [...(sheet().querySelector('footer')?.querySelectorAll('button') ?? [])]
+    expect(actions.map((action) => action.getAttribute('aria-label'))).toEqual(['More books like Nova'])
+    expect(actions[0].getAttribute('aria-pressed')).toBe('false')
   })
 
   it('keeps the details footer when the reader can request the book', async () => {

@@ -102,6 +102,22 @@ export async function dismissDiscoverBook({ title, authors, seriesName }: Discov
   return workKey
 }
 
+/** "More like this": the server keys the like from the title and authors, as it does a dismissal. */
+export async function likeDiscoverBook({ title, authors, seriesName, audibleId }: DiscoverItem): Promise<void> {
+  const response = await api(`${endpoint}/likes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, authors, ...(seriesName ? { seriesName } : {}), ...(audibleId ? { audibleId } : {}) }),
+  })
+  if (!response.ok) throw new Error()
+}
+
+export async function unlikeDiscoverBook(workKey: string): Promise<void> {
+  if (!/^[a-f0-9]{32}$/i.test(workKey)) throw new Error()
+  const response = await api(`${endpoint}/likes/${workKey}`, { method: 'DELETE' })
+  if (!response.ok) throw new Error()
+}
+
 export async function skipDiscoverRating(bookId: number): Promise<void> {
   const response = await api(`${endpoint}/rate-skips`, {
     method: 'POST',
