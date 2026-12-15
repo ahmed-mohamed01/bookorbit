@@ -17,7 +17,15 @@ export type DiscoverAwardId =
   | "edgar"
   | "stoker"
   | "bsfa"
-  | "rita";
+  | "rita"
+  | "audie_year"
+  | "audie_fiction"
+  | "audie_fantasy"
+  | "audie_sf"
+  | "audie_mystery"
+  | "audie_thriller"
+  | "audie_romance"
+  | "audie_history";
 
 export interface DiscoverAwardMention {
   awardId: DiscoverAwardId;

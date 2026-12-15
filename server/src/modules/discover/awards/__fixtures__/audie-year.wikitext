@@ -1,0 +1,126 @@
+{| class="wikitable sortable mw-collapsible" style="width:100%"
+|- bgcolor="#bebebe"
+! scope="col" width="5%" | Year
+! scope="col" width="23%" | Audiobook
+! scope="col" width="23%" | Author(s)
+! scope="col" width="23%" | Narrator(s)
+! scope="col" width="15%" | Publisher
+! scope="col" width="6%" | Result
+! scope="col" width="5%" | Ref.
+|- style="background:#ABEED9"
+! rowspan="5" |2024<br />{{small|29th}}
+|''Surrender''
+|[[Bono]]
+|[[Bono]]
+|Penguin Random House Audio
+|Winner
+|<ref name="2024Audie">{{Cite web |title=2024 Audie Award Winners |url=https://www.audiopub.org/2024audieawards-winners |url-status=live |archive-url=https://web.archive.org/web/20240308015617/https://www.audiopub.org/2024audieawards-winners/ |archive-date=2024-03-08 |access-date=2024-04-14 |website=[[Audio Publishers Association]] |language=en-US}}</ref>
+|-
+|''[[All the Sinners Bleed]]'' (2023)
+|{{Sortname|first=S. A.|last=Cosby}}
+|{{Sortname|Adam|Lazarre-White}}
+|Macmillan Audio
+|Finalist
+|<ref name="2024Audie" /><ref name=":2">{{Cite web |last=Schaub |first=Michael |title=Audie Awards Finalists Are Revealed |url=https://www.kirkusreviews.com/news-and-features/articles/audie-awards-finalists-are-revealed/ |access-date=2024-04-17 |website=[[Kirkus Reviews]] |language=en |archive-date=2024-02-05 |archive-url=https://web.archive.org/web/20240205045213/https://www.kirkusreviews.com/news-and-features/articles/audie-awards-finalists-are-revealed/ |url-status=live }}</ref>
+|-
+|''Inside Voice: My Obsession with How We Sound'' 
+|{{Sortname|first=Lake|last=Bell}}
+|{{Sortname|first=Lake|last=Bell}}
+|Pushkin Industries
+|Finalist
+|<ref name="2024Audie" /><ref name=":2" />
+|-
+|''Sing a Black Girl's Song''
+|{{Sortname|first=Ntozake|last=Shange}}, edited by [[Imani Perry]], foreword by [[Tarana Burke]]
+|{{Sortname|first=Alfre|last=Woodard}}, [[D. Woods]], and full cast
+|Hachette Audio
+|Finalist
+|<ref name="2024Audie" /><ref name=":2" />
+|-
+|''[[Tom Lake]]'' (2023)
+|{{Sortname|first=Ann|last=Patchett}}
+|{{Sortname|first=Meryl|last=Streep}}
+|HarperAudio
+|Finalist
+|<ref name="2024Audie" /><ref name=":2" />
+|-style="background:#ABEED9"
+! rowspan="5" |2025<br />{{small|30th}}
+|''[[My Name Is Barbra (book)|My Name Is Barbra]]'' (2023)
+|{{Sortname|Barbra|Streisand}}
+|{{Sortname|Barbra|Streisand}}
+|Penguin Random House Audio
+|Finalist
+|<ref>{{Cite web |last=Schaub |first=Michael |date=2025-03-05 |title=Streisand Audiobook Wins Top Prize at Audie Awards |url=http://www.kirkusreviews.com/news-and-features/articles/streisand-audiobook-wins-top-prize-at-audie-awards/ |access-date=2025-03-09 |website=[[Kirkus Reviews]] |archive-date=2025-03-06 |archive-url=https://web.archive.org/web/20250306013232/https://www.kirkusreviews.com/news-and-features/articles/streisand-audiobook-wins-top-prize-at-audie-awards/ |url-status=live }}</ref>
+|-
+|''George Orwell’s 1984''
+|{{Sortname|George|Orwell}}, adapted by Joe White
+|{{Sortname|Andrew|Garfield}}, [[Cynthia Erivo]], and full cast
+|Audible Originals
+|Finalist
+|<ref name=":3">{{Cite web |last=Schaub |first=Michael |date=2025-01-22 |title=Finalists for the 2025 Audie Awards Revealed |url=https://www.kirkusreviews.com/news-and-features/articles/finalists-for-the-2025-audie-awards-revealed/ |access-date=2025-01-30 |website=[[Kirkus Reviews]] |language=en |archive-date=2025-01-26 |archive-url=https://web.archive.org/web/20250126092408/https://www.kirkusreviews.com/news-and-features/articles/finalists-for-the-2025-audie-awards-revealed/ |url-status=live }}</ref><ref name=":4">{{Cite web |title=2025 Audies Finalists |url=https://www.audiopub.org/2025audies |access-date=2025-01-30 |website=[[Audio Publishers Association]] |language=en-US |archive-date=2025-01-22 |archive-url=https://web.archive.org/web/20250122161633/https://www.audiopub.org/2025audies |url-status=live }}</ref>
+|-
+|''Playground''
+|{{Sortname|Richard|Powers}}
+|{{Sortname|Edoardo|Ballerini}}, Robin Siegerman, and full cast
+|Spotify Audiobooks
+|Finalist
+|<ref name=":3" /><ref name=":4" />
+|-
+|''Poor Deer''
+|{{Sortname|Claire|Oshetsky}}
+|{{Sortname|Sophie|Amoss}}
+|HarperAudio
+|Finalist
+|<ref name=":3" /><ref name=":4" />
+|-
+|{{Sort|Sing Sing Files|''The Sing Sing Files''}}
+|{{Sortname|Dan|Slepian}}
+|{{Sortname|Dan|Slepian}}
+|Macmillan Audio
+|Finalist
+|<ref name=":3" /><ref name=":4" />
+|-style="background:#ABEED9"
+! rowspan="6" |2026
+{{small|31st}}
+|''[[Sunrise on the Reaping]]'' (2025)
+|{{Sortname|Suzanne|Collins}}
+|{{Sortname|Jefferson|White}}
+|Scholastic Audio
+|Winner
+|<ref>{{Cite web |last=Glyer |first=Mike |date=2026-03-04 |title=2026 Audie Award Winners |url=https://file770.com/2026-audie-award-winners/ |access-date=2026-03-18 |website=File 770 |language=en-US}}</ref><ref>{{Cite web |last=Spangler |first=Todd |date=2026-03-03 |title=Audie Awards 2026: ‘Sunrise on the Reaping’ Wins Audiobook of the Year |url=https://variety.com/2026/digital/news/audie-awards-2026-full-list-sunrise-on-the-reaping-audiobook-of-the-year-1236679342/ |access-date=2026-03-18 |website=[[Variety (magazine)|Variety]] |language=en-US}}</ref>
+|-
+|''{{Sort|Devil Reached Toward the Sky|[[The Devil Reached Toward the Sky]]}}''
+|{{Sortname|Garrett M.|Graff}}
+|{{Sortname|Edoardo|Ballerini}} with Garrett M. Graff, Vikas Adam, Arthur Bishop, Nicholas Boulton, Carlotta Brentan, Matthew Bridges, Danny Campbell, Neo Cihi, Raphael Corkhill, [[Matthew Lloyd Davies]], Vas Eli, Kevin R. Free, Mieko Gavia, [[Holter Graham]], Adam Grupper, [[JD Jackson (actor)|JD Jackson]], [[Simon Jones (actor)|Simon Jones]], Caitlin Kelly, Elisabeth Lagalée, Saskia Maarleveld, [[Jefferson Mays]], Dan John Miller, Mirai, Brian Nishii, [[Joy Osmanski]], Lee Osorio, [[Mizuo Peck]], [[Robert Petkoff]], Jacques Roy, and Rob Shapiro
+|Simon & Schuster Audio
+|Finalist
+|<ref name=":5">{{Cite web |last=Schaub |first=Michael |date=2026-01-29 |title=Finalists for the 2026 Audie Awards Revealed |url=https://www.kirkusreviews.com/news-and-features/articles/finalists-for-the-2026-audie-awards-revealed/ |access-date=2026-02-08 |website=[[Kirkus Reviews]] |language=en}}</ref>
+|-
+|''[[King of Ashes (novel)|King of Ashes]]''
+|{{Sortname|S. A.|Cosby}}
+|{{Sortname|Adam |Lazarre-White}}
+|Macmillan Audio
+|Finalist
+|<ref name=":5" />
+|-
+|''[[Pride and Prejudice]]'' (1813)
+|{{Sortname|Jane|Austen}} and Lulu Raczka
+|{{Sortname|Marisa|Abela}}, [[Harris Dickinson]], [[Glenn Close]], [[Marianne Jean-Baptiste]], [[Bill Nighy]], [[Sophie Wilde]], [[Jessie Buckley]], [[Toheeb Jimoh]], [[Patricia Allison]], [[Bertie Carvel]], Leah Hazard, [[David Gyasi]], [[Rosalind Eleazar]], and a full cast
+|Audible Originals
+|Finalist
+|<ref name=":5" />
+|-
+|''[[Shield of Sparrows]]''
+|{{Sortname|Devney|Perry}}
+|{{Sortname|Samantha|Brentmoor}} and [[Jason Clarke]]
+|Tantor Audio
+|Finalist
+|<ref name=":5" />
+|-
+|''[[Wild Dark Shore]]'' (2025)
+|{{Sortname|Charlotte|McConaghy}}
+|{{Sortname|Saskia|Maarleveld}}, Katherine Littrell, Cooper Mortlock, and Steve West
+|Macmillan Audio
+|Finalist
+|<ref name=":5" />
+|}

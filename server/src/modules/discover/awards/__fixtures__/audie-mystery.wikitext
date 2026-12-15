@@ -1,0 +1,122 @@
+{| class="wikitable sortable mw-collapsible" style="width:100%"
+|-
+! scope="col" width="5%" | Year
+! scope="col" width="21%" | Title
+! scope="col" width="21%" | Author(s)
+! scope="col" width="21%" | Narrator(s)
+! scope="col" width="21%" | Publisher
+! scope="col" width="6%" | Result
+! scope="col" width="5%" | Ref.
+|- style="background:#ABEED9"
+! rowspan="5" |2024
+{{small|29th}}
+|''[[Vera Wong's Unsolicited Advice for Murderers]]''
+|{{Sortname|first=Jesse Q.|last=Sutanto}}
+|{{Sortname|first=Eunice|last=Wong}}
+|Penguin Random House Audio
+|Winner
+|<ref name=":2">{{Cite web |title=2024 Audie Award Winners |url=https://www.audiopub.org/2024audieawards-winners |access-date=2024-04-16 |website=[[Audio Publishers Association]] |language=en-US |archive-date=2024-03-08 |archive-url=https://web.archive.org/web/20240308015617/https://www.audiopub.org/2024audieawards-winners/ |url-status=live }}</ref>
+|-
+|{{Sort|Golden Gate|''The Golden Gate''}}
+|{{Sortname|first=Amy|last=Chua}}
+|{{Sortname|first=Robb|last=Moreira}}, [[Tim Campbell (actor)|Tim Campbell]], and [[Suzanne Toren]]
+|Macmillan Audio
+|Finalist
+|<ref name=":2" />
+|-
+|{{Sort|Line in the Sand|''A Line in the Sand''}}
+|{{Sortname|first=Kevin|last=Powers}}
+|{{Sortname|first=Christine|last=Lakin}}
+|Hachette Audio
+|Finalist
+|<ref name=":2" />
+|-
+|''[[Murder Your Employer]]''
+|{{Sortname|first=Rupert|last=Holmes}}
+|{{Sortname|first=Neil Patrick|last=Harris}} and [[Simon Vance]]
+|Simon & Schuster Audio
+|Finalist
+|<ref name=":2" />
+|-
+|{{Sort|World of Curiosities|''[[A World of Curiosities]]''}} (2022)
+|{{Sortname|first=Louise|last=Penny}}
+|{{Sortname|first=Robert|last=Bathurst}}
+|Macmillan Audio
+|Finalist
+|<ref name=":2" />
+|-style="background:#ABEED9"
+! rowspan="5" |2025
+{{small|30th}}
+|''Listen for the Lie''
+|{{Sortname|Amy|Tintera}}
+|{{Sortname|Will|Damron}} and [[January LaVoy]]
+|Macmillan Audio
+|Winner
+|<ref>{{Cite web |last=Schaub |first=Michael |date=2025-03-05 |title=Streisand Audiobook Wins Top Prize at Audie Awards |url=http://www.kirkusreviews.com/news-and-features/articles/streisand-audiobook-wins-top-prize-at-audie-awards/ |access-date=2025-03-09 |website=[[Kirkus Reviews]] |archive-date=2025-03-06 |archive-url=https://web.archive.org/web/20250306013232/https://www.kirkusreviews.com/news-and-features/articles/streisand-audiobook-wins-top-prize-at-audie-awards/ |url-status=live }}</ref>
+|-
+|''{{Sort|Midnight Feast|The Midnight Feast}}'' 
+|{{Sortname|Lucy|Foley}}
+|{{Sortname|Joe|Eyre}}, Sarah Slimani, Roly Botha, Laurence Dobiesz, and [[Tuppence Middleton]]
+|HarperCollins Publishers
+|Finalist
+|<ref name=":112">{{Cite web |title=2025 Audies WINNERS |url=https://www.audiopub.org/2025audies-1#literary-fiction-classics-winner |access-date=2025-03-10 |website=[[Audio Publishers Association]] |language=en-US |archive-date=2025-03-08 |archive-url=https://web.archive.org/web/20250308000443/https://www.audiopub.org/2025audies-1#literary-fiction-classics-winner |url-status=live }}</ref>
+|-
+|''Rough Pages'' 
+|{{Sortname|Lev A. C.|Rosen}}
+|{{Sortname|Vikas|Adam}}
+|Macmillan Audio
+|Finalist
+|<ref name=":112" />
+|-
+|''Still See You Everywhere'' 
+|{{Sortname|Lisa|Gardner}}
+|{{Sortname|Hillary|Huber}}
+|Hachette Audio
+|Finalist
+|<ref name=":112" />
+|-
+|''This Is Why We Lied'' 
+|{{Sortname|Karin|Slaughter}}
+|{{Sortname|Kathleen|Early}}
+|HarperCollins Publishers
+|Finalist
+|<ref name=":112" />
+|-
+|-style="background:#ABEED9"
+! rowspan="5" |2026
+{{small|31st}}
+|''[[Gone Before Goodbye]]''
+|{{Sortname|Reese|Witherspoon}} and [[Harlan Coben]]
+|{{Sortname|Reese|Witherspoon}}, [[Chris Pine]], [[Kiff VandenHeuvel]], Suehyla El-Attar Young, Peter Ganim, Saskia Maarleveld, and James Fouhey
+|''Hachette Audio''
+|Winner
+|<ref>{{cite web |title=2026 Audie Awards® WINNERS |url=https://www.audiopub.org/2026audieawards-winners#mystery26 |website=[[Audio Publishers Association]] |access-date=18 April 2026}}</ref>
+|-
+|''[[Gray Dawn (novel)|Gray Dawn]]''
+|{{Sortname|Walter|Mosley}}
+|{{Sortname|Michael|Boatman}} and [[Walter Mosley]]
+|''Hachette Audio''
+|Finalist
+|<ref name=":12">{{Cite web |title=2026 Finalists |url=https://www.audiopub.org/2026audies |access-date=2026-02-10 |website=[[Audio Publishers Association]] |language=en-US}}</ref>
+|-
+|''{{Sort|Queens of Crime|[[The Queens of Crime]]}}''
+|{{Sortname|Marie|Benedict}}
+|{{Sortname|Bessie|Carter}}
+|''Macmillan Audio''
+|Finalist
+|<ref name=":12" />
+|-
+|''Secret Sister''
+|{{Sortname|Sarah A.|Denzil}}
+|{{Sortname|Jessica|Gunning}}, [[Sacha Dhawan]], [[Joanne Froggatt]], [[Nathaniel Curtis]], and Hopi Grace
+|''Audible Originals''
+|Finalist
+|<ref name=":12" />
+|-
+|''[[Vera Wong's Guide to Snooping (on a Dead Man)]]''
+|{{Sortname|Jesse Q.|Sutanto}}
+|{{Sortname|Eunice|Wong}}
+|''Penguin Random House Audio''
+|Finalist
+|<ref name=":12" />
+|}

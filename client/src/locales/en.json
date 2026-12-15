@@ -19469,7 +19469,15 @@
         "edgar": "Edgar Award",
         "stoker": "Bram Stoker Award",
         "bsfa": "BSFA Award",
-        "rita": "RITA Award"
+        "rita": "RITA Award",
+        "audie_year": "Audie Award: Audiobook of the Year",
+        "audie_fiction": "Audie Award: Fiction",
+        "audie_fantasy": "Audie Award: Fantasy",
+        "audie_sf": "Audie Award: Science Fiction",
+        "audie_mystery": "Audie Award: Mystery",
+        "audie_thriller": "Audie Award: Thriller or Suspense",
+        "audie_romance": "Audie Award: Romance",
+        "audie_history": "Audie Award: History or Biography"
       },
       "sort": {
         "newest": "Newest",
@@ -19540,7 +19548,15 @@
       "more": "More",
       "less": "Less",
       "locus_sf": "Locus Award: Science Fiction",
-      "locus_fantasy": "Locus Award: Fantasy"
+      "locus_fantasy": "Locus Award: Fantasy",
+      "audie_year": "Audie Award: Audiobook of the Year",
+      "audie_fiction": "Audie Award: Fiction",
+      "audie_fantasy": "Audie Award: Fantasy",
+      "audie_sf": "Audie Award: Science Fiction",
+      "audie_mystery": "Audie Award: Mystery",
+      "audie_thriller": "Audie Award: Thriller or Suspense",
+      "audie_romance": "Audie Award: Romance",
+      "audie_history": "Audie Award: History or Biography"
     },
     "inLibrary": "In library",
     "open": "Open",

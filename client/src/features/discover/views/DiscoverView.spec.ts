@@ -208,6 +208,17 @@ afterEach(() => {
 })
 
 describe('Discover page', () => {
+  it('names each Audie shelf by its category', async () => {
+    answer = response([
+      shelf('award:audie_fantasy', [nova], 'award', 'Audie Award 2026'),
+      shelf('award:audie_year', [nova], 'award', 'Audie Award 2026'),
+    ])
+    const page = render()
+    await flushPromises()
+    expect(page.get('[data-discover-shelf="award:audie_fantasy"] h2').text()).toContain('Audie Award: Fantasy 2026')
+    expect(page.get('[data-discover-shelf="award:audie_year"] h2').text()).toContain('Audie Award: Audiobook of the Year 2026')
+  })
+
   it('shows both Locus shelves and uses the normal award rows in book details', async () => {
     const locus = {
       ...nova,

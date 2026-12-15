@@ -1,0 +1,128 @@
+{| class="wikitable sortable mw-collapsible" style="width:100%"
+|-
+! scope="col" width="5%" |Year
+! scope="col" width="21%" |Audiobook
+! scope="col" width="21%" |Author(s)
+! scope="col" width="21%" |Narrator(s)
+! scope="col" width="21%" |Publisher
+! scope="col" width="6%" |Result
+! scope="col" width="5%" |Ref.
+|- style="background:#ABEED9"
+! rowspan="5" |2024
+{{small|29th}}
+|''Cassandra in Reverse''
+|{{Sortname|first=Holly|last=Smale}}
+|{{Sortname|Kristin|Atherton}}
+|HarperAudio
+|Winner
+|<ref name=":22">{{Cite web |title=2024 Audie Award Winners |url=https://www.audiopub.org/2024audieawards-winners |url-status=live |archive-url=https://web.archive.org/web/20240308015617/https://www.audiopub.org/2024audieawards-winners/ |archive-date=2024-03-08 |access-date=2024-04-16 |website=[[Audio Publishers Association]] |language=en-US}}</ref>
+|-
+|{{Sort|World We Make|''The World We Make''}}
+|{{Sortname|first=N. K.|last=Jemisin}}
+|{{Sortname|Robin|Miles}}
+|Hachette Audio
+|Finalist
+|<ref name=":22" />
+|-
+|{{Sort|Deep Sky|''The Deep Sky''}}
+|{{Sortname|first=Yume|last=Kitasei}}
+|{{Sortname|Skaer|Sarah}}
+|Macmillan Audio
+|Finalist
+|<ref name=":22" />
+|-
+|''Dual Memory''
+|{{Sortname|first=Sue|last=Burke}}
+|{{Sortname|Santana|André}}
+|Dreamscape Media
+|Finalist
+|<ref name=":22" />
+|-
+|''Wool''
+|{{Sortname|first=Hugh|last=Howey}}
+|{{Sortname|Ballerini|Edoardo}}
+|Blackstone Publishing
+|Finalist
+|<ref name=":22" />
+|-style="background:#ABEED9"
+! rowspan="5" |2025
+{{small|30th}}
+|{{Sort|Book of Doors, The|''The Book of Doors''}}
+|{{Sortname|Gareth|Brown}}
+|{{Sortname|Miranda|Raison}}
+|HarperAudio
+|Winner
+|<ref name=":2">{{Cite web |title=2025 Audies WINNERS |url=https://www.audiopub.org/2025audies-1#science-fiction-winner |access-date=2025-03-10 |website=[[Audio Publishers Association]] |language=en-US}}</ref>
+|-
+|''Frontier'' 
+|{{Sortname|Grace|Curtis|nolink=2}}
+|{{Sortname|Aven|Shore}}
+|Tantor Audio
+|Finalist
+|<ref name=":2" />
+|-
+|''Lake of Souls'' 
+|{{Sortname|Ann|Leckie}}
+|{{Sortname|Adjoa|Andoh}}
+|Hachette Audio
+|Finalist
+|<ref name=":2" />
+|-
+|''Mal Goes to War'' 
+|{{Sortname|Edward|Ashton|nolink=1}}
+|{{Sortname|John|Pirhalla}} and Katharine Chin
+|Macmillan Audio
+|Finalist
+|<ref name=":2" />
+|-
+|''System Collapse'' 
+|{{Sortname|Martha|Wells}}
+|{{Sortname|Kevin R.|Free}}
+|Recorded Books, Inc.
+|Finalist
+|<ref name=":2" />
+|-style="background:#ABEED9"
+! rowspan="6" |2026
+{{small|31st}}
+|''Simultaneous''
+|{{Sortname|Eric|Heisserer}}
+|{{Sortname|Ray|Porter}}, [[Marin Ireland]], and [[Stephanie Sheh]]
+|Macmillan Audio
+|Winner
+|<ref>{{Cite web |last=Glyer |first=Mike |date=2026-03-04 |title=2026 Audie Award Winners |url=https://file770.com/2026-audie-award-winners/ |access-date=2026-03-18 |website=File 770 |language=en-US}}</ref><ref>{{Cite web |last=Spangler |first=Todd |date=2026-03-03 |title=Audie Awards 2026: ‘Sunrise on the Reaping’ Wins Audiobook of the Year |url=https://variety.com/2026/digital/news/audie-awards-2026-full-list-sunrise-on-the-reaping-audiobook-of-the-year-1236679342/ |access-date=2026-03-18 |website=[[Variety (magazine)|Variety]] |language=en-US}}</ref>
+|-
+|''[[All-Star Superman]]'' (2005–2008)
+|{{Sortname|Grant|Morrison}} and [[Frank Quitely]], adapted by [[Meghan Fitzmartin]]
+|{{Sortname|Marc|Thompson|dab=voice actor}}, Kristen Sieh, Christopher Smith, Jessica Almasy, Matthew Amendt, Pete Bradbury, [[Scott Brick]], [[Brennan Brown]], Will Damron, Sean Kenin Elias-Reyes, Lauren Ezzo, Robert Fass, James Fouhey, [[Todd Haberkorn]], Neil Hellegers, [[Dominic Hoffman]], Đavid Lee Huỳnh, Joshua Kane, [[January LaVoy]], Saskia Maarleveld, [[Brandon McInnis]], [[Ray Porter]], [[Salli Saffioti]], [[Catherine Taber]], and [[Oliver Wyman (actor)|Oliver Wyman]]
+|Penguin Random House Audio
+|Finalist
+|<ref name=":122">{{Cite web |title=2026 Finalists|url=https://www.audiopub.org/2026audies|access-date=2026-02-10|website=[[Audio Publishers Association]]|language=en-US}}</ref>
+|-
+|''{{Sort|Dark Forest, The|[[The Dark Forest]]}}'' (2008)
+|{{Sortname|Cixin|Liu}}, translated by Joel Martinsen
+|{{Sortname|Jess|Hong}}
+|Macmillan Audio
+|Finalist
+|<ref name=":122" />
+|-
+|''Flybot''
+|{{Sortname|Dennis E.|Taylor}}
+|{{Sortname|Ray|Porter}}
+|Audible Originals
+|Finalist
+|<ref name=":122" />
+|-
+|''New Arcadia: Judgment Day''
+|{{Sortname|Eric Jason|Martin}}
+|{{Sortname|Eric Jason|Martin}}, [[Robert Patrick]], [[Matthew Mercer]], [[Erika Ishii]], [[Sam Riegel]], [[Dave Fennoy]], [[Marin Ireland]], [[January LaVoy]], [[James Urbaniak]], [[Emily Woo Zeller]], and a full cast
+|Sound Off Productions
+|Finalist
+|<ref name=":122" />
+|-
+|''{{Sort|Two Lies of Faven Sythe|The Two Lies of Faven Sythe}}''
+|{{Sortname|Megan E. |O'Keefe}}
+|{{Sortname|Zara|Ramm}}
+|Hachette Audio
+|Finalist
+|<ref name=":122" />
+|}

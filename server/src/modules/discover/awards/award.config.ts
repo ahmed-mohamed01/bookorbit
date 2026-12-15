@@ -14,13 +14,18 @@ export interface AwardConfig {
   yearOffset: 0 | 1;
   /** The month the award is usually given, from 1. */
   month: number;
-  /** Header names this page uses in place of the usual author and title columns. */
+  /** Header names this page uses in place of the usual year, author and title columns. */
+  yearHeader?: string;
   authorHeader?: string;
   titleHeader?: string;
   /** A column filled only on a winner's row, for a page that marks winners by row colour alone. */
   winnerHeader?: string;
   /** The fewest books a complete year lists, for an award that named no finalists in its early years. */
   minBooks?: number;
+  /** The page dates titles by first release and credits translators, adapters and co-writers after the author. */
+  audiobookNotes?: true;
+  /** Categories of one award share this, so Highly recommended counts them as one source. */
+  source?: string;
   /** No longer given, so its last year stays in the archive but out of the shelves. */
   ended?: true;
 }
@@ -139,5 +144,100 @@ export const AWARDS: readonly AwardConfig[] = [
     ended: true,
     yearOffset: 0,
     month: 7,
+  },
+  {
+    id: 'audie_year',
+    title: 'Audie Award',
+    shortTitle: 'Audie',
+    source: 'audie',
+    audiobookNotes: true,
+    category: 'Audiobook of the Year',
+    page: 'Audie Award for Audiobook of the Year',
+    titleHeader: 'audiobook',
+    yearOffset: 0,
+    month: 3,
+  },
+  {
+    id: 'audie_fiction',
+    title: 'Audie Award',
+    shortTitle: 'Audie',
+    source: 'audie',
+    audiobookNotes: true,
+    category: 'Fiction',
+    page: 'Audie Award for Fiction',
+    yearHeader: 'award year',
+    titleHeader: 'audiobook',
+    yearOffset: 0,
+    month: 3,
+  },
+  {
+    id: 'audie_fantasy',
+    title: 'Audie Award',
+    shortTitle: 'Audie',
+    source: 'audie',
+    audiobookNotes: true,
+    category: 'Fantasy',
+    page: 'Audie Award for Fantasy',
+    yearHeader: 'year of release',
+    yearOffset: 0,
+    month: 3,
+  },
+  {
+    id: 'audie_sf',
+    title: 'Audie Award',
+    shortTitle: 'Audie',
+    source: 'audie',
+    audiobookNotes: true,
+    category: 'Science Fiction',
+    page: 'Audie Award for Science Fiction',
+    titleHeader: 'audiobook',
+    yearOffset: 0,
+    month: 3,
+  },
+  {
+    id: 'audie_mystery',
+    title: 'Audie Award',
+    shortTitle: 'Audie',
+    source: 'audie',
+    audiobookNotes: true,
+    category: 'Mystery',
+    page: 'Audie Award for Mystery',
+    yearOffset: 0,
+    month: 3,
+  },
+  {
+    id: 'audie_thriller',
+    title: 'Audie Award',
+    shortTitle: 'Audie',
+    source: 'audie',
+    audiobookNotes: true,
+    category: 'Thriller or Suspense',
+    page: 'Audie Award for Thriller or Suspense',
+    titleHeader: 'audiobook',
+    yearOffset: 0,
+    month: 3,
+  },
+  {
+    id: 'audie_romance',
+    title: 'Audie Award',
+    shortTitle: 'Audie',
+    source: 'audie',
+    audiobookNotes: true,
+    category: 'Romance',
+    page: 'Audie Award for Romance',
+    titleHeader: 'audiobook',
+    yearOffset: 0,
+    month: 3,
+  },
+  {
+    id: 'audie_history',
+    title: 'Audie Award',
+    shortTitle: 'Audie',
+    source: 'audie',
+    audiobookNotes: true,
+    category: 'History or Biography',
+    page: 'Audie Award for History or Biography',
+    yearOffset: 0,
+    month: 3,
   },
 ];

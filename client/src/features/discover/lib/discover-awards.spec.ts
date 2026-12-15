@@ -56,7 +56,22 @@ describe('award archive layout and navigation', () => {
     ).toEqual([])
   })
 
-  it.each(['national_book', 'pulitzer', 'edgar', 'stoker', 'bsfa', 'rita'] as const)('opens the %s award by its address', (id) => {
+  it.each([
+    'national_book',
+    'pulitzer',
+    'edgar',
+    'stoker',
+    'bsfa',
+    'rita',
+    'audie_year',
+    'audie_fiction',
+    'audie_fantasy',
+    'audie_sf',
+    'audie_mystery',
+    'audie_thriller',
+    'audie_romance',
+    'audie_history',
+  ] as const)('opens the %s award by its address', (id) => {
     expect(isDiscoverAwardId(id)).toBe(true)
     expect(awardIdFromParam(awardSlug(id))).toBe(id)
   })

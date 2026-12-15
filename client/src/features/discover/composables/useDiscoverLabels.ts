@@ -23,16 +23,30 @@ const LABELLED_SOURCES: ReadonlySet<string> = new Set<DiscoverSource>([
   'wikipedia',
 ])
 
+/** Awards with a shelf per category, so their shelves are named with the category. */
+const CATEGORY_TITLED: ReadonlySet<DiscoverAwardId> = new Set<DiscoverAwardId>([
+  'locus_sf',
+  'locus_fantasy',
+  'audie_year',
+  'audie_fiction',
+  'audie_fantasy',
+  'audie_sf',
+  'audie_mystery',
+  'audie_thriller',
+  'audie_romance',
+  'audie_history',
+])
+
 export function useDiscoverLabels() {
   const { t } = useI18n({ useScope: 'global' })
 
   function awardShortTitle(id: DiscoverAwardId, title: string): string {
-    return id === 'locus_sf' || id === 'locus_fantasy' ? t(`discover.awards.${id}`) : title
+    return CATEGORY_TITLED.has(id) ? t(`discover.awards.${id}`) : title
   }
 
   function sectionTitle(section: DiscoverSection): string {
     const id = shelfAwardId(section.id)
-    if (id !== 'locus_sf' && id !== 'locus_fantasy') return section.title
+    if (!id || !CATEGORY_TITLED.has(id)) return section.title
     const title = awardShortTitle(id, section.title)
     const year = / (\d{4})$/.exec(section.title)?.[1]
     return year ? t('discover.awards.nameYear', { title, year }) : title

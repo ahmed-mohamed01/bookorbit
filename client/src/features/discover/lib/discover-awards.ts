@@ -15,6 +15,14 @@ const awardIds: ReadonlySet<string> = new Set<DiscoverAwardId>([
   'stoker',
   'bsfa',
   'rita',
+  'audie_year',
+  'audie_fiction',
+  'audie_fantasy',
+  'audie_sf',
+  'audie_mystery',
+  'audie_thriller',
+  'audie_romance',
+  'audie_history',
 ])
 
 export function isDiscoverAwardId(value: unknown): value is DiscoverAwardId {
@@ -37,6 +45,14 @@ const awardSlugs: Readonly<Record<DiscoverAwardId, string>> = {
   stoker: 'bram-stoker-award',
   bsfa: 'bsfa-award',
   rita: 'rita-award',
+  audie_year: 'audie-award-audiobook-of-the-year',
+  audie_fiction: 'audie-award-fiction',
+  audie_fantasy: 'audie-award-fantasy',
+  audie_sf: 'audie-award-science-fiction',
+  audie_mystery: 'audie-award-mystery',
+  audie_thriller: 'audie-award-thriller-or-suspense',
+  audie_romance: 'audie-award-romance',
+  audie_history: 'audie-award-history-or-biography',
 }
 
 export function awardSlug(awardId: DiscoverAwardId): string {

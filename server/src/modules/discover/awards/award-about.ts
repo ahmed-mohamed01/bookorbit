@@ -71,4 +71,44 @@ export const AWARD_ABOUT: Record<DiscoverAwardId, NonNullable<DiscoverAward['abo
     details:
       'Given from 1982 to 2019, with one winner for each kind of romance, such as historical, contemporary, paranormal and romantic suspense. Romance writers judged the entries. It ended after a dispute over diversity, and its successor, the Vivian, was given only once.',
   },
+  audie_year: {
+    summary: "The Audies' top prize: the year's best audiobook in any genre.",
+    details:
+      'Given since 2004 by the Audio Publishers Association, whose Audie Awards began in 1996. Judges listen to the entries and name finalists and a winner, so the award weighs the narration and production as well as the book.',
+  },
+  audie_fiction: {
+    summary: "The Audie Award for the year's best general fiction audiobook.",
+    details:
+      'Given since 1996 by the Audio Publishers Association. Judges listen to the entries and name finalists and a winner, so the award weighs the narration and production as well as the book.',
+  },
+  audie_fantasy: {
+    summary: "The Audie Award for the year's best fantasy audiobook.",
+    details:
+      'Given since 2012 by the Audio Publishers Association. Judges listen to the entries and name finalists and a winner, so the award weighs the narration and production as well as the book.',
+  },
+  audie_sf: {
+    summary: "The Audie Award for the year's best science fiction audiobook.",
+    details:
+      'Given since 2003 by the Audio Publishers Association. Judges listen to the entries and name finalists and a winner, so the award weighs the narration and production as well as the book.',
+  },
+  audie_mystery: {
+    summary: "The Audie Award for the year's best mystery audiobook.",
+    details:
+      'Given since 1997 by the Audio Publishers Association. Judges listen to the entries and name finalists and a winner, so the award weighs the narration and production as well as the book.',
+  },
+  audie_thriller: {
+    summary: "The Audie Award for the year's best thriller or suspense audiobook.",
+    details:
+      'Given since 2007 by the Audio Publishers Association. Judges listen to the entries and name finalists and a winner, so the award weighs the narration and production as well as the book.',
+  },
+  audie_romance: {
+    summary: "The Audie Award for the year's best romance audiobook.",
+    details:
+      'Given since 2005 by the Audio Publishers Association. Judges listen to the entries and name finalists and a winner, so the award weighs the narration and production as well as the book.',
+  },
+  audie_history: {
+    summary: "The Audie Award for the year's best history or biography audiobook.",
+    details:
+      'Given under this name since 2015, when it took over from older history and biography categories, by the Audio Publishers Association. Judges listen to the entries and name finalists and a winner, so the award weighs the narration and production as well as the book.',
+  },
 };

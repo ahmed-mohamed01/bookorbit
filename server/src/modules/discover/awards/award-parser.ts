@@ -15,12 +15,15 @@ export interface AwardResult {
 }
 
 const MIN_BOOKS = 3;
+const CREDIT_NOTE = /(?:,\s*(?:translated|adapted|illustrated|edited|preface|foreword|introduction) by| with) .*$/i;
+const RELEASE_NOTE = /\s+\(\d{4}(?:[–-]\d{4})?\)$/;
 
 /** Pen names go first, since a book is found under the name on its cover. */
-function authorNames(cells: string[]): string[] {
+function authorNames(cells: string[], audiobookNotes = false): string[] {
   const penNames: string[] = [];
   const names = cells.map((cell) => {
-    const [name, note] = cell.replace(/[*§]/g, '').split(' (');
+    const plain = cell.replace(/[*§]/g, '');
+    const [name, note] = (audiobookNotes ? plain.replace(CREDIT_NOTE, '') : plain).split(' (');
     if (note?.startsWith('as ')) penNames.push(note.slice(3).replace(')', '').trim());
     return name.trim();
   });
@@ -46,14 +49,22 @@ export function parseAwardYears(wikitext: string, config: AwardConfig): AwardRes
     const resultColumn = header.findIndex((name) => name === 'award' || name === 'result');
     // Retro-Hugos carry a second year column, and their first one repeats years of the main table.
     const awardedLater = header.slice(1).some((name) => name.startsWith('year'));
-    if (header[0] !== 'year' || authorColumn === -1 || titleColumn === -1 || awardedLater || (config.winnerHeader && winnerColumn === -1)) continue;
+    if (
+      (header[0] !== 'year' && header[0] !== config.yearHeader) ||
+      authorColumn === -1 ||
+      titleColumn === -1 ||
+      awardedLater ||
+      (config.winnerHeader && winnerColumn === -1)
+    )
+      continue;
 
     for (const row of rows) {
       const year = Number(/^\d{4}\b/.exec(row[0].text)?.[0]);
       const author = row[authorColumn];
       const titleText = row[titleColumn].text.split(titleNote, 1)[0];
       // Some pages mark the winner after the title instead of after the author.
-      const title = titleText.replace(/\s*\*+$/, '');
+      const unstarred = titleText.replace(/\s*\*+$/, '');
+      const title = config.audiobookNotes ? unstarred.replace(RELEASE_NOTE, '') : unstarred;
       // A title it cannot read would drop the book, and with a winner the whole year, as an author would.
       if (year && row[titleColumn].unreadable) unreadableYear = Math.max(unreadableYear, year);
       if (!year || !title || (config.winnersOnly && title.toLowerCase() === 'not awarded')) continue;
@@ -70,13 +81,13 @@ export function parseAwardYears(wikitext: string, config: AwardConfig): AwardRes
         (winnerColumn !== -1
           ? !!row[winnerColumn].text
           : resultColumn === -1
-            ? author.text.includes('*') || title !== titleText
+            ? author.text.includes('*') || unstarred !== titleText
             : label.includes('winner'));
       const result = isWinner ? 'winner' : 'nominee';
 
       const listed = years.get(year) ?? { books: [], byKey: new Map<string, AwardBook>() };
       years.set(year, listed);
-      const book: AwardBook = { title, authors: authorNames(author.names), result };
+      const book: AwardBook = { title, authors: authorNames(author.names, config.audiobookNotes), result };
       const keys = book.authors.map((name) => workKey({ title, authors: [name] }));
       // Authors of one book may have a row each, and a winner may be listed again in the shortlist.
       const earlier = listed.previous?.title === title ? listed.previous : keys.map((key) => listed.byKey.get(key)).find(Boolean);

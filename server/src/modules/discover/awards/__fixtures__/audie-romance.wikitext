@@ -1,0 +1,121 @@
+{| class="wikitable sortable mw-collapsible" style="width:100%"
+|-
+! scope="col" width="5%" |Year
+! scope="col" width="21%" |Audiobook
+! scope="col" width="21%" |Author(s)
+! scope="col" width="21%" |Narrator(s)
+! scope="col" width="21%" |Publisher
+! scope="col" width=“6%” |Result
+! scope="col" width="5%" |Ref.
+|- style="background:#ABEED9"
+! rowspan="5" |2024
+{{small|29th}}
+|{{Sort|True Love Experiment|''The True Love Experiment''}}
+|{{Sortname|first=Christina|last=Lauren}}
+|{{Sortname|first=Jonathan|last=Cole|nolink=1}} and Cindy Kay
+|Simon & Schuster Audio
+|Winner
+|<ref name=":22">{{Cite web |title=2024 Audie Award Winners |url=https://www.audiopub.org/2024audieawards-winners |url-status=live |archive-url=https://web.archive.org/web/20240308015617/https://www.audiopub.org/2024audieawards-winners/ |archive-date=2024-03-08 |access-date=2024-04-16 |website=[[Audio Publishers Association]] |language=en-US}}</ref>
+|-
+|''10 Things That Never Happened''
+|{{Sortname|first=Alexis|last=Hall|dab=writer}}
+|{{Sortname|first=Will|last=Watt}}
+|Dreamscape Media
+|Finalist
+|<ref name=":22" />
+|-
+|''Big Witch Energy''
+|{{Sortname|first=Molly|last=Harper}}
+|{{Sortname|first=Teddy|last=Hamilton}} and [[Amanda Ronconi]]
+|Audible Originals
+|Finalist
+|<ref name=":22" />
+|-
+|''Butcher and Blackbird''
+|{{Sortname|first=Brynne|last=Weaver}}
+|{{Sortname|first=Joe|last=Arden}} and [[Lucy Rivers]]
+|Blue Nose Publishing
+|Finalist
+|<ref name=":22" />
+|-
+|''French Holiday''
+|{{Sortname|first=Sarah|last=Ready}}
+|{{Sortname|first=Kelsey|last=Navarro Foster}}
+|W.W. Crown
+|Finalist
+|<ref name=":22" />
+|-style="background:#ABEED9"
+! rowspan="5" |2025
+{{small|30th}}
+|''This Could Be Us'' 
+|{{Sortname|Kennedy|Ryan}}
+|{{Sortname|Ines |del Castillo}} and Jakobi Diem
+|Hachette Audio
+|Winner
+|<ref name=":3">{{Cite web |title=2025 Audies WINNERS |url=https://www.audiopub.org/2025audies-1#original-work-winner |access-date=2025-03-10 |website=[[Audio Publishers Association]] |language=en-US |archive-date=2025-03-08 |archive-url=https://web.archive.org/web/20250308000443/https://www.audiopub.org/2025audies-1#original-work-winner |url-status=live }}</ref>
+|-
+|''Lights Out'' 
+|{{Sortname|Navessa|Allen}} 
+|{{Sortname|Elena|Wolfe}} and Jacob Morgan
+|Zando, LLC
+|Finalist
+|<ref name=":3" />
+|-
+|''Love You a Latke''
+|{{Sortname|Amanda|Elliot}}
+|{{Sortname|Kelli|Tager}}
+|SAG-AFTRA
+|Finalist
+|<ref name=":3" />
+|-
+|{{Sort|Rom-Commers, The|''The Rom-Commers''}}
+|{{Sortname|Katherine|Center}}
+|{{Sortname|Patti|Murin}}
+|Macmillan Audio
+|Finalist
+|<ref name=":3" />
+|-
+|''{{Sort|Starter Ex, The|The Starter Ex}}''
+|{{Sortname|Mia|Sosa}}
+|{{Sortname|Noah B.|Perez}} and Miranda Jay
+|Audible Originals
+|Finalist
+|<ref name=":3" />
+|-style="background:#ABEED9"
+! rowspan="5" |2026
+{{small|31st}}
+|''King of Envy''
+|{{Sortname|Ana|Huang}}
+|{{Sortname|Jason|Clark|nolink=1}} and Nia Serge
+|One Night Stand Studios x Ana Huang
+|Winner
+|<ref>{{Cite web |last=Glyer |first=Mike |date=2026-03-04 |title=2026 Audie Award Winners |url=https://file770.com/2026-audie-award-winners/ |access-date=2026-03-18 |website=File 770 |language=en-US}}</ref><ref>{{Cite web |last=Spangler |first=Todd |date=2026-03-03 |title=Audie Awards 2026: ‘Sunrise on the Reaping’ Wins Audiobook of the Year |url=https://variety.com/2026/digital/news/audie-awards-2026-full-list-sunrise-on-the-reaping-audiobook-of-the-year-1236679342/ |access-date=2026-03-18 |website=[[Variety (magazine)|Variety]] |language=en-US}}</ref>
+|-
+|''[[Great Big Beautiful Life]]'' (2025)
+|{{Sortname|Emily|Henry}}
+|{{Sortname|Julia|Whelan}}
+|Penguin Random House Audio
+|Finalist
+|<ref name=":122">{{Cite web |title=2026 Finalists |url=https://www.audiopub.org/2026audies |access-date=2026-02-10 |website=[[Audio Publishers Association]] |language=en-US}}</ref>
+|-
+|''[[Looking for Group]]''
+|{{Sortname|Alexis|Hall|dab=writer}}
+|{{Sortname|Will|Watt}}, Sam Newton, Morag Sims, [[Rich Keeble]], Matt Godfrey, and Chris Devon
+|Sourcebooks
+|Finalist
+|<ref name=":122" />
+|-
+|''Plus Size Player''
+|{{Sortname|Danielle|Allen|nolink=1}}
+|{{Sortname|Wesleigh|Siobhan}}
+|Macmillan Audio
+|Finalist
+|<ref name=":122" />
+|-
+|''[[Say You'll Remember Me]]''
+|{{Sortname|Abby|Jimenez|dab=writer}} 
+|{{Sortname|Christine|Lakin}} and [[Matt Lanter]]
+|Hachette Audio
+|Finalist
+|<ref name=":122" />
+|}

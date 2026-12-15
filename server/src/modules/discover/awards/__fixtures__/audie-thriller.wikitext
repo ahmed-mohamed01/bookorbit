@@ -1,0 +1,121 @@
+{| class="wikitable sortable mw-collapsible" style="width:100%"
+|-
+! scope="col" width="5%" | Year
+! scope="col" width="23%" | Audiobook
+! scope="col" width="23%" | Author(s)
+! scope="col" width="23%" | Narrator(s)
+! scope="col" width="15%" | Publisher
+! scope="col" width="6%" | Result
+! scope="col" width="5%" | {{ref heading}}
+|- style="background:#ABEED9"
+! rowspan="5" |2024
+{{small|29th}}
+|''[[All the Sinners Bleed]]'' (2023)
+|{{Sortname|first=S. A.|last=Cosby}}
+|{{Sortname|first=Adam|last=Lazarre-White}}
+|Macmillan Audio
+|Winner
+|<ref name=":22">{{Cite web |title=2024 Audie Award Winners |url=https://www.audiopub.org/2024audieawards-winners |url-status=live |archive-url=https://web.archive.org/web/20240308015617/https://www.audiopub.org/2024audieawards-winners/ |archive-date=2024-03-08 |access-date=2024-04-16 |website=[[Audio Publishers Association]] |language=en-US}}</ref>
+|-
+|{{Sort|Woodkin|''The Woodkin''}}
+|{{Sortname|first=Alexander|last=James|nolink=1}}
+|{{Sortname|first=Alex|last=Knox|nolink=1}}
+|CamCat Books
+|Finalist
+|<ref name=":10">{{Cite web |last= |date=2024-01-31 |title=The 2024 Audie Award Finalists |url=https://bookriot.com/the-2024-audie-award-finalists/ |access-date=2026-03-18 |website=BOOK RIOT |language=en-US}}</ref>
+|-
+|''Bad Cree''
+|{{Sortname|first=Jessica|last=Johns}}
+|{{Sortname|first=Tanis|last=Parenteau}}
+|Penguin Random House Audio
+|Finalist
+|<ref name=":10" />
+|-
+|''I Will Find You''
+|{{Sortname|first=Harlan|last=Coben}}
+|{{Sortname|first=Steven|last=Weber}}
+|Brilliance Publishing
+|Finalist
+|<ref name=":10" />
+|-
+|''[[None of This Is True]]'' (2023)
+|{{Sortname|first=Lisa|last=Jewell}}
+|{{Sortname|first=Nicola|last=Walker}}, [[Louise Brealey]], and a full cast
+|Simon & Schuster Audio
+|Finalist
+|<ref name=":10" />
+|-style="background:#ABEED9"
+! rowspan="5" |2025
+{{small|30th}}
+|''Lone Wolf'' 
+|{{Sortname|Gregg|Hurwitz}}
+|{{Sortname|Scott|Brick}}
+|Macmillan Audio
+|Winner
+|<ref name=":2">{{Cite web |title=2025 Audies WINNERS |url=https://www.audiopub.org/2025audies-1#thriller/suspense-winner |access-date=2025-03-10 |website=[[Audio Publishers Association]] |language=en-US |archive-date=2025-03-08 |archive-url=https://web.archive.org/web/20250308000443/https://www.audiopub.org/2025audies-1#thriller/suspense-winner |url-status=live }}</ref>
+|-
+|''First Lie Wins''
+|{{Sortname|Ashley|Elston}}
+|{{Sortname|Saskia|Maarleveld}}
+|Penguin Random House Audio
+|Finalist
+|<ref name=":2" />
+|-
+|''{{Sort|Forest of Lost Souls, The|The Forest of Lost Souls}}''
+|{{Sortname|Dean|Koontz}}
+|{{Sortname|January|LaVoy}}
+|Brilliance Publishing
+|Finalist
+|<ref name=":2" />
+|-
+|''{{Sort|Little Drummer Girl, The|[[The Little Drummer Girl]]}}'' (1983)
+|{{Sortname|John le|Carré}}
+|{{Sortname|Adjoa|Andoh}}
+|Dreamscape Media LLC
+|Finalist
+|<ref name=":2" />
+|-
+|''{{Sort|Return of Ellie Black,|The Return of Ellie Black}}''
+|{{Sortname|Emiko|Jean}}
+|{{Sortname|Mizuo|Peck}}, [[Tessa Albertson]], and a full cast
+|Simon & Schuster Audio
+|Finalist
+|<ref name=":2" />
+|-style="background:#ABEED9"
+! rowspan="5" |2026
+{{small|31st}}
+|''[[Don't Let Him In]]'' (2025)
+|{{Sortname|Lisa|Jewell}}
+|{{sortname|last=Armitage|first=Richard|link=Richard Armitage (actor)}}, [[Joanne Froggatt]], [[Tamaryn Payne]], [[Gemma Whelan]], [[Louise Brealey]], and Patience Tomlinson
+|Simon & Schuster Audio
+|Winner
+|<ref>{{Cite web |last=Glyer |first=Mike |date=2026-03-04 |title=2026 Audie Award Winners |url=https://file770.com/2026-audie-award-winners/ |access-date=2026-03-18 |website=File 770 |language=en-US}}</ref><ref>{{Cite web |last=Spangler |first=Todd |date=2026-03-03 |title=Audie Awards 2026: ‘Sunrise on the Reaping’ Wins Audiobook of the Year |url=https://variety.com/2026/digital/news/audie-awards-2026-full-list-sunrise-on-the-reaping-audiobook-of-the-year-1236679342/ |access-date=2026-03-18 |website=[[Variety (magazine)|Variety]] |language=en-US}}</ref>
+|-
+|''[[Beautiful Ugly]]'' (2025)
+|{{Sortname|Alice|Feeney}}
+|{{sortname|last=Armitage|first=Richard|link=Richard Armitage (actor)}} and [[Tuppence Middleton]]
+|Macmillan Audio
+|Finalist
+|<ref name=":3">{{Cite web |title=2026 Finalists |url=https://www.audiopub.org/2026audies |access-date=2026-02-11 |website=[[Audio Publishers Association]] |language=en-US}}</ref>
+|-
+|''Everyone Is Lying to You''
+|{{Sortname|Jo|Piazza}}
+|{{Sortname|Rachel F.|Hirsch}}, Sarah Reny, Vas Eli, and Saskia Maarleveld
+|Penguin Random House Audio
+|Finalist
+|<ref name=":3" />
+|-
+|''[[Havoc (novel)|Havoc]]''
+|{{Sortname|Christopher|Bollen}}
+|{{Sortname|Maggi-Meg|Reed}}
+|HarperAudio
+|Finalist
+|<ref name=":3" />
+|-
+|''To Die For''
+|{{Sortname|David|Baldacci}}
+|{{Sortname|Zach|Villa}}, [[Mela Lee]], [[Cassandra Morris]], Rena Marie Villano, [[Christine Lakin]], Will Collyer, [[Kiff VandenHeuvel]], and Erin Bennett
+|Hachette Audio
+|Finalist
+|<ref name=":3" />
+|}

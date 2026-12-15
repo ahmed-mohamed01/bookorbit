@@ -15,7 +15,8 @@ const listSources = new Map<ListSource, { name: string; order: number }>([
   ['guardian', { name: 'Guardian', order: 2 }],
   ['hardcover', { name: 'Hardcover', order: 3 }],
 ]);
-const awardNames = new Map(AWARDS.map(({ id, shortTitle }) => [id, shortTitle]));
+const awardNames = new Map(AWARDS.map(({ id, shortTitle, category, source }) => [id, source ? `${shortTitle} ${category}` : shortTitle]));
+const awardSources = new Map(AWARDS.map(({ id, source }) => [id, source ?? id]));
 
 interface SourceMention {
   label: string;
@@ -94,7 +95,13 @@ export function highlyRecommended(lists: StoredList[], mentions: MentionLookup, 
     for (const variant of work.variants) {
       for (const { awardId, year, result } of mentions(variant)) {
         const name = awardNames.get(awardId);
-        if (name) addMention(work, awardId, { label: `${name} ${result} ${year}`, strength: result === 'winner' ? 2 : 1, year, order: 0 });
+        if (name)
+          addMention(work, awardSources.get(awardId) ?? awardId, {
+            label: `${name} ${result} ${year}`,
+            strength: result === 'winner' ? 2 : 1,
+            year,
+            order: 0,
+          });
       }
     }
   }

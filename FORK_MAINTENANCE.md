@@ -1959,7 +1959,7 @@ of the work key; a title without one still matches either. The shared types barr
 
 The Highly recommended browse draft combines work mentions across the browse list window and the
 award archive. A work needs at least three distinct sources. NPR, Goodreads Choice, the Guardian, Hardcover,
-and each award ID count once. The draft ranks works by source count and then newest mention. Its
+and each award ID count once, except that the eight Audie categories count once together. The draft ranks works by source count and then newest mention. Its
 source labels show each award's strongest result and newest year for that result, and each list
 source's newest year. The award index exposes its catalog books so works can qualify through awards
 alone. A list with no usable year still counts as a source without contributing to recency. Browse
@@ -2191,20 +2191,20 @@ then by the month the award is given. They hold the latest result with a winner 
 books, winner first. Dismissals do not hide award books, the ownership rules above apply, and a row
 not refreshed for 30 days is hidden. A failure reading them leaves the personal rows.
 
-| File in `discover/awards/`  | Job                                                                                      |
-| --------------------------- | ---------------------------------------------------------------------------------------- |
-| `award.config.ts`           | The fourteen awards, with the header names, winner column and minimum size a page needs. |
-| `award-about.ts`            | Supplies the summary and background for each catalog entry.                              |
-| `wikipedia.client.ts`       | Fetches one page's wikitext.                                                             |
-| `wikitext-table.ts`         | Reads wikitext tables into plain cells.                                                  |
-| `award-parser.ts`           | Finds the complete results, newest first.                                                |
-| `award-matcher.service.ts`  | Adds a cover, IDs and description from the metadata providers.                           |
-| `award-store.repository.ts` | Claims and saves newest results and historical years.                                    |
-| `award-refresh.service.ts`  | Runs the schedule.                                                                       |
-| `award-year.ts`             | Keeps page facts and provider details separate when years change.                        |
-| `award-detail-reuse.ts`     | Finds existing details for the same work in other awards.                                |
-| `award-catalog.service.ts`  | Counts and pages the years each reader can see.                                          |
-| `award-mentions.service.ts` | Indexes the light catalog for work matching on response items.                           |
+| File in `discover/awards/`  | Job                                                                                        |
+| --------------------------- | ------------------------------------------------------------------------------------------ |
+| `award.config.ts`           | The twenty-two awards, with the header names, winner column and minimum size a page needs. |
+| `award-about.ts`            | Supplies the summary and background for each catalog entry.                                |
+| `wikipedia.client.ts`       | Fetches one page's wikitext.                                                               |
+| `wikitext-table.ts`         | Reads wikitext tables into plain cells.                                                    |
+| `award-parser.ts`           | Finds the complete results, newest first.                                                  |
+| `award-matcher.service.ts`  | Adds a cover, IDs and description from the metadata providers.                             |
+| `award-store.repository.ts` | Claims and saves newest results and historical years.                                      |
+| `award-refresh.service.ts`  | Runs the schedule.                                                                         |
+| `award-year.ts`             | Keeps page facts and provider details separate when years change.                          |
+| `award-detail-reuse.ts`     | Finds existing details for the same work in other awards.                                  |
+| `award-catalog.service.ts`  | Counts and pages the years each reader can see.                                            |
+| `award-mentions.service.ts` | Indexes the light catalog for work matching on response items.                             |
 
 Award results come from `en.wikipedia.org`. It gets page names and a generic
 client name. Enabled metadata providers other than Goodreads get titles and authors. A candidate in another language
@@ -2292,6 +2292,15 @@ genre cell marks the winner, and its early years count with a winner alone. Stok
 column "Recipient", and the BSFA and Pulitzer tables name the title column "Work". A row whose one cell
 spans the author and title is a note and is skipped. The RITA Award ended in 2019; it stays in the award
 archive but gets no Discover shelf. Its successor, the Vivian, has no table on Wikipedia and is not read.
+
+The Audie Awards come from eight category pages: Audiobook of the Year, Fiction, Fantasy, Science
+Fiction, Mystery, Thriller or Suspense, Romance, and History or Biography. Each is its own award with a
+shelf, given in March, with the ceremony year printed, so the offset is zero. Their tables name the title
+column "Audiobook" on most pages and the year column "Year of Release" (Fantasy) or "Award Year"
+(Fiction). On these pages only (`audiobookNotes`), the reader drops a release year in brackets after a
+title, and a translator, adapter, illustrator, editor, preface, foreword or co-writer credited after the
+author. Each category's shelf is named with its category. A year that marks no winner is skipped, as Audiobook of
+the Year 2025 is. One Mystery table labels its author column "Narrator", so those years are not read.
 
 ### Book opinions
 

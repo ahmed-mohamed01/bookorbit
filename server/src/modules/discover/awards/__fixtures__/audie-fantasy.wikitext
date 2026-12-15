@@ -1,0 +1,103 @@
+{| class="wikitable sortable mw-collapsible" style="width:100%"
+|-
+! scope="col" width="5%" | Year of Release
+! scope="col" width="20%" | Title
+! scope="col" width="20%" | Author(s)
+! scope="col" width="20%" | Narrator(s)
+! scope="col" width="20%" | Publisher
+! scope="col" width="10%" |Result
+! scope="col" width="5%" |{{ref heading}}
+|- style="background:#ABEED9"
+! rowspan="5" |2024
+{{small|29th}}
+|{{Sort|Dragon Reborn|''[[The Dragon Reborn]]''}} (1991)
+|{{Sortname|first=Robert|last=Jordan}}
+|{{Sortname|first=Rosamund|last=Pike}}
+|Macmillan Audio
+|Winner
+|<ref name=":1">{{Cite web |title=2024 Audie Award Winners |url=https://www.audiopub.org/2024audieawards-winners |url-status=live |archive-url=https://web.archive.org/web/20240308015617/https://www.audiopub.org/2024audieawards-winners/ |archive-date=2024-03-08 |access-date=2024-04-14 |website=[[Audio Publishers Association]] |language=en-US}}</ref>
+|-
+|''[[Tread of Angels]]'' (2022)
+|{{Sortname|first=Rebecca|last=Roanhorse}}
+|{{Sortname|first=Dion|last=Graham}}
+|Simon & Schuster Audio
+| rowspan="4" |Finalist
+| rowspan="4" |<ref name=":1" />
+|-
+|{{Sort|God of Endings|''The God of Endings''}}
+|{{Sortname|first=Jacqueline|last=Holland}}
+|{{Sortname|first=Saskia|last=Maarleveld}}
+|Macmillan Audio
+|-
+|''Red Rabbit''
+|{{Sortname|first=Alex|last=Grecian}}
+|{{Sortname|first=John|last=Pirhalla}}
+|Macmillan Audio
+|-
+|''Starling House''
+|{{Sortname|first=Alix E.|last=Harrow}}
+|{{Sortname|first=Natalie|last=Naudus}}
+|Macmillan Audio
+|-style="background:#ABEED9"
+! rowspan="5" |2025
+{{small|30th}}
+|''[[Bookshops & Bonedust]]'' 
+|{{Sortname|Travis|Baldree}}
+|{{Sortname|Travis|Baldree}}
+|Macmillan Audio
+|Winner
+|<ref name=":0">{{Cite web |title=2025 Audies WINNERS |url=https://www.audiopub.org/2025audies-1#fantasy-winner |access-date=2025-03-10 |website=[[Audio Publishers Association]] |language=en-US |archive-date=2025-03-08 |archive-url=https://web.archive.org/web/20250308000443/https://www.audiopub.org/2025audies-1#fantasy-winner |url-status=live }}</ref>
+|-
+|''[[Black Shield Maiden]]'' 
+|{{Sortname|Willow|Smith}} and Jess Hendel
+|{{Sortname|Willow|Smith}}
+|Penguin Random House Audio
+| rowspan="4" |Finalist
+| rowspan="4" |<ref name=":0" />
+|-
+|{{Sort|Bright Sword, The|''[[The Bright Sword]]''}}
+|{{Sortname|Lev|Grossman}}
+|{{Sortname|Nicholas Guy|Smith}} and Lev Grossman
+|Penguin Random House Audio
+|-
+|''[[Goddess of the River]]''
+|{{Sortname|Vaishnavi|Patel}}
+|{{Sortname|Sneha|Mathan}}
+|Hachette Audio
+|-
+|''[[Someone You Can Build a Nest In]]''
+|{{Sortname|John|Wiswell}}
+|{{Sortname|Carmen|Rose|nolink=1}}
+|Tantor Audio
+|-style="background:#ABEED9"
+! rowspan="5" |2026
+{{small|31st}}
+|''[[Anima Rising]]''
+|{{Sortname|Christopher|Moore|dab=author}}
+|{{Sortname|Mary Jane|Wells}}
+|HarperAudio
+|Winner
+|<ref>{{Cite web |last=Glyer |first=Mike |date=2026-03-04 |title=2026 Audie Award Winners |url=https://file770.com/2026-audie-award-winners/ |access-date=2026-03-18 |website=File 770 |language=en-US}}</ref><ref>{{Cite web |last=Spangler |first=Todd |date=2026-03-03 |title=Audie Awards 2026: ‘Sunrise on the Reaping’ Wins Audiobook of the Year |url=https://variety.com/2026/digital/news/audie-awards-2026-full-list-sunrise-on-the-reaping-audiobook-of-the-year-1236679342/ |access-date=2026-03-18 |website=[[Variety (magazine)|Variety]] |language=en-US}}</ref>
+|-
+|''[[Bury Our Bones in the Midnight Soil]]''
+|{{Sortname|V. E.|Schwab}}
+|{{Sortname|Marisa|Calin}}, [[Katie Leung]], and [[Julia Whelan]]
+|Macmillan Audio
+| rowspan="4" |Finalist
+| rowspan="4" |<ref name=":35">{{Cite web |title=2026 Finalists|url=https://www.audiopub.org/2026audies|access-date=2026-02-08|website=[[Audio Publishers Association]]|language=en-US}}</ref>
+|-
+|''{{Sort|Everlasting|[[The Everlasting (novel)|The Everlasting]]}}''
+|{{Sortname|Alix E.|Harrow}}
+|{{Sortname|Sid|Sagar}} and [[Moira Quirk]]
+|Macmillan Audio
+|-
+|''{{Sort|Knight and the Moth|[[The Knight and the Moth]]}}''
+|{{Sortname|Rachel|Gillig}}
+|{{Sortname|Samantha|Hydeson}}
+|Hachette Audio
+|-
+|''{{Sort|Ruin, Great and Free|[[A Ruin, Great and Free]]}}''
+|{{Sortname|Cadwell|Turnbull}}
+|{{Sortname|Dion|Graham}}
+|Blackstone Publishing
+|}

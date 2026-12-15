@@ -1,0 +1,121 @@
+{| class="wikitable sortable mw-collapsible" style="width:100%"
+|-
+! scope="col" style=width:5% | Award Year
+! scope="col" style=width:22% | Audiobook
+! scope="col" style=width:13% | Author(s)
+! scope="col" style=width:22% |Narrator(s)
+! scope="col" style=width:22% | Publisher
+! scope="col" style=width:10% | Result
+! scope="col" style=width:5% | {{Ref heading}}
+|- style="background:#ABEED9"
+! rowspan="5" |2024
+{{small|29th}}
+|''[[Tom Lake]]'' (2023)
+|{{Sortname|first=Ann|last=Patchett}}
+|{{Sortname|first=Meryl|last=Streep}}
+|HarperAudio
+|Winner
+|<ref name=":2">{{Cite web |title=2024 Audie Award Winners |url=https://www.audiopub.org/2024audieawards-winners |url-status=live |archive-url=https://web.archive.org/web/20240308015617/https://www.audiopub.org/2024audieawards-winners/ |archive-date=2024-03-08 |access-date=2024-04-14 |website=[[Audio Publishers Association]] |language=en-US}}</ref>
+|-
+|''[[Birnam Wood (novel)|Birnam Wood]]'' (2023)
+|{{Sortname|first=Eleanor|last=Catton}}
+|{{Sortname|first=Saskia|last=Maarleveld}}
+|''Audible Studios''
+|Finalist
+|<ref name=":2" />
+|-
+|''Maame''
+|{{Sortname|first=Jessica|last=George|nolink=1}}
+|{{Sortname|first=Heather|last=Agyepong|nolink=1}}
+|Macmillan Audio
+|Finalist
+|<ref name=":2" />
+|-
+|''One Blood''
+|{{Sortname|first=Denene|last=Millner}}
+|{{Sortname|first=Bahni|last=Turpin}}, [[Joniece Abbott-Pratt]], and [[Tina Lifford]]
+|Macmillan Audio
+|Finalist
+|<ref name=":2" />
+|-
+|[[Yellowface (novel)|''Yellowface'']] (2023)
+|{{Sortname|first=R. F.|last=Kuang}}
+|{{Sortname|first=Helen|last=Laser}}
+|HarperAudio
+|Finalist
+|<ref name=":2" />
+|-style="background:#ABEED9"
+! rowspan="5" |2025
+{{small|30th}}
+|''Rednecks''
+|{{Sortname|Taylor|Brown|nolink=1}}
+|{{Sortname|Ramiz|Monsef}}
+|Recorded Books
+|Winner
+|<ref>{{Cite web |last=Schaub |first=Michael |date=2025-03-05 |title=Streisand Audiobook Wins Top Prize at Audie Awards |url=http://www.kirkusreviews.com/news-and-features/articles/streisand-audiobook-wins-top-prize-at-audie-awards/ |access-date=2025-03-09 |website=[[Kirkus Reviews]] |archive-date=2025-03-06 |archive-url=https://web.archive.org/web/20250306013232/https://www.kirkusreviews.com/news-and-features/articles/streisand-audiobook-wins-top-prize-at-audie-awards/ |url-status=live }}</ref>
+|-
+|''{{Sort|Evolution of Annabel Craig|The Evolution of Annabel Craig}}''
+|{{Sortname|Lisa|Grunwald}}
+|{{Sortname|Erin|Bennett}}
+|Penguin Random House Audio
+|Finalist
+|<ref name=":11">{{Cite web |title=2025 Audies WINNERS |url=https://www.audiopub.org/2025audies-1#literary-fiction-classics-winner |access-date=2025-03-10 |website=[[Audio Publishers Association]] |language=en-US |archive-date=2025-03-08 |archive-url=https://web.archive.org/web/20250308000443/https://www.audiopub.org/2025audies-1#literary-fiction-classics-winner |url-status=live }}</ref>
+|-
+|''Hamlet's Children'' 
+|{{Sortname|Richard|Kluger}}
+|{{Sortname|Paul|Woodson}}
+|Tantor Audio
+|Finalist
+|<ref name=":11" />
+|-
+|''{{Sort|Ministry of Time: A Novel|The Ministry of Time: A Novel}}''
+|{{Sortname|Kaliane|Bradley}}
+|{{Sortname|George|Weightman|nolink=1}} and [[Katie Leung]]
+|Simon & Schuster Audio
+|Finalist
+|<ref name=":11" />
+|-
+|''{{Sort|Women, The|[[The Women (Hannah novel)|The Women]]}}'' (2024)
+|{{Sortname|Kristin|Hannah}}
+|{{Sortname|Julia|Whelan}}
+|Macmillan Audio
+|Finalist
+|<ref name=":11" />
+|-style="background:#ABEED9"
+! rowspan="5" |2026
+{{small|31st}}
+|''[[Atmosphere (novel)|Atmosphere]]'' (2025)
+|{{Sortname|Taylor Jenkins|Reid}}
+|{{Sortname|Kristen|DiMercurio}}, [[Julia Whelan]], and [[Taylor Jenkins Reid]]
+|Penguin Random House Audio
+|Winner
+|<ref>{{Cite web |last=Glyer|first=Mike|date=2026-03-04|title=2026 Audie Award Winners|url=https://file770.com/2026-audie-award-winners/|access-date=2026-03-18|website=File 770|language=en-US}}</ref><ref>{{Cite web |last=Spangler|first=Todd|date=2026-03-03|title=Audie Awards 2026: ‘Sunrise on the Reaping’ Wins Audiobook of the Year|url=https://variety.com/2026/digital/news/audie-awards-2026-full-list-sunrise-on-the-reaping-audiobook-of-the-year-1236679342/|access-date=2026-03-18|website=[[Variety (magazine)|Variety]]|language=en-US}}</ref>
+|-
+|''[[Broken Country]]''
+|{{Sortname|Clare Leslie|Hall}}
+|{{Sortname|Hattie|Morahan}}
+|Simon & Schuster Audio
+|Finalist
+|<ref name=":35">{{Cite web |title=2026 Finalists|url=https://www.audiopub.org/2026audies|access-date=2026-02-08|website=[[Audio Publishers Association]]|language=en-US}}</ref>
+|-
+|''{{Sort|Correspondent|[[The Correspondent (novel)|The Correspondent]]}}''
+|{{Sortname|Virginia|Evans}}
+|{{Sortname|Maggi-Meg|Reed}}, Jane Oppenheimer, Carly Robins, Jeff Ebner, [[David Pittu]], Chris Andrew Ciulla, Mark Bramhall, [[Petrea Burchard]], [[Robert Petkoff]], Kimberly Farr, Jim Seybert, Cerris Morgan-Moyer, Jade Wheeler, Peter Ganim, and Steve West
+|Penguin Random House Audio
+|Finalist
+|<ref name=":35" />
+|-
+|''{{Sort|Favorites|[[The Favorites]]}}''
+|{{Sortname|Layne|Fargo}}
+|{{Sortname|Christine|Lakin}}, Louisa Zhu, Amy Landon, Elena Rey, Valerie Rose Lohman, Suzanne Toren, Graham Halstead, Julia Emelin, [[Layne Fargo]], Eric Yang, Johnny Weir, and [[Brandon Perea]]
+|Penguin Random House Audio
+|Finalist
+|<ref name=":35" />
+|-
+|''[[Junie (novel)|Junie]]''
+|{{Sortname|Erin Crosby|Eckstine}}
+|{{Sortname|Angel|Pean}}
+|Penguin Random House Audio
+|Finalist
+|<ref name=":35" />
+|}

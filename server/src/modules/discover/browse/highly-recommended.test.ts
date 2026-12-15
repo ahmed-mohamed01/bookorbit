@@ -99,6 +99,19 @@ describe('highlyRecommended', () => {
     expect(items[0].sources).toEqual(['NPR 2025', 'Goodreads Choice 2020', 'Guardian']);
   });
 
+  it('counts the Audie categories as one source', () => {
+    const shared = book('One Audie');
+    const mentions = indexAwardMentions([
+      award('audie_year', 2026, shared, 'nominee'),
+      award('audie_fantasy', 2026, shared, 'winner'),
+      award('hugo', 2026, shared, 'nominee'),
+    ]);
+    expect(highlyRecommended([], mentions, 2).items).toMatchObject([
+      { title: 'One Audie', sources: ['Audie Fantasy winner 2026', 'Hugo nominee 2026'] },
+    ]);
+    expect(highlyRecommended([], mentions).items).toEqual([]);
+  });
+
   it('includes a work with three distinct awards on its own', () => {
     const shared = book('Three Awards');
     const mentions = indexAwardMentions([

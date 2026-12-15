@@ -20,6 +20,14 @@ const FIXTURES: Record<AwardId, string> = {
   stoker: 'stoker',
   bsfa: 'bsfa',
   rita: 'rita',
+  audie_year: 'audie-year',
+  audie_fiction: 'audie-fiction',
+  audie_fantasy: 'audie-fantasy',
+  audie_sf: 'audie-sf',
+  audie_mystery: 'audie-mystery',
+  audie_thriller: 'audie-thriller',
+  audie_romance: 'audie-romance',
+  audie_history: 'audie-history',
 };
 
 const config = (id: AwardId) => AWARDS.find((award) => award.id === id)!;
@@ -307,6 +315,13 @@ describe('parseAwardYears for the awards added later', () => {
     ['stoker', [2026, 2025, 2024, 1988], 'The Buffalo Hunter Hunter', 'Stephen Graham Jones'],
     ['bsfa', [2026, 2025, 2024, 2014], 'When There Are Wolves Again', 'E. J. Swift'],
     ['rita', [2019, 2018, 1990], 'Lady in Waiting', 'Marie Tremayne'],
+    ['audie_year', [2026, 2024], 'Sunrise on the Reaping', 'Suzanne Collins'],
+    ['audie_fiction', [2026, 2025, 2024], 'Atmosphere', 'Taylor Jenkins Reid'],
+    ['audie_fantasy', [2026, 2025, 2024], 'Anima Rising', 'Christopher Moore'],
+    ['audie_sf', [2026, 2025, 2024], 'Simultaneous', 'Eric Heisserer'],
+    ['audie_thriller', [2026, 2025, 2024], "Don't Let Him In", 'Lisa Jewell'],
+    ['audie_romance', [2026, 2025, 2024], 'King of Envy', 'Ana Huang'],
+    ['audie_history', [2026, 2025, 2024], 'Baldwin: A Love Story', 'Nicholas Boggs'],
   ] as const)('reads the %s page', (id, expected, title, author) => {
     const results = years(id);
 
@@ -318,6 +333,42 @@ describe('parseAwardYears for the awards added later', () => {
         for (const field of [book.title, ...book.authors]) expect(field).not.toMatch(/[[\]{}<>|§]|''/);
       }
     }
+  });
+
+  it('reads an Audie winner credited to two authors', () => {
+    expect(years('audie_mystery')[0].books[0]).toEqual({
+      title: 'Gone Before Goodbye',
+      authors: ['Reese Witherspoon', 'Harlan Coben'],
+      result: 'winner',
+    });
+  });
+
+  it('drops the release year from Audie titles and the translator and adapter from their authors', () => {
+    expect(summary('audie_sf', 2026)?.slice(1, 3)).toEqual([
+      ['All-Star Superman', 'Grant Morrison, Frank Quitely', 'nominee'],
+      ['The Dark Forest', 'Cixin Liu', 'nominee'],
+    ]);
+  });
+
+  it('drops a preface credit from an Audie author', () => {
+    expect(summary('audie_history', 2024)?.[0]).toEqual([
+      'Goodbye Christopher Robin: A.A. Milne and the Making of Winnie-the-Pooh',
+      'Ann Thwaite',
+      'winner',
+    ]);
+  });
+
+  it('keeps a bracketed year and a co-writer on pages that are not audiobook awards', () => {
+    const page = `{|\n! Year !! Author !! Novel\n|-\n| 2026 || Anna Smith with Ben Jones* || Nineteen (2020)\n|-\n| 2026 || Cara Lee || Second\n|-\n| 2026 || Dan Moe || Third\n|}`;
+    expect(parseAward(page, config('hugo'))?.books[0]).toEqual({
+      title: 'Nineteen (2020)',
+      authors: ['Anna Smith with Ben Jones'],
+      result: 'winner',
+    });
+  });
+
+  it('skips an Audie year whose page marks no winner', () => {
+    expect(years('audie_year').map(({ year }) => year)).not.toContain(2025);
   });
 
   it('tells Pulitzer winners from finalists by the genre only winners carry', () => {
