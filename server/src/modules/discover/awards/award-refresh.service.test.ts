@@ -530,17 +530,41 @@ describe('AwardRefreshService', () => {
       expect(again.matcher.match).toHaveBeenCalledExactlyOnceWith(second);
     });
 
-    it('stops after an outage, saves a one-day retry and leaves untried books for later', async () => {
+    it('pauses for a day once several lookups in a tick fail with none found', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const year = claim();
+      const next = claim({ year: 2024 });
+      store.takeHistoryDue.mockResolvedValueOnce(year).mockResolvedValueOnce(next);
+      matcher.match.mockRejectedValue(new Error('Providers unavailable'));
+      await service.tick();
+      const tomorrow = new Date(now.getTime() + DAY);
+      expect(matcher.match).toHaveBeenCalledTimes(3);
+      expect(year.details).toEqual(Array(3).fill({ metadata: null, retryAt: tomorrow.toISOString(), failed: true }));
+      expect(store.saveHistoryProgress.mock.calls.map(([, , outageUntil]) => outageUntil)).toEqual([undefined, undefined, tomorrow]);
+      expect(store.takeHistoryDue).toHaveBeenCalledOnce();
+      expect(store.releaseHistory).toHaveBeenCalledOnce();
+    });
+
+    it('carries on past one failed lookup when another book is found', async () => {
       const { service, store, matcher } = setup({ claims: sharedClaims([]) });
       const year = claim();
       store.takeHistoryDue.mockResolvedValueOnce(year);
-      matcher.match.mockRejectedValueOnce(new Error('Providers unavailable'));
+      matcher.match.mockRejectedValueOnce(new Error('Provider timeout'));
       await service.tick();
-      const tomorrow = new Date(now.getTime() + DAY);
-      expect(matcher.match).toHaveBeenCalledExactlyOnceWith(winner);
-      expect(year.details).toEqual([{ metadata: null, retryAt: tomorrow.toISOString(), failed: true }, null, null]);
-      expect(store.saveHistoryProgress).toHaveBeenCalledExactlyOnceWith(year, now, tomorrow);
-      expect(store.releaseHistory).toHaveBeenCalledOnce();
+      expect(matcher.match).toHaveBeenCalledTimes(3);
+      expect(store.saveHistoryProgress.mock.calls.every(([, , outageUntil]) => outageUntil === undefined)).toBe(true);
+    });
+
+    it('moves the next attempt forward when a claimed year has nothing due yet', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const later = new Date(now.getTime() + DAY).toISOString();
+      const waiting = { ...bookDetail(matchedItem(winner), now), coverRetryAt: later };
+      const year = claim({ books: [winner], details: [waiting] });
+      store.takeHistoryDue.mockResolvedValueOnce(year);
+      await service.tick();
+      expect(matcher.match).not.toHaveBeenCalled();
+      expect(store.saveHistoryProgress).toHaveBeenCalledExactlyOnceWith(year, now);
+      expect(store.takeHistoryDue).toHaveBeenCalledTimes(2);
     });
 
     it('waits a week before searching a match again when a provider failed', async () => {

@@ -256,7 +256,7 @@ export class AwardStoreRepository {
         and(
           inArray(table.awardId, ids),
           sql`(${table.nextAttemptAt} is null or ${table.nextAttemptAt} > ${now.toISOString()}::timestamptz)`,
-          sql`jsonb_path_exists(${table.details}, '$[*] ? ((!(exists(@.coverChecked ? (@ == 3))) && @.metadata.coverUrl like_regex "^https://") || (!(exists(@.coverSought)) && (@.metadata.coverUrl == null || @.metadata.coverUrl like_regex "^https://books[.]google[.]com/books/content") && (!(exists(@.retryAt)) || @.retryAt == null)))')`,
+          sql`jsonb_path_exists(${table.details}, '$[*] ? ((!(exists(@.coverChecked ? (@ == 3))) && @.metadata.coverUrl like_regex "^https://" && (!(exists(@.coverRetryAt)) || @.coverRetryAt <= $now)) || (!(exists(@.coverSought)) && (@.metadata.coverUrl == null || @.metadata.coverUrl like_regex "^https://books[.]google[.]com/books/content") && (!(exists(@.retryAt)) || @.retryAt == null)))', ${JSON.stringify({ now: now.toISOString() })}::jsonb)`,
         ),
       );
   }

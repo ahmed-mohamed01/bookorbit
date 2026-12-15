@@ -13,7 +13,13 @@ import { parseAwardYears, type AwardBook, type AwardResult } from './award-parse
 import { AwardStoreRepository, type AwardItem, type ClaimedAwardYear, type StoredAward } from './award-store.repository';
 import { AWARD_DAY_MS, bookDetail, bookDue, mergeYear, withEarlierDetails, yearFromLatest, yearItems, type AwardYear } from './award-year';
 import { AWARDS, type AwardId } from './award.config';
+import { OUTAGE_LOOKUPS } from '../lists/list-refresh.service';
 import { WikipediaClient } from './wikipedia.client';
+
+interface HistoryLookups {
+  failed: number;
+  total: number;
+}
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -64,10 +70,11 @@ export class AwardRefreshService {
       const id = await this.store.takeDue(new Date(startedAt));
       if (id) await this.refresh(id);
       else {
+        const lookups: HistoryLookups = { failed: 0, total: 0 };
         while (Date.now() - startedAt < HISTORY_TICK_BUDGET_MS) {
           const year = await this.store.takeHistoryDue(new Date());
           if (!year) break;
-          await this.enrichHistory(year);
+          if (await this.enrichHistory(year, lookups)) break;
         }
       }
     } catch (error) {
@@ -129,12 +136,18 @@ export class AwardRefreshService {
     return items;
   }
 
-  private async enrichHistory(claim: ClaimedAwardYear): Promise<void> {
+  /** Looks up the year's due books. Returns true when the lookups look like a provider outage and the backfill pauses. */
+  private async enrichHistory(claim: ClaimedAwardYear, lookups: HistoryLookups): Promise<boolean> {
     const { awardId, year, books, details } = claim;
     const startedAt = Date.now();
     try {
-      if (!(await this.judgeCovers(claim))) return;
+      if (!(await this.judgeCovers(claim))) return false;
       const due = books.flatMap((book, index) => (bookDue(details[index], new Date(startedAt)) ? [{ book, index }] : []));
+      // Moves the year's next attempt forward, or the claim would come straight back with nothing to do.
+      if (!due.length) {
+        await this.store.saveHistoryProgress(claim, new Date());
+        return false;
+      }
       this.logger.debug(`[discover.award_history] [start] awardId=${awardId} year=${year} books=${due.length} - award year lookup started`);
       const reusable = await this.reusable(
         awardId,
@@ -151,7 +164,10 @@ export class AwardRefreshService {
           : found;
         const now = new Date();
         details[index] = bookDetail(kept, now);
-        outage = !!found.failed && !found.matched;
+        lookups.total++;
+        if (found.failed && !found.matched) lookups.failed++;
+        // One unknown book is not an outage; several failing with none found in the same tick are.
+        outage = lookups.failed >= OUTAGE_LOOKUPS && lookups.failed === lookups.total;
         if (!(await this.store.saveHistoryProgress(claim, now, outage ? new Date(now.getTime() + AWARD_DAY_MS) : undefined))) break;
         searched++;
         if (outage) break;
@@ -159,8 +175,10 @@ export class AwardRefreshService {
       this.logger.debug(
         `[discover.award_history] [end] awardId=${awardId} year=${year} durationMs=${Date.now() - startedAt} processed=${searched} outage=${outage} - award year lookup finished`,
       );
+      return outage;
     } catch (error) {
       this.logFailure('discover.award_history', startedAt, error, 'Could not save award year details', awardId, year);
+      return false;
     } finally {
       await this.store.releaseHistory(claim);
     }

@@ -98,6 +98,13 @@ describe('AwardStoreRepository', () => {
     );
   });
 
+  it('makes years with unchecked covers due only once their cover retry time has passed', async () => {
+    const { store, statement } = setup();
+    await store.scheduleCoverChecks(now);
+    expect(statement().sql).toContain('@.coverRetryAt <= $now');
+    expect(statement().params).toContain(JSON.stringify({ now: now.toISOString() }));
+  });
+
   it('moves only the due time after a failure', async () => {
     const { store, statement } = setup();
     await store.recordFailure('hugo', leaseEnd);
