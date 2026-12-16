@@ -940,6 +940,10 @@ checkout with a clean tree:
    newest changelog version plus its commit, such as `3.4.0-m2+1a2b3c4`.
 5. Close any issues the release finished.
 
+Fork images are built for `linux/amd64` only (2026-12-16): the one deployment is an amd64 Unraid server, and
+arm64 packages can lag behind Alpine's amd64 security fixes and block the image scan. `container-image.yml` has
+no arm64 jobs and `fork-release.yml` tags amd64 only. On a merge, drop upstream's arm64 job and digests again.
+
 Only the highest fork tag moves `:latest` and is marked the latest release. A lower tag (a
 backfill) gets a notes-only release: no image tag, not latest, and its changelog entry is read
 from `monitored` when the tagged commit predates it. Releases before `v3.4.0-m2` were backfilled

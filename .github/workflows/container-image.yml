@@ -32,7 +32,7 @@ env:
   BUILDX_GIT_LABELS: "1"
 
 jobs:
-  # Main push path: resolve context once, then build multi-arch natively in parallel.
+  # Main push path: resolve context once, then build for amd64, the only platform this fork runs on.
   prepare:
     name: Resolve Build Context
     if: >
@@ -165,65 +165,9 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
-  build-arm64:
-    name: Build and Push arm64
-    needs: [prepare]
-    if: needs.prepare.outputs.skip_build != 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      digest: ${{ steps.build.outputs.digest }}
-    env:
-      REGISTRY: ghcr.io
-      IMAGE_NAME: ${{ github.repository }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.prepare.outputs.source_sha }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Log in to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GHCR_TOKEN != '' && secrets.GHCR_TOKEN || github.token }}
-
-      - name: Build image
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: ./Dockerfile
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
-          platforms: linux/arm64
-          build-args: APP_VERSION=${{ needs.prepare.outputs.app_version }}
-          labels: |
-            org.opencontainers.image.created=${{ needs.prepare.outputs.created }}
-          cache-from: type=gha,scope=container-image-yml-arm64
-          cache-to: type=gha,mode=max,scope=container-image-yml-arm64
-
-      - name: Scan image with Trivy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_PLATFORM: linux/arm64
-        with:
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
-          format: table
-          vuln-type: os,library
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
-
   merge-manifest:
-    name: Merge and Push Multi-Arch Manifest
-    needs: [prepare, build-amd64, build-arm64]
+    name: Publish Image Tags
+    needs: [prepare, build-amd64]
     if: needs.prepare.outputs.skip_build != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -251,13 +195,11 @@ jobs:
           IMAGE: ${{ env.IMAGE_NAME }}
           SHA_SHORT: ${{ needs.prepare.outputs.source_sha_short }}
           AMD64_DIGEST: ${{ needs.build-amd64.outputs.digest }}
-          ARM64_DIGEST: ${{ needs.build-arm64.outputs.digest }}
         run: |
           FULL_IMAGE="${REGISTRY}/${IMAGE}"
           docker buildx imagetools create \
             --tag "${FULL_IMAGE}:sha-${SHA_SHORT}" \
-            "${FULL_IMAGE}@${AMD64_DIGEST}" \
-            "${FULL_IMAGE}@${ARM64_DIGEST}"
+            "${FULL_IMAGE}@${AMD64_DIGEST}"
 
       - name: Update main tag
         if: needs.prepare.outputs.update_main == 'true'
@@ -266,13 +208,11 @@ jobs:
           REGISTRY: ${{ env.REGISTRY }}
           IMAGE: ${{ env.IMAGE_NAME }}
           AMD64_DIGEST: ${{ needs.build-amd64.outputs.digest }}
-          ARM64_DIGEST: ${{ needs.build-arm64.outputs.digest }}
         run: |
           FULL_IMAGE="${REGISTRY}/${IMAGE}"
           docker buildx imagetools create \
             --tag "${FULL_IMAGE}:main" \
-            "${FULL_IMAGE}@${AMD64_DIGEST}" \
-            "${FULL_IMAGE}@${ARM64_DIGEST}"
+            "${FULL_IMAGE}@${AMD64_DIGEST}"
 
       - name: Update branch tag
         if: needs.prepare.outputs.branch_tag != ''
@@ -282,13 +222,11 @@ jobs:
           IMAGE: ${{ env.IMAGE_NAME }}
           BRANCH_TAG: ${{ needs.prepare.outputs.branch_tag }}
           AMD64_DIGEST: ${{ needs.build-amd64.outputs.digest }}
-          ARM64_DIGEST: ${{ needs.build-arm64.outputs.digest }}
         run: |
           FULL_IMAGE="${REGISTRY}/${IMAGE}"
           docker buildx imagetools create \
             --tag "${FULL_IMAGE}:${BRANCH_TAG}" \
-            "${FULL_IMAGE}@${AMD64_DIGEST}" \
-            "${FULL_IMAGE}@${ARM64_DIGEST}"
+            "${FULL_IMAGE}@${AMD64_DIGEST}"
 
       - name: Inspect SHA manifest
         shell: bash
@@ -406,68 +344,9 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
-  novel-sources-build-arm64:
-    name: Novel Sources Build and Push arm64
-    needs: [prepare, novel-sources-scope]
-    if: needs.novel-sources-scope.outputs.build == 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      digest: ${{ steps.build.outputs.digest }}
-    env:
-      REGISTRY: ghcr.io
-      IMAGE_NAME: ${{ github.repository }}-novel-sources
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.prepare.outputs.source_sha }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
-
-      - name: Log in to GHCR
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GHCR_TOKEN != '' && secrets.GHCR_TOKEN || github.token }}
-
-      - name: Build image
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: ./services/novel-sources/Dockerfile
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
-          platforms: linux/arm64
-          cache-from: type=gha,scope=container-image-yml-novel-sources-arm64
-          cache-to: type=gha,mode=max,scope=container-image-yml-novel-sources-arm64
-
-      - name: Scan image with Trivy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_PLATFORM: linux/arm64
-        with:
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
-          format: table
-          vuln-type: os,library
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
-
   novel-sources-merge-manifest:
-    name: Novel Sources Merge and Push Multi-Arch Manifest
-    needs:
-      [
-        prepare,
-        novel-sources-scope,
-        novel-sources-build-amd64,
-        novel-sources-build-arm64,
-      ]
+    name: Novel Sources Publish Image Tags
+    needs: [prepare, novel-sources-scope, novel-sources-build-amd64]
     if: needs.novel-sources-scope.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -495,13 +374,11 @@ jobs:
           IMAGE: ${{ env.IMAGE_NAME }}
           SHA_SHORT: ${{ needs.prepare.outputs.source_sha_short }}
           AMD64_DIGEST: ${{ needs.novel-sources-build-amd64.outputs.digest }}
-          ARM64_DIGEST: ${{ needs.novel-sources-build-arm64.outputs.digest }}
         run: |
           FULL_IMAGE="${REGISTRY}/${IMAGE}"
           docker buildx imagetools create \
             --tag "${FULL_IMAGE}:sha-${SHA_SHORT}" \
-            "${FULL_IMAGE}@${AMD64_DIGEST}" \
-            "${FULL_IMAGE}@${ARM64_DIGEST}"
+            "${FULL_IMAGE}@${AMD64_DIGEST}"
 
       - name: Update main tag
         if: needs.prepare.outputs.update_main == 'true'
@@ -510,13 +387,11 @@ jobs:
           REGISTRY: ${{ env.REGISTRY }}
           IMAGE: ${{ env.IMAGE_NAME }}
           AMD64_DIGEST: ${{ needs.novel-sources-build-amd64.outputs.digest }}
-          ARM64_DIGEST: ${{ needs.novel-sources-build-arm64.outputs.digest }}
         run: |
           FULL_IMAGE="${REGISTRY}/${IMAGE}"
           docker buildx imagetools create \
             --tag "${FULL_IMAGE}:main" \
-            "${FULL_IMAGE}@${AMD64_DIGEST}" \
-            "${FULL_IMAGE}@${ARM64_DIGEST}"
+            "${FULL_IMAGE}@${AMD64_DIGEST}"
 
       - name: Update branch tag
         if: needs.prepare.outputs.branch_tag != ''
@@ -526,13 +401,11 @@ jobs:
           IMAGE: ${{ env.IMAGE_NAME }}
           BRANCH_TAG: ${{ needs.prepare.outputs.branch_tag }}
           AMD64_DIGEST: ${{ needs.novel-sources-build-amd64.outputs.digest }}
-          ARM64_DIGEST: ${{ needs.novel-sources-build-arm64.outputs.digest }}
         run: |
           FULL_IMAGE="${REGISTRY}/${IMAGE}"
           docker buildx imagetools create \
             --tag "${FULL_IMAGE}:${BRANCH_TAG}" \
-            "${FULL_IMAGE}@${AMD64_DIGEST}" \
-            "${FULL_IMAGE}@${ARM64_DIGEST}"
+            "${FULL_IMAGE}@${AMD64_DIGEST}"
 
       - name: Inspect SHA manifest
         shell: bash
@@ -723,70 +596,9 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
-  read-aloud-worker-build-arm64:
-    name: Read Aloud Worker Build and Push arm64
-    needs: [prepare, read-aloud-worker-scope]
-    if: needs.read-aloud-worker-scope.outputs.build == 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      digest: ${{ steps.build.outputs.digest }}
-    env:
-      REGISTRY: ghcr.io
-      IMAGE_NAME: ${{ github.repository }}-read-aloud-worker
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.prepare.outputs.source_sha }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
-
-      - name: Log in to GHCR
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GHCR_TOKEN != '' && secrets.GHCR_TOKEN || github.token }}
-
-      - name: Build image
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: ./workers/read-aloud/Dockerfile
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
-          build-args: APP_VERSION=${{ needs.prepare.outputs.app_version }}
-          platforms: linux/arm64
-          cache-from: type=gha,scope=container-image-yml-read-aloud-worker-arm64
-          no-cache-filters: runtime
-          cache-to: type=gha,mode=max,scope=container-image-yml-read-aloud-worker-arm64
-
-      - name: Scan image with Trivy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_PLATFORM: linux/arm64
-        with:
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
-          format: table
-          vuln-type: os,library
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
-
   read-aloud-worker-merge-manifest:
-    name: Read Aloud Worker Merge and Push Multi-Arch Manifest
-    needs:
-      [
-        prepare,
-        read-aloud-worker-scope,
-        read-aloud-worker-build-amd64,
-        read-aloud-worker-build-arm64,
-      ]
+    name: Read Aloud Worker Publish Image Tags
+    needs: [prepare, read-aloud-worker-scope, read-aloud-worker-build-amd64]
     if: needs.read-aloud-worker-scope.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -814,13 +626,11 @@ jobs:
           IMAGE: ${{ env.IMAGE_NAME }}
           SHA_SHORT: ${{ needs.prepare.outputs.source_sha_short }}
           AMD64_DIGEST: ${{ needs.read-aloud-worker-build-amd64.outputs.digest }}
-          ARM64_DIGEST: ${{ needs.read-aloud-worker-build-arm64.outputs.digest }}
         run: |
           FULL_IMAGE="${REGISTRY}/${IMAGE}"
           docker buildx imagetools create \
             --tag "${FULL_IMAGE}:sha-${SHA_SHORT}" \
-            "${FULL_IMAGE}@${AMD64_DIGEST}" \
-            "${FULL_IMAGE}@${ARM64_DIGEST}"
+            "${FULL_IMAGE}@${AMD64_DIGEST}"
 
       - name: Update main tag
         if: needs.prepare.outputs.update_main == 'true'
@@ -829,13 +639,11 @@ jobs:
           REGISTRY: ${{ env.REGISTRY }}
           IMAGE: ${{ env.IMAGE_NAME }}
           AMD64_DIGEST: ${{ needs.read-aloud-worker-build-amd64.outputs.digest }}
-          ARM64_DIGEST: ${{ needs.read-aloud-worker-build-arm64.outputs.digest }}
         run: |
           FULL_IMAGE="${REGISTRY}/${IMAGE}"
           docker buildx imagetools create \
             --tag "${FULL_IMAGE}:main" \
-            "${FULL_IMAGE}@${AMD64_DIGEST}" \
-            "${FULL_IMAGE}@${ARM64_DIGEST}"
+            "${FULL_IMAGE}@${AMD64_DIGEST}"
 
       - name: Update branch tag
         if: needs.prepare.outputs.branch_tag != ''
@@ -845,13 +653,11 @@ jobs:
           IMAGE: ${{ env.IMAGE_NAME }}
           BRANCH_TAG: ${{ needs.prepare.outputs.branch_tag }}
           AMD64_DIGEST: ${{ needs.read-aloud-worker-build-amd64.outputs.digest }}
-          ARM64_DIGEST: ${{ needs.read-aloud-worker-build-arm64.outputs.digest }}
         run: |
           FULL_IMAGE="${REGISTRY}/${IMAGE}"
           docker buildx imagetools create \
             --tag "${FULL_IMAGE}:${BRANCH_TAG}" \
-            "${FULL_IMAGE}@${AMD64_DIGEST}" \
-            "${FULL_IMAGE}@${ARM64_DIGEST}"
+            "${FULL_IMAGE}@${AMD64_DIGEST}"
 
       - name: Inspect SHA manifest
         shell: bash
