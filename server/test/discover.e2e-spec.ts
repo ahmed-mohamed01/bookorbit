@@ -751,6 +751,20 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     expect(due.every(({ dueAt }) => dueAt < nextWeek)).toBe(true);
   });
 
+  it('reads the saved details of award books by title from the newest and the earlier years', async () => {
+    const awards = ctx.app.get(AwardStoreRepository);
+    const now = new Date();
+    const book = { title: `Saved Cover's "Book"`, authors: ['An Author'], result: 'winner' as const };
+    const other = { ...book, title: 'Not Wanted' };
+    const item = (listed: typeof book, coverUrl: string) => ({ item: { ...unmatchedAwardItem(listed), coverUrl }, matched: true });
+    const latest = [item(book, 'https://covers.example/latest.jpg'), item(other, 'https://covers.example/other.jpg')];
+    const earlier = item(book, 'https://covers.example/earlier.jpg');
+    const details = [null, bookDetail(earlier, now), bookDetail({ item: unmatchedAwardItem(book), matched: false }, now)];
+    await awards.save({ awardId: 'hugo', year: 2025, items: latest, refreshedAt: now }, now, [{ year: 2020, books: [other, book, book], details }]);
+    const covers = (await awards.matchedItems([book.title])).map(({ item: { coverUrl } }) => coverUrl);
+    expect(covers).toEqual(['https://covers.example/latest.jpg', 'https://covers.example/earlier.jpg']);
+  });
+
   it('rolls up older results without losing absent years, and applies ownership, filters and paging on both routes', async () => {
     const awards = ctx.app.get(AwardStoreRepository);
     const library = await seedLibrary(ctx.db, { rootPath: `${root}/award-archive`, mode: 'book_per_folder' });

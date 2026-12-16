@@ -24,7 +24,7 @@ import type { BrowseHeaderDraft } from './browse-header';
 import { allowsHeader, browsePage, searchItems } from './browse-page';
 import { BrowseSettingsRepository } from './browse-settings.repository';
 import { guardianHeaders } from './guardian-years';
-import { highlyRecommended } from './highly-recommended';
+import { detailedHighlyRecommended } from './highly-recommended';
 
 interface HeaderQuery {
   page: number;
@@ -56,7 +56,7 @@ export class DiscoverBrowseService {
     private readonly discover: DiscoverService,
     @Inject(BrowseSettingsRepository) private readonly settings: Pick<BrowseSettingsRepository, 'get' | 'save'>,
     @Inject(ListStoreRepository) private readonly lists: Pick<ListStoreRepository, 'browse'>,
-    @Inject(AwardMentionsService) private readonly awards: Pick<AwardMentionsService, 'lookup'>,
+    @Inject(AwardMentionsService) private readonly awards: Pick<AwardMentionsService, 'lookup' | 'details'>,
     @Inject(GuardianClient) private readonly guardian: Pick<GuardianClient, 'enabled'>,
     @Inject(LibraryService) private readonly libraries: Pick<LibraryService, 'findAccessibleLibraryIds'>,
     @Inject(DiscoverOpinionsService) private readonly opinions: Pick<DiscoverOpinionsService, 'forItems'>,
@@ -175,9 +175,9 @@ export class DiscoverBrowseService {
     const cached = this.shared;
     if (cached && cached.guardian === guardian && now.getTime() - cached.at < SHARED_ROWS_TTL_MS) return cached.rows;
     const rows = (async () => {
-      const [stored, mentions] = await Promise.all([this.lists.browse(now), this.awards.lookup()]);
+      const stored = await this.lists.browse(now);
       const lists = guardian ? stored : stored.filter(({ source }) => source !== 'guardian');
-      return { lists, highly: highlyRecommended(lists, mentions) };
+      return { lists, highly: await detailedHighlyRecommended(lists, this.awards) };
     })();
     const entry = { at: now.getTime(), guardian, rows };
     this.shared = entry;

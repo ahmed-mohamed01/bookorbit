@@ -1,10 +1,12 @@
 import { unmatchedAwardItem } from '../awards/award-matcher.service';
-import type { MentionLookup } from '../awards/award-mentions.service';
+import type { AwardMentionsService, MentionLookup } from '../awards/award-mentions.service';
+import { withEarlierDetails } from '../awards/award-year';
 import { AWARDS } from '../awards/award.config';
 import { HIGHLY_RECOMMENDED_MIN_SOURCES } from '../discover.constants';
 import type { ListSource } from '../lists/list-book';
 import { rawItem } from '../lists/list-ranking';
 import type { StoredList } from '../lists/list-store.repository';
+import { coverJudged } from '../pipeline/cover-check';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import { sameWork, workKey, workTitleParts, type WorkRef } from '../pipeline/work-identity';
 import type { BrowseHeaderDraft } from './browse-header';
@@ -32,6 +34,10 @@ interface RecommendedWork {
   newest: number;
 }
 
+function exactKey({ title, authors }: WorkRef): string {
+  return JSON.stringify([title, authors]);
+}
+
 function compareMentions(a: SourceMention, b: SourceMention): number {
   return b.strength - a.strength || b.year - a.year || a.order - b.order || a.label.localeCompare(b.label);
 }
@@ -42,13 +48,13 @@ function addMention(work: RecommendedWork, source: string, mention: SourceMentio
   if (!previous || compareMentions(mention, previous) < 0) work.sources.set(source, mention);
 }
 
-export function highlyRecommended(lists: StoredList[], mentions: MentionLookup, min = HIGHLY_RECOMMENDED_MIN_SOURCES): BrowseHeaderDraft {
+function rankWorks(lists: StoredList[], mentions: MentionLookup, min: number): RecommendedWork[] {
   const works: RecommendedWork[] = [];
   const byTitle = new Map<string, Set<RecommendedWork>>();
   const byVariant = new Map<string, RecommendedWork>();
 
   function findWork(work: WorkRef, item: BuiltItem): RecommendedWork {
-    const variantKey = JSON.stringify([work.title, work.authors]);
+    const variantKey = exactKey(work);
     const known = byVariant.get(variantKey);
     if (known) {
       if (!known.item.audibleId && item.audibleId) known.item = item;
@@ -106,15 +112,51 @@ export function highlyRecommended(lists: StoredList[], mentions: MentionLookup, 
     }
   }
 
+  return works
+    .filter(({ sources }) => sources.size >= min)
+    .sort((a, b) => b.sources.size - a.sources.size || b.newest - a.newest || workKey(a.item).localeCompare(workKey(b.item)));
+}
+
+function recommendedHeader(works: RecommendedWork[]): BrowseHeaderDraft {
   return {
     id: 'highly_recommended',
     kind: 'highly_recommended',
     source: 'top_picks',
     title: 'Highly recommended',
     year: null,
-    items: works
-      .filter(({ sources }) => sources.size >= min)
-      .sort((a, b) => b.sources.size - a.sources.size || b.newest - a.newest || workKey(a.item).localeCompare(workKey(b.item)))
-      .map(({ item, sources }) => ({ ...item, sources: [...sources.values()].sort(compareMentions).map(({ label }) => label) })),
+    items: works.map(({ item, sources }) => ({ ...item, sources: [...sources.values()].sort(compareMentions).map(({ label }) => label) })),
   };
+}
+
+export function highlyRecommended(lists: StoredList[], mentions: MentionLookup, min = HIGHLY_RECOMMENDED_MIN_SOURCES): BrowseHeaderDraft {
+  return recommendedHeader(rankWorks(lists, mentions, min));
+}
+
+/**
+ * The award index holds only titles, authors and results, so a book known from awards alone has no cover. What its award
+ * years saved about it is read for the ranked works only, and fills whatever its list left out.
+ */
+export async function detailedHighlyRecommended(lists: StoredList[], awards: Pick<AwardMentionsService, 'lookup' | 'details'>) {
+  const works = rankWorks(lists, await awards.lookup(), HIGHLY_RECOMMENDED_MIN_SOURCES);
+  const incomplete = works.filter(({ item }) => !item.coverUrl || !item.description || !item.year);
+  if (!incomplete.length) return recommendedHeader(works);
+
+  const byVariant = new Map(incomplete.flatMap((work) => work.variants.map((variant) => [exactKey(variant), work] as const)));
+  const saved = await awards.details([...new Set(incomplete.flatMap(({ variants }) => variants.map(({ title }) => title)))]);
+  // One award year may have judged a cover a placeholder that another still holds unchecked.
+  const rejected = new Map<RecommendedWork, Set<string>>();
+  for (const { item, rejectedCovers = [] } of saved) {
+    const work = byVariant.get(exactKey(item));
+    if (work) rejected.set(work, new Set([...(rejected.get(work) ?? []), ...rejectedCovers]));
+  }
+  // A cover judged real wins over one still waiting for its check.
+  for (const { item, coverChecked } of saved.toSorted((a, b) => Number(coverJudged(b)) - Number(coverJudged(a)))) {
+    const work = byVariant.get(exactKey(item));
+    if (!work) continue;
+    // Opinions are saved by Audible ID, and the warm-up fetches them for this row without one, so a new ID would lose them.
+    const { audibleId } = work.item;
+    const usable = item.coverUrl && rejected.get(work)?.has(item.coverUrl) ? { ...item, coverUrl: null } : item;
+    work.item = { ...withEarlierDetails(work.item, usable, coverJudged({ coverChecked })), audibleId };
+  }
+  return recommendedHeader(works);
 }

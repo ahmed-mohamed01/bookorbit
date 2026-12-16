@@ -45,7 +45,7 @@ function setup(count = 38) {
     current: vi.fn().mockResolvedValue([]),
     goodreadsEnabled: vi.fn().mockResolvedValue(true),
   };
-  const mentions = { lookup: vi.fn().mockResolvedValue(indexAwardMentions([])) };
+  const mentions = { lookup: vi.fn().mockResolvedValue(indexAwardMentions([])), details: vi.fn().mockResolvedValue([]) };
   const guardian = { enabled: false };
   const libraries = { findAccessibleLibraryIds: vi.fn().mockResolvedValue([7, 8]) };
   const candidates = vi
@@ -127,6 +127,25 @@ describe('DiscoverBrowseService', () => {
     expect(result.headers[0].items[0].sentiment).toEqual({ readersPositive: 85, critics: 'positive' });
     expect(result.headers[0].items[1]).not.toHaveProperty('sentiment');
     expect(lists.current).not.toHaveBeenCalled();
+  });
+
+  it('shows the saved cover of a Highly recommended book known from awards alone', async () => {
+    const { service, mentions } = setup();
+    const book = { title: 'Three Awards', authors: ['Author'], result: 'nominee' as const };
+    mentions.lookup.mockResolvedValue(
+      indexAwardMentions([
+        { awardId: 'hugo', year: 2001, books: [book] },
+        { awardId: 'nebula', year: 2002, books: [book] },
+        { awardId: 'world_fantasy', year: 2003, books: [book] },
+      ]),
+    );
+    mentions.details.mockResolvedValue([
+      { item: { ...unmatchedAwardItem(book), coverUrl: 'https://covers.example/real.jpg' }, matched: true, coverChecked: 3 },
+    ]);
+    const { pinned } = await service.browse(user, browseQuery);
+    expect(pinned.find(({ id }) => id === 'highly_recommended')?.items).toMatchObject([
+      { title: 'Three Awards', coverUrl: 'https://covers.example/real.jpg' },
+    ]);
   });
 
   it('reads the saved lists once for every reader within five minutes', async () => {

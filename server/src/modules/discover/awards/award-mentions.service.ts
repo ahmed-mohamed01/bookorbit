@@ -3,7 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { authorToken, sameWork, workTitleParts, type WorkRef } from '../pipeline/work-identity';
-import { AwardStoreRepository } from './award-store.repository';
+import { AwardStoreRepository, type AwardItem } from './award-store.repository';
 import { type AwardCatalogBook, type AwardCatalogYear } from './award-year';
 import { AWARDS } from './award.config';
 
@@ -70,6 +70,20 @@ export class AwardMentionsService {
     const lookup = this.load(now);
     this.cache = { expiresAt: now + CACHE_MS, lookup };
     return lookup;
+  }
+
+  /** The saved details of the award books with these titles. Without them the books still show, with less about each. */
+  async details(titles: string[]): Promise<AwardItem[]> {
+    const startedAt = Date.now();
+    try {
+      return await this.store.matchedItems(titles);
+    } catch (error) {
+      const errorClass = error instanceof Error ? error.name : 'UnknownError';
+      this.logger.warn(
+        `[discover.award_details] [fail] titles=${titles.length} durationMs=${Date.now() - startedAt} errorClass=${sanitizeLogValue(errorClass)} error="Could not read saved award details" - showing recommended books without them`,
+      );
+      return [];
+    }
   }
 
   private async load(startedAt: number): Promise<MentionLookup> {

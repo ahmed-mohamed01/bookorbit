@@ -8,7 +8,17 @@ import { DISCOVER_IDLE_MS } from '../discover.constants';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import { discoverAwards, discoverAwardYears, discoverUserState } from '../schema/discover.schema';
 import { knownYear } from '../pipeline/listed-year';
-import { AWARD_DAY_MS, listedBook, nextAttempt, type AwardCatalogBook, type AwardCatalogYear, type AwardYear } from './award-year';
+import {
+  AWARD_DAY_MS,
+  listedBook,
+  nextAttempt,
+  yearItems,
+  type AwardBookDetail,
+  type AwardCatalogBook,
+  type AwardCatalogYear,
+  type AwardYear,
+} from './award-year';
+import type { AwardBook } from './award-parser';
 import { AWARD_LANGUAGE, AWARDS, type AwardId } from './award.config';
 
 const CLAIM_LEASE_MS = 60 * 60 * 1000;
@@ -258,6 +268,30 @@ export class AwardStoreRepository {
       .where(
         and(id ? eq(table.awardId, id) : inArray(table.awardId, ids), isNotNull(table.refreshedAt), isNotNull(table.year), isNotNull(table.books)),
       );
+  }
+
+  /** The saved provider details of the award books with these exact titles, newest year first. */
+  async matchedItems(titles: string[]): Promise<AwardItem[]> {
+    if (!titles.length) return [];
+    const table = discoverAwardYears;
+    const wanted = new Set(titles);
+    const [latest, history] = await Promise.all([
+      this.select()
+        .where(and(inArray(discoverAwards.awardId, ids), isNotNull(discoverAwards.refreshedAt)))
+        .then(decode),
+      this.db.execute<{ year: number; book: AwardBook; detail: AwardBookDetail }>(sql`
+        select ${table.year} as year, listed.book, ${table.details}->(listed.position::integer - 1) as detail
+        from ${table}, jsonb_array_elements(${table.books}) with ordinality as listed(book, position)
+        where ${inArray(table.awardId, ids)}
+          and listed.book->>'title' in (select jsonb_array_elements_text(${JSON.stringify(titles)}::jsonb))
+          and jsonb_typeof(${table.details}->(listed.position::integer - 1)->'metadata') = 'object'
+        order by ${table.year} desc, ${table.awardId}
+      `),
+    ]);
+    return [
+      ...latest.flatMap(({ items }) => items.filter(({ item, matched }) => matched && wanted.has(item.title))),
+      ...history.rows.flatMap(({ year, book, detail }) => yearItems({ year, books: [book], details: [detail] })),
+    ];
   }
 
   /** Years saved before Discover judged Google Books covers have none due, so the ones holding such a cover are made due. */

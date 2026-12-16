@@ -28,6 +28,12 @@ describe('Award mentions', () => {
     expect(lookup.books).toEqual([earlierBook, winner, nominee]);
   });
 
+  it('returns no details when they cannot be read', async () => {
+    const store = { matchedItems: vi.fn().mockRejectedValue(new Error('Database unavailable')) };
+    const service = new AwardMentionsService(store as unknown as AwardStoreRepository);
+    await expect(service.details(['A Story'])).resolves.toEqual([]);
+  });
+
   it('shares a warm index and sees another process’s save within one minute', async () => {
     vi.useFakeTimers();
     try {

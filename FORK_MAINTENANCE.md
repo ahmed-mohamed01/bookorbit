@@ -1968,7 +1968,9 @@ source labels show each award's strongest result and newest year for that result
 source's newest year. The award index exposes its catalog books so works can qualify through awards
 alone. A list with no usable year still counts as a source without contributing to recency. Browse
 reads the saved lists and ranks this draft once for five minutes across readers
-(`SHARED_ROWS_TTL_MS`); each reader's dismissals are applied on top.
+(`SHARED_ROWS_TTL_MS`); each reader's dismissals are applied on top. The award index holds no covers, so the cover, year,
+description, series and ISBN an award year saved are read for the ranked works only and fill what a list left out. The
+Audible ID is not filled, because saved opinions are keyed by it.
 
 The Discover settings routes save hidden sources and awards, page size, and the selected library
 per reader in the fork-owned `discover_browse_settings` table. The routes add no upstream hooks.

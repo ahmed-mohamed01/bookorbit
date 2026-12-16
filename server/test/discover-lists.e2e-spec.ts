@@ -91,14 +91,13 @@ describe('Discover list store (e2e)', { timeout: 60_000 }, () => {
   });
 
   it('finds the newest list with a book nobody looked up, passing over shelves and the lists it is told to', async () => {
-    await ctx.db
-      .insert(discoverLists)
-      .values([
-        row('npr:2026:sff'),
-        row('npr:2025:sff', { details: [null] }),
-        row('npr:2024:sff', { details: [null] }),
-        row('goodreads-shelf:fantasy', { details: [null], year: 2027 }),
-      ]);
+    await ctx.db.insert(discoverLists).values([
+      // A book without a cover is searched for once more, so only one already searched for has nothing left to do.
+      row('npr:2026:sff', { details: [{ ...detail('One'), coverSought: true }] }),
+      row('npr:2025:sff', { details: [null] }),
+      row('npr:2024:sff', { details: [null] }),
+      row('goodreads-shelf:fantasy', { details: [null], year: 2027 }),
+    ]);
     expect((await store.nextUnmatched())?.listId).toBe('npr:2025:sff');
     expect((await store.nextUnmatched(['npr:2025:sff']))?.listId).toBe('npr:2024:sff');
     await expect(store.nextUnmatched(['npr:2025:sff', 'npr:2024:sff'])).resolves.toBeUndefined();

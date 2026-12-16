@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { unmatchedAwardItem } from '../awards/award-matcher.service';
 import { indexAwardMentions } from '../awards/award-mentions.service';
+import type { AwardItem } from '../awards/award-store.repository';
 import type { AwardCatalogYear } from '../awards/award-year';
 import type { ListBook } from '../lists/list-book';
 import type { StoredList } from '../lists/list-store.repository';
-import { highlyRecommended } from './highly-recommended';
+import { detailedHighlyRecommended, highlyRecommended } from './highly-recommended';
 
 function book(title: string): ListBook {
   return { title, authors: ['Anna Smith'], seriesName: null, seriesIndex: null };
@@ -122,5 +124,55 @@ describe('highlyRecommended', () => {
     expect(highlyRecommended([], mentions).items).toMatchObject([
       { title: 'Three Awards', sources: ['Nebula winner 2002', 'World Fantasy nominee 2003', 'Hugo nominee 2001'] },
     ]);
+  });
+});
+
+describe('detailedHighlyRecommended', () => {
+  const shared = book('Three Awards');
+  const years = [award('hugo', 2001, shared, 'nominee'), award('nebula', 2002, shared, 'winner'), award('world_fantasy', 2003, shared, 'nominee')];
+  const saved = (coverUrl: string | null, extra: Partial<AwardItem> = {}, details: Partial<AwardItem['item']> = {}): AwardItem => ({
+    item: { ...unmatchedAwardItem({ ...shared, result: 'winner' }), coverUrl, ...details },
+    matched: true,
+    ...extra,
+  });
+  const awards = (items: AwardItem[], catalog = years) => ({
+    lookup: vi.fn().mockResolvedValue(indexAwardMentions(catalog)),
+    details: vi.fn().mockResolvedValue(items),
+  });
+
+  it('shows the cover and details an award year saved for a book known from awards alone', async () => {
+    const details = { year: 2000, description: 'About it' };
+    const source = awards([saved('https://covers.example/real.jpg', { coverChecked: 3 }, { ...details, audibleId: 'B000000001' })]);
+    const { items } = await detailedHighlyRecommended([], source);
+    expect(items).toMatchObject([{ title: 'Three Awards', coverUrl: 'https://covers.example/real.jpg', audibleId: null, ...details }]);
+    expect(items[0].sources).toHaveLength(3);
+    expect(source.details).toHaveBeenCalledWith(['Three Awards']);
+  });
+
+  it('prefers a cover judged real and leaves out a Google cover that was not judged', async () => {
+    const google = 'https://books.google.com/books/content?id=x';
+    const covers = [saved('https://covers.example/waiting.jpg'), saved('https://covers.example/real.jpg', { coverChecked: 3 })];
+    expect((await detailedHighlyRecommended([], awards(covers))).items[0].coverUrl).toBe('https://covers.example/real.jpg');
+    expect((await detailedHighlyRecommended([], awards([saved(google)]))).items[0].coverUrl).toBeNull();
+  });
+
+  it('leaves out a cover that another award year judged a placeholder', async () => {
+    const tiny = 'https://covers.example/tiny.jpg';
+    const entries = [saved(null, { coverChecked: 3, rejectedCovers: [tiny] }), saved(tiny)];
+    expect((await detailedHighlyRecommended([], awards(entries))).items[0].coverUrl).toBeNull();
+    const withReal = [...entries, saved('https://covers.example/waiting.jpg')];
+    expect((await detailedHighlyRecommended([], awards(withReal))).items[0].coverUrl).toBe('https://covers.example/waiting.jpg');
+  });
+
+  it('fills a list book without a cover and keeps the cover a list gave', async () => {
+    const source = awards([saved('https://covers.example/award.jpg', { coverChecked: 3 })]);
+    expect((await detailedHighlyRecommended([list('npr', 2003, shared)], source)).items[0].coverUrl).toBe('https://covers.example/award.jpg');
+    const covered = list('npr', 2003, { ...shared, coverUrl: 'https://covers.example/list.jpg' });
+    expect((await detailedHighlyRecommended([covered], source)).items[0].coverUrl).toBe('https://covers.example/list.jpg');
+  });
+
+  it("does not give a book the details of another author's book of the same title", async () => {
+    const other = saved('https://covers.example/other.jpg', { coverChecked: 3 }, { authors: ['Someone Else'] });
+    expect((await detailedHighlyRecommended([], awards([other]))).items[0].coverUrl).toBeNull();
   });
 });

@@ -125,6 +125,20 @@ describe('AwardStoreRepository', () => {
     expect(statement(1).params).toEqual(['hugo', 2025]);
   });
 
+  it('reads the saved details of the wanted titles from the newest and the earlier years', async () => {
+    const { store, query, statement } = setup();
+    const matched = { item: { ...unmatchedAwardItem(book), coverUrl: 'https://covers.example/earlier.jpg' }, matched: true };
+    const unmatched = { item: unmatchedAwardItem(book), matched: false };
+    const other = { item: unmatchedAwardItem({ ...book, title: 'Another Book' }), matched: true };
+    query
+      .mockResolvedValueOnce({ rows: [['hugo', 2026, JSON.stringify([...award.items, unmatched, other]), now.toISOString()]] })
+      .mockResolvedValueOnce({ rows: [{ year: 2020, book, detail: bookDetail(matched, now) }] });
+    await expect(store.matchedItems([book.title])).resolves.toEqual([...award.items, matched]);
+    expect(statement(1).params).toContain(JSON.stringify([book.title]));
+    await expect(store.matchedItems([])).resolves.toEqual([]);
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
   it('upserts earlier years and removes years at or above an accepted newest year in one transaction', async () => {
     const { store, statement } = setup();
     await store.save(award, leaseEnd, [
