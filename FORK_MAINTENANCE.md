@@ -3966,12 +3966,13 @@ shrinks the footprint.
 
 ### Propose upstream (each deletes fork lines for good)
 
-- Kepubify rebuild recipe (the fork's 2026-11-19 Go 1.27.4 binaries were taken upstream byte for byte
-  on 2026-11-24, so there is no divergence): kepubify commit
-  `9546034bc023891af5ce30709de6ae2dcf264628`, `go get golang.org/x/sync@v0.24.0
-golang.org/x/text@v0.43.0`, then `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"
-./cmd/kepubify` per target (`GOARM=7` for linux-arm). Reuse it if a Go CVE fails Trivy before
-  upstream rebuilds.
+- Kepubify rebuild recipe. The six binaries in `server/bin/kepubify/` were rebuilt with Go 1.27.5 on
+  2026-12-16 for five Go CVEs that fail Trivy, so they differ from upstream's Go 1.27.4 ones; take upstream's
+  once it rebuilds with 1.27.5 or later. Recipe: kepubify commit `9546034bc023891af5ce30709de6ae2dcf264628`,
+  `go get golang.org/x/sync@v0.24.0 golang.org/x/text@v0.43.0`, then
+  `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" ./cmd/kepubify` per target (`GOARM=7` for linux-arm).
+- `Dockerfile`: `'sqlite-libs>=3.54.1-r1'` in the runtime `apk add` (2026-12-16, CVE-2026-119586). The build
+  fails instead of reusing a layer with the old package. Drop it when the base image moves past that version.
 - `client/src/features/book/components/BookListRow.vue`: one line, `:frame-aspect-ratio="coverAspectRatio"`
   on the row's `BookCoverArtwork` (2026-11-19). Upstream sizes the list row's cover box from the book's
   own ratio but lets the artwork fall back to the library's, so a 2/3 cover in a square-cover library is
