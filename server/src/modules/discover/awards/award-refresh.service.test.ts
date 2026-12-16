@@ -5,11 +5,18 @@ import type { DiscoverCoverCheck } from '../pipeline/cover-check';
 import { DiscoverSourceError } from '../providers/discover-source';
 import { unmatchedAwardItem, type AwardMatcherService } from './award-matcher.service';
 import type { AwardBook } from './award-parser';
-import { AwardRefreshService, HISTORY_TICK_BUDGET_MS } from './award-refresh.service';
+import { AwardRefreshService, HISTORY_TICK_BUDGET_MS, LOOKUP_SPACING_MS, LOOKUPS_AT_ONCE, OUTAGE_IN_A_ROW } from './award-refresh.service';
 import type { AwardItem, AwardStoreRepository, ClaimedAwardYear, StoredAward } from './award-store.repository';
 import { bookDetail, bookDue, nextAttempt, yearFromLatest } from './award-year';
 import type { AwardId } from './award.config';
 import type { WikipediaClient } from './wikipedia.client';
+
+const pause = vi.hoisted(() => vi.fn<(ms: number) => Promise<void>>(() => Promise.resolve()));
+vi.mock('node:timers/promises', () => ({ setTimeout: pause }));
+
+// Captured before the timers are faked.
+const realSetImmediate = setImmediate;
+const nextTurn = () => new Promise<void>((resolve) => realSetImmediate(resolve));
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -334,16 +341,153 @@ describe('AwardRefreshService', () => {
       expect(store.save).toHaveBeenCalledOnce();
     });
 
-    it('attempts one year and records progress before starting the next book', async () => {
-      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+    it('attempts one year and saves each book on its own', async () => {
+      const { service, store } = setup({ claims: sharedClaims([]) });
       const year = claim();
       store.takeHistoryDue.mockResolvedValueOnce(year);
       await service.tick();
       expect(store.takeHistoryDue).toHaveBeenNthCalledWith(1, now);
       expect(store.saveHistoryProgress).toHaveBeenCalledTimes(3);
-      expect(store.saveHistoryProgress.mock.invocationCallOrder[0]).toBeLessThan(matcher.match.mock.invocationCallOrder[1]);
       expect(year.details).toEqual(books.map((book) => bookDetail(matchedItem(book), now)));
       expect(store.releaseHistory).toHaveBeenCalledExactlyOnceWith(year, now);
+    });
+
+    it('gives the year back on shutdown after the save in progress, then stops', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const year = claim({ books: [winner, ...Array(8).fill(second)], details: Array(9).fill(null) });
+      store.takeHistoryDue.mockResolvedValue(year);
+      let finishSave!: (saved: boolean) => void;
+      store.saveHistoryProgress.mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)));
+      const run = service.tick();
+      await vi.waitFor(() => expect(store.saveHistoryProgress).toHaveBeenCalledOnce());
+      const stopped = service.onModuleDestroy();
+      await Promise.resolve();
+      expect(store.releaseHistory).not.toHaveBeenCalled();
+      finishSave(true);
+      let released = false;
+      store.releaseHistory.mockImplementationOnce(async () => {
+        await nextTurn();
+        released = true;
+      });
+      await stopped;
+      expect(released).toBe(true);
+      await run;
+      expect(store.releaseHistory).toHaveBeenCalledExactlyOnceWith(year, expect.any(Date));
+      expect(store.saveHistoryProgress).toHaveBeenCalledOnce();
+      expect(matcher.match.mock.calls.length).toBeLessThan(9);
+      await service.tick();
+      expect(store.takeHistoryDue).toHaveBeenCalledOnce();
+    });
+
+    it('releases on shutdown without waiting for a provider, and saves nothing after it', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      store.takeHistoryDue.mockResolvedValue(claim({ books: [winner], details: [null] }));
+      let answer!: () => void;
+      matcher.match.mockImplementationOnce((book) => new Promise((resolve) => (answer = () => resolve({ ...matchedItem(book), failed: false }))));
+      const run = service.tick();
+      await vi.waitFor(() => expect(matcher.match).toHaveBeenCalledOnce());
+      await service.onModuleDestroy();
+      expect(store.releaseHistory).toHaveBeenCalledOnce();
+      answer();
+      await run;
+      expect(store.saveHistoryProgress).not.toHaveBeenCalled();
+      expect(store.releaseHistory).toHaveBeenCalledOnce();
+    });
+
+    it('gives back a year claimed while shutting down', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      let give!: (year: ClaimedAwardYear) => void;
+      store.takeHistoryDue.mockReturnValueOnce(new Promise((resolve) => (give = resolve)));
+      const run = service.tick();
+      await vi.waitFor(() => expect(store.takeHistoryDue).toHaveBeenCalledOnce());
+      const stopped = service.onModuleDestroy();
+      give(claim());
+      await stopped;
+      expect(store.releaseHistory).toHaveBeenCalledOnce();
+      await run;
+      expect(matcher.match).not.toHaveBeenCalled();
+      expect(store.releaseHistory).toHaveBeenCalledOnce();
+    });
+
+    it('keeps nothing of finished claims and saves', async () => {
+      const { service, store } = setup({ claims: sharedClaims([]) });
+      store.takeHistoryDue.mockResolvedValueOnce(claim());
+      await service.tick();
+      await expect((service as unknown as { writes: Promise<unknown> }).writes).resolves.toBeUndefined();
+    });
+
+    it('gives back a newest award claimed while shutting down, without refreshing it', async () => {
+      const { service, store, wikipedia } = setup();
+      let give!: (id: AwardId) => void;
+      store.takeDue.mockReturnValueOnce(new Promise((resolve) => (give = resolve)));
+      const run = service.tick();
+      await vi.waitFor(() => expect(store.takeDue).toHaveBeenCalledOnce());
+      const stopped = service.onModuleDestroy();
+      give('hugo');
+      await Promise.all([stopped, run]);
+      expect(store.recordFailure).toHaveBeenCalledExactlyOnceWith('hugo', expect.any(Date));
+      expect(wikipedia.wikitext).not.toHaveBeenCalled();
+      expect(store.takeHistoryDue).not.toHaveBeenCalled();
+    });
+
+    it('makes an award refresh cut off by shutdown due again at once', async () => {
+      const { service, store, wikipedia } = setup();
+      wikipedia.wikitext.mockReturnValueOnce(new Promise(() => undefined));
+      void service.tick();
+      await vi.waitFor(() => expect(wikipedia.wikitext).toHaveBeenCalledOnce());
+      await service.onModuleDestroy();
+      expect(store.recordFailure).toHaveBeenCalledExactlyOnceWith('hugo', new Date());
+      expect(store.releaseHistory).not.toHaveBeenCalled();
+    });
+
+    it('looks up a few books at once and saves them one at a time', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const listed = Array.from({ length: 7 }, (_, n) => ({ ...winner, title: `Book ${n}` }));
+      store.takeHistoryDue.mockResolvedValueOnce(claim({ books: listed, details: listed.map(() => null) }));
+      const running = { lookups: 0, mostLookups: 0, saves: 0, mostSaves: 0 };
+      matcher.match.mockImplementation(async (book) => {
+        running.mostLookups = Math.max(running.mostLookups, ++running.lookups);
+        await nextTurn();
+        running.lookups--;
+        return { ...matchedItem(book), failed: false };
+      });
+      store.saveHistoryProgress.mockImplementation(async () => {
+        running.mostSaves = Math.max(running.mostSaves, ++running.saves);
+        await Promise.resolve();
+        running.saves--;
+        return true;
+      });
+      await service.tick();
+      expect(running).toEqual({ lookups: 0, mostLookups: LOOKUPS_AT_ONCE, saves: 0, mostSaves: 1 });
+      expect(store.saveHistoryProgress).toHaveBeenCalledTimes(7);
+    });
+
+    it('starts no more lookups and releases the year when a save fails', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const listed = Array.from({ length: 9 }, (_, n) => ({ ...winner, title: `Book ${n}` }));
+      store.takeHistoryDue.mockResolvedValueOnce(claim({ books: listed, details: listed.map(() => null) }));
+      store.saveHistoryProgress.mockRejectedValue(new Error('Database gone'));
+      await service.tick();
+      expect(store.saveHistoryProgress).toHaveBeenCalledOnce();
+      expect(matcher.match).toHaveBeenCalledTimes(LOOKUPS_AT_ONCE);
+      expect(store.releaseHistory).toHaveBeenCalledOnce();
+    });
+
+    it('starts provider lookups no closer together than Hardcover allows, and does not wait for a reused match', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const reused = matchedItem(second);
+      store.latestCatalog.mockResolvedValue([{ awardId: 'nebula', year: 2026, books: [second] }]);
+      store.find.mockResolvedValue(stored({ awardId: 'nebula', items: [reused] }));
+      store.takeHistoryDue.mockResolvedValueOnce(claim());
+      const startedAt: number[] = [];
+      matcher.match.mockImplementation((book) => {
+        startedAt.push(Date.now());
+        return Promise.resolve({ ...matchedItem(book), failed: false });
+      });
+      pause.mockClear().mockImplementationOnce((ms) => Promise.resolve(void vi.advanceTimersByTime(ms)));
+      await service.tick();
+      expect(startedAt).toEqual([now.getTime(), now.getTime() + LOOKUP_SPACING_MS]);
+      expect(pause).toHaveBeenCalledExactlyOnceWith(LOOKUP_SPACING_MS, undefined, { ref: false });
     });
 
     it('takes further older years in the same tick until its time is used', async () => {
@@ -634,6 +778,17 @@ describe('AwardRefreshService', () => {
       store.takeHistoryDue.mockResolvedValueOnce(claim({ details: [failed, failed, null] }));
       await service.tick();
       expect(matcher.match.mock.calls.map(([{ title }]) => title)).toEqual([third.title, winner.title, second.title]);
+    });
+
+    it('pauses when the providers go down partway through a run', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const listed = Array.from({ length: 40 }, (_, n) => ({ ...winner, title: `Book ${n}` }));
+      store.takeHistoryDue.mockResolvedValueOnce(claim({ books: listed, details: listed.map(() => null) }));
+      matcher.match.mockRejectedValue(new Error('Providers unavailable')).mockResolvedValueOnce({ ...matchedItem(winner), failed: false });
+      await service.tick();
+      expect(store.saveHistoryProgress).toHaveBeenCalledTimes(1 + OUTAGE_IN_A_ROW);
+      expect(store.saveHistoryProgress.mock.calls.at(-1)![2]).toEqual(new Date(now.getTime() + DAY));
+      expect(store.takeHistoryDue).toHaveBeenCalledOnce();
     });
 
     it('carries on past one failed lookup when another book is found', async () => {

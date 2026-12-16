@@ -1,6 +1,6 @@
 import { MetadataProviderKey, type MetadataCandidate, type MetadataField } from '@bookorbit/types';
 import { Logger } from '@nestjs/common';
-import { from } from 'rxjs';
+import { from, Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestExecutor } from '../../metadata-cache/test-helpers';
@@ -13,7 +13,7 @@ import { workKey } from '../pipeline/work-identity';
 import { AwardMatcherService, unmatchedItem } from './award-matcher.service';
 import type { AwardBook } from './award-parser';
 
-const { AMAZON, AUDIBLE, COMICVINE, GOODREADS, GOOGLE, HARDCOVER, OPEN_LIBRARY } = MetadataProviderKey;
+const { AMAZON, AUDIBLE, COMICVINE, GOODREADS, GOOGLE, HARDCOVER, ITUNES, KOBO, OPEN_LIBRARY } = MetadataProviderKey;
 const BOOK: AwardBook = { title: 'The Everlasting', authors: ['Alix E. Harrow'], result: 'winner' };
 
 function found(provider: MetadataProviderKey, fields: Partial<MetadataCandidate> = {}): MetadataSearchEvent {
@@ -148,6 +148,62 @@ describe('AwardMatcherService', () => {
     const matcher = new AwardMatcherService({ search }, { getGlobal: () => Promise.resolve(preferences) }, { all: () => providers });
     await matcher.matchTitle(BOOK, unmatchedItem(BOOK, { kind: 'list', listTitle: 'NPR', otherListCount: 0 }));
     expect(search).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: BOOK.title }), [AUDIBLE, 'hardcover', GOOGLE]);
+  });
+
+  describe('the slow and tightly limited providers', () => {
+    const complete = { coverUrl: 'https://audible.test/c.jpg', description: 'A knight.', audibleId: 'B0DXYZ1234' };
+    const withProviders = (fast: MetadataSearchEvent[], slow: MetadataSearchEvent[]) => {
+      const search = vi.fn<MetadataFetchService['search']>((_params, keys) => from(keys?.includes(AMAZON) ? slow : fast));
+      const preferences = new MetadataPreferenceResolver().getDefaultPreferences();
+      const providers = { all: () => [AUDIBLE, AMAZON, ITUNES, KOBO, GOOGLE].map((key) => ({ key })) } as unknown as ProviderRegistry;
+      return { search, matcher: new AwardMatcherService({ search }, { getGlobal: () => Promise.resolve(preferences) }, providers) };
+    };
+
+    it('are not asked once the others gave a cover, a description and an ID', async () => {
+      const { search, matcher } = withProviders([found(AUDIBLE, complete)], [found(AMAZON)]);
+      expect(await matcher.match(BOOK)).toMatchObject({ matched: true, failed: false, item: { coverUrl: complete.coverUrl } });
+      expect(search.mock.calls.map(([, keys]) => keys)).toEqual([[AUDIBLE, GOOGLE]]);
+    });
+
+    it.each([
+      ['no match', []],
+      ['no cover', [found(AUDIBLE, { ...complete, coverUrl: undefined })]],
+      ["only Google's cover", [found(GOOGLE, { ...complete, coverUrl: 'https://books.google.com/books/content?id=abc' })]],
+      ['no description', [found(AUDIBLE, { ...complete, description: undefined })]],
+      ['no ID', [found(AUDIBLE, { ...complete, audibleId: undefined })]],
+    ])('fill the gap when the others gave %s', async (_gap, fast) => {
+      const amazon = { coverUrl: 'https://amazon.test/c.jpg', description: 'From Amazon.', isbn13: '9780316565042' };
+      const { search, matcher } = withProviders(fast, [found(AMAZON, amazon)]);
+      const { item, matched } = await matcher.match(BOOK);
+      expect(search.mock.calls.map(([, keys]) => keys)).toEqual([
+        [AUDIBLE, GOOGLE],
+        [AMAZON, ITUNES, KOBO],
+      ]);
+      expect(matched).toBe(true);
+      expect(item.coverUrl).toMatch(/audible|amazon/);
+      expect(item.description).toBeTruthy();
+      expect(item.audibleId ?? item.isbn13).toBeTruthy();
+    });
+
+    it('are asked for one book at a time, and again after one failed', async () => {
+      const { search, matcher } = withProviders([], []);
+      const answers: Subject<MetadataSearchEvent>[] = [];
+      search.mockImplementation((_params, keys) => {
+        if (!keys?.includes(AMAZON)) return from([]);
+        answers.push(new Subject());
+        return answers.at(-1)!;
+      });
+      const first = matcher.match(BOOK);
+      const other = matcher.match({ ...BOOK, title: 'Shroud' });
+      await vi.waitFor(() => expect(answers).toHaveLength(1));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(answers).toHaveLength(1);
+      answers[0].error(new Error('Amazon is down'));
+      await expect(first).rejects.toThrow('Amazon is down');
+      await vi.waitFor(() => expect(answers).toHaveLength(2));
+      answers[1].complete();
+      await expect(other).resolves.toMatchObject({ matched: false });
+    });
   });
 
   it('merges two providers under the title and authors of the award page', async () => {

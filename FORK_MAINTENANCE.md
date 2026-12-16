@@ -2221,7 +2221,7 @@ client name. Enabled metadata providers other than Goodreads get titles and auth
 is skipped, and only ISBNs starting 978-0, 978-1 or 979-8 are taken, since these awards are for books
 published in English.
 
-Each minute a job claims at most one due award with a one-hour lease and `for update skip locked`,
+Each minute a job claims at most one due award with a 15-minute lease and `for update skip locked`,
 so several server instances never refresh the same one. It claims nothing unless someone opened
 Discover in the last 30 days. An award is due again in a week, in a day while a book is unmatched or
 a provider failed during its search, and in six hours after a failure. A failed fetch, an incomplete
@@ -2240,8 +2240,9 @@ accepted rollback removes historical rows at or above the accepted year. Each ac
 keeps the details and retry state for unchanged works.
 
 Historical lookups run only after the newest-result claim finds no due work. A transaction advisory
-lock coordinates both claim paths. The active newest claims and the historical one-hour lease prevent
-overlap across instances. Historical claims run one year at a time, years with a book never looked up
+lock coordinates both claim paths. The active newest claims and the historical 15-minute lease prevent
+overlap across instances. Each saved book renews the historical lease, and shutdown gives back the work in hand, since a
+lease left behind stops every award lookup. Historical claims run one year at a time, years with a book never looked up
 first (newest year first), then the year due longest, and use the same recent-view rule as newest refreshes.
 A released year waits at least ten minutes before its next claim, whatever state it was left in, and a
 year that caused a pause waits a further day after it, so no year can hold up the others.
@@ -2251,7 +2252,13 @@ next attempt under the held lease. Complete matches are done, provider failures 
 and genuine misses after 30 days. A match from another award is reused. A cover
 judged a placeholder is remembered as `rejectedCovers` in the book's details, so it comes back neither
 from another award nor from a new lookup. A partial match carries its details into the next retry.
-Historical lookups pause for a day only when three or more lookups in one tick fail with none found;
+Up to four books are looked up at once, starting at least 1.5 seconds
+apart, since Hardcover allows 60 searches a minute; their saves go one at a time, because each renews the lease. A run
+takes years for five minutes. Apple (about 20 searches a minute), Amazon and Kobo (about ten seconds a book) are asked,
+one book at a time, only when the other providers leave a book without a match, a cover other than Google's, a
+description or an ID. List books do the same. So a user who ranks Amazon or Kobo first gets another provider's cover when those
+others are complete.
+Historical lookups pause for a day only when three or more lookups in one run fail with none found, or ten fail in a row;
 a single failed book waits for its own retry. A claimed year with nothing due yet (a cover waiting out
 its retry time) has its next attempt moved forward, so it is not claimed again at once. The startup
 pass that makes years with unchecked covers due skips covers still inside their retry time.

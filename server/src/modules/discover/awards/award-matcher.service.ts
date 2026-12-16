@@ -4,7 +4,7 @@ import { firstValueFrom, toArray } from 'rxjs';
 
 import { canonicalIsbn13 } from '../../../common/text-match/isbn-normalize';
 import { ProviderRegistry } from '../../metadata-fetch/provider-registry';
-import { MetadataFetchService } from '../../metadata-fetch/metadata-fetch.service';
+import { MetadataFetchService, type MetadataSearchEvent } from '../../metadata-fetch/metadata-fetch.service';
 import { htmlToPlainText } from '../../../common/utils/html-to-text.utils';
 import { MetadataPreferencesService } from '../../metadata-preferences/metadata-preferences.service';
 import type { ListBook } from '../lists/list-book';
@@ -13,12 +13,16 @@ import { knownYear } from '../pipeline/listed-year';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import { sameWork, workKey, workTitleParts, type WorkRef } from '../pipeline/work-identity';
 import { normalizeDiscoverAsin } from '../providers/audible-similar.client';
-import { DiscoverCoverCheck } from '../pipeline/cover-check';
+import { coverSearched, DiscoverCoverCheck } from '../pipeline/cover-check';
 import type { AwardBook } from './award-parser';
 import { AWARD_LANGUAGE } from './award.config';
 
 // The registration groups for books published in English: 978-0, 978-1 and 979-8.
 const ENGLISH_ISBN = /^(?:978[01]|9798)/;
+
+// Amazon and Kobo open one page per result, about ten seconds a book, and Apple allows only about 20 searches a minute.
+// The others alone complete nearly every book.
+const SLOW_PROVIDERS = new Set<MetadataProviderKey>([MetadataProviderKey.AMAZON, MetadataProviderKey.ITUNES, MetadataProviderKey.KOBO]);
 
 const COMPANION = /\b(?:study guide|summary|analysis|workbook|graphic novel|preview|sampler|sneak peek|excerpt)\b/i;
 const NOVEL_SUFFIX = /[\s:,-]+a novel$/i;
@@ -84,6 +88,8 @@ export interface MatchResult {
 
 @Injectable()
 export class AwardMatcherService {
+  private slowSearch: Promise<unknown> = Promise.resolve();
+
   constructor(
     @Inject(MetadataFetchService) private readonly metadata: Pick<MetadataFetchService, 'search'>,
     @Inject(MetadataPreferencesService) private readonly preferences: Pick<MetadataPreferencesService, 'getGlobal'>,
@@ -96,21 +102,36 @@ export class AwardMatcherService {
   }
 
   async matchTitle(book: WorkRef, fallback: BuiltItem, rejectedCovers: string[] = []): Promise<MatchResult> {
-    const { fields } = await this.preferences.getGlobal();
     const params = {
       title: book.title,
       author: book.authors[0],
       mediaKind: 'ebook' as const,
       includeAudiobookProviders: true,
     };
-    // List and award books alike ask every installed provider, so a cover one lacks another may have.
+    // List and award books alike may ask every installed provider, so a cover one lacks another may have.
     const keys = this.providers
       ?.all()
       .map(({ key }) => key)
       .filter((key) => key !== MetadataProviderKey.GOODREADS);
-    const search = keys ? this.metadata.search(params, keys) : this.metadata.search(params);
-    const events = await firstValueFrom(search.pipe(toArray()));
+    const search = (from?: MetadataProviderKey[]) =>
+      firstValueFrom((from ? this.metadata.search(params, from) : this.metadata.search(params)).pipe(toArray()));
+    if (!keys) return this.merge(book, fallback, rejectedCovers, await search());
 
+    const slow = keys.filter((key) => SLOW_PROVIDERS.has(key));
+    const events = await search(keys.filter((key) => !SLOW_PROVIDERS.has(key)));
+    const result = await this.merge(book, fallback, rejectedCovers, events);
+    const { coverUrl, description, audibleId, isbn13 } = result.item;
+    // Google's cover is a last resort, so another is still worth asking for.
+    const complete = result.matched && !coverSearched(coverUrl) && !!description && !!(audibleId || isbn13);
+    if (complete || !slow.length) return result;
+    // One book at a time, however many are looked up at once.
+    const more = this.slowSearch.then(() => search(slow));
+    this.slowSearch = more.catch(() => undefined);
+    return this.merge(book, fallback, rejectedCovers, [...events, ...(await more)]);
+  }
+
+  private async merge(book: WorkRef, fallback: BuiltItem, rejectedCovers: string[], events: MetadataSearchEvent[]): Promise<MatchResult> {
+    const { fields } = await this.preferences.getGlobal();
     const accepted = events
       .flatMap((event) => (event.kind === 'candidate' && isSameBook(event.candidate, book) ? [event.candidate] : []))
       // Providers answer in any order, so those a field's rule leaves out need a fixed one.

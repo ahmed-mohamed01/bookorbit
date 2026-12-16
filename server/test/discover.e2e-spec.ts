@@ -878,7 +878,11 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     await expect(second.takeDue(now)).resolves.toBeNull();
     await first.recordFailure('hugo', later);
     active.details[0] = bookDetail(matched, now);
-    await expect(first.saveHistoryProgress(active, now)).resolves.toBe(true);
+    const claimedUntil = active.leaseUntil;
+    const savedAt = new Date(now.getTime() + 60 * 1000);
+    await expect(first.saveHistoryProgress(active, savedAt)).resolves.toBe(true);
+    expect(active.leaseUntil.getTime() - claimedUntil.getTime()).toBe(60 * 1000);
+    await expect(second.takeHistoryDue(claimedUntil)).resolves.toBeNull();
 
     const afterLease = new Date(now.getTime() + hour);
     const resumed = (await second.takeHistoryDue(afterLease))!;

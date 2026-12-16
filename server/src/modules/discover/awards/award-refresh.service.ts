@@ -1,6 +1,7 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import { Interval } from '@nestjs/schedule';
+import { setTimeout as pause } from 'node:timers/promises';
 
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { appConfig } from '../../../config/config';
@@ -26,8 +27,12 @@ import { WikipediaClient } from './wikipedia.client';
 
 interface HistoryLookups {
   failed: number;
+  failedInARow: number;
   total: number;
 }
+
+// Providers that go down partway through a run. Higher than for a run with nothing found, as a few unknown books in a row are normal.
+export const OUTAGE_IN_A_ROW = 10;
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -35,9 +40,12 @@ const RETRY_MS = 6 * HOUR_MS;
 const UNMATCHED_INTERVAL_MS = 24 * HOUR_MS;
 const REFRESH_INTERVAL_MS = 7 * 24 * HOUR_MS;
 const OLDER_YEAR_WAIT_MS = 7 * 24 * HOUR_MS;
-// Older years take turns until this much of the minute is used, so a backfill over decades of
-// awards finishes in hours, not days. Provider throttling backs off on its own and ticks never overlap.
-export const HISTORY_TICK_BUDGET_MS = 45_000;
+// Older years take turns for this long, and a year begun is finished. Ticks never overlap, so a budget near the minute
+// would leave much of the next one idle. A newest result that falls due waits at most this long and one year.
+export const HISTORY_TICK_BUDGET_MS = 5 * MINUTE_MS;
+// Hardcover allows 60 searches a minute, the lowest limit of the providers asked for every book. This leaves it a third for the rest of the app.
+export const LOOKUP_SPACING_MS = 1_500;
+export const LOOKUPS_AT_ONCE = 4;
 
 /**
  * Whether a newer year on the page can be believed. The saved winner, still under its own year, proves the years
@@ -52,10 +60,16 @@ function followsSaved([newest, ...earlier]: AwardResult[], saved: StoredAward): 
 }
 
 @Injectable()
-export class AwardRefreshService {
+export class AwardRefreshService implements OnModuleDestroy {
   private readonly logger = new Logger(AwardRefreshService.name);
   private running = false;
   private coverChecksScheduled = false;
+  private stopping = false;
+  private nextLookupAt = 0;
+  private activeAward?: AwardId;
+  private activeYear?: ClaimedAwardYear;
+  /** Every claim, save and release so far, so a shutdown can wait for those still running. */
+  private writes: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly store: AwardStoreRepository,
@@ -65,9 +79,51 @@ export class AwardRefreshService {
     @Inject(DiscoverCoverCheck) private readonly covers: Pick<DiscoverCoverCheck, 'verdict'>,
   ) {}
 
+  /** Gives back the work in hand, or its lease would stop every award lookup after the restart until it ran out. */
+  async onModuleDestroy(): Promise<void> {
+    this.stopping = true;
+    const startedAt = Date.now();
+    try {
+      // A claim may still arrive, and a save renews the lease the release has to match.
+      await this.writes;
+      const id = this.activeAward;
+      this.activeAward = undefined;
+      if (id) await this.store.recordFailure(id, new Date());
+      await this.releaseYear();
+      // The run itself may have started the release.
+      await this.writes;
+    } catch (error) {
+      this.logFailure('discover.award_refresh', startedAt, error, 'Could not give back an award on shutdown');
+    }
+  }
+
+  private track<T>(write: Promise<T>): Promise<T> {
+    // Resolves to nothing, or every earlier result would stay in memory.
+    this.writes = Promise.allSettled([this.writes, write]).then(() => undefined);
+    return write;
+  }
+
+  private async claimAward(now: Date): Promise<AwardId | null> {
+    if (this.stopping) return null;
+    const id = await this.track(this.store.takeDue(now).then((due) => (this.activeAward = due ?? undefined)));
+    return (!this.stopping && id) || null;
+  }
+
+  private async claimYear(): Promise<ClaimedAwardYear | null> {
+    if (this.stopping) return null;
+    const year = await this.track(this.store.takeHistoryDue(new Date()).then((due) => (this.activeYear = due ?? undefined)));
+    return (!this.stopping && year) || null;
+  }
+
+  private async releaseYear(): Promise<void> {
+    const year = this.activeYear;
+    this.activeYear = undefined;
+    if (year) await this.track(this.store.releaseHistory(year, new Date()));
+  }
+
   @Interval(MINUTE_MS)
   async tick(): Promise<void> {
-    if (this.app.nodeEnv === 'test' || this.running) return;
+    if (this.app.nodeEnv === 'test' || this.running || this.stopping) return;
     this.running = true;
     const startedAt = Date.now();
     try {
@@ -75,12 +131,12 @@ export class AwardRefreshService {
         await this.store.scheduleCoverChecks(new Date(startedAt));
         this.coverChecksScheduled = true;
       }
-      const id = await this.store.takeDue(new Date(startedAt));
+      const id = await this.claimAward(new Date(startedAt));
       if (id) await this.refresh(id);
       else {
-        const lookups: HistoryLookups = { failed: 0, total: 0 };
-        while (Date.now() - startedAt < HISTORY_TICK_BUDGET_MS) {
-          const year = await this.store.takeHistoryDue(new Date());
+        const lookups: HistoryLookups = { failed: 0, failedInARow: 0, total: 0 };
+        while (!this.stopping && Date.now() - startedAt < HISTORY_TICK_BUDGET_MS) {
+          const year = await this.claimYear();
           if (!year) break;
           if (await this.enrichHistory(year, lookups)) break;
         }
@@ -102,7 +158,10 @@ export class AwardRefreshService {
       );
     } catch (error) {
       this.logFailure('discover.award_refresh', startedAt, error, 'Could not refresh the award', id);
-      await this.store.recordFailure(id, new Date(Date.now() + RETRY_MS));
+      // Once stopped, the award was already made due again.
+      if (!this.stopping) await this.store.recordFailure(id, new Date(Date.now() + RETRY_MS));
+    } finally {
+      this.activeAward = undefined;
     }
   }
 
@@ -157,7 +216,7 @@ export class AwardRefreshService {
       due.sort((a, b) => Number(!!details[a.index]) - Number(!!details[b.index]));
       // Moves the year's next attempt forward, or the claim would come straight back with nothing to do.
       if (!due.length) {
-        await this.store.saveHistoryProgress(claim, new Date());
+        await this.saveProgress(claim, new Date());
         return false;
       }
       this.logger.debug(`[discover.award_history] [start] awardId=${awardId} year=${year} books=${due.length} - award year lookup started`);
@@ -168,21 +227,41 @@ export class AwardRefreshService {
       const saved = yearItems(claim);
       let searched = 0;
       let outage = false;
-      for (const { book, index } of due) {
-        if (Date.now() >= claim.leaseUntil.getTime()) break;
-        const found = await this.detailsFor(awardId, book, reusable, !details[index], details[index]?.rejectedCovers);
+      let ended = false;
+      const save = async (index: number, found: AwardItem): Promise<void> => {
+        if (ended) return;
         const kept = saved[index].matched
           ? { ...found, item: withEarlierDetails(found.item, saved[index].item, coverJudged(saved[index])), matched: true }
           : found;
         const now = new Date();
         details[index] = bookDetail(kept, now);
         lookups.total++;
-        if (found.failed && !found.matched) lookups.failed++;
+        if (found.failed && !found.matched) {
+          lookups.failed++;
+          lookups.failedInARow++;
+        } else lookups.failedInARow = 0;
         // One unknown book is not an outage; several failing with none found in the same tick are.
-        outage = lookups.failed >= OUTAGE_LOOKUPS && lookups.failed === lookups.total;
-        if (!(await this.store.saveHistoryProgress(claim, now, outage ? new Date(now.getTime() + AWARD_DAY_MS) : undefined))) break;
-        searched++;
-        if (outage) break;
+        outage = (lookups.failed >= OUTAGE_LOOKUPS && lookups.failed === lookups.total) || lookups.failedInARow >= OUTAGE_IN_A_ROW;
+        if (await this.saveProgress(claim, now, outage ? new Date(now.getTime() + AWARD_DAY_MS) : undefined)) searched++;
+        else ended = true;
+        if (outage) ended = true;
+      };
+      // Each save renews the lease the next one has to match, so they go one at a time.
+      let saves = Promise.resolve();
+      const queue = [...due];
+      const work = async (): Promise<void> => {
+        while (!ended && !this.stopping && Date.now() < claim.leaseUntil.getTime()) {
+          const next = queue.shift();
+          if (!next) return;
+          const { book, index } = next;
+          const found = await this.detailsFor(awardId, book, reusable, !details[index], details[index]?.rejectedCovers);
+          await (saves = saves.then(() => save(index, found)));
+        }
+      };
+      try {
+        await Promise.all(Array.from({ length: LOOKUPS_AT_ONCE }, work));
+      } finally {
+        ended = true;
       }
       this.logger.debug(
         `[discover.award_history] [end] awardId=${awardId} year=${year} durationMs=${Date.now() - startedAt} processed=${searched} outage=${outage} - award year lookup finished`,
@@ -192,8 +271,13 @@ export class AwardRefreshService {
       this.logFailure('discover.award_history', startedAt, error, 'Could not save award year details', awardId, year);
       return false;
     } finally {
-      await this.store.releaseHistory(claim, new Date());
+      await this.releaseYear();
     }
+  }
+
+  private saveProgress(...progress: Parameters<AwardStoreRepository['saveHistoryProgress']>): Promise<boolean> {
+    if (this.stopping) return Promise.resolve(false);
+    return this.track(this.store.saveHistoryProgress(...progress));
   }
 
   /** Judges a saved cover once. A placeholder is dropped, so the book is looked up again for another one. */
@@ -229,7 +313,7 @@ export class AwardRefreshService {
         };
       else details[index] = { ...rest, coverRetryAt: retryCoverCheckAt(Date.now()) };
     }
-    return !changed || this.store.saveHistoryProgress(claim, new Date());
+    return !changed || this.saveProgress(claim, new Date());
   }
 
   private async reusable(id: AwardId, books: AwardBook[]): Promise<AwardItem[]> {
@@ -282,6 +366,11 @@ export class AwardRefreshService {
   }
 
   private async match(id: AwardId, book: AwardBook, rejectedCovers?: string[]): Promise<AwardItem> {
+    // The turn is taken before waiting, so lookups running side by side cannot take the same one.
+    const turn = Math.max(Date.now(), this.nextLookupAt);
+    this.nextLookupAt = turn + LOOKUP_SPACING_MS;
+    const wait = turn - Date.now();
+    if (wait > 0) await pause(wait, undefined, { ref: false });
     const startedAt = Date.now();
     try {
       const { item, matched, failed, coverChecked } = await (rejectedCovers ? this.matcher.match(book, rejectedCovers) : this.matcher.match(book));

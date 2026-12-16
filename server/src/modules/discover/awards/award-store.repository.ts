@@ -21,7 +21,8 @@ import {
 import type { AwardBook } from './award-parser';
 import { AWARD_LANGUAGE, AWARDS, type AwardId } from './award.config';
 
-const CLAIM_LEASE_MS = 60 * 60 * 1000;
+/** A held lease stops every other award lookup, so one left by a process that died must end soon. Saving a book renews it. */
+export const CLAIM_LEASE_MS = 15 * 60 * 1000;
 /** Whatever state a year is left in, it waits this long, so it cannot hold up the others. */
 export const HISTORY_RECLAIM_MS = 10 * 60 * 1000;
 const ids = AWARDS.map(({ id }) => id);
@@ -193,12 +194,15 @@ export class AwardStoreRepository {
     });
   }
 
+  /** Saves the year's details and renews the claim's lease. Returns false when another process holds the year. */
   async saveHistoryProgress(claim: ClaimedAwardYear, now: Date, outageUntil?: Date): Promise<boolean> {
     const table = discoverAwardYears;
+    const leaseUntil = new Date(now.getTime() + CLAIM_LEASE_MS);
     const rows = await this.db
       .update(table)
       .set({
         details: claim.details,
+        leaseUntil,
         // Others get a full day after the pause before the year that caused it, or it could cause each next one.
         nextAttemptAt: outageUntil ? new Date(outageUntil.getTime() + AWARD_DAY_MS) : nextAttempt(claim, now),
         ...(outageUntil ? { outageUntil } : {}),
@@ -212,7 +216,9 @@ export class AwardStoreRepository {
         ),
       )
       .returning({ year: table.year });
-    return rows.length > 0;
+    if (!rows.length) return false;
+    claim.leaseUntil = leaseUntil;
+    return true;
   }
 
   async releaseHistory({ awardId, year, leaseUntil }: ClaimedAwardYear, now: Date): Promise<void> {
