@@ -24,8 +24,11 @@ const { authorsText, reasonText, signalText } = useDiscoverLabels()
 const authors = computed(() => authorsText(props.book.authors))
 const why = computed(() => {
   const { reason, signals } = props.book
+  // Highly recommended names its awards and lists, which say more than the one result.
+  const text = reasonText(props.book, true)
+  if (text) return text
   if (reason?.kind === 'award') return t(reason.result === 'winner' ? 'discover.winner' : 'discover.awards.nominee')
-  return reasonText(props.book, true) ?? (signals?.[0] ? signalText(signals[0]) : null)
+  return signals?.[0] ? signalText(signals[0]) : null
 })
 const winner = computed(() => isAwardWinner(props.book))
 const detailLabel = computed(() => {

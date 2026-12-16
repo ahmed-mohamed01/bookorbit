@@ -30,6 +30,26 @@ describe('DiscoverIndexRow', () => {
     wrapper.unmount()
   })
 
+  it('names the awards of a Highly recommended book, and only the result on an award row', async () => {
+    const book = pick('Embassytown', { authors: ['China Mieville'], reason: { kind: 'award', result: 'nominee' } })
+    const wrapper = mount(DiscoverIndexRow, {
+      props: {
+        book: { ...book, sources: ['Locus SF winner 2012', 'Hugo nominee 2012'] },
+        density: 'compact',
+        square: true,
+        canRequest: true,
+        busy: false,
+        pending: null,
+      },
+      global: { stubs: { BookCoverPlaceholder: true, RouterLink: RouterLinkStub } },
+    })
+    expect(wrapper.text()).toContain('Locus SF winner 2012, Hugo nominee 2012')
+    expect(wrapper.text()).not.toContain('Nominee')
+    await wrapper.setProps({ book })
+    expect(wrapper.text()).toBe('EmbassytownChina MievilleNomineeRequest')
+    wrapper.unmount()
+  })
+
   it('uses the existing library action and marks a read book', () => {
     const wrapper = mount(DiscoverIndexRow, {
       props: {
