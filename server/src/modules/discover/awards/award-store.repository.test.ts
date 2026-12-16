@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../../db/schema';
 import { unmatchedAwardItem } from './award-matcher.service';
-import { AwardStoreRepository, type StoredAward } from './award-store.repository';
+import { AwardStoreRepository, HISTORY_RECLAIM_MS, type StoredAward } from './award-store.repository';
 import { bookDetail, yearItems } from './award-year';
 import { AWARDS } from './award.config';
 
@@ -140,7 +140,7 @@ describe('AwardStoreRepository', () => {
     expect(statement(4).sql).toBe('commit');
   });
 
-  it('only leases a pending historical year, with newest first and newest refreshes and outages taking precedence', async () => {
+  it('only leases a pending historical year, with never looked up books first, then the longest wait, and newest refreshes and outages taking precedence', async () => {
     const { store, query, statement } = setup();
     const row = { awardId: 'hugo', year: 2025, books: [book], details: [null] };
     query.mockImplementation(({ text }) =>
@@ -150,7 +150,11 @@ describe('AwardStoreRepository', () => {
     expect(statement(1).sql).toContain('pg_try_advisory_xact_lock');
     expect(statement(2).sql).toMatch(/next_attempt_at <= .*exists \(select 1 from "discover_user_state"/);
     expect(statement(2).sql).toContain('due_at = attempted_at + make_interval');
-    expect(statement(2).sql).toMatch(/lease_until > .*outage_until > .*order by year desc, award_id limit 1 for update skip locked/);
+    expect(statement(2).sql).toMatch(/set lease_until = \$\d+::timestamptz, next_attempt_at = \$\d+::timestamptz/);
+    expect(statement(2).params.slice(-2)).toEqual([leaseEnd.toISOString(), new Date(leaseEnd.getTime() + HISTORY_RECLAIM_MS).toISOString()]);
+    expect(statement(2).sql).toMatch(
+      /lease_until > .*outage_until > .*order by jsonb_path_exists\(details, '\$\[\*\] \? \(@ == null\)'\) desc, case when jsonb_path_exists\(details, '\$\[\*\] \? \(@ == null\)'\) then null else next_attempt_at end, year desc, award_id limit 1 for update skip locked/,
+    );
   });
 
   it('clears due after the last match and fences writes to the held lease', async () => {
@@ -161,7 +165,14 @@ describe('AwardStoreRepository', () => {
     await expect(store.saveHistoryProgress(claim, now)).resolves.toBe(true);
     expect(statement().params).toEqual([JSON.stringify(details), null, 'hugo', 2025, leaseEnd.toISOString()]);
     expect(statement().sql).toContain('"discover_award_years"."lease_until" > clock_timestamp()');
-    await store.releaseHistory(claim);
-    expect(statement(1).params).toEqual([null, 'hugo', 2025, leaseEnd.toISOString()]);
+    query.mockResolvedValueOnce({ rows: [[2025]] });
+    const pausedUntil = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    await store.saveHistoryProgress(claim, now, pausedUntil);
+    const dayAfterPause = new Date(pausedUntil.getTime() + 24 * 60 * 60 * 1000).toISOString();
+    expect(statement(1).params).toEqual(expect.arrayContaining([dayAfterPause, pausedUntil.toISOString()]));
+    await store.releaseHistory(claim, now);
+    const earliest = new Date(now.getTime() + HISTORY_RECLAIM_MS).toISOString();
+    expect(statement(2).params).toEqual([earliest, earliest, null, 'hugo', 2025, leaseEnd.toISOString()]);
+    expect(statement(2).sql).toMatch(/"next_attempt_at" = case when .*"next_attempt_at" < .* else .*"next_attempt_at" end/);
   });
 });

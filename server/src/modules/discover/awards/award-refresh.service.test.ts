@@ -343,7 +343,7 @@ describe('AwardRefreshService', () => {
       expect(store.saveHistoryProgress).toHaveBeenCalledTimes(3);
       expect(store.saveHistoryProgress.mock.invocationCallOrder[0]).toBeLessThan(matcher.match.mock.invocationCallOrder[1]);
       expect(year.details).toEqual(books.map((book) => bookDetail(matchedItem(book), now)));
-      expect(store.releaseHistory).toHaveBeenCalledExactlyOnceWith(year);
+      expect(store.releaseHistory).toHaveBeenCalledExactlyOnceWith(year, now);
     });
 
     it('takes further older years in the same tick until its time is used', async () => {
@@ -384,9 +384,9 @@ describe('AwardRefreshService', () => {
         covers.verdict.mockResolvedValue('placeholder');
         matcher.match.mockImplementation((book) => Promise.resolve({ item: unmatchedAwardItem(book), matched: true, failed: false }));
         await service.tick();
-        expect(matcher.match).toHaveBeenCalledExactlyOnceWith(winner);
+        expect(matcher.match).toHaveBeenCalledExactlyOnceWith(winner, [PLACEHOLDER]);
         expect(claimed.details[0]?.metadata?.coverUrl).toBeNull();
-        expect(claimed.details[0]).toMatchObject({ retryAt: null });
+        expect(claimed.details[0]).toMatchObject({ retryAt: null, rejectedCovers: [PLACEHOLDER] });
       });
 
       it('keeps a real cover and marks it judged', async () => {
@@ -514,6 +514,56 @@ describe('AwardRefreshService', () => {
       });
     });
 
+    describe('a cover judged too small that another award still holds', () => {
+      const SMALL = 'https://covers.test/small';
+      const saved = (state: object, coverUrl: string | null = SMALL) => {
+        const { metadata } = bookDetail(matchedItem(winner), now);
+        return { metadata: { ...metadata!, coverUrl }, retryAt: null, ...state };
+      };
+
+      /** The claims a store would give: the newest year with something due, as long as one is. */
+      function archive(details: object) {
+        const context = setup({ claims: sharedClaims([]) });
+        const { store, covers, matcher } = context;
+        const newest = claim({ awardId: 'nebula', year: 2022, books: [winner], details: [details as never] });
+        const older = claim({ awardId: 'nebula', year: 2010, books: [second], details: [null] });
+        const other = {
+          awardId: 'hugo' as const,
+          year: 2022,
+          books: [winner],
+          details: [saved({ coverRetryAt: new Date(now.getTime() + DAY).toISOString() })],
+        };
+        const claims: number[] = [];
+        store.takeHistoryDue.mockImplementation((at) => {
+          const due = [newest, older].find((entry) => {
+            const next = nextAttempt(entry, at);
+            return !!next && next <= at;
+          });
+          if (!due || claims.length >= 10) return Promise.resolve(null);
+          claims.push(due.year);
+          return Promise.resolve(due);
+        });
+        store.historyCatalog.mockResolvedValue([{ awardId: 'hugo', year: 2022, books: [winner] }]);
+        store.history.mockResolvedValue([other]);
+        covers.verdict.mockImplementation((url) => Promise.resolve(url === SMALL ? 'placeholder' : 'real'));
+        matcher.match.mockImplementation((book) => Promise.resolve({ ...matchedItem(book), failed: false }));
+        return { ...context, newest, older, claims };
+      }
+
+      it.each([
+        ['still unjudged', saved({})],
+        ['already dropped, with nothing remembered', saved({ coverChecked: 3, retryAt: now.toISOString() }, null)],
+      ])('stays away, and older years get their turn, from a saved book %s', async (_name, details) => {
+        const { service, newest, older, claims, matcher } = archive(details);
+        await service.tick();
+        expect(claims.length).toBeLessThan(5);
+        expect(claims).toContain(2010);
+        expect(older.details[0]?.metadata).not.toBeNull();
+        expect(newest.details[0]?.metadata?.coverUrl).toBe(matchedItem(winner).item.coverUrl);
+        expect(matcher.match.mock.calls.map(([book]) => book.title)).toEqual([winner.title, second.title]);
+      });
+    });
+
     it('resumes unfinished work and retries a true miss 30 days after its attempt', async () => {
       const { service, store, matcher } = setup({ claims: sharedClaims([]) });
       const miss = { matched: false, item: unmatchedAwardItem(second) };
@@ -543,6 +593,47 @@ describe('AwardRefreshService', () => {
       expect(store.saveHistoryProgress.mock.calls.map(([, , outageUntil]) => outageUntil)).toEqual([undefined, undefined, tomorrow]);
       expect(store.takeHistoryDue).toHaveBeenCalledOnce();
       expect(store.releaseHistory).toHaveBeenCalledOnce();
+    });
+
+    it('reaches an older year although two newer ones cause a pause every time', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const failed = { metadata: null, retryAt: now.toISOString(), failed: true as const };
+      const unfindable = (year: number) => [1, 2, 3].map((n) => ({ ...winner, title: `Unfindable ${year} ${n}` }));
+      const years = [2022, 2021, 2010].map((year) => {
+        const listed = year === 2010 ? [winner] : unfindable(year);
+        return { ...claim({ year, books: listed, details: listed.map(() => ({ ...failed })) }), next: now };
+      });
+      let pausedUntil = now;
+      const claims: number[] = [];
+      // The store's order for years with every book tried: the longest wait first, then the newest.
+      store.takeHistoryDue.mockImplementation((at) => {
+        const due = years.filter(({ next }) => next <= at).sort((a, b) => a.next.getTime() - b.next.getTime() || b.year - a.year);
+        if (at < pausedUntil || !due.length) return Promise.resolve(null);
+        claims.push(due[0].year);
+        return Promise.resolve({ ...due[0], details: due[0].details, leaseUntil: new Date(at.getTime() + HOUR) });
+      });
+      store.saveHistoryProgress.mockImplementation((saved, at, outageUntil) => {
+        const entry = years.find(({ year }) => year === saved.year)!;
+        entry.next = outageUntil ? new Date(outageUntil.getTime() + DAY) : (nextAttempt(saved, at) ?? new Date(8.64e15));
+        if (outageUntil) pausedUntil = outageUntil;
+        return Promise.resolve(true);
+      });
+      matcher.match.mockImplementation((book) =>
+        book.title === winner.title ? Promise.resolve({ ...matchedItem(book), failed: false }) : Promise.reject(new Error('Not found')),
+      );
+      for (let day = 0; day < 6; day++) {
+        vi.setSystemTime(new Date(now.getTime() + day * DAY));
+        await service.tick();
+      }
+      expect(claims.slice(0, 3)).toEqual([2022, 2021, 2010]);
+    });
+
+    it('looks up books never tried before those that failed, so failures do not use up every turn', async () => {
+      const { service, store, matcher } = setup({ claims: sharedClaims([]) });
+      const failed = { metadata: null, retryAt: now.toISOString(), failed: true as const };
+      store.takeHistoryDue.mockResolvedValueOnce(claim({ details: [failed, failed, null] }));
+      await service.tick();
+      expect(matcher.match.mock.calls.map(([{ title }]) => title)).toEqual([third.title, winner.title, second.title]);
     });
 
     it('carries on past one failed lookup when another book is found', async () => {

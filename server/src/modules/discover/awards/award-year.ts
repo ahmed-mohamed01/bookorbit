@@ -40,7 +40,7 @@ export function listedBook({ item }: AwardItem): AwardBook {
   return { title, authors, result: reason.kind === 'award' ? reason.result : 'nominee' };
 }
 
-export function bookDetail({ item, matched, failed, coverChecked, coverSought }: AwardItem, attemptedAt: Date): AwardBookDetail {
+export function bookDetail({ item, matched, failed, coverChecked, coverSought, rejectedCovers }: AwardItem, attemptedAt: Date): AwardBookDetail {
   const { coverUrl, year, description, audibleId, isbn13, seriesName, seriesIndex } = item;
   return {
     metadata: matched ? { coverUrl, year, description, audibleId, isbn13, seriesName, seriesIndex } : null,
@@ -48,6 +48,7 @@ export function bookDetail({ item, matched, failed, coverChecked, coverSought }:
     ...(failed ? { failed } : {}),
     ...(matched && coverChecked ? { coverChecked } : {}),
     ...(matched && coverSought ? { coverSought } : {}),
+    ...(rejectedCovers ? { rejectedCovers } : {}),
   };
 }
 
@@ -68,6 +69,7 @@ export function yearItems({ books, details }: AwardYear): AwardItem[] {
       ...(detail?.failed ? { failed: detail.failed } : {}),
       ...(detail?.coverChecked ? { coverChecked: detail.coverChecked } : {}),
       ...(detail?.coverSought ? { coverSought: detail.coverSought } : {}),
+      ...(detail?.rejectedCovers ? { rejectedCovers: detail.rejectedCovers } : {}),
     };
   });
 }

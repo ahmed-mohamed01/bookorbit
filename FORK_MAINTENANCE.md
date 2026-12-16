@@ -2231,10 +2231,16 @@ keeps the details and retry state for unchanged works.
 
 Historical lookups run only after the newest-result claim finds no due work. A transaction advisory
 lock coordinates both claim paths. The active newest claims and the historical one-hour lease prevent
-overlap across instances. Historical claims run one year at a time, newest due year first across
-awards, and use the same recent-view rule as newest refreshes. Each book updates its details and
+overlap across instances. Historical claims run one year at a time, years with a book never looked up
+first (newest year first), then the year due longest, and use the same recent-view rule as newest refreshes.
+A released year waits at least ten minutes before its next claim, whatever state it was left in, and a
+year that caused a pause waits a further day after it, so no year can hold up the others.
+A claim also sets the next attempt past its lease, in case the process dies. Within a year,
+books never looked up go before those that failed. Each book updates its details and
 next attempt under the held lease. Complete matches are done, provider failures retry after a day
-and genuine misses after 30 days. A match from another award is reused. A partial match carries its details into the next retry.
+and genuine misses after 30 days. A match from another award is reused. A cover
+judged a placeholder is remembered as `rejectedCovers` in the book's details, so it comes back neither
+from another award nor from a new lookup. A partial match carries its details into the next retry.
 Historical lookups pause for a day only when three or more lookups in one tick fail with none found;
 a single failed book waits for its own retry. A claimed year with nothing due yet (a cover waiting out
 its retry time) has its next attempt moved forward, so it is not claimed again at once. The startup

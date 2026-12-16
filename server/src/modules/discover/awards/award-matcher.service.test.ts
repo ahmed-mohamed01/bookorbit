@@ -105,6 +105,15 @@ describe('AwardMatcherService', () => {
       expect(await matcher.match(BOOK)).toMatchObject({ item: { coverUrl: 'https://ol.test/c.jpg' }, coverChecked: 3 });
     });
 
+    it('passes over a cover already rejected for the book without judging it again', async () => {
+      const { matcher, covers } = withCovers({}, [found(AUDIBLE, { coverUrl: THUMB }), found(OPEN_LIBRARY, { coverUrl: 'https://ol.test/c.jpg' })]);
+      const { coverUrl } = (await matcher.match(BOOK)).item;
+      const [other] = [THUMB, 'https://ol.test/c.jpg'].filter((url) => url !== coverUrl);
+      covers.verdict.mockClear();
+      expect((await matcher.match(BOOK, [coverUrl!])).item.coverUrl).toBe(other);
+      expect(covers.verdict).toHaveBeenCalledExactlyOnceWith(other);
+    });
+
     it("tries the list's own cover first, and passes over it when it is too small", async () => {
       const own = 'https://apps.npr.org/best-books/assets/synced/covers/2025/1.jpg';
       const events = [found(AUDIBLE, { coverUrl: 'https://audible.test/c.jpg' })];

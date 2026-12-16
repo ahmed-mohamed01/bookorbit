@@ -7,10 +7,12 @@ import type * as schema from '../../../db/schema';
 import { DISCOVER_IDLE_MS } from '../discover.constants';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import { discoverAwards, discoverAwardYears, discoverUserState } from '../schema/discover.schema';
-import { listedBook, nextAttempt, type AwardCatalogBook, type AwardCatalogYear, type AwardYear } from './award-year';
+import { AWARD_DAY_MS, listedBook, nextAttempt, type AwardCatalogBook, type AwardCatalogYear, type AwardYear } from './award-year';
 import { AWARD_LANGUAGE, AWARDS, type AwardId } from './award.config';
 
 const CLAIM_LEASE_MS = 60 * 60 * 1000;
+/** Whatever state a year is left in, it waits this long, so it cannot hold up the others. */
+export const HISTORY_RECLAIM_MS = 10 * 60 * 1000;
 const ids = AWARDS.map(({ id }) => id);
 const historyFields = {
   awardId: discoverAwardYears.awardId,
@@ -45,6 +47,8 @@ export interface AwardItem {
   coverChecked?: true | 2 | 3;
   /** Set once a book matched without a cover was looked up again, so that happens once. */
   coverSought?: true;
+  /** Covers judged placeholders for this book. */
+  rejectedCovers?: string[];
 }
 
 export interface OlderYear {
@@ -144,6 +148,9 @@ export class AwardStoreRepository {
     const table = discoverAwardYears;
     const stamp = now.toISOString();
     const leaseUntil = new Date(now.getTime() + CLAIM_LEASE_MS);
+    // A process that dies with the claim leaves others a turn before the same year can come back.
+    const afterLease = new Date(leaseUntil.getTime() + HISTORY_RECLAIM_MS);
+    const untried = sql`jsonb_path_exists(details, '$[*] ? (@ == null)')`;
     return this.db.transaction(async (tx) => {
       if (!(await claimLock(tx))) return null;
       const { rows } = await tx.execute<Omit<ClaimedAwardYear, 'leaseUntil'>>(sql`
@@ -161,12 +168,12 @@ export class AwardStoreRepository {
             and not exists (
               select 1 from ${table} where lease_until > ${stamp}::timestamptz or outage_until > ${stamp}::timestamptz
             )
-          order by year desc, award_id
+          order by ${untried} desc, case when ${untried} then null else next_attempt_at end, year desc, award_id
           limit 1
           for update skip locked
         )
         update ${table}
-        set lease_until = ${leaseUntil.toISOString()}::timestamptz
+        set lease_until = ${leaseUntil.toISOString()}::timestamptz, next_attempt_at = ${afterLease.toISOString()}::timestamptz
         from due
         where ${table.awardId} = due.award_id and ${table.year} = due.year
         returning ${table.awardId} as "awardId", ${table.year}, ${table.books}, ${table.details}
@@ -181,7 +188,8 @@ export class AwardStoreRepository {
       .update(table)
       .set({
         details: claim.details,
-        nextAttemptAt: nextAttempt(claim, now),
+        // Others get a full day after the pause before the year that caused it, or it could cause each next one.
+        nextAttemptAt: outageUntil ? new Date(outageUntil.getTime() + AWARD_DAY_MS) : nextAttempt(claim, now),
         ...(outageUntil ? { outageUntil } : {}),
       })
       .where(
@@ -196,11 +204,16 @@ export class AwardStoreRepository {
     return rows.length > 0;
   }
 
-  async releaseHistory({ awardId, year, leaseUntil }: ClaimedAwardYear): Promise<void> {
+  async releaseHistory({ awardId, year, leaseUntil }: ClaimedAwardYear, now: Date): Promise<void> {
     const table = discoverAwardYears;
+    const earliest = new Date(now.getTime() + HISTORY_RECLAIM_MS).toISOString();
     await this.db
       .update(table)
-      .set({ leaseUntil: null })
+      .set({
+        leaseUntil: null,
+        // A year with nothing left to look up has no next attempt and keeps none.
+        nextAttemptAt: sql`case when ${table.nextAttemptAt} < ${earliest}::timestamptz then ${earliest}::timestamptz else ${table.nextAttemptAt} end`,
+      })
       .where(and(eq(table.awardId, awardId), eq(table.year, year), eq(table.leaseUntil, leaseUntil)));
   }
 

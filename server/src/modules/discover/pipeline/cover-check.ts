@@ -51,6 +51,12 @@ export interface CoverCheckState {
   coverRetryAt?: string;
   /** Set once a book saved without a cover has been looked up again, so that happens once. */
   coverSought?: true;
+  /** Covers judged placeholders for this book, so none comes back from another entry or a new lookup. */
+  rejectedCovers?: string[];
+}
+
+export function withRejectedCover({ rejectedCovers = [] }: CoverCheckState, coverUrl: string): string[] {
+  return [...new Set([...rejectedCovers, coverUrl])];
 }
 
 /**

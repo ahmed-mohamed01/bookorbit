@@ -8,7 +8,7 @@ import { findMissingTables } from '../src/common/utils/schema-bootstrap.utils';
 import * as schema from '../src/db/schema';
 import { unmatchedAwardItem } from '../src/modules/discover/awards/award-matcher.service';
 import { AwardMentionsService } from '../src/modules/discover/awards/award-mentions.service';
-import { AwardStoreRepository, type StoredAward } from '../src/modules/discover/awards/award-store.repository';
+import { AwardStoreRepository, HISTORY_RECLAIM_MS, type StoredAward } from '../src/modules/discover/awards/award-store.repository';
 import { bookDetail, yearFromLatest, yearItems } from '../src/modules/discover/awards/award-year';
 import { AWARDS } from '../src/modules/discover/awards/award.config';
 import { DiscoverRefreshService } from '../src/modules/discover/discover-refresh.service';
@@ -873,14 +873,22 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     const tomorrow = new Date(afterLease.getTime() + day);
     resumed.details[1] = bookDetail({ item: unmatchedAwardItem(another), matched: false, failed: true }, afterLease);
     await expect(second.saveHistoryProgress(resumed, afterLease, tomorrow)).resolves.toBe(true);
-    await second.releaseHistory(resumed);
+    await second.releaseHistory(resumed, afterLease);
     await expect(first.takeHistoryDue(new Date(tomorrow.getTime() - 1))).resolves.toBeNull();
 
-    const retried = (await first.takeHistoryDue(tomorrow))!;
-    expect(retried).toMatchObject({ awardId: 'hugo', year: 2025 });
-    retried.details[1] = bookDetail({ item: unmatchedAwardItem(another), matched: true }, tomorrow);
-    await first.saveHistoryProgress(retried, tomorrow);
-    await first.releaseHistory(retried);
-    await expect(second.takeHistoryDue(tomorrow)).resolves.toMatchObject({ awardId: 'nebula', year: 2024 });
+    // After the pause the other years get a day before the one that caused it.
+    const other = (await first.takeHistoryDue(tomorrow))!;
+    expect(other).toMatchObject({ awardId: 'nebula', year: 2024 });
+    await first.releaseHistory(other, tomorrow);
+    await expect(second.takeHistoryDue(tomorrow)).resolves.toBeNull();
+    const reclaimed = (await second.takeHistoryDue(new Date(tomorrow.getTime() + hour + HISTORY_RECLAIM_MS)))!;
+    expect(reclaimed).toMatchObject({ awardId: 'nebula', year: 2024 });
+    reclaimed.details[0] = bookDetail({ ...matched, coverSought: true }, tomorrow);
+    await second.saveHistoryProgress(reclaimed, tomorrow);
+    await second.releaseHistory(reclaimed, tomorrow);
+
+    const dayAfter = new Date(tomorrow.getTime() + day);
+    await expect(first.takeHistoryDue(new Date(dayAfter.getTime() - 1))).resolves.toBeNull();
+    await expect(first.takeHistoryDue(dayAfter)).resolves.toMatchObject({ awardId: 'hugo', year: 2025 });
   });
 });

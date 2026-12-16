@@ -4,7 +4,15 @@ import { Interval } from '@nestjs/schedule';
 
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { appConfig } from '../../../config/config';
-import { coverJudged, coverSearched, DiscoverCoverCheck, isGoogleBooksCover, needsCoverCheck, retryCoverCheckAt } from '../pipeline/cover-check';
+import {
+  coverJudged,
+  coverSearched,
+  DiscoverCoverCheck,
+  isGoogleBooksCover,
+  needsCoverCheck,
+  retryCoverCheckAt,
+  withRejectedCover,
+} from '../pipeline/cover-check';
 import { sameWork } from '../pipeline/work-identity';
 import { DiscoverSourceError } from '../providers/discover-source';
 import { reusableAwardItems } from './award-detail-reuse';
@@ -126,7 +134,7 @@ export class AwardRefreshService {
         items.push(kept);
         continue;
       }
-      const found = await this.detailsFor(id, book, reusable, !kept);
+      const found = await this.detailsFor(id, book, reusable, !kept, (kept ?? known[index]).rejectedCovers);
       items.push(kept ? { ...found, item: withEarlierDetails(found.item, kept.item, coverJudged(kept)), matched: true } : found);
     }
 
@@ -142,7 +150,11 @@ export class AwardRefreshService {
     const startedAt = Date.now();
     try {
       if (!(await this.judgeCovers(claim))) return false;
-      const due = books.flatMap((book, index) => (bookDue(details[index], new Date(startedAt)) ? [{ book, index }] : []));
+      // Judging takes time, and a cover it dropped makes its book due now.
+      const judgedAt = new Date();
+      const due = books.flatMap((book, index) => (bookDue(details[index], judgedAt) ? [{ book, index }] : []));
+      // Books that failed before must not use up every turn of those never looked up.
+      due.sort((a, b) => Number(!!details[a.index]) - Number(!!details[b.index]));
       // Moves the year's next attempt forward, or the claim would come straight back with nothing to do.
       if (!due.length) {
         await this.store.saveHistoryProgress(claim, new Date());
@@ -158,7 +170,7 @@ export class AwardRefreshService {
       let outage = false;
       for (const { book, index } of due) {
         if (Date.now() >= claim.leaseUntil.getTime()) break;
-        const found = await this.detailsFor(awardId, book, reusable, !details[index]);
+        const found = await this.detailsFor(awardId, book, reusable, !details[index], details[index]?.rejectedCovers);
         const kept = saved[index].matched
           ? { ...found, item: withEarlierDetails(found.item, saved[index].item, coverJudged(saved[index])), matched: true }
           : found;
@@ -180,7 +192,7 @@ export class AwardRefreshService {
       this.logFailure('discover.award_history', startedAt, error, 'Could not save award year details', awardId, year);
       return false;
     } finally {
-      await this.store.releaseHistory(claim);
+      await this.store.releaseHistory(claim, new Date());
     }
   }
 
@@ -190,7 +202,8 @@ export class AwardRefreshService {
     if (!needsCoverCheck(coverUrl, entry, Date.now())) return entry;
     const verdict = await this.covers.verdict(coverUrl!);
     if (verdict === 'real') return { ...entry, coverChecked: 3 };
-    return verdict === 'placeholder' ? { ...entry, item: { ...entry.item, coverUrl: null }, coverChecked: 3 } : entry;
+    if (verdict === 'unknown') return entry;
+    return { ...entry, item: { ...entry.item, coverUrl: null }, coverChecked: 3, rejectedCovers: withRejectedCover(entry, coverUrl!) };
   }
 
   /** Judges the saved covers of a year. Returns false when the lease was lost. */
@@ -207,7 +220,13 @@ export class AwardRefreshService {
       if (verdict === 'real') details[index] = { ...rest, coverChecked: 3 };
       // The retry time makes the book due, and the earlier cover no longer comes back.
       else if (verdict === 'placeholder')
-        details[index] = { ...rest, metadata: { ...detail.metadata, coverUrl: null }, retryAt: new Date().toISOString(), coverChecked: 3 };
+        details[index] = {
+          ...rest,
+          metadata: { ...detail.metadata, coverUrl: null },
+          retryAt: new Date().toISOString(),
+          coverChecked: 3,
+          rejectedCovers: withRejectedCover(detail, coverUrl!),
+        };
       else details[index] = { ...rest, coverRetryAt: retryCoverCheckAt(Date.now()) };
     }
     return !changed || this.store.saveHistoryProgress(claim, new Date());
@@ -223,16 +242,26 @@ export class AwardRefreshService {
     }
   }
 
-  private async detailsFor(id: AwardId, book: AwardBook, reusable: AwardItem[], allowPartial: boolean): Promise<AwardItem> {
+  private async detailsFor(
+    id: AwardId,
+    book: AwardBook,
+    reusable: AwardItem[],
+    allowPartial: boolean,
+    rejectedCovers?: string[],
+  ): Promise<AwardItem> {
+    const usable = (coverUrl: string | null) => !!coverUrl && !rejectedCovers?.includes(coverUrl);
     // A cover saved before Discover judged Google Books covers may be the placeholder, so that book is looked up afresh.
     const reused = reusable.find(
       (entry) =>
         (!entry.failed || allowPartial) &&
         sameWork(entry.item, book) &&
         // One with no cover, or only Google's, is looked up afresh until every provider has been asked.
-        ((!!entry.item.coverUrl && !isGoogleBooksCover(entry.item.coverUrl)) || !!entry.coverSought),
+        ((usable(entry.item.coverUrl) && !isGoogleBooksCover(entry.item.coverUrl)) || !!entry.coverSought),
     );
-    return reused ? { ...reused, item: withEarlierDetails(unmatchedAwardItem(book), reused.item, coverJudged(reused)) } : this.match(id, book);
+    // Undefined where this book has none, so the other entry's own rejections do not stand in for them.
+    if (!reused) return { ...(await this.match(id, book, rejectedCovers)), ...(rejectedCovers ? { rejectedCovers } : {}) };
+    const earlier = usable(reused.item.coverUrl) ? reused.item : { ...reused.item, coverUrl: null };
+    return { ...reused, item: withEarlierDetails(unmatchedAwardItem(book), earlier, coverJudged(reused)), rejectedCovers };
   }
 
   /** The newest result, or an error that leaves the saved one in place. */
@@ -252,10 +281,10 @@ export class AwardRefreshService {
     throw new DiscoverSourceError(older ? 'The award page ends at an older year' : 'The award page has no usable result', 'lookup');
   }
 
-  private async match(id: AwardId, book: AwardBook): Promise<AwardItem> {
+  private async match(id: AwardId, book: AwardBook, rejectedCovers?: string[]): Promise<AwardItem> {
     const startedAt = Date.now();
     try {
-      const { item, matched, failed, coverChecked } = await this.matcher.match(book);
+      const { item, matched, failed, coverChecked } = await (rejectedCovers ? this.matcher.match(book, rejectedCovers) : this.matcher.match(book));
       return {
         item,
         matched,

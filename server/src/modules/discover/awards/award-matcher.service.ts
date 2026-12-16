@@ -90,11 +90,11 @@ export class AwardMatcherService {
     @Optional() @Inject(DiscoverCoverCheck) private readonly covers?: Pick<DiscoverCoverCheck, 'verdict'>,
   ) {}
 
-  match(book: AwardBook): Promise<MatchResult> {
-    return this.matchTitle(book, unmatchedAwardItem(book));
+  match(book: AwardBook, rejectedCovers: string[] = []): Promise<MatchResult> {
+    return this.matchTitle(book, unmatchedAwardItem(book), rejectedCovers);
   }
 
-  async matchTitle(book: WorkRef, fallback: BuiltItem): Promise<MatchResult> {
+  async matchTitle(book: WorkRef, fallback: BuiltItem, rejectedCovers: string[] = []): Promise<MatchResult> {
     const { fields } = await this.preferences.getGlobal();
     const params = {
       title: book.title,
@@ -138,7 +138,7 @@ export class AwardMatcherService {
     const cover = async (): Promise<string | null> => {
       const candidates = [fallback.coverUrl, ...ranking('cover', MetadataProviderKey.GOOGLE).map(({ coverUrl }) => coverUrl)];
       for (const coverUrl of candidates) {
-        if (!coverUrl) continue;
+        if (!coverUrl || rejectedCovers.includes(coverUrl)) continue;
         if (this.covers) {
           const verdict = await this.covers.verdict(coverUrl);
           if (verdict === 'placeholder') continue;
