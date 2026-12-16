@@ -28,6 +28,7 @@ describe('isShowable', () => {
 
   it.each([
     { adult: true },
+    { placeholder: true as const },
     { language: 'german' },
     { language: null },
     { deliveryType: 'Podcast' },

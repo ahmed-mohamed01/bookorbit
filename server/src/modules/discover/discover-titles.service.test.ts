@@ -208,8 +208,8 @@ describe('DiscoverTitlesService', () => {
     await service.similarTo(' b003p2wo5e ', DOMAIN);
 
     expect(set.mock.calls.map(([kind, domain, key]) => [kind, domain, key])).toEqual([
-      ['match', DOMAIN, expect.stringMatching(new RegExp(`^[a-f0-9]{64}:${ASIN}@2$`))],
-      ['similar', DOMAIN, `${ASIN}@2`],
+      ['match', DOMAIN, expect.stringMatching(new RegExp(`^[a-f0-9]{64}:${ASIN}@3$`))],
+      ['similar', DOMAIN, `${ASIN}@3`],
     ]);
     expect(client.products).toHaveBeenCalledTimes(1);
   });
@@ -226,9 +226,40 @@ describe('DiscoverTitlesService', () => {
 
     expect(await service.firstInSeries(seriesAsin, DOMAIN)).toEqual([book, otherBook]);
     expect(await service.firstInSeries(seriesAsin, DOMAIN)).toEqual([book, otherBook]);
-    expect(await cache.get('series', DOMAIN, `${seriesAsin}@2`)).toEqual([book, otherBook]);
+    expect(await cache.get('series', DOMAIN, `${seriesAsin}@3`)).toEqual([book, otherBook]);
     expect(client.seriesBooks).toHaveBeenCalledTimes(1);
     expect(client.products).toHaveBeenCalledExactlyOnceWith([ASIN, otherBook.asin], DOMAIN);
+  });
+
+  it('never matches a stand-in listing, even by its stored ID', async () => {
+    const standIn = { ...book, placeholder: true as const };
+    client.products.mockResolvedValue([standIn]);
+    client.search.mockResolvedValue([standIn]);
+    expect(await service.matchSeed(seed, DOMAIN)).toBeNull();
+    expect(await service.readerTitles([ASIN], DOMAIN)).toEqual(new Map());
+  });
+
+  it('looks for another edition when the series lists only a stand-in for its first book', async () => {
+    const standIn = { ...book, placeholder: true as const };
+    const edition = { ...book, asin: 'B003P2WO5G', ratingCount: 12 };
+    client.seriesBooks.mockResolvedValue([{ asin: ASIN, sequence: '1' }]);
+    client.products.mockResolvedValue([standIn]);
+    const companion = { ...edition, asin: 'B003P2WO5K', title: `${book.title}: A Companion Story`, ratingCount: 5000 };
+    client.search.mockResolvedValueOnce([standIn, companion, edition]).mockResolvedValueOnce([standIn]);
+    expect(await service.firstInSeries('B003P2WO5H', DOMAIN)).toEqual([edition]);
+    expect(client.search).toHaveBeenCalledExactlyOnceWith(book.title, book.authors[0], DOMAIN);
+    expect(await service.firstInSeries('B003P2WO5J', DOMAIN)).toEqual([]);
+  });
+
+  it('passes over a stand-in for a listing that is sold, without a search', async () => {
+    const sold = { ...book, asin: 'B003P2WO5G' };
+    client.seriesBooks.mockResolvedValue([
+      { asin: ASIN, sequence: '1' },
+      { asin: sold.asin, sequence: '1' },
+    ]);
+    client.products.mockResolvedValue([{ ...book, placeholder: true }, sold]);
+    expect(await service.firstInSeries('B003P2WO5H', DOMAIN)).toEqual([sold]);
+    expect(client.search).not.toHaveBeenCalled();
   });
 
   it('falls back to a collection that starts the series when no single first book is sold', async () => {

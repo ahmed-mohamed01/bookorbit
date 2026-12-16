@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { readBoundedText } from '../../../common/utils/bounded-response';
 import { PROVIDER_TIMEOUT_MS } from '../../metadata-fetch/providers/provider-constants';
-import { DISCOVER_CACHE_VERSION } from '../discover.constants';
+import { GOODREADS_CACHE_VERSION } from '../discover.constants';
 import type { DiscoverCache } from '../discover-cache';
 import type { GoodreadsBudget } from '../lists/goodreads-budget';
 import { parseSimilarPage, similarUrl } from '../lists/goodreads-pages.parser';
@@ -112,7 +112,7 @@ export class GoodreadsSimilarService {
   async forSeeds(ids: string[]): Promise<Map<string, ListBook[]>> {
     try {
       if (!ids.length || !(await this.enabled())) return new Map();
-      const key = (id: string) => `${id}@${DISCOVER_CACHE_VERSION}`;
+      const key = (id: string) => `${id}@${GOODREADS_CACHE_VERSION}`;
       const workIds = await this.cache.getMany<string>('goodreads-work', HOST, ids.map(key));
       const lists = await this.cache.getMany<ListBook[]>('goodreads-similar', HOST, [...new Set(workIds.values())].map(key));
       const answers = () =>

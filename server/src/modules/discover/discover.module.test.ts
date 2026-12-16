@@ -98,7 +98,7 @@ describe('DiscoverModule', () => {
       const cached = vi.spyOn(module.get(DiscoverStoreRepository), 'get').mockResolvedValue([]);
       const fetch = vi.spyOn(module.get(AudibleSimilarClient), 'similar').mockRejectedValue(new Error('Unexpected provider request'));
       await expect(module.get(DiscoverTitlesService).similarTo('B012345678', 'com')).resolves.toEqual([]);
-      expect(cached).toHaveBeenCalledWith('similar', 'com', 'B012345678@2');
+      expect(cached).toHaveBeenCalledWith('similar', 'com', 'B012345678@3');
       expect(fetch).not.toHaveBeenCalled();
     } finally {
       await module.close();

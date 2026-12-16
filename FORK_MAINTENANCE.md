@@ -2006,6 +2006,10 @@ those already over the library series or author caps before matching, then
 checking the matched Audible primary series as well. It stops at 60 match attempts or 30 accepted
 seeds, capped at two per series and three per author. Displayed titles omit bracketed edition,
 tie-in and narrator notes.
+Audible keeps a stand-in for some books it does not sell, dated 2200 with no cover. A year more than ten
+years ahead is read as unknown, and such a listing without a cover is never matched or shown: a series
+whose first book is one uses another edition when a search finds it, and is left out otherwise. Years,
+list details and picks saved before this rule are corrected when read (`pipeline/listed-year.ts`).
 Seed search strips bracketed title parts, skips excluded editions and uses an exact title first, then
 the most-rated proper match, with ties settled by provider order. Two seeds never use one Audible title.
 
@@ -2029,9 +2033,9 @@ and omit picks already in For you. The nonfiction lane uses curated mentions, ra
 until the reader has finished five nonfiction works. Each pick stores up to three `signals`, strongest
 first. Seed titles in reasons and headings follow the reader's library access and content filters.
 
-Cache keys end in `DISCOVER_CACHE_VERSION`. Raise it whenever `DiscoverTitle` gains a field, or saved answers are read
-without that field for up to 30 days. Category names outside the two lists in `genre-lane.ts` count as "other", and the
-offline check prints any it meets.
+Audible cache keys end in `DISCOVER_CACHE_VERSION`, Goodreads ones in `GOODREADS_CACHE_VERSION`. Raise the first
+whenever `DiscoverTitle` gains a field, or saved answers are read without that field for up to 30 days. Category names
+outside the two lists in `genre-lane.ts` count as "other", and the offline check prints any it meets.
 
 Goodreads readers' similar books provide a second vote at 0.7 of Audible's weight. The best votes
 per source and series voice combine with a 0.3 multiplier on the smaller vote. Goodreads book IDs

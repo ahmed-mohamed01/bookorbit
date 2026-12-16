@@ -7,6 +7,7 @@ import type * as schema from '../../../db/schema';
 import { DISCOVER_IDLE_MS } from '../discover.constants';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import { discoverAwards, discoverAwardYears, discoverUserState } from '../schema/discover.schema';
+import { knownYear } from '../pipeline/listed-year';
 import { AWARD_DAY_MS, listedBook, nextAttempt, type AwardCatalogBook, type AwardCatalogYear, type AwardYear } from './award-year';
 import { AWARD_LANGUAGE, AWARDS, type AwardId } from './award.config';
 
@@ -296,7 +297,7 @@ function decode(rows: AwardRow[]): StoredAward[] {
         awardId,
         year,
         // Items saved before awards had a language lack one.
-        items: entries.map((entry) => ({ ...entry, item: { ...entry.item, language: AWARD_LANGUAGE } })),
+        items: entries.map((entry) => ({ ...entry, item: { ...entry.item, year: knownYear(entry.item.year), language: AWARD_LANGUAGE } })),
         refreshedAt,
         ...(older ? { older } : {}),
       },

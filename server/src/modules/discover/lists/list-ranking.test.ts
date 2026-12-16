@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { indexLists, listRows, rawItem } from './list-ranking';
+import { indexLists, listRows, listTitle, rawItem } from './list-ranking';
 import type { StoredList } from './list-store.repository';
 
 const book = { title: 'Systems of the World', authors: ['Anna Smith'], seriesName: null, seriesIndex: null };
@@ -22,6 +22,14 @@ function list(listId: string, settings: Partial<StoredList> = {}): StoredList {
 }
 
 describe('curated lists', () => {
+  it("shows a book from the list's own details when its saved listing is a stand-in", () => {
+    const detail = { ...rawItem(list('npr:2013:sff', { details: [null] }), book, 0), year: 2200 };
+    const catalog = { ...listTitle(detail), coverUrl: null };
+    const shown = rawItem(list('npr:2013:sff', { details: [{ ...detail, catalog }] }), book, 0);
+    expect(shown).toMatchObject({ title: book.title, year: null });
+    expect(shown).not.toHaveProperty('catalog');
+  });
+
   it("shows a list's own cover on a book not yet looked up", () => {
     const cover = 'https://apps.npr.org/best-books/assets/synced/covers/2013/0545397367.jpg';
     const covered = list('npr:2013:sff', { books: [{ ...book, coverUrl: cover }], details: [null] });

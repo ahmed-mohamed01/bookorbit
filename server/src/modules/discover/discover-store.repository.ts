@@ -6,6 +6,7 @@ import { DB } from '../../db';
 import type { BuildResult } from './discover-builder.service';
 import { cacheTtlMs, KEPT_CACHE_KINDS, KEPT_FOUND_CACHE_KINDS, longestTtlMs, type DiscoverCache, type DiscoverCacheKind } from './discover-cache';
 import { DISCOVER_CLAIM_LEASE_MS, DISCOVER_MAX_BUILD_AGE_MS, DISCOVER_SOURCE_FAILURE_RETRY_MS } from './discover.constants';
+import { isStandIn, knownYear } from './pipeline/listed-year';
 import type { BuiltSection } from './pipeline/pick-scoring';
 import type { DismissedWork } from './pipeline/dismissed-work';
 import type { LikedWork } from './pipeline/liked-work';
@@ -19,6 +20,14 @@ const LONGEST_HOLD_SECONDS = (DISCOVER_CLAIM_LEASE_MS + DISCOVER_SOURCE_FAILURE_
 
 export interface DiscoverUserState extends Omit<typeof discoverUserState.$inferSelect, 'sections'> {
   sections: BuiltSection[] | null;
+}
+
+/** Picks built before Audible's stand-in listings were recognized may hold one until the next build. */
+function withoutStandIns(sections: BuiltSection[]): BuiltSection[] {
+  return sections.flatMap((section) => {
+    const items = section.items.flatMap((item) => (isStandIn(item) ? [] : [{ ...item, year: knownYear(item.year) }]));
+    return items.length || !section.items.length ? [{ ...section, items }] : [];
+  });
 }
 
 @Injectable()
@@ -103,7 +112,7 @@ export class DiscoverStoreRepository implements DiscoverCache {
   async getState(userId: number): Promise<DiscoverUserState | null> {
     const [row] = await this.db.select().from(discoverUserState).where(eq(discoverUserState.userId, userId));
     if (!row) return null;
-    return { ...row, sections: row.sections === null ? null : (JSON.parse(row.sections) as BuiltSection[]) };
+    return { ...row, sections: row.sections === null ? null : withoutStandIns(JSON.parse(row.sections) as BuiltSection[]) };
   }
 
   async saveBuild(userId: number, result: BuildResult, startedAt: Date, at: Date): Promise<void> {

@@ -74,6 +74,27 @@ describe('AudibleSimilarClient', () => {
     expect(found.description).toBe('AWARD WINNER\nWINNER OF THE LIBBY\nReview \u2022 People\nIn this tale');
   });
 
+  it('marks a listing dated far ahead with no cover as a stand-in, and never reports such a year', async () => {
+    vi.setSystemTime(new Date('2026-12-16T00:00:00Z'));
+    const listing = (extra: object) => ({ asin: ASIN, title: 'The Graveyard Shift', ...extra });
+    const images = { product_images: { 500: 'https://covers.test/a.jpg' } };
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        similar_products: [
+          listing({ release_date: '2200-01-01' }),
+          listing({ release_date: '2200-01-01', ...images }),
+          listing({ release_date: '2028-03-01' }),
+        ],
+      }),
+    );
+    const [standIn, covered, upcoming] = await client.similar(ASIN, DOMAIN);
+    expect(standIn).toMatchObject({ year: null, placeholder: true });
+    expect(covered.year).toBeNull();
+    expect(covered).not.toHaveProperty('placeholder');
+    expect(upcoming.year).toBe(2028);
+    expect(upcoming).not.toHaveProperty('placeholder');
+  });
+
   it('leaves the rating and genres empty when they are missing or unreadable', async () => {
     const product = { asin: ASIN, title: 'A Title' };
     const odd = {

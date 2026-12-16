@@ -541,7 +541,7 @@ export class DiscoverBuilderService {
       for (const title of similar) {
         const series = primarySeries(title);
         if (!series?.asin || started(title)) continue;
-        if (series.index !== FIRST_SERIES_INDEX) positiveNeedsLookup.add(series.asin);
+        if (series.index !== FIRST_SERIES_INDEX || title.placeholder) positiveNeedsLookup.add(series.asin);
         else if (isShowable(title, languages)) directlyOffered.set(series.asin, title);
       }
     }

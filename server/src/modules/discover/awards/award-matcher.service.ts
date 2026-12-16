@@ -9,6 +9,7 @@ import { htmlToPlainText } from '../../../common/utils/html-to-text.utils';
 import { MetadataPreferencesService } from '../../metadata-preferences/metadata-preferences.service';
 import type { ListBook } from '../lists/list-book';
 import { EXCLUDED_PICK_TITLE_PATTERN } from '../discover.constants';
+import { knownYear } from '../pipeline/listed-year';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import { sameWork, workKey, workTitleParts, type WorkRef } from '../pipeline/work-identity';
 import { normalizeDiscoverAsin } from '../providers/audible-similar.client';
@@ -156,8 +157,8 @@ export class AwardMatcherService {
       seriesIndex: parseSeriesIndex(series?.seriesIndex) ?? fallback.seriesIndex,
       coverUrl: await cover(),
       year:
-        first('originalPublishedYear', (candidate) => candidate.originalPublishedYear) ??
-        first('publishedYear', (candidate) => candidate.publishedYear),
+        first('originalPublishedYear', (candidate) => knownYear(candidate.originalPublishedYear)) ??
+        first('publishedYear', (candidate) => knownYear(candidate.publishedYear)),
       description: first('description', ({ description }) => description && htmlToPlainText(description, { preserveLineBreaks: true })),
       // No rule covers Audible IDs; this one ranks the audiobook sources.
       audibleId: first('audioCover', (candidate) => normalizeDiscoverAsin(candidate.audibleId)),

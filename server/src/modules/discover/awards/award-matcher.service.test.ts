@@ -114,6 +114,13 @@ describe('AwardMatcherService', () => {
       expect(covers.verdict).toHaveBeenCalledExactlyOnceWith(other);
     });
 
+    it('takes no year from a listing dated far ahead', async () => {
+      const { matcher } = withCovers({}, [found(AUDIBLE, { publishedYear: 2200 })]);
+      expect((await matcher.match(BOOK)).item.year).toBeNull();
+      const { matcher: both } = withCovers({}, [found(AUDIBLE, { publishedYear: 2200 }), found(OPEN_LIBRARY, { publishedYear: 2025 })]);
+      expect((await both.match(BOOK)).item.year).toBe(2025);
+    });
+
     it("tries the list's own cover first, and passes over it when it is too small", async () => {
       const own = 'https://apps.npr.org/best-books/assets/synced/covers/2025/1.jpg';
       const events = [found(AUDIBLE, { coverUrl: 'https://audible.test/c.jpg' })];

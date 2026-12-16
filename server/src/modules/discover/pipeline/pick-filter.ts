@@ -23,6 +23,7 @@ function isOffered(title: DiscoverTitle): boolean {
 export function isShowable(title: DiscoverTitle, languages: ReadonlySet<string>): boolean {
   return (
     !title.adult &&
+    !title.placeholder &&
     title.language !== null &&
     (languages.has(title.language) || languages.has(languageSubtagOf(title.language) ?? title.language)) &&
     !PODCAST_DELIVERY_TYPE_PATTERN.test(title.deliveryType ?? '') &&

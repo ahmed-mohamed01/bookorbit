@@ -142,6 +142,24 @@ describe('DiscoverBuilderService', () => {
     expect(matchTitle.mock.calls.length).toBeLessThanOrEqual(59);
   });
 
+  it.each([
+    ['offers another edition', [book('The Graveyard Shift', { series: [newSeries], ratingCount: 4 })], ['The Graveyard Shift']],
+    ['offers nothing when no edition is sold', [], []],
+  ])('for a suggested stand-in listing, %s', async (_name, editions, expected) => {
+    const seed = book('Seed');
+    const standIn = book('The Graveyard Shift', { series: [newSeries], placeholder: true });
+    reading.readingRows.mockResolvedValue([row(seed)]);
+    titles.matchSeed.mockResolvedValue(seed);
+    titles.similarTo.mockResolvedValue([standIn, book('Alone', { placeholder: true })]);
+    titles.firstInSeries.mockResolvedValue(editions);
+    const result = await builder.build(7, []);
+    expect(result.state).toBe('ready');
+    if (result.state !== 'ready') return;
+    expect(result.picks.map(({ title }) => title.title)).toEqual(expected);
+    expect(result.picks.some(({ title }) => title.placeholder)).toBe(false);
+    expect(titles.firstInSeries).toHaveBeenCalledExactlyOnceWith(newSeries.asin, domain);
+  });
+
   it('makes no lookup when Audible is off', async () => {
     config.getConfig.mockResolvedValue({ audible: { enabled: false, domain } });
 

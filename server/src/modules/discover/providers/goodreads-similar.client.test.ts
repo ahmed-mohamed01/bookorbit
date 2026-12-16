@@ -101,6 +101,13 @@ describe('Goodreads similar', () => {
     expect((await offline.forSeeds(['1', '2'])).size).toBe(0);
   });
 
+  it('keeps its saved answers when only the Audible cache version is raised', async () => {
+    const cache = new MemoryDiscoverCache();
+    await cache.set('goodreads-work', 'www.goodreads.com', '1@2', '8134945');
+    await cache.set('goodreads-similar', 'www.goodreads.com', '8134945@2', []);
+    expect(await new GoodreadsSimilarService(cache).forSeeds(['1'])).toEqual(new Map([['1', []]]));
+  });
+
   it('returns immediately while a server request is still pending', async () => {
     const pending = Promise.withResolvers<string>();
     const workId = vi.fn(() => pending.promise);

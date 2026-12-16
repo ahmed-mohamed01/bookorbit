@@ -1,6 +1,7 @@
 import { unmatchedItem } from '../awards/award-matcher.service';
 import { CURATED_LIST_WEIGHTS } from '../discover.constants';
 import type { DismissedWork } from '../pipeline/dismissed-work';
+import { isStandIn, knownYear } from '../pipeline/listed-year';
 import type { BuiltItem, BuiltSection, Candidate, ListMention } from '../pipeline/pick-scoring';
 import { authorToken, sameWork, workKey, type WorkRef } from '../pipeline/work-identity';
 import type { DiscoverTitle } from '../providers/audible-similar.client';
@@ -11,8 +12,11 @@ export function rawItem(list: StoredList, book: ListBook, index: number): ListDe
   const reason = { kind: 'list' as const, listTitle: list.title, otherListCount: 0 };
   const detail = list.details[index];
   if (!detail) return unmatchedItem(book, reason);
-  const shown: ListDetail = { ...detail, reason };
+  const shown: ListDetail = { ...detail, year: knownYear(detail.year), reason };
   delete shown.retryAt;
+  // Saved before stand-ins were recognized. Without it, the list's own details show the book.
+  if (shown.catalog && isStandIn(shown.catalog)) delete shown.catalog;
+  else if (shown.catalog) shown.catalog = { ...shown.catalog, year: knownYear(shown.catalog.year) };
   return shown;
 }
 

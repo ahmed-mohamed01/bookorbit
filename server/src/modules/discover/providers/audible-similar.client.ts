@@ -16,6 +16,7 @@ import {
   AUDIBLE_SIMILAR_LIMIT,
   AUDIBLE_TITLE_RESPONSE_GROUPS,
 } from '../discover.constants';
+import { isStandIn, knownYear } from '../pipeline/listed-year';
 import { asRecord, DiscoverSourceError, fetchSourceJson, toSourceError } from './discover-source';
 
 const SOURCE = 'Audible catalog';
@@ -41,6 +42,8 @@ export interface DiscoverTitle {
   genres: string[][];
   /** Several books in one, by its number in a series. */
   collection?: boolean;
+  /** See `isStandIn`. */
+  placeholder?: true;
 }
 
 export function normalizeDiscoverAsin(value: unknown): string | null {
@@ -92,6 +95,8 @@ function mapTitle(value: unknown): DiscoverTitle[] {
   const authors = (asList(product.authors) ?? []).flatMap((entry) => nonEmptyString(asRecord(entry)?.name) ?? []);
   const images = asRecord(product.product_images);
   const date = parsePublishedDateKey(product.release_date);
+  const listedYear = date ? publishedYearFromDateKey(date) : null;
+  const coverUrl = nonEmptyString(images?.[1024]) ?? nonEmptyString(images?.[500]);
   const description = nonEmptyString(product.publisher_summary) ?? nonEmptyString(product.merchandising_summary);
   const ratings = asRecord(asRecord(product.rating)?.overall_distribution);
   const count = ratings?.num_ratings;
@@ -105,8 +110,8 @@ function mapTitle(value: unknown): DiscoverTitle[] {
       authors,
       language: nonEmptyString(product.language),
       series,
-      coverUrl: nonEmptyString(images?.[1024]) ?? nonEmptyString(images?.[500]),
-      year: date ? publishedYearFromDateKey(date) : null,
+      coverUrl,
+      year: knownYear(listedYear),
       description: description ? htmlToPlainText(description, { preserveLineBreaks: true }) || null : null,
       adult: product.is_adult_product === true,
       deliveryType: nonEmptyString(product.content_delivery_type),
@@ -114,6 +119,7 @@ function mapTitle(value: unknown): DiscoverTitle[] {
       genres: mapGenres(product.category_ladders),
       ratingCount: typeof count === 'number' && Number.isInteger(count) && count >= 0 ? count : 0,
       ...(collection ? { collection } : {}),
+      ...(isStandIn({ year: listedYear, coverUrl }) ? { placeholder: true as const } : {}),
     },
   ];
 }

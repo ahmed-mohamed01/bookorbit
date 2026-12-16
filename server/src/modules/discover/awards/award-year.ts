@@ -1,5 +1,6 @@
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import { isGoogleBooksCover, nextCoverCheck, needsCoverCheck, needsCoverSearch, type CoverCheckState } from '../pipeline/cover-check';
+import { knownYear } from '../pipeline/listed-year';
 import { sameWork } from '../pipeline/work-identity';
 import { unmatchedAwardItem } from './award-matcher.service';
 import type { AwardBook, AwardResult } from './award-parser';
@@ -64,7 +65,7 @@ export function yearItems({ books, details }: AwardYear): AwardItem[] {
   return books.map((book, index) => {
     const detail = details[index];
     return {
-      item: { ...unmatchedAwardItem(book), ...detail?.metadata },
+      item: { ...unmatchedAwardItem(book), ...detail?.metadata, year: knownYear(detail?.metadata?.year) },
       matched: !!detail?.metadata,
       ...(detail?.failed ? { failed: detail.failed } : {}),
       ...(detail?.coverChecked ? { coverChecked: detail.coverChecked } : {}),

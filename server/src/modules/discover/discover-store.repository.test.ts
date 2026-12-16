@@ -1,6 +1,7 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { describe, expect, it, vi } from 'vitest';
 
+import { unmatchedItem } from './awards/award-matcher.service';
 import type { BuildResult } from './discover-builder.service';
 import { DiscoverStoreRepository } from './discover-store.repository';
 import { DISCOVER_CACHE_TTL_MS } from './discover.constants';
@@ -143,6 +144,20 @@ describe('DiscoverStoreRepository', () => {
     });
     expect(statement().sql).toContain('where "discover_user_state"."user_id" = $1');
     expect(statement().params).toEqual([42]);
+  });
+
+  it('leaves stand-in listings out of picks built before they were recognized', async () => {
+    const { store, query } = setup();
+    const [section] = sections;
+    const kept = { ...unmatchedItem({ title: 'Kept', authors: ['A'] }, { kind: 'list', listTitle: 'L', otherListCount: 0 }), year: 2020 };
+    const saved = [
+      { ...section, items: [{ ...kept, year: 2200, coverUrl: null }, kept, { ...kept, year: 2200, coverUrl: 'https://covers.test/a.jpg' }] },
+      { ...section, items: [{ ...kept, year: 2200, coverUrl: null }] },
+    ];
+    query.mockResolvedValueOnce({ rows: [[42, 'ready', JSON.stringify(saved), null, at.toISOString(), at.toISOString(), null, null]] });
+    expect((await store.getState(42))?.sections).toEqual([
+      { ...section, items: [kept, { ...kept, year: null, coverUrl: 'https://covers.test/a.jpg' }] },
+    ]);
   });
 
   it('records failures without overwriting the state, sections or generation time', async () => {

@@ -178,7 +178,7 @@ export function comparePicks(a: Pick, b: Pick): number {
 
 function firstBook(title: DiscoverTitle, firstBooks: ReadonlyMap<string, DiscoverTitle>): DiscoverTitle | undefined {
   const series = primarySeries(title);
-  if (!series || series.index === FIRST_SERIES_INDEX) return title;
+  if (!series || (series.index === FIRST_SERIES_INDEX && !title.placeholder)) return title;
   return (series.asin ? firstBooks.get(series.asin) : undefined) ?? (series.opens ? title : undefined);
 }
 

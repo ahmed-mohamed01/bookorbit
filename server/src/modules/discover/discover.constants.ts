@@ -61,7 +61,9 @@ export const DISCOVER_IDLE_MS = 30 * 24 * 60 * 60 * 1000;
 export const DISCOVER_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 export const DISCOVER_READER_TITLE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 /** Part of every cache key. Raise it when DiscoverTitle gains a field, so saved answers without it are asked for again. */
-export const DISCOVER_CACHE_VERSION = 2;
+export const DISCOVER_CACHE_VERSION = 3;
+/** The same for Goodreads answers, apart because each costs part of a small daily budget to ask again. */
+export const GOODREADS_CACHE_VERSION = 2;
 export const DISCOVER_EMPTY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export const DISCOVER_CLAIM_LEASE_MS = 60 * 60 * 1000;
 export const DISCOVER_RETRY_MS = 60 * 60 * 1000;

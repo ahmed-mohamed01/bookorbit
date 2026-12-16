@@ -4,7 +4,7 @@ import type { DiscoverCache, DiscoverCacheKind } from './discover-cache';
 import { AUDIBLE_PRODUCTS_BATCH_SIZE, DISCOVER_CACHE_VERSION, FIRST_SERIES_INDEX, READER_TITLE_DOMAINS } from './discover.constants';
 import { isOtherEdition } from './pipeline/pick-filter';
 import type { Seed } from './pipeline/seed-selection';
-import { sameWork, stripBracketedParts, workHash, workTitleParts } from './pipeline/work-identity';
+import { sameWork, stripBracketedParts, workHash, workTitleParts, type WorkRef } from './pipeline/work-identity';
 import { normalizeDiscoverAsin, opensASeries, type AudibleSimilarClient, type DiscoverTitle } from './providers/audible-similar.client';
 import { DiscoverSourceError } from './providers/discover-source';
 
@@ -27,22 +27,27 @@ export class DiscoverTitlesService {
     // With the ID in the key, a book that gets one or has it corrected is looked up again.
     const key = asin ? `${workHash(seed)}:${asin}` : workHash(seed);
     return this.lookup('match', domain, key, async (region) => {
-      const matchesSeed = (title: DiscoverTitle) => !isOtherEdition(title) && sameWork(seed, title);
+      const matchesSeed = (title: DiscoverTitle) => !title.placeholder && !isOtherEdition(title) && sameWork(seed, title);
       if (asin) {
         const stored = (await this.client.products([asin], region)).find(matchesSeed);
         if (stored) return stored;
       }
 
-      const results = await this.client.search(stripBracketedParts(seed.title), seed.authors[0] ?? '', region);
-      const wanted = workTitleParts(seed.title);
-      const isExact = ({ title }: DiscoverTitle) => {
-        const { full, volume } = workTitleParts(title);
-        return full === wanted.full && volume === wanted.volume;
-      };
-      // "Title: Another Story" also passes as "Title", so an exact title goes before a more rated one.
-      const matches = results.filter(matchesSeed).sort((a, b) => Number(isExact(b)) - Number(isExact(a)) || b.ratingCount - a.ratingCount);
-      return matches[0] ?? null;
+      return (await this.searchEditions(seed, region, matchesSeed))[0] ?? null;
     });
+  }
+
+  private async searchEditions(work: WorkRef, region: string, accepts: (title: DiscoverTitle) => boolean): Promise<DiscoverTitle[]> {
+    const results = await this.client.search(stripBracketedParts(work.title), work.authors[0] ?? '', region);
+    const wanted = workTitleParts(work.title);
+    const isExact = ({ title }: DiscoverTitle) => {
+      const { full, volume } = workTitleParts(title);
+      return full === wanted.full && volume === wanted.volume;
+    };
+    // "Title: Another Story" also passes as "Title", so it counts only when no exact title is found.
+    const matches = results.filter(accepts).sort((a, b) => b.ratingCount - a.ratingCount);
+    const exact = matches.filter(isExact);
+    return exact.length ? exact : matches;
   }
 
   async similarTo(asin: string, domain: string): Promise<DiscoverTitle[]> {
@@ -58,7 +63,12 @@ export class DiscoverTitlesService {
       const entries = await this.client.seriesBooks(key, region);
       const single = entries.filter(({ sequence }) => sequence === FIRST_SERIES_INDEX);
       const first = (single.length ? single : entries.filter(({ sequence }) => opensASeries(sequence))).map(({ asin }) => asin);
-      return first.length ? this.client.products(first, region) : [];
+      const titles = first.length ? await this.client.products(first, region) : [];
+      const sold = titles.filter(({ placeholder }) => !placeholder);
+      const [missing] = titles;
+      if (sold.length || !missing) return sold;
+      // Only Audible's stand-in is listed, so the book may be sold under another ID.
+      return this.searchEditions(missing, region, (title) => !title.placeholder && !isOtherEdition(title) && sameWork(missing, title));
     });
   }
 
@@ -94,9 +104,10 @@ export class DiscoverTitlesService {
     for (let start = 0; start < missing.length; start += AUDIBLE_PRODUCTS_BATCH_SIZE) {
       const batch = missing.slice(start, start + AUDIBLE_PRODUCTS_BATCH_SIZE);
       try {
-        const answers = new Map((await this.client.products(batch, region)).map((title) => [title.asin, title]));
+        const listings = await this.client.products(batch, region);
+        const answers = new Map(listings.flatMap((title) => (title.placeholder ? [] : [[title.asin, title] as const])));
         // A whole batch of nothing can be a fault at Audible, so it is asked for again next time.
-        if (!answers.size) continue;
+        if (!listings.length) continue;
         for (const [asin, title] of answers) found.set(asin, title);
         await this.cache.setMany('titles', region, new Map(batch.map((asin) => [versioned(asin), answers.get(asin) ?? null])));
       } catch (error) {
