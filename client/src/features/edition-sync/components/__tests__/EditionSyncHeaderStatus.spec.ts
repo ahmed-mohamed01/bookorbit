@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { computed, ref } from 'vue'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import type { BookDetail, ReadAloudProgressSync } from '@bookorbit/types'
 import { editionSyncState, readAloudSync } from '@/features/book/lib/__tests__/sync-fixtures'
 import EditionSyncHeaderStatus from '../EditionSyncHeaderStatus.vue'
@@ -19,10 +20,15 @@ function book(sync: Partial<ReadAloudProgressSync> = {}, formats: string[] = ['m
   } as unknown as BookDetail
 }
 
+function syncCheck(sync: ReadAloudProgressSync, loadState: 'loading' | 'failed' | null = null): Props['status'] {
+  return { sync: computed(() => sync), loadState: ref(loadState), apply: vi.fn<Props['status']['apply']>(), retry: vi.fn<Props['status']['retry']>() }
+}
+
 function mountStatus(props: Partial<Props>) {
+  const shown = props.book ?? book()
   return mount(EditionSyncHeaderStatus, {
     attachTo: document.body,
-    props: { book: book(), kind: 'index', state: editionSyncState(), checked: true, ...props } as Props,
+    props: { book: shown, kind: 'index', state: editionSyncState(), status: syncCheck(shown.readAloudSync), checked: true, ...props } as Props,
   })
 }
 
@@ -34,6 +40,7 @@ describe('EditionSyncHeaderStatus', () => {
   afterEach(() => {
     document.body.innerHTML = ''
   })
+  enableAutoUnmount(afterEach)
 
   it('renders nothing without a toggle', () => {
     expect(mountStatus({ kind: 'none' }).find('[data-testid="edition-sync-header-status"]').exists()).toBe(false)
@@ -136,6 +143,33 @@ describe('EditionSyncHeaderStatus', () => {
     })
     expect(wrapper.get('[data-testid="edition-sync-header-text"]').text()).toBe('EPUB copies only')
     expect(wrapper.find('[data-testid="sync-issue-trigger"]').exists()).toBe(false)
+  })
+
+  it('says it is checking, rather than showing the placeholder, until the read-along is measured', () => {
+    const placeholder = book({ state: 'unavailable', unavailableReason: 'missing_duration' }, ['m4b', 'epub:readalong'])
+    const wrapper = mountStatus({ kind: 'readAlong', state: null, book: placeholder, status: syncCheck(placeholder.readAloudSync, 'loading') })
+    expect(wrapper.get('[data-testid="edition-sync-header-text"]').text()).toBe('Checking sync…')
+    expect(wrapper.find('svg.animate-spin').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sync-issue-trigger"]').exists()).toBe(false)
+  })
+
+  it('shows the measured answer, not the one the book opened with', () => {
+    const placeholder = book({ state: 'unavailable', unavailableReason: 'missing_duration' }, ['m4b', 'epub:readalong'])
+    const wrapper = mountStatus({ kind: 'readAlong', state: null, book: placeholder, status: syncCheck(readAloudSync({ state: 'enabled' })) })
+    expect(wrapper.get('[data-testid="edition-sync-header-text"]').text()).toBe('Synced')
+  })
+
+  it('offers to check again after a failed check, without retrying indexing', async () => {
+    const shown = book({}, ['m4b', 'epub:readalong'])
+    const status = syncCheck(shown.readAloudSync, 'failed')
+    const wrapper = mountStatus({ kind: 'readAlong', state: null, book: shown, status })
+    expect(wrapper.get('[data-testid="edition-sync-header-text"]').text()).toBe('Sync check failed')
+    await wrapper.get('[data-testid="sync-issue-trigger"]').trigger('click')
+    await flushPromises()
+    dropdown()?.querySelector<HTMLButtonElement>('[data-action="recheck"]')?.click()
+    await flushPromises()
+    expect(status.retry).toHaveBeenCalledOnce()
+    expect(wrapper.emitted('retry')).toBeUndefined()
   })
 
   it('always puts the describing id on the text, never on the icon', () => {

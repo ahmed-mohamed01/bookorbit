@@ -10,6 +10,7 @@ function build() {
   const bookService = {
     resolveSelectionToIds: vi.fn().mockResolvedValue([7]),
     bulkReExtractCover: vi.fn().mockResolvedValue({ processed: 1, updated: 1 }),
+    reExtractCover: vi.fn().mockResolvedValue({ processed: 1, updated: 0 }),
     bulkItemAccess: vi.fn().mockResolvedValue('ok'),
   };
   const bookReadService = { findPrimaryFilesByBookIds: vi.fn().mockResolvedValue([]) };
@@ -197,6 +198,63 @@ describe('AudiobookshelfCoverRefreshService', () => {
       const item = (await service.prepareBulkRun([7]))!;
 
       await expect(item(7, user)).resolves.toEqual({ status: 'attempted', updated: false });
+    });
+  });
+
+  describe('reExtractCover', () => {
+    const sidecar = {
+      bookId: 7,
+      absolutePath: '/books/seven/cover.jpg',
+      format: 'jpg',
+      organizationMode: 'book_per_folder',
+      metadataPrecedence: ['sidecar', 'embedded'],
+    };
+
+    it('regenerates from the sidecar cover where the library ranks it first', async () => {
+      const { service, bookService, repository, metadataService } = build();
+      repository.findSidecarCoverCandidatesByBookIds.mockResolvedValue([sidecar]);
+
+      await expect(service.reExtractCover(7, user, 'ebook', true)).resolves.toEqual({ processed: 1, updated: 1 });
+      expect(metadataService.applyCoverSource).toHaveBeenCalledExactlyOnceWith(
+        7,
+        { kind: 'sidecar', absolutePath: sidecar.absolutePath },
+        { medium: 'ebook', replaceCustom: true },
+      );
+      expect(bookService.reExtractCover).not.toHaveBeenCalled();
+    });
+
+    it('leaves a library that ranks embedded art first to upstream', async () => {
+      const { service, bookService, repository, metadataService } = build();
+      repository.findSidecarCoverCandidatesByBookIds.mockResolvedValue([{ ...sidecar, metadataPrecedence: ['embedded', 'sidecar'] }]);
+
+      await expect(service.reExtractCover(7, user, 'ebook', true)).resolves.toEqual({ processed: 1, updated: 0 });
+      expect(metadataService.applyCoverSource).not.toHaveBeenCalled();
+      expect(bookService.reExtractCover).toHaveBeenCalledExactlyOnceWith(7, user, 'ebook', true);
+    });
+
+    it.each(['failed', 'locked'] as const)('falls back to upstream when the sidecar cover is %s', async (outcome) => {
+      const { service, bookService, repository, metadataService } = build();
+      repository.findSidecarCoverCandidatesByBookIds.mockResolvedValue([sidecar]);
+      metadataService.applyCoverSource.mockResolvedValue(outcome);
+
+      await expect(service.reExtractCover(7, user, 'audio', true)).resolves.toEqual({ processed: 1, updated: 0 });
+      expect(bookService.reExtractCover).toHaveBeenCalledExactlyOnceWith(7, user, 'audio', true);
+    });
+
+    it('keeps the bulk path for a request that names neither a medium nor a replacement', async () => {
+      const { service, bookService } = build();
+
+      await service.reExtractCover(7, user);
+      expect(bookService.bulkReExtractCover).toHaveBeenCalledOnce();
+      expect(bookService.reExtractCover).not.toHaveBeenCalled();
+    });
+
+    it('checks editor access before touching the sidecar', async () => {
+      const { service, bookService, repository } = build();
+      bookService.resolveSelectionToIds.mockRejectedValue(new ForbiddenException());
+
+      await expect(service.reExtractCover(7, user, 'ebook', true)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(repository.findSidecarCoverCandidatesByBookIds).not.toHaveBeenCalled();
     });
   });
 });

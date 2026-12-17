@@ -23,7 +23,6 @@ const access = vi.hoisted(() => ({ mayBuild: true }))
 vi.mock('@/features/auth/composables/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: () => access.mayBuild }),
 }))
-vi.mock('@/features/story-guide/composables/useStoryGuideImport', () => ({ useStoryGuideImport: () => ({ open: shallowRef(false) }) }))
 vi.mock('@/features/story-guide/api/story-guide.api', () => ({ getStoryGuideStatus: vi.fn<typeof getStoryGuideStatus>() }))
 
 vi.mock('@/features/story-guide/composables/useStoryGuideStatus', async () => {
@@ -70,7 +69,7 @@ async function openTab(files: Array<{ format: string; role: string }> = [{ forma
   wrapper = mount(StoryGuideTab, {
     props: { book: { id: 6, coverSource: null, files } as BookDetail },
     attachTo: document.body,
-    global: { stubs: { RouterLink: true, StoryGuideImportDialog: true } },
+    global: { stubs: { RouterLink: true } },
   })
   await flushPromises()
   return wrapper

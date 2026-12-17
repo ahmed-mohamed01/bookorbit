@@ -23,14 +23,14 @@ describe('BULK_COVER_REFRESHER under the book-re-extract-cover bulk run', () => 
   });
 
   it('runs upstream unchanged for a refresher without a bulk-run hook', async () => {
-    const { handler } = arrange({ bulkReExtractCover: vi.fn() });
+    const { handler } = arrange({ bulkReExtractCover: vi.fn(), reExtractCover: vi.fn() });
 
     await expect(handler.prepare(run)).resolves.toEqual({ state: null });
   });
 
   it('prepares the hook with the books still to do', async () => {
     const prepareBulkRun = vi.fn().mockResolvedValue(null);
-    const { handler } = arrange({ bulkReExtractCover: vi.fn(), prepareBulkRun });
+    const { handler } = arrange({ bulkReExtractCover: vi.fn(), reExtractCover: vi.fn(), prepareBulkRun });
 
     await handler.prepare(run);
 
@@ -39,7 +39,7 @@ describe('BULK_COVER_REFRESHER under the book-re-extract-cover bulk run', () => 
 
   it('takes the hook answer for a book it owns and hands the rest to upstream', async () => {
     const item = vi.fn((bookId: number) => Promise.resolve(bookId === 2 ? { status: 'attempted' as const, updated: true } : null));
-    const { books, handler } = arrange({ bulkReExtractCover: vi.fn(), prepareBulkRun: vi.fn().mockResolvedValue(item) });
+    const { books, handler } = arrange({ bulkReExtractCover: vi.fn(), reExtractCover: vi.fn(), prepareBulkRun: vi.fn().mockResolvedValue(item) });
     const { state } = (await handler.prepare(run)) as { state: typeof item };
 
     await expect(handler.processItem(2, { run, actor, state })).resolves.toEqual({

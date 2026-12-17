@@ -37,6 +37,7 @@ import type {
   BookRequestFailureMeta,
   BookRequestHandbackCode,
   BookRequestItem,
+  BookRequestReviewNotice,
   BookRequestStatus,
   GrabFailureCode,
   IndexerSearchFailure,
@@ -57,12 +58,13 @@ import { ReleaseInspectionFactsRepository } from '../indexers/release-inspection
 import { factsFromInspection, releaseInfoHash } from '../indexers/release-inspection-facts';
 import { isUniqueViolation } from '../../../common/utils/db-error.utils';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
+import { LibraryScopeService } from '../../../common/library-scope/library-scope.service';
 import type { RequestUser } from '../../../common/types/request-user';
 import type { BookRequestDownloadRow, BookRequestRow, NewBookRequestRow } from '../../../db/schema';
 import { BookRequestBatchRepository } from '../batch/book-request-batch.repository';
 import { BOOK_REQUEST_DOWNLOAD_FAILED, BOOK_REQUEST_DOWNLOAD_QUEUED, BookRequestEventsService } from '../book-request-events.service';
 import { BookRequestGateway } from '../book-request.gateway';
-import { BookRequestNotifier } from '../book-request-notifier.service';
+import { BookRequestNotifier, requestLink } from '../book-request-notifier.service';
 import { mapBookRequestDownload, mapBookRequestRow } from '../book-request.mapper';
 import { BookRequestRepository } from '../book-request.repository';
 import { categoryForMedium, type GrabMedium } from '../download-clients/download-client-adapter';
@@ -171,6 +173,7 @@ export class RequestFulfillmentService {
     private readonly notifier: BookRequestNotifier,
     private readonly gateway: BookRequestGateway,
     private readonly events: BookRequestEventsService,
+    private readonly libraryScope: LibraryScopeService,
     private readonly batches: BookRequestBatchRepository,
     private readonly releaseFacts: ReleaseInspectionFactsRepository,
   ) {}
@@ -439,7 +442,7 @@ export class RequestFulfillmentService {
     );
     this.gateway.emitChanged();
 
-    return this.toItem(requestId, user?.id ?? null);
+    return this.toItem(requestId, user);
   }
 
   /**
@@ -705,8 +708,13 @@ export class RequestFulfillmentService {
       {
         title: 'Book request download failed',
         message: `"${title}": ${reason}`,
-        actionUrl: '/requests',
-        meta: { requestId: download.requestId, downloadId: download.id },
+        actionUrl: requestLink(download.requestId, joined?.request.selfServe ?? false),
+        meta: {
+          requestId: download.requestId,
+          downloadId: download.id,
+          bookTitle: joined?.request.title ?? null,
+          ...(failure ? { code: failure.code, codeMeta: failure.meta ?? {} } : {}),
+        },
       },
     );
     this.gateway.emitChanged();
@@ -724,7 +732,7 @@ export class RequestFulfillmentService {
     download: BookRequestDownloadRow,
     request: Pick<BookRequestRow, 'id' | 'title' | 'selfServe'>,
     reason: string,
-    extra: { releaseUnits?: ReleaseUnitChoice[] } = {},
+    extra: { releaseUnits?: ReleaseUnitChoice[]; notice?: BookRequestReviewNotice } = {},
   ): Promise<void> {
     const message = `Held for review: ${reason}`;
     // Same conditional shape as `failDownload`: the download that reached this point started well
@@ -744,20 +752,21 @@ export class RequestFulfillmentService {
     await this.notifier.notifyResponsible(request, NotificationType.BookRequestNeedsReview, {
       title: 'Book request needs review',
       message: `"${request.title}": ${reason}`,
-      actionUrl: '/requests',
-      meta: { requestId: request.id, dockFileId: download.bookDockFileId },
+      actionUrl: requestLink(request.id, request.selfServe),
+      meta: { requestId: request.id, dockFileId: download.bookDockFileId, bookTitle: request.title, ...extra.notice },
     });
     this.gateway.emitChanged();
   }
 
   /** Reads back through the repository so the caller gets the row exactly as the lists serve it. */
-  private async toItem(requestId: number, viewerId: number | null): Promise<BookRequestItem> {
+  private async toItem(requestId: number, viewer: RequestUser | null): Promise<BookRequestItem> {
     const joined = await this.requests.findById(requestId);
     if (!joined) throw new NotFoundException('Book request not found');
-    const [subscribers, downloads, dismissed, kinds, summaries] = await Promise.all([
+    const [subscribers, downloads, dismissed, canSeeDestination, kinds, summaries] = await Promise.all([
       this.requests.findSubscribers([requestId]),
       this.downloads.findLatestForRequests([requestId]),
-      viewerId === null ? Promise.resolve(new Set<number>()) : this.requests.findDismissedRequestIds(viewerId, [requestId]),
+      viewer === null ? new Set<number>() : this.requests.findDismissedRequestIds(viewer.id, [requestId]),
+      viewer !== null && joined.request.targetLibraryId !== null && this.libraryScope.canSee(viewer, joined.request.targetLibraryId),
       this.batches.findKinds([requestId]),
       this.batches.summaries([requestId]),
     ]);
@@ -766,6 +775,7 @@ export class RequestFulfillmentService {
       subscribers.get(requestId) ?? [],
       downloads.get(requestId) ?? null,
       dismissed.has(requestId),
+      canSeeDestination,
       kinds.get(requestId) ?? 'single',
       summaries.get(requestId) ?? null,
     );

@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { EpubBookInfo } from '@bookorbit/types';
 import { buildIndexNarration, indexAudioFileId, longestForwardRun, readIndexProvenance, sentencePositions } from './epub-index-narration';
+import { buildEpubMediaOverlayPlaylistFromFile } from './epub-media-overlay';
 
 async function zip(path: string, entries: Record<string, string>) {
   const archive = new ZipArchive();
@@ -205,6 +206,15 @@ describe('buildIndexNarrationPlaylist', () => {
     ]);
     expect(playlist!.textPositions?.['OEBPS/ch1.xhtml']?.ids).toEqual(['s1', 's2', 's3']);
     expect(indexAudioFileId('bookorbit-audio/31.m4b')).toBe(31);
+  });
+
+  it('keeps the sentences of an index, whose zip has no audio, without listing audio as missing', async () => {
+    await writeIndex();
+    const playlist = await buildEpubMediaOverlayPlaylistFromFile(indexPath, 7, 40, { audioStoredElsewhere: true });
+    expect(playlist.items.map((item) => item.textFragment)).toEqual(['s1', 's2', 's3']);
+    expect(playlist.durationSeconds).toBe(4);
+    expect(playlist.resources).toEqual([]);
+    expect((await buildEpubMediaOverlayPlaylistFromFile(indexPath, 7, 40)).items).toEqual([]);
   });
 
   it('follows the provenance order, whatever order the book lists its audio files in', async () => {

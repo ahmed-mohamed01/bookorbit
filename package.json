@@ -12,7 +12,7 @@
     "url": "https://github.com/bookorbit/bookorbit/issues"
   },
   "private": true,
-  "packageManager": "pnpm@12.23.0",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "setup": "bash ./scripts/bootstrap/local.sh",
     "dev": "concurrently --names \"types,server,client\" --prefix-colors \"cyan,blue,green\" \"pnpm --filter @bookorbit/types dev\" \"pnpm run dev:server\" \"pnpm run dev:client\"",
@@ -27,9 +27,9 @@
     "typecheck:full": "pnpm run typecheck:server && pnpm run typecheck:client:fork && pnpm run typecheck:worker && pnpm run typecheck:novel-sources",
     "typecheck:server": "pnpm --filter server type-check",
     "typecheck:client": "pnpm --filter client type-check",
+    "typecheck:client:fork": "pnpm --filter @bookorbit/types build && pnpm --filter client exec node --max-old-space-size=12288 ./node_modules/vue-tsc/bin/vue-tsc.js --build",
     "typecheck:worker": "pnpm --filter @bookorbit/read-aloud-worker type-check",
     "typecheck:novel-sources": "pnpm --filter @bookorbit/novel-sources typecheck",
-    "typecheck:client:fork": "pnpm --filter @bookorbit/types build && pnpm --filter client exec node --max-old-space-size=8192 ./node_modules/vue-tsc/bin/vue-tsc.js --build",
     "lint:check": "pnpm --filter server lint:check && pnpm --filter client lint:check && pnpm run lint:novel-sources",
     "lint:novel-sources": "pnpm --filter @bookorbit/novel-sources lint:check",
     "lint:fix": "pnpm --filter server lint:fix && pnpm --filter client lint:fix",
@@ -73,12 +73,12 @@
     "@semantic-release/commit-analyzer": "^13.0.1",
     "@semantic-release/github": "^12.0.11",
     "@semantic-release/release-notes-generator": "^14.1.1",
-    "concurrently": "^10.0.7",
+    "concurrently": "^10.1.0",
     "conventional-changelog-conventionalcommits": "^10.4.1",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.3",
-    "prettier": "^3.10.1",
-    "semantic-release": "^26.0.1"
+    "lint-staged": "^17.7.0",
+    "prettier": "^3.10.2",
+    "semantic-release": "^26.0.2"
   },
   "lint-staged": {
     "*.{md,json,yml,yaml}": [

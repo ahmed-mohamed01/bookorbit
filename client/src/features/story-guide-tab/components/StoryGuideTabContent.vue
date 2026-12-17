@@ -21,17 +21,14 @@ import type { BookDetail } from '@bookorbit/types'
 import { useCoverVersions } from '@/features/book/composables/useCoverVersions'
 import { Button } from '@/components/ui/button'
 import StoryGuideCopyName from '@/features/story-guide/components/StoryGuideCopyName.vue'
-import StoryGuideExportDialog from '@/features/story-guide/components/sharing/StoryGuideExportDialog.vue'
-import StoryGuideImportDialog from '@/features/story-guide/components/sharing/StoryGuideImportDialog.vue'
-import { useStoryGuideImport } from '@/features/story-guide/composables/useStoryGuideImport'
 import StoryGuideConfirmDialog from '@/features/story-guide/components/StoryGuideConfirmDialog.vue'
 import {
   storyGuideConfirmation,
   type StoryGuideConfirmation,
   type StoryGuideConfirmationChoice,
 } from '@/features/story-guide/lib/story-guide-confirmation'
-import { storyGuideBuiltText, storyGuideOfferDetail, storyGuidePreviousText } from '@/features/story-guide/lib/story-guide-copy'
-import { isStoryGuideClientAction, type StoryGuideAction } from '@/features/story-guide/lib/story-guide-presentation'
+import { storyGuideBuiltText, storyGuideOfferDetail } from '@/features/story-guide/lib/story-guide-copy'
+import type { StoryGuideAction } from '@/features/story-guide/lib/story-guide-presentation'
 import { progressPercentLabel } from '@/features/book/lib/progress-percent'
 import { useStoryGuideTab, type GuideSection } from '../composables/useStoryGuideTab'
 import { useStoryGuideTabStatus } from '../composables/useStoryGuideTabStatus'
@@ -56,7 +53,7 @@ import StoryGuideToolbar from './StoryGuideToolbar.vue'
 const props = defineProps<{ book: BookDetail }>()
 const { t } = useI18n()
 const { coverUrl } = useCoverVersions()
-const { status, presentation, pending, perform, refresh, mayBuild, readerLoading, readerError, retryReaderStatus } = useStoryGuideTabStatus(
+const { status, presentation, pending, perform, mayBuild, readerLoading, readerError, retryReaderStatus } = useStoryGuideTabStatus(
   () => props.book.id,
 )
 const { section, guide, recap, stopAt, view, error, loadingCut, refreshing, refreshRecap, reload } = useStoryGuideTab(
@@ -158,17 +155,9 @@ const stopMessage = computed(() => {
 const outdated = computed(() => !!(status.value?.guide?.outdated || status.value?.guide?.modelsChanged))
 const canUpdate = computed(() => presentation.value.menu.includes('update'))
 const offer = computed(() => presentation.value.rows.find((row) => row.kind === 'offer'))
-const pendingImport = computed(() => presentation.value.rows.find((row) => row.kind === 'pendingImport'))
-const previous = computed(() => presentation.value.rows.find((row) => row.kind === 'previous'))
 const actions = computed(() => (mayBuild.value ? storyGuideMenuActions(presentation.value) : []))
 const hasBuildCard = computed(() => presentation.value.rows.some(({ kind }) => kind === 'buildCard'))
 const emptyActions = computed(() => actions.value.filter((action) => action !== 'build' || !hasBuildCard.value))
-const fileId = computed(() => status.value?.fileId ?? null)
-const bookTitle = computed(() => props.book.title?.trim() || t('book.untitled'))
-const importFlow = useStoryGuideImport({ bookId: () => props.book.id, fileId, changed: () => void refresh() })
-const exporting = ref(false)
-const tab = ref<HTMLElement | null>(null)
-const importOpener = ref<HTMLElement | null>(null)
 const timelineHere = computed(() => {
   if (!timeline.page.holdsReader) return null
   return timeline.order === 'newest' ? 'first' : 'last'
@@ -183,7 +172,6 @@ watch(
   () => props.book.id,
   () => {
     closeConfirmation()
-    closeExport()
   },
 )
 
@@ -235,28 +223,9 @@ function togglePrevious(s: number) {
 }
 
 function requestAction(action: StoryGuideAction) {
-  if (isStoryGuideClientAction(action)) {
-    if (action === 'export') exporting.value = true
-    else if (action === 'import') {
-      importOpener.value = menuTrigger()
-      importFlow.start()
-    } else if (action === 'decideImport' && pendingImport.value) importFlow.resume(pendingImport.value.id)
-    return
-  }
+  if (action === 'howItWorks') return
   confirmation.value = storyGuideConfirmation(action, status.value)
   if (!confirmation.value) void perform(action)
-}
-
-function menuTrigger() {
-  return tab.value?.querySelector<HTMLElement>('[data-testid="story-guide-tab-menu"]') ?? null
-}
-
-function returnImportFocus() {
-  return importOpener.value?.isConnected ? importOpener.value : menuTrigger()
-}
-
-function closeExport() {
-  exporting.value = false
 }
 
 function handleUseOffer() {
@@ -265,11 +234,6 @@ function handleUseOffer() {
 
 function handleSkipOffer() {
   requestAction('skipOffer')
-}
-
-function handleDecideImport(event: MouseEvent) {
-  importOpener.value = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
-  requestAction('decideImport')
 }
 
 function handleReload() {
@@ -298,7 +262,7 @@ async function chooseAction(choice: StoryGuideConfirmationChoice) {
 </script>
 
 <template>
-  <div ref="tab" class="space-y-3.5">
+  <div class="space-y-3.5">
     <div v-if="offer" class="rounded-xl border border-info/35 bg-info/10 px-3.5 py-2.5 text-sm" data-testid="story-guide-tab-offer">
       <p role="status"><StoryGuideCopyName :copy="offer.from" says="offer" /></p>
       <p class="mt-0.5 text-muted-foreground">{{ storyGuideOfferDetail(offer) }}</p>
@@ -313,23 +277,10 @@ async function chooseAction(choice: StoryGuideConfirmationChoice) {
         </Button>
       </div>
     </div>
-    <div v-if="pendingImport" class="rounded-xl border border-info/35 bg-info/10 px-3.5 py-2.5 text-sm" data-testid="story-guide-tab-pending-import">
-      <p v-if="pendingImport.checking" class="flex items-center gap-2 text-muted-foreground" role="status">
-        <Loader2 class="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-        {{ t('book.detail.storyGuide.import.checking') }}
-      </p>
-      <template v-else>
-        <p role="status">{{ t('book.detail.storyGuide.import.waiting') }}</p>
-        <Button class="mt-2" size="sm" variant="outline" :disabled="!!pending" data-action="decideImport" @click="handleDecideImport">
-          {{ t(pendingImport.hasGuide ? 'book.detail.storyGuide.import.compare' : 'book.detail.storyGuide.import.decide') }}
-        </Button>
-      </template>
-    </div>
     <div
       v-if="(noGuide || !view || !recap || error || readerError || loadingCut || readerLoading) && emptyActions.length"
       class="flex items-center justify-end gap-2"
     >
-      <p v-if="previous" class="text-xs text-muted-foreground">{{ storyGuidePreviousText(previous) }}</p>
       <StoryGuideTabMenu :actions="emptyActions" :pending="!!pending" @request="requestAction" />
     </div>
     <StoryGuideTabState
@@ -421,7 +372,6 @@ async function chooseAction(choice: StoryGuideConfirmationChoice) {
         </div>
       </section>
 
-      <p v-if="previous" class="text-xs text-muted-foreground">{{ storyGuidePreviousText(previous) }}</p>
       <StoryGuideToolbar
         v-model:query="query"
         v-model:order="timeline.order"
@@ -597,14 +547,5 @@ async function chooseAction(choice: StoryGuideConfirmationChoice) {
       </div>
     </template>
     <StoryGuideConfirmDialog :confirmation="confirmation" :busy-choice="busyChoice" @choose="chooseAction" @close="closeConfirmation" />
-    <StoryGuideExportDialog
-      :open="exporting"
-      :book-id="book.id"
-      :file-id="fileId"
-      :book-title="bookTitle"
-      :return-focus="menuTrigger"
-      @close="closeExport"
-    />
-    <StoryGuideImportDialog :flow="importFlow" :book-title="bookTitle" :return-focus="returnImportFocus" />
   </div>
 </template>

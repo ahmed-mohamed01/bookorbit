@@ -9,7 +9,7 @@ import type { EditionSyncToggleKind } from './toggle-plan'
  * an icon with a dropdown when there is a problem or a run that can start now. Also words the settings books list.
  */
 
-export type EditionSyncStatusActionId = 'run' | 'retry'
+export type EditionSyncStatusActionId = 'run' | 'retry' | 'recheck'
 type HeaderStatus = SyncStatus<EditionSyncStatusActionId>
 type HeaderAction = SyncIssueAction<EditionSyncStatusActionId>
 
@@ -31,6 +31,8 @@ export interface IndexStatusView {
 
 export interface ReadAlongStatusView {
   sync: ReadAloudProgressSync
+  /** The book page measures the durations after it opens; until then `sync` is only a placeholder. */
+  loadState?: 'loading' | 'failed' | null
   /** Formatted durations for the mismatch copy. */
   audioDuration: string
   overlayDuration: string
@@ -173,6 +175,21 @@ function syncsEpubCopiesOnly(view: ReadAlongStatusView): boolean {
 /** Upstream's read-aloud sync for a book with a read-along and audio. */
 function readAlongStatus(view: ReadAlongStatusView, checked: boolean, t: Translate): HeaderStatus {
   if (!checked || view.sync.state === 'disabled') return syncStatus(t(`${HEADER}off`), 'muted')
+  if (view.loadState === 'loading') return syncStatus(t(`${READ_ALOUD_SYNC}checking`), 'muted', null, true)
+  if (view.loadState === 'failed') {
+    const text = t(`${READ_ALOUD_SYNC}loadFailedShort`)
+    return syncStatus(
+      text,
+      'warning',
+      syncIssue({
+        tone: 'warning',
+        icon: 'alert',
+        title: text,
+        detail: t(`${READ_ALOUD_SYNC}loadFailed`),
+        actions: [{ id: 'recheck', label: t(`${HEADER}action.retry`) }],
+      }),
+    )
+  }
   if (view.sync.state === 'enabled') return syncStatus(t(`${HEADER}synced`), 'success')
   // Without audio the EPUB copies are all there is to sync, so copies-only is the normal synced state.
   if (syncsEpubCopiesOnly(view) && !view.hasAudio) return syncStatus(t(`${READ_ALOUD_SYNC}state.epubCopiesOnly`), 'success')

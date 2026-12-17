@@ -228,6 +228,43 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
 
 ### Merge log
 
+- **2026-12-17, upstream `8ce8bae54..c79c0a583`, 61 commits.** 55 conflicts. Migrations 0181 to 0184 (CAWPILE
+  ratings, PDF page bookmarks, KOReader chapter extractor version, magazines) came in unchanged and touch no
+  constraint the fork widens. Fable ruled on the verdicts and the owner approved them.
+
+  | Commit                                | Overlap                               | Verdict              | Reason                                                                                                                                                                            |
+  | ------------------------------------- | ------------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `ed9b66204`                           | Timing-index sentence sync and Listen | Keep + hook          | Upstream empties a playlist whose audio entries are all missing. A timing index has no audio by design, so `audioStoredElsewhere` skips that and returns no resources.            |
+  | `4e1c3f472`                           | `AudioPlayOrderService`               | Take, ours unchanged | Upstream counts sibling encodings of one recording once. Ours still adds them. A count on the production library found 0 such books.                                              |
+  | `9c308a187`                           | `EditionSyncHeaderStatus`             | Wrap                 | The page defers the sync check, so the header takes `useReadAloudSyncStatus` through a `status` prop.                                                                             |
+  | `cff6c35d2`                           | Remote worker, edition sync           | Take                 | Protocol fields combined; the provenance type is `ReadAloudModel`. Timing indexes still ask for QuartzNet.                                                                        |
+  | `000ee3a74`, `3181d1933`              | Progress event                        | Take                 | The fork event fires only after `saveProgress` really saved.                                                                                                                      |
+  | `bfe58fc28`                           | `clockItems`                          | Keep                 | Upstream gives an unknown-length clip no time; ours gives it the rest of the section. Removal trial pending.                                                                      |
+  | `ec6bb9bac`                           | Web Story Guide tab                   | Replace              | Upstream retired guide export, import, undo and publishing. `/story-guide-content` stays for Lectern and the tab, and deliberately differs from upstream's attested mobile route. |
+  | `9a8a05650`                           | Plus review joins                     | Keep for now         | `applyReview` gets `AFTER_LAST_CHAPTER`, so Plus joins are unchanged. Adopting the stricter joins needs a bench run.                                                              |
+  | `865efc30a`, `b3a7991aa`              | Plus review batches, nonfiction links | Adopt later          | Same bench run.                                                                                                                                                                   |
+  | `ca81dc67b`, `d2ead3968`              | Plus in Hungarian                     | Take                 | Plus has no Hungarian case endings, so its results there are weaker. Accepted.                                                                                                    |
+  | `d026dc4e6`, `b8ea2bfb9`              | Ask the guide, AI client              | Take                 | A different job from the planned Ask; timeouts are inherited.                                                                                                                     |
+  | `a9b01a5ab`                           | Series, scanner, palette, ABS sidecar | Take                 | Palette links use `seriesLocation`. A sidecar that names an issue takes the book path, so it stays a magazine issue.                                                              |
+  | `d29c601cb`                           | ABS covers, thumbnails                | Take + adopt         | Sidecar covers go through `openCoverImage` and `withoutPngText`. Baseline JPEG thumbnails stay.                                                                                   |
+  | `490b1a5c2`                           | ABS cover refresh                     | Wrap                 | `BulkCoverRefresher.reExtractCover` has upstream's signature; a sidecar cover wins only where the library ranks it first.                                                         |
+  | `7543318e6`                           | Details tab                           | Wrap                 | Upstream's layout with the fork sections. The fork's measured layout is gone.                                                                                                     |
+  | `676960fb3`, `e2f022c40`              | `audiobookshelf` source               | Take                 | Labels added to `devices.ts` and `BookReadingActivityCard.vue`.                                                                                                                   |
+  | `8016d23a3`, `342fca1a8`, `c713dc69b` | ABS SQL                               | Take + adopt         | `postgresTimeZone()` in `audiobookshelf.repository.ts`.                                                                                                                           |
+  | `f1590741a`                           | Dashboard                             | Mostly replace       | The blur, stagger and shelf-delay tweaks are gone. The no-flash refresh and the status cache listener stay.                                                                       |
+  | `40756c27c`                           | Notifications                         | Replace + wrap       | Watchlist buttons moved to `MonitoredReleaseActions.vue`. Fork types show the server's text.                                                                                      |
+  | `cde66eb4f`                           | Requests                              | Take                 | Combined with batches and pairing.                                                                                                                                                |
+  | `44af64f23`                           | Dependencies                          | Take                 | The align patch carried over to 0.2.19 unchanged; the epub patch is gone.                                                                                                         |
+  | `db95b854e`                           | Postgres image                        | Take                 | Check the collation version before changing an existing deployment's image.                                                                                                       |
+
+  The other commits are plain takes. After deploying, every existing story guide shows as outdated. Align 0.2.19
+  excludes fewer pages (no guide, landmark, title or filename rules), so a timing index built with such an
+  exclusion fails its quick rebuild once and gets one full alignment. Upstream removed many `/statistics/*` and
+  `/user-statistics/*` routes: install a Lectern build that knows the new ones before deploying.
+  Follow-ups: stricter Plus joins, batch keeping and the `links` list key with one bench run; sibling encodings in
+  `AudioPlayOrderService` and edition sync's `findIndexSource` (it returns both files, so a timing index for such a
+  book fails upstream's duration match and its position sync stops); MMS for timing indexes; the clip clock removal trial.
+
 - **2026-12-06, upstream `9f59146e3..8ce8bae54` (v3.12.0 + 10), 16 commits.** 21 conflicts, plus silent
   breaks that merged clean but failed types (duplicate `coverVersion` props in `dashboard.ts`, duplicate
   imports and declarations in the dashboard service, series detail view and reading-attempt cache test,
@@ -1086,6 +1123,29 @@ Measured with `git diff -w --numstat upstream/main`.
 | `uncovered-routes.fork.json`      |   8/0 | Fork-only inventory entries for the sync, version and admin routes.               |
 | `architecture-boundaries.test.ts` |   1/0 | Allowlist entry for the schema bootstrap service, which injects `DB` directly.    |
 
+### 2026-12-17 upstream merge hooks
+
+Measured with `git diff -w --numstat upstream/main`. Before is HEAD against its merge base.
+
+| File                                                                                        |         Before |   After | Hook                                                                                                                                             |
+| ------------------------------------------------------------------------------------------- | -------------: | ------: | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server/src/modules/reader/epub/epub-media-overlay.ts`                                      |            0/0 |     4/2 | `audioStoredElsewhere`: a timing index keeps no audio.                                                                                           |
+| `client/src/features/reader/media-overlay/composables/useMediaOverlayPlaylist.ts`           |            0/0 |     4/4 | Loads through the fork's cached playlist loader; a failed load can be retried.                                                                   |
+| `client/src/features/reader/ReaderView.vue`                                                 |         345/46 |  342/35 | Narration warm-up waits for upstream's playlist check.                                                                                           |
+| `server/src/modules/book/audiobook-ebook-progress-sync.service.ts`                          |         100/16 |  103/17 | Passes `audioStoredElsewhere` for a timing index.                                                                                                |
+| `server/src/modules/metadata/metadata.service.ts`                                           |           94/9 |   101/9 | `applyCoverSource` takes `regenerate`; `json` naming an issue takes the book path. `extraCoverSourceHandlers` is the last constructor parameter. |
+| `server/src/modules/book/book.controller.ts`                                                |            5/1 |     5/1 | `re-extract-cover` calls `bulkCoverRefresher.reExtractCover`.                                                                                    |
+| `server/src/modules/dashboard/dashboard-widget.service.ts`                                  |           16/1 |    19/1 | Status cache listener as overrides on upstream's `DashboardWidgetSource`.                                                                        |
+| `client/src/features/dashboard/composables/useDashboardScroller.ts`                         |           23/1 |    30/2 | No-flash refresh, now with `stacks`.                                                                                                             |
+| `client/src/features/dashboard/components/DashboardScroller.vue`, `DashboardView.vue`       |           3/28 |     0/0 | Equal to upstream.                                                                                                                               |
+| `client/src/features/story-guide/lib/story-guide-presentation.ts`                           |            3/1 |     0/0 | Equal to upstream; the publish switch is gone.                                                                                                   |
+| `client/src/features/notifications/components/NotificationItem.vue`                         |         129/10 |     5/0 | Lazy `MonitoredReleaseActions` import and one mount line.                                                                                        |
+| `client/src/features/notifications/composables/useNotificationPresentation.ts` and its test |            0/0 |    14/1 | Watchlist icon; the test lists fork types that show server text.                                                                                 |
+| `client/src/features/book/components/detail/tabs/DetailsTab.vue`                            |        149/152 | 154/174 | Fork sections on upstream's new layout.                                                                                                          |
+| `client/src/features/statistics/my-reading/lib/devices.ts`, `BookReadingActivityCard.vue`   |            0/0 |     3/0 | `audiobookshelf` source labels.                                                                                                                  |
+| `client/src/features/command-palette/composables/useCommandPaletteResults.ts`               |         320/77 |  321/77 | `seriesLocation` for magazines.                                                                                                                  |
+| Locales other than `en.json`                                                                | few lines each |     0/0 | Equal to upstream.                                                                                                                               |
+
 ### 2026-12-06 upstream merge hooks
 
 Measured with `git diff -w --numstat upstream/main`. Before is HEAD against its merge base.
@@ -1165,10 +1225,11 @@ follow-ups against the same upstream baseline. Fork-owned files are left out.
 
 **`typecheck:client:fork`.** Upstream's client `type-check` caps vue-tsc at 6144 MB, and with this merge
 the fork's client build peaks at about 6.7 GB, so `verify:fast` and the pre-push hook ran out of memory
-(`NODE_OPTIONS` cannot lift a command-line flag). The root script runs the same two steps with 8192 MB,
+(`NODE_OPTIONS` cannot lift a command-line flag). Upstream now allows 8192 MB, and since the 2026-12-17 merge
+the fork peaks near 10 GB. The root script runs the same two steps with 12288 MB,
 and the root `typecheck` and `typecheck:full` lines, already fork-modified for `typecheck:novel-sources`,
 call it instead of `typecheck:client`. `client/package.json` stays byte-identical to upstream. Delete the
-script once upstream raises its cap to 8192 or more, or the client peak falls back under 6144 MB.
+script once upstream raises its cap to 12288 or more, or the client peak falls back under upstream's cap.
 
 ### Fork admin controller and authorization matrix split
 
@@ -2016,8 +2077,7 @@ titled section at or before it.
 ## Web Story Guide tab overlay
 
 The book detail page offers Story Guide after Chapters whenever the server offers story guides
-(`story-guides` supported and served or building), whatever the book's files. Managers who can import
-see it on servers advertising guide files even when builds are off and no guides exist. When the
+(`story-guides` supported and served or building), whatever the book's files. When the
 tab is hidden a `?tab=story-guide` link falls back to Details. A book without an EPUB, KEPUB,
 MOBI, AZW3 or AZW content file gets `StoryGuideTabUnavailable.vue` instead of the guide: the not-built
 panel's look without buttons, and no status, guide or recap request. `storyGuideUnavailable` picks the
@@ -3109,8 +3169,8 @@ Closing keeps the first death record of a card; a second `died` adds no second e
 Resumed jobs attach and publish state through the selected pipeline. Fork bootstrap SQL owns
 `fork_story_guide_series_state`. The 8 MiB uncompressed cap reduces the least recently seen brief
 cards to their lines first. Format 1 type extensions live in the fork's shared types.
-The pipeline is `x1.w3c47e4785C32456.ca25.p27` with world cards and
-`x1.w3c47e4785C32456.p27` without them. `series` is version 5, `closing` version 6,
+The pipeline is `x1.w4d4ag4785E42456.ca30.p27` with world cards and
+`x1.w4d4ag4785E42456.p27` without them. `series` is version 5, `closing` version 6,
 profiles version 38, the people guard version 18, world cards version 25, and assembly
 upstream + 25. World cards depend on their own inputs and replay. Legacy names still expand for update estimates. Remove the series providers
 and steps with the Plus overlay to remove the feature. The fork table can be dropped separately.
@@ -3303,8 +3363,8 @@ to 4.5 MB/s over Wi-Fi; turning it off restored 125 MB/s.
 STAlign splits a long audiobook into pieces of at most two hours, and the read-along EPUB carries those
 pieces. Every client that maps the read-along onto the source audiobook (upstream's `buildAudioTimeline`,
 Absorb) lays the pieces end to end, so a piece must start in the source exactly where the ones before it
-end. `@storyteller/align` 0.2.17 (and 0.2.16 before it) breaks that in four ways, all fixed by
-`patches/@storyteller__align@0.2.17.patch`:
+end. `@storyteller/align` 0.2.19 (and 0.2.16 and 0.2.17 before it) breaks that in four ways, all fixed by
+`patches/@storyteller__align@0.2.19.patch`:
 
 - A cut found by voice activity (`getSafeRanges`, a file or chapter longer than the limit) ended the
   piece at the start of the longest pause and began the next at its end, so the pause was dropped:
@@ -3358,7 +3418,7 @@ depend on continuity, timing-index sync is end to end, and the VAD scratch-file 
 with sync. The patch keeps track names (`NNNNN-NNNNN.ext`) and `.source.json` ranges in the shape
 upstream's `parseSourceTracks` reads.
 
-**Owned (fork-only) files:** `patches/@storyteller__align@0.2.17.patch`,
+**Owned (fork-only) files:** `patches/@storyteller__align@0.2.19.patch`,
 `workers/read-aloud/test/split-continuity.test.mjs`. Its cases: pause cuts, chapter cuts, a chapter
 shorter than a frame, a long chapter cut at a pause, a chapter after such a cut, a mark in the last
 packet, audio starting after zero, copied CBR MP3, PCM WAV and FLAC (both compared sample for sample),
@@ -3373,8 +3433,8 @@ of them are skipped where ffmpeg is missing.
 | `pnpm-lock.yaml`                | the patch hash on the align entries                  | generated, 3 lines |
 | `workers/read-aloud/Dockerfile` | build fails if the deployed align lacks the patch    | 7 lines            |
 
-**Merge hazard:** the patch is pinned to `@storyteller/align@0.2.17`. When upstream bumps align, the
-install fails until the patch is redone with `pnpm patch` on the new version (0.2.16 to 0.2.17 carried
+**Merge hazard:** the patch is pinned to `@storyteller/align@0.2.19`. When upstream bumps align, the
+install fails until the patch is redone with `pnpm patch` on the new version (0.2.16 to 0.2.17 and 0.2.17 to 0.2.19 carried
 over unchanged once the `@storyteller-platform/` import scope in the context lines became
 `@storyteller/`), or dropped if Storyteller fixed all of it. Run `split-continuity.test.mjs` against the
 new version without the patch first, and update the Dockerfile check's path and message with it.
@@ -3502,7 +3562,7 @@ golang.org/x/text@v0.43.0`, then `CGO_ENABLED=0 go build -trimpath -ldflags="-s 
 - Read-aloud worker: `READ_ALOUD_LOCAL_WORK_ROOT` (local work folders for a worker on another
   machine). Any remote native worker hits the per-file network cost; upstream owning it deletes
   `local-work.ts` and the six hooks.
-- `patches/@storyteller__align@0.2.17.patch` (also to Storyteller, which owns the code): split
+- `patches/@storyteller__align@0.2.19.patch` (also to Storyteller, which owns the code): split
   pieces that keep the pause at a voice-activity cut, cut on packet boundaries (on samples for PCM) and
   run VAD calls one at a time, so the pieces laid end to end match the source audiobook. Upstream's own
   `buildAudioTimeline` drifts without it.

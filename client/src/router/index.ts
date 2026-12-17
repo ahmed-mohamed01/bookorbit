@@ -27,6 +27,7 @@ import { normalizeIntegrationTab, type IntegrationTab } from '@/features/setting
 import { i18n } from '@/i18n'
 import { registerAuthGuard } from './guards/auth.guard'
 import { registerRouteTitleHook } from './title-resolver'
+import { isPdfReader } from './view-key'
 
 const t = i18n.global.t
 
@@ -159,6 +160,10 @@ export const routes: RouteRecordRaw[] = [
       {
         path: '',
         name: 'dashboard',
+        beforeEnter: (to, from) => {
+          to.meta.returningFromPdf = isPdfReader(from)
+        },
+        props: (route) => ({ returningFromPdf: route.meta.returningFromPdf === true }),
         component: () => import('@/views/DashboardView.vue'),
         meta: { titleRow: true, title: () => t('titles.dashboard') },
       },
@@ -636,6 +641,12 @@ export const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: '/statistics/books',
+        name: 'statistics-books',
+        component: () => import('@/features/statistics/books/views/StatisticsBooksView.vue'),
+        meta: { titleRow: true, title: resolveStatisticsTitle },
+      },
+      {
         path: '/history',
         name: 'reading-history',
         component: () => import('@/features/reading-history/views/ReadingHistoryView.vue'),
@@ -713,6 +724,20 @@ export const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: '/magazines',
+        name: 'magazines',
+        component: () => import('@/features/series/views/MagazinesView.vue'),
+        meta: { titleRow: true, title: () => t('titles.magazines') },
+      },
+      {
+        path: '/magazines/:seriesId',
+        name: 'magazine-detail',
+        component: () => import('@/features/series/views/MagazineDetailView.vue'),
+        meta: {
+          title: (to) => fallbackById('titles.magazineItem', numericParam(to, 'seriesId')),
+        },
+      },
+      {
         path: '/genres',
         name: 'genres',
         component: () => import('@/features/taxonomy/views/TaxonomyIndexView.vue'),
@@ -761,16 +786,6 @@ export const routes: RouteRecordRaw[] = [
               requiredPermission: Permission.ManageAppSettings,
               permissionFallback: 'jobs-activity',
               title: () => t('titles.aiStoryGuides'),
-            },
-          },
-          {
-            path: 'imported-guides',
-            name: 'jobs-imported-guides',
-            component: () => import('@/features/story-guide/views/ImportedGuidesView.vue'),
-            meta: {
-              requiredPermission: Permission.LibraryGenerateStoryGuide,
-              permissionFallback: 'jobs-activity',
-              title: () => t('titles.importedGuides'),
             },
           },
           { path: ':pathMatch(.*)*', redirect: '/jobs/activity' },

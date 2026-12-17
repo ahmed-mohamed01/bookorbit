@@ -23,7 +23,7 @@ describe('BookCoverStore.ensureSlotThumbnail', () => {
     root = await mkdtemp(join(tmpdir(), 'cover-store-ensure-'));
     dir = bookCoverSlotDirPath(root, 7, 'ebook');
     await mkdir(dir, { recursive: true });
-    store = new BookCoverStore({ getOrThrow: () => root } as never, {} as never, {} as never);
+    store = new BookCoverStore({ getOrThrow: () => root } as never, {} as never, {} as never, {} as never);
   });
 
   afterEach(async () => {

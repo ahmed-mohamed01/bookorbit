@@ -2,7 +2,7 @@ import { BadGatewayException, BadRequestException, Injectable } from '@nestjs/co
 
 import type { WebSerialKind } from '@bookorbit/types';
 import { readBoundedText } from '../../../common/utils/bounded-response';
-import { safeFetch } from '../../../common/utils/safe-fetch';
+import { fetchUntrusted } from '../engines/untrusted-fetch.utils';
 import { WebSerialErrorCode } from '@bookorbit/types';
 import { codedError } from '../web-serials-error.utils';
 
@@ -102,11 +102,10 @@ export class MangaBakaClient {
 
   private async get(path: string, signal?: AbortSignal, notFoundIsAnswer = false): Promise<unknown> {
     const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
-    const response = await safeFetch(
-      `${BASE_URL}${path}`,
-      { headers: { Accept: 'application/json', 'User-Agent': USER_AGENT }, signal: requestSignal },
-      { signal: requestSignal },
-    );
+    const response = await fetchUntrusted(`${BASE_URL}${path}`, {
+      headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
+      signal: requestSignal,
+    });
     if (!response.ok) {
       void response.body?.cancel().catch(() => undefined);
       if (notFoundIsAnswer && response.status === 404) return NOT_FOUND;

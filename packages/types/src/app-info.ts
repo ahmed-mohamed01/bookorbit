@@ -122,6 +122,11 @@ export const SERVER_FEATURES = [
    */
   "reading-help",
   /**
+   * `POST /mobile/reading-help` takes the `question` kind: a question the reader typed, with its
+   * `question` and optional `notes` fields. A server without it refuses the kind with a 400.
+   */
+  "reading-help-questions",
+  /**
    * `POST /books/:id/embed-audio-cover` and `POST /books/bulk-embed-audio-cover` write a book's square
    * audiobook cover into its read-along EPUBs. The single route answers a `WriteResult` with `code`
    * (`AudioCoverEmbedCode`), where a client that does not know a code reads `status`.
@@ -179,13 +184,32 @@ export const SERVER_FEATURES = [
    * `DELETE /books/:bookId/story-guide` removes it from every copy, or with `copies=this` from one.
    */
   "story-guide-copies",
-  "story-guide-files",
   /**
    * `guide.counts` on `GET /books/:bookId/story-guide` says how many people, places, terms, ties and
    * chapter summaries a guide holds, to anyone who can see the book; book cards carry
    * `hasStoryGuide` for a book that has one; and `story-guide` is a card overlay a person may turn on.
    */
   "story-guide-counts",
+  /**
+   * `PUT`/`DELETE books/:id/cawpile` and `reading-history/:attemptId/cawpile` save or remove a
+   * CAWPILE rating, which sets the stars. Book detail, reading attempts, History items and the read
+   * rating answer carry `cawpile`, and account settings take `cawpileRatings`.
+   */
+  "cawpile-ratings",
+  /**
+   * Book filters and Smart Scopes accept the `CAWPILE_RULE_FIELDS` and sorts the `CAWPILE_SORT_FIELDS`,
+   * read from the requesting reader's book-level CAWPILE rating.
+   */
+  "cawpile-rules",
+  /**
+   * `POST /books/:id/bookmarks` accepts `page` with `bookFileId` for a PDF, `GET /books/:id/bookmarks`
+   * accepts `kind=page`, and bookmark responses carry `bookFileId` and `pageIndex`.
+   */
+  "pdf-page-bookmarks",
+  /** The web and iOS Series pages can send `sort=publishedDate` to `GET /series/:id/books`. */
+  "series-publication-date-sort",
+  /** Magazines and newspapers: series of kind `periodical`, issue dates, year groups and the issue dates window. */
+  "magazines",
 ] as const;
 
 export type ServerFeature = (typeof SERVER_FEATURES)[number];

@@ -37,6 +37,8 @@ import { BookJobSubjects } from './book-job-subjects.service';
 import { BookJobSubjectsRepository } from './book-job-subjects.repository';
 import { BookService } from './book.service';
 import { BookAuthorSortKeyBackfillService } from './book-author-sort-key-backfill.service';
+import { EpubMediaOverlayBackfillService } from './epub-media-overlay-backfill.service';
+import { JumpBucketsCache } from './jump-buckets-cache.service';
 import { ReadingAttemptController } from './reading-attempt.controller';
 import { ReadingProgressController } from './reading-progress.controller';
 import { ReadingProgressService } from './reading-progress.service';
@@ -77,7 +79,9 @@ import { ReadingProgressService } from './reading-progress.service';
     BookReadService,
     BookSortBuilder,
     BookQueryBuilder,
+    JumpBucketsCache,
     BookAuthorSortKeyBackfillService,
+    EpubMediaOverlayBackfillService,
     AudiobookEbookProgressSyncService,
     AudiolessEpubService,
     DeliveryArtifactService,

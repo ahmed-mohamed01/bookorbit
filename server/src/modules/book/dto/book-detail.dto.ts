@@ -2,9 +2,11 @@ import type {
   AudiobookChapter,
   AudiobookChapterSource,
   BookFileWriteStatus,
+  BookIssue,
   BookSeriesMembership,
   BookMetadataLockField,
   BookCommunityRating,
+  CawpileRating,
   CustomMetadataBookValue,
   LinkedBookSummary,
   ComicMetadataFields,
@@ -66,6 +68,8 @@ export class BookDetailDto {
   seriesIndex: string | null;
   seriesMemberships: BookSeriesMembership[];
   rating: number | null;
+  /** The caller's CAWPILE scores beside `rating`; null when none. */
+  cawpile?: CawpileRating | null;
   personalNote: string | null;
   personalNoteUpdatedAt: Date | null;
   communityRatings: BookCommunityRating[];
@@ -101,4 +105,6 @@ export class BookDetailDto {
   linkGroupId: number | null;
   linkIsLead: boolean;
   linkSelf: LinkedBookSummary | null;
+  /** The issue this book is, when it is in a magazine. */
+  issue?: BookIssue;
 }

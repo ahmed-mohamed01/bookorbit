@@ -238,6 +238,16 @@ describe('useCommandPaletteResults', () => {
 
       expect(itemLocation(item)).toEqual(location)
     })
+
+    it.each([
+      ['a magazine', 'periodical', 'magazine-detail'],
+      ['a book series', 'books', 'series-detail'],
+      ['a series from a server without magazines', undefined, 'series-detail'],
+    ] as const)('opens %s on its own page', (_name, kind, name) => {
+      const { itemLocation } = setup()
+      const item = { kind: 'series', key: 'series:5', series: { id: 5, kind } } as unknown as PaletteItem
+      expect(itemLocation(item)).toEqual({ name, params: { seriesId: 5 } })
+    })
   })
 
   it('offers Customize sidebar as an action that opens sidebar edit mode', async () => {

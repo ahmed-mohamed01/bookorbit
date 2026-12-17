@@ -341,6 +341,7 @@ export async function buildEpubMediaOverlayPlaylist(
   info: EpubBookInfo,
   bookId: number,
   fileId: number | null,
+  options: { audioStoredElsewhere?: boolean } = {}, // Fork: a timing index times audio it does not contain
 ): Promise<EpubMediaOverlayPlaylist> {
   const manifestById = new Map(info.manifest.map((item) => [item.id, item]));
   const manifestByHref = new Map(info.manifest.map((item) => [item.href, item]));
@@ -414,14 +415,21 @@ export async function buildEpubMediaOverlayPlaylist(
     }
   }
 
-  const resources = [...audioHrefs].map((href) => {
+  const resources = (options.audioStoredElsewhere ? [] : [...audioHrefs]).map((href) => {
     const manifestItem = manifestByHref.get(href);
+    const entry = findEpubZipEntry(zip.files, href);
     return {
       href,
       mediaType: manifestItem?.mediaType ?? 'application/octet-stream',
-      size: manifestItem?.size ?? findEpubZipEntry(zip.files, href)?.uncompressedSize ?? 0,
+      size: entry?.type === 'File' ? entry.uncompressedSize : 0,
     };
   });
+
+  // Keep the original clip offsets for partially damaged books. Removing individual clips
+  // would shift saved narration positions, even on chapters whose audio still plays.
+  if (resources.length > 0 && resources.every(({ size }) => size === 0)) {
+    return { bookId, fileId, durationSeconds: null, items: [], sections: [], resources: [] };
+  }
 
   return {
     bookId,
@@ -437,9 +445,10 @@ export async function buildEpubMediaOverlayPlaylistFromFile(
   epubPath: string,
   bookId: number,
   fileId: number | null,
+  options?: { audioStoredElsewhere?: boolean },
 ): Promise<EpubMediaOverlayPlaylist> {
   const info = await parseEpubMediaOverlayBookInfo(epubPath);
-  return buildEpubMediaOverlayPlaylist(epubPath, info, bookId, fileId);
+  return buildEpubMediaOverlayPlaylist(epubPath, info, bookId, fileId, options);
 }
 
 export async function inspectEpubMediaOverlay(epubPath: string, info: EpubBookInfo): Promise<EpubMediaOverlayCapability> {

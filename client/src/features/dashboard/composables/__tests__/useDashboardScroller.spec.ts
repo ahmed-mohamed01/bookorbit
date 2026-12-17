@@ -182,7 +182,7 @@ describe('useDashboardScroller', () => {
     mockApi.mockImplementation(async (_input, init) => {
       await refreshGate
       const body = JSON.parse(String(init?.body)) as { items: Array<{ id: string }> }
-      return mockResponse({ items: body.items.map((item) => ({ id: item.id, books: [{ id: 2 }], failed: false })) })
+      return mockResponse({ items: body.items.map((item) => ({ id: item.id, books: [{ id: 2 }], stacks: [{ bookId: 2 }], failed: false })) })
     })
     bookEventsMock.progressChangedCallback?.({ bookId: 42, progress: 0.5, source: 'kobo' })
     await vi.advanceTimersByTimeAsync(250)
@@ -192,6 +192,7 @@ describe('useDashboardScroller', () => {
     releaseRefresh()
     await flushPromises()
     expect(state.books.value).toEqual([{ id: 2 }])
+    expect([...state.stacks.value.keys()]).toEqual([2])
 
     mockSuccessfulBatch([], true)
     bookEventsMock.progressChangedCallback?.({ bookId: 42, progress: 0.5, source: 'kobo' })

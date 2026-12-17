@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import {
   DASHBOARD_SCROLLER_BATCH_MAX,
   type BookCard,
+  type DashboardIssueStack,
   type ScrollerType,
   type DashboardScrollerBatchRequest,
   type DashboardScrollerBatchResponse,
@@ -72,6 +73,7 @@ function requestScroller(type: ScrollerType, limit: number, smartScopeId?: numbe
         type,
         limit,
         ...(type === 'smart-scope' && smartScopeId ? { smartScopeId } : {}),
+        ...(type === 'recently-added' ? { stackIssues: true } : {}),
       },
       resolve,
       reject,
@@ -80,8 +82,14 @@ function requestScroller(type: ScrollerType, limit: number, smartScopeId?: numbe
   })
 }
 
+function stacksByBook(result: DashboardScrollerBatchResult): ReadonlyMap<number, DashboardIssueStack> {
+  return new Map((result.stacks ?? []).map((stack) => [stack.bookId, stack]))
+}
+
 export function useDashboardScroller(type: ScrollerType, limit = 20, smartScopeId?: number) {
   const books = ref<BookCard[]>([])
+  /** Issues of a magazine that arrived together, by the book whose cover they stand behind. */
+  const stacks = ref<ReadonlyMap<number, DashboardIssueStack>>(new Map())
   const loading = ref(true)
   const error = ref(false)
 
@@ -91,6 +99,7 @@ export function useDashboardScroller(type: ScrollerType, limit = 20, smartScopeI
     try {
       const result = await requestScroller(type, limit, smartScopeId)
       books.value = result.books
+      stacks.value = stacksByBook(result)
       error.value = result.failed
     } catch {
       error.value = true
@@ -106,7 +115,9 @@ export function useDashboardScroller(type: ScrollerType, limit = 20, smartScopeI
     if (loading.value || error.value) return load()
     try {
       const result = await requestScroller(type, limit, smartScopeId)
-      if (!result.failed) books.value = result.books
+      if (result.failed) return
+      books.value = result.books
+      stacks.value = stacksByBook(result)
     } catch {
       // Keep showing the last good result.
     }
@@ -114,5 +125,5 @@ export function useDashboardScroller(type: ScrollerType, limit = 20, smartScopeI
 
   useBookProgressRefresh(refreshInBackground)
   onMounted(load)
-  return { books, loading, error, refresh: load }
+  return { books, stacks, loading, error, refresh: load }
 }

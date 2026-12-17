@@ -1,20 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import { mount } from '@vue/test-utils'
-import type { BookDetail, StoryGuideStatus } from '@bookorbit/types'
-import { storyGuideMenu, storyGuidePresentation } from '@/features/story-guide/lib/story-guide-presentation'
+import type { BookDetail } from '@bookorbit/types'
 import { STORY_GUIDE_TAB_AVAILABLE, useStoryGuideCardOnDetails, useStoryGuideTabAvailability } from './useStoryGuideTabAvailability'
 
-const app = vi.hoisted(() => ({ feature: true, files: false }))
-const isDemoRestrictedAccount = ref(false)
+const app = vi.hoisted(() => ({ feature: true }))
 const storyGuides = ref<{ building: boolean; served: boolean } | null>(null)
-const hasPermission = vi.fn<(name: string) => boolean>(() => false)
 
-vi.mock('@/features/auth/composables/usePermissions', () => ({ usePermissions: () => ({ hasPermission, isDemoRestrictedAccount }) }))
 vi.mock('@/features/settings/composables/useAppInfo', () => ({
   useAppInfo: () => ({
     ensureAppInfo: vi.fn<() => Promise<void>>(),
-    supportsFeature: (feature: string) => (feature === 'story-guide-files' ? app.files : app.feature),
+    supportsFeature: () => app.feature,
     storyGuides,
   }),
 }))
@@ -24,9 +20,8 @@ function book(format: string, role = 'primary') {
 }
 
 describe('useStoryGuideTabAvailability', () => {
-  it('shows the tab to readers without the build permission', () => {
+  it('shows the tab for a book a guide can be built from', () => {
     expect(useStoryGuideTabAvailability(() => book('epub')).value).toBe(true)
-    expect(hasPermission).not.toHaveBeenCalled()
   })
 
   it('shows the tab for books a guide cannot be built from, which explain why', () => {
@@ -55,22 +50,6 @@ describe('useStoryGuideTabAvailability', () => {
     storyGuides.value = { building: true, served: false }
     expect(useStoryGuideTabAvailability(() => book('m4b')).value).toBe(true)
   })
-  it('shows the tab for eligible importers when there are no builds or guides', () => {
-    storyGuides.value = { building: false, served: false }
-    app.files = true
-    try {
-      const available = useStoryGuideTabAvailability(() => book('epub'))
-      expect(available.value).toBe(false)
-      hasPermission.mockReturnValue(true)
-      expect(useStoryGuideTabAvailability(() => book('epub')).value).toBe(true)
-      isDemoRestrictedAccount.value = true
-      expect(useStoryGuideTabAvailability(() => book('epub')).value).toBe(false)
-    } finally {
-      isDemoRestrictedAccount.value = false
-      hasPermission.mockReturnValue(false)
-      app.files = false
-    }
-  })
 })
 
 describe('useStoryGuideCardOnDetails', () => {
@@ -93,23 +72,5 @@ describe('useStoryGuideCardOnDetails', () => {
     expect(cardShown(true)).toBe(false)
     expect(cardShown(false)).toBe(true)
     expect(cardShown()).toBe(true)
-  })
-})
-
-describe('Publish to Guide Hub', () => {
-  it('is never offered on the Details card, even for a guide built here with guide files on', () => {
-    const status: StoryGuideStatus = {
-      fileId: 812,
-      textKey: 'a'.repeat(64),
-      canManage: true,
-      build: { allowed: true },
-      guide: { builtAt: '2026-11-09T18:20:00.000Z', models: {}, coverage: 1, format: 1, outdated: false, modelsChanged: false },
-      job: null,
-    }
-    const presentation = storyGuidePresentation({ status, exports: true, imports: true })
-    expect(presentation.canPublish).toBe(false)
-    expect(presentation.menu).toContain('export')
-    expect(storyGuideMenu(presentation)).not.toContain('publish')
-    expect(storyGuideMenu(presentation, true)).not.toContain('copyLink')
   })
 })

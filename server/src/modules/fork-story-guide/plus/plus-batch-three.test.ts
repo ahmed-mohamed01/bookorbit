@@ -265,7 +265,9 @@ describe('Story Guide Plus batch 3', () => {
         ...reviewRequest,
         system: reviewRequest.system
           ?.split('\nAlso return groupIds', 1)[0]
-          .replace('first and latest descriptions', 'what it is where it first appears'),
+          .replace('first and latest descriptions', 'what it is where it first appears')
+          .replace('across the groups.', 'in the entire answer.')
+          .replace('an empty "groups" array. Close the JSON after the last array', '{"groups": []}. Close the JSON after the last group'),
         user: reviewRequest.user.replace(' / Latest: Could change institutions', ''),
       }),
     ).toBe(JSON.stringify({ ...reviewRequests(merge, text)[0], maxOutputTokens: 12096, effort: 'minimal' }));

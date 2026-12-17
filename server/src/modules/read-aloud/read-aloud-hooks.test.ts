@@ -47,6 +47,7 @@ function workerSetup(hooks?: ReadAloudHooks) {
     epubPath: '/library/novel/novel.epub',
     audioPaths: ['/library/novel/01.mp3'],
     workDir: `/data/read-aloud/jobs/${JOB_ID}`,
+    model: 'quartznet15x5',
   };
   const readAloud = { resolveProcessingContext: vi.fn().mockResolvedValue({ user: OWNER, request: baseRequest }) };
   const publisher = {
@@ -68,7 +69,7 @@ function workerSetup(hooks?: ReadAloudHooks) {
     notifier as never,
     hooks,
   );
-  const run = () => (service as unknown as { process(job: unknown, device: string): Promise<void> }).process(claimed, 'cpu');
+  const run = () => (service as unknown as { process(job: unknown, health: unknown): Promise<void> }).process(claimed, okHealth().health);
   return { service, run, claimed, jobs, worker, publisher, baseRequest };
 }
 

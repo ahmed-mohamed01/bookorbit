@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   check,
   date,
   index,
@@ -18,6 +19,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type {
   AnnotationOrigin,
+  CawpileVariant,
   ReadStatus,
   ReadStatusSource,
   ReadingAttemptOrigin,
@@ -29,6 +31,38 @@ import { bookFiles, books } from './books';
 import { timestamptz } from './columns';
 import { libraries } from './libraries';
 import { users } from './auth';
+
+/**
+ * A CAWPILE rating: its kind and seven 1-10 scores, all present or all absent. The score is the
+ * mean in whole tenths (84 for 8.4), kept so it can be sorted and filtered on.
+ */
+const cawpileColumns = () => ({
+  cawpileVariant: varchar('cawpile_variant', { length: 20 }).$type<CawpileVariant>(),
+  cawpileC: smallint('cawpile_c'),
+  cawpileA: smallint('cawpile_a'),
+  cawpileW: smallint('cawpile_w'),
+  cawpileP: smallint('cawpile_p'),
+  cawpileI: smallint('cawpile_i'),
+  cawpileL: smallint('cawpile_l'),
+  cawpileE: smallint('cawpile_e'),
+  cawpileScoreTenths: smallint('cawpile_score_tenths').generatedAlwaysAs(
+    sql`round((cawpile_c + cawpile_a + cawpile_w + cawpile_p + cawpile_i + cawpile_l + cawpile_e) * 10 / 7.0)::smallint`,
+  ),
+});
+
+type CawpileColumnSet = Record<
+  'cawpileVariant' | 'cawpileC' | 'cawpileA' | 'cawpileW' | 'cawpileP' | 'cawpileI' | 'cawpileL' | 'cawpileE',
+  AnyPgColumn
+>;
+
+const cawpileChecks = (table: string, t: CawpileColumnSet) => {
+  const scores = sql.join([t.cawpileC, t.cawpileA, t.cawpileW, t.cawpileP, t.cawpileI, t.cawpileL, t.cawpileE], sql`, `);
+  return [
+    check(`${table}_cawpile_variant_chk`, sql`${t.cawpileVariant} is null or ${t.cawpileVariant} in ('fiction', 'nonfiction')`),
+    check(`${table}_cawpile_complete_chk`, sql`num_nulls(${t.cawpileVariant}, ${scores}) in (0, 8)`),
+    check(`${table}_cawpile_range_chk`, sql`least(${scores}) >= 1 and greatest(${scores}) <= 10`),
+  ];
+};
 
 export const userBookStatus = pgTable(
   'user_book_status',
@@ -85,6 +119,7 @@ export const readingAttempts = pgTable(
     // This read's own 1-5 stars. The book's rating follows its latest finished read.
     rating: smallint('rating'),
     ratingExact: real('rating_exact'),
+    ...cawpileColumns(),
     // Written just before the book is deleted, so the read can still be named afterwards.
     bookTitleSnapshot: varchar('book_title_snapshot', { length: 1000 }),
     // A JSON array of names: author names can contain commas.
@@ -119,6 +154,7 @@ export const readingAttempts = pgTable(
       'reading_attempts_rating_exact_chk',
       sql`${t.ratingExact} is null or (${t.ratingExact} in (0.5, 1.5, 2.5, 3.5, 4.5) and ${t.rating} is not null and ${t.rating} = ceil(${t.ratingExact}))`,
     ),
+    ...cawpileChecks('reading_attempts', t),
   ],
 );
 
@@ -136,6 +172,7 @@ export const userBookRatings = pgTable(
       .references(() => books.id, { onDelete: 'cascade' }),
     rating: integer('rating'),
     ratingExact: real('rating_exact'),
+    ...cawpileColumns(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -151,6 +188,7 @@ export const userBookRatings = pgTable(
       'user_book_ratings_rating_exact_chk',
       sql`${t.ratingExact} is null or (${t.ratingExact} in (0.5, 1.5, 2.5, 3.5, 4.5) and ${t.rating} is not null and ${t.rating} = ceil(${t.ratingExact}))`,
     ),
+    ...cawpileChecks('user_book_ratings', t),
   ],
 );
 
@@ -523,7 +561,11 @@ export const bookmarks = pgTable(
     // Canonical KOReader xpointer for a device-created bookmark, kept so it returns
     // to devices at its original position instead of surviving a double conversion.
     devicePos: varchar('device_pos', { length: 4000 }),
+    // One-based page KOReader/Kobo reported for a device bookmark. Not the PDF anchor below.
     pageno: integer('pageno'),
+    // PDF page anchor: zero-based page index within book_file_id. Mutually exclusive with cfi and
+    // position_seconds, and never synced to devices.
+    pageIndex: integer('page_index'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -546,7 +588,11 @@ export const bookmarks = pgTable(
     uniqueIndex('bookmarks_user_book_pos_uidx')
       .on(t.userId, t.bookId, t.positionSeconds)
       .where(sql`${t.positionSeconds} is not null and ${t.cfi} is null and ${t.deletedAt} is null`),
+    uniqueIndex('bookmarks_user_book_file_page_uidx')
+      .on(t.userId, t.bookId, t.bookFileId, t.pageIndex)
+      .where(sql`${t.pageIndex} is not null and ${t.deletedAt} is null`),
     check('bookmarks_origin_chk', sql`${t.origin} in ('web', 'koreader', 'kobo')`),
+    check('bookmarks_page_index_chk', sql`${t.pageIndex} is null or (${t.pageIndex} >= 0 and ${t.cfi} is null and ${t.positionSeconds} is null)`),
   ],
 );
 

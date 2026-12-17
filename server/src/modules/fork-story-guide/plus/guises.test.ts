@@ -402,14 +402,14 @@ it('expands old and new pipeline names for update estimates', () => {
   const expanded = expandPlusVersionPrefix(pipeline.name);
   expect(pipeline.name.length).toBeLessThanOrEqual(40);
   expect(expanded.split('.')).toEqual(expect.arrayContaining(pipeline.steps.map(({ id, version }) => `${id.slice(0, 2)}${version}`)));
-  const old = 'x1te3na6me4.st1.re5.li2.pr15.su1.ca11.p7';
+  const old = 'x1te4na6me4.st1.re5.li2.pr15.su1.ca11.p7';
   const changes = changedSteps(pipeline.steps, expandPlusVersionPrefix(old), pipeline.name);
   expect(changes).toContain('guises');
   expect(changes).toContain('strands');
   expect(changes).toContain('names');
   expect(changes).not.toContain('text');
-  const previous = expandPlusVersionPrefix('x1te3na7gu1me5.st2.re7li2pr20su1.ca13.p9');
-  expect(previous).toBe('x1.te3.na7.gu1.me5.st2.re7.li2.pr20.su1.ca13.p9');
+  const previous = expandPlusVersionPrefix('x1te4na7gu1me5.st2.re7li2pr20su1.ca13.p9');
+  expect(previous).toBe('x1.te4.na7.gu1.me5.st2.re7.li2.pr20.su1.ca13.p9');
   expect(pipeline.steps.filter(({ id, version }) => !previous.split('.').includes(`${id.slice(0, 2)}${version}`)).map(({ id }) => id)).toEqual([
     'names',
     'guises',

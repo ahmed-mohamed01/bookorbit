@@ -4,6 +4,7 @@ import { formatReadAloudDuration } from '@/features/read-aloud/lib/read-aloud'
 import { useI18n } from 'vue-i18n'
 import { Loader2 } from '@lucide/vue'
 import type { BookDetail, EditionSyncBookState } from '@bookorbit/types'
+import type { useReadAloudSyncStatus } from '@/features/book/composables/useReadAloudSyncStatus'
 import SyncIssueMenu from '@/components/sync/SyncIssueMenu.vue'
 import { SYNC_STATUS_TEXT_CLASS } from '@/lib/sync-issue'
 import { headerStatus, type EditionSyncStatusActionId } from '../lib/header-status'
@@ -15,6 +16,8 @@ const props = withDefaults(
     book: BookDetail
     kind: EditionSyncToggleKind
     state: EditionSyncBookState | null
+    /** The book's read-aloud sync, which the page measures after it opens. */
+    status: ReturnType<typeof useReadAloudSyncStatus>
     checked: boolean
     acting?: boolean
     /** Put on whichever element names the status, for the switch's aria-describedby. */
@@ -41,9 +44,9 @@ function nextRunText(iso: string | null): string | null {
 
 const editions = computed(() => readAlongEditions(props.book.files, props.book.formatPriority))
 
-const status = computed(() => {
+const header = computed(() => {
   const state = props.state
-  const sync = props.book.readAloudSync
+  const sync = props.status.sync.value
   return headerStatus(
     {
       kind: props.kind,
@@ -66,6 +69,7 @@ const status = computed(() => {
         : null,
       readAlong: {
         sync,
+        loadState: props.status.loadState.value,
         audioDuration: formatDuration(sync.audioDurationSeconds),
         overlayDuration: formatDuration(sync.overlayDurationSeconds),
         hasEpubCopy: editions.value.hasEpubCopy,
@@ -77,30 +81,31 @@ const status = computed(() => {
 })
 
 function handleAction(id: EditionSyncStatusActionId) {
-  if (id === 'retry') emit('retry')
+  if (id === 'recheck') props.status.retry()
+  else if (id === 'retry') emit('retry')
   else emit('run')
 }
 </script>
 
 <template>
-  <div v-if="status" class="flex min-w-0 items-center gap-1.5" data-testid="edition-sync-header-status">
-    <Loader2 v-if="status.spinner" class="size-3 shrink-0 animate-spin" :class="SYNC_STATUS_TEXT_CLASS[status.tone]" aria-hidden="true" />
+  <div v-if="header" class="flex min-w-0 items-center gap-1.5" data-testid="edition-sync-header-status">
+    <Loader2 v-if="header.spinner" class="size-3 shrink-0 animate-spin" :class="SYNC_STATUS_TEXT_CLASS[header.tone]" aria-hidden="true" />
     <span
       :id="describedById"
       class="min-w-0 truncate text-xs font-semibold whitespace-nowrap"
-      :class="SYNC_STATUS_TEXT_CLASS[status.tone]"
-      :title="status.text"
+      :class="SYNC_STATUS_TEXT_CLASS[header.tone]"
+      :title="header.text"
       data-testid="edition-sync-header-text"
     >
-      {{ status.text }}
+      {{ header.text }}
     </span>
     <SyncIssueMenu
-      v-if="status.issue"
-      :tone="status.issue.tone"
-      :icon="status.issue.icon"
-      :title="status.issue.title"
-      :detail="status.issue.detail"
-      :actions="status.issue.actions"
+      v-if="header.issue"
+      :tone="header.issue.tone"
+      :icon="header.issue.icon"
+      :title="header.issue.title"
+      :detail="header.issue.detail"
+      :actions="header.issue.actions"
       :busy="acting"
       @action="handleAction"
     />

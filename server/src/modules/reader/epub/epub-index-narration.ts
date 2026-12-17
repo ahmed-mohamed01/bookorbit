@@ -316,7 +316,7 @@ async function buildFromIndex(params: Parameters<typeof buildIndexNarration>[0])
   }
   if (pieceByHref.size === 0) return null;
 
-  const indexed = await buildEpubMediaOverlayPlaylistFromFile(indexPath, bookId, fileId);
+  const indexed = await buildEpubMediaOverlayPlaylistFromFile(indexPath, bookId, fileId, { audioStoredElsewhere: true });
   const spineIndexByHref = new Map(plainInfo.spine.map((item, index) => [item.href, index]));
 
   // Sentence places, from the index's own copy of each chapter.
