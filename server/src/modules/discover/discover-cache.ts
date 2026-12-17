@@ -84,6 +84,13 @@ export class MemoryDiscoverCache implements DiscoverCache {
     return found;
   }
 
+  /** As DiscoverStoreRepository.getManyEmptied, for tests. */
+  async getManyEmptied<T>(kind: DiscoverCacheKind, domain: string, keys: string[], paths: readonly (readonly string[])[]): Promise<Map<string, T>> {
+    const found = await this.getMany<T>(kind, domain, keys);
+    for (const [key, value] of found) found.set(key, emptyPaths(value, paths));
+    return found;
+  }
+
   set(kind: DiscoverCacheKind, domain: string, key: string, value: unknown): Promise<void> {
     const now = Date.now();
     for (const [id, entry] of this.entries) {
@@ -99,4 +106,15 @@ export class MemoryDiscoverCache implements DiscoverCache {
   async setMany(kind: DiscoverCacheKind, domain: string, values: ReadonlyMap<string, unknown>): Promise<void> {
     for (const [key, value] of values) await this.set(kind, domain, key, value);
   }
+}
+
+function emptyPaths<T>(value: T, paths: readonly (readonly string[])[]): T {
+  const copy = structuredClone(value) as unknown;
+  for (const path of paths) {
+    let parent = copy as Record<string, unknown> | null;
+    for (const step of path.slice(0, -1)) parent = parent && typeof parent[step] === 'object' ? (parent[step] as Record<string, unknown>) : null;
+    const last = path.at(-1)!;
+    if (parent && last in parent) parent[last] = [];
+  }
+  return copy as T;
 }

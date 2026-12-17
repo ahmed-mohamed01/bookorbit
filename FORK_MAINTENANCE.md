@@ -2394,7 +2394,8 @@ the Year 2025 is. One Mystery table labels its author column "Narrator", so thos
 `GET /api/v1/discover/opinions?title=&author=&audibleId=` uses the existing signed-in guards.
 The fork-owned opinions overlay uses Discover's Audible catalog client and matching search. It asks
 the configured store for helpful and critical reviews and checks the US store once when fewer than
-five distinct reviews are available. The rating links to the store that supplied it.
+five distinct reviews are available. The rating links to the store that supplied it. It shows up to
+35 helpful and 15 critical reviews (one to three stars), from pages of 50 and 30.
 The Guardian client uses `GUARDIAN_API_KEY` to look up book reviews. It requires the author's surname
 for short or common titles and excerpts the relevant text of a roundup before sending it to the model.
 The Guardian refuses (HTTP 400) a quoted phrase holding a colon, bracket, slash or similar mark, so
@@ -2413,6 +2414,12 @@ lets two books mentioned in the same roundup have their own summary. Overlapping
 request in each server process. The `discover-opinions` feature uses the fast slot. Existing AI
 settings and ledger enforce per-reader caps and account for the generating reader. Cached summaries
 incur no AI usage. The details sheet shows ratings and critic links alongside any available summary.
+A summary has up to eight points of at most 50 words, each led by its topic ("Narration: "). The saved
+shape and the way summaries are asked for are versioned (`SOURCES_VERSION`, `SUMMARY_VERSION`, the latter
+part of the summary key): a version bump fetches saved sources again in the background, and once they are
+replaced the book's earlier summary, still on show until then, is rewritten once like any summary of
+earlier reviews. The warm-up's hourly plan reads saved sources with their review lists emptied in the
+database (`getManyEmptied`), since whether a book is due needs only its version and age.
 
 "What readers say" opens with one header (`DiscoverOpinionsSentiment.vue`, `lib/discover-opinions-header.ts`):
 the Audible average with stars (or, with only critics, the share positive), the share positive with

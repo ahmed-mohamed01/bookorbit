@@ -85,6 +85,20 @@ describe('DiscoverStoreRepository', () => {
     }
   });
 
+  it('empties the named lists in the database, so a light read never loads them', async () => {
+    const { store, statement, query } = setup();
+    query.mockResolvedValueOnce({ rows: [['book', '{"version":3,"audible":{"reviews":[]},"critics":[]}', at.toISOString()]] });
+    await expect(store.getManyEmptied('opinion-sources', 'com:off', ['book'], [['audible', 'reviews'], ['critics']])).resolves.toEqual(
+      new Map([['book', { version: 3, audible: { reviews: [] }, critics: [] }]]),
+    );
+    expect(statement().sql).toContain(
+      `select "key", (jsonb_set(jsonb_set("discover_provider_cache"."payload"::jsonb, $1::text[], '[]'::jsonb, false), $2::text[], '[]'::jsonb, false))::text`,
+    );
+    expect(statement().params.slice(0, 2)).toEqual(['{audible,reviews}', '{critics}']);
+    await expect(store.getManyEmptied('opinion-sources', 'com:off', [], [['critics']])).resolves.toEqual(new Map());
+    expect(query).toHaveBeenCalledOnce();
+  });
+
   it('reads and writes the reader titles together', async () => {
     vi.useFakeTimers({ now: at });
     try {

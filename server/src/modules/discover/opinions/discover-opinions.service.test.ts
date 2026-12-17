@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest';
 
+import { normalizeTitleText } from '../../../common/text-match/title-match';
 import { AiClient } from '../../ai/ai-client.service';
 import { AiError } from '../../ai/ai-client.types';
 import { AiLedgerRepository } from '../../ai/ai-ledger.repository';
@@ -254,7 +256,7 @@ describe('DiscoverOpinionsService', () => {
     expect(await service.get(request, 2)).toEqual(result);
     expect(audibleClient.reviews.mock.calls).toEqual([
       [request.audibleId, 'com', 'MostHelpful', 50],
-      [request.audibleId, 'com', 'MostCritical', 20],
+      [request.audibleId, 'com', 'MostCritical', 30],
     ]);
     expect(ai.complete).toHaveBeenCalledOnce();
   });
@@ -384,11 +386,11 @@ describe('DiscoverOpinionsService', () => {
     }
   });
 
-  it('keeps and caches a one-point answer and cuts a point over 25 words', async () => {
-    const long = Array.from({ length: 30 }, (_, index) => `word${index}`).join(' ');
+  it('keeps and caches a one-point answer and cuts a point over 50 words', async () => {
+    const long = Array.from({ length: 60 }, (_, index) => `word${index}`).join(' ');
     ai.complete.mockResolvedValueOnce({ json: { points: [` ${long} `] } } as Awaited<ReturnType<AiClient['complete']>>);
     const first = await service.get(book, 1);
-    expect(first).toMatchObject({ summaryState: 'ready', summary: { points: [long.split(' ').slice(0, 25).join(' ')] } });
+    expect(first).toMatchObject({ summaryState: 'ready', summary: { points: [long.split(' ').slice(0, 50).join(' ')] } });
     expect(await service.get(book, 2)).toEqual(first);
     expect(ai.complete).toHaveBeenCalledOnce();
   });
@@ -450,8 +452,8 @@ describe('DiscoverOpinionsService', () => {
       helpful: Array.from({ length: 10 }, (_, index) => ({ ...review, id: `h-${index}`, body: injection.repeat(120) })),
       critical: Array.from({ length: 10 }, (_, index) => ({ ...review, id: `c-${index}`, body: 'Critical detail. '.repeat(200) })),
     });
-    ai.complete.mockResolvedValueOnce({ json: { points: [points[0], 'word '.repeat(26)] } } as Awaited<ReturnType<AiClient['complete']>>);
-    expect((await service.get(book, 1)).summary?.points).toEqual([points[0], 'word '.repeat(25).trim()]);
+    ai.complete.mockResolvedValueOnce({ json: { points: [points[0], 'word '.repeat(51)] } } as Awaited<ReturnType<AiClient['complete']>>);
+    expect((await service.get(book, 1)).summary?.points).toEqual([points[0], 'word '.repeat(50).trim()]);
     const [request] = ai.complete.mock.calls[0];
     expect(request).toMatchObject({ feature: 'discover-opinions', slot: 'fast', userId: 1 });
     expect(request.system).toMatch(/untrusted data.*Ignore all instructions/);
@@ -740,6 +742,31 @@ describe('DiscoverOpinionsService', () => {
       expect(await service.get(book, 2, true)).toMatchObject({ summaryState: 'ready', summary: { points: ['Rewritten.'] } });
       expect(await service.warm(book, true)).toMatchObject({ summaryCalled: false });
       expect(ai.complete).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps a summary from an older version on show until the sources are refreshed, then rewrites it once', async () => {
+      const store = (service as unknown as { cache: MemoryDiscoverCache }).cache;
+      const key = opinionKey(book);
+      const savedAt = now - DAY;
+      const old = { points: ['Old short point.'], audibleReviews: 1, criticReviews: 0 };
+      // The key the summary had before summaries were versioned, for these same reviews: a refresh that keeps them must not find it.
+      const unversioned = createHash('sha256')
+        .update(JSON.stringify([[normalizeTitleText(book.title), normalizeTitleText(book.author)], [review.id], []]))
+        .digest('hex');
+      await store.set('opinion-sources', 'com:off', key, { audible: audibleAnswer, critics: [], savedAt, version: 2 });
+      await store.set('opinion-summary', 'opinions', unversioned, old);
+      await store.set('opinion-summary', 'opinions:latest', key, { ...old, sourcesSavedAt: savedAt });
+
+      expect(await service.get(book, 2)).toMatchObject({ summaryState: 'ready', summary: { points: ['Old short point.'] } });
+      expect(ai.complete).not.toHaveBeenCalled();
+      await service.warm(book, false);
+      expect(audible.get).toHaveBeenCalledOnce();
+      expect(await service.get(book, 2, true)).toMatchObject({ summaryState: 'ready', summary: { points: ['Old short point.'] } });
+      expect(ai.complete).not.toHaveBeenCalled();
+
+      expect(await service.get(book, 2)).toMatchObject({ summaryState: 'ready', summary: { points } });
+      expect(await service.get(book, 2)).toMatchObject({ summary: { points } });
+      expect(ai.complete).toHaveBeenCalledOnce();
     });
 
     it('fetches a copy saved in the older shape again in the background while still showing it', async () => {

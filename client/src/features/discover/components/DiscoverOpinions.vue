@@ -33,7 +33,7 @@ const summaryNote = computed(() => {
   const source = audible || critic
   return source ? withShown(t('discover.opinions.summaryNote', { source }), audibleReviews) : ''
 })
-// The summary reads more Audible reviews than the list keeps, so say how many of them are below.
+// The summary reads a different number of Audible reviews than the list shows, so say how many are below.
 function withShown(note: string, audibleReviews: number): string {
   const shown = readerReviews.value.length
   return audibleReviews && shown && shown !== audibleReviews ? t('discover.opinions.summaryShown', { note, count: shown }) : note

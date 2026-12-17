@@ -55,6 +55,32 @@ export class DiscoverStoreRepository implements DiscoverCache {
     return found;
   }
 
+  /**
+   * As getMany, with the value at each of these paths, where there is one, read as an empty array: a check that needs none
+   * of them reads no large payload.
+   */
+  async getManyEmptied<T>(kind: DiscoverCacheKind, domain: string, keys: string[], paths: readonly (readonly string[])[]): Promise<Map<string, T>> {
+    const found = new Map<string, T>();
+    if (keys.length === 0) return found;
+    const cache = discoverProviderCache;
+    const now = Date.now();
+    const cutoff = new Date(now - longestTtlMs(kind));
+    // Emptied in the database, so the large arrays are never sent to the server or parsed.
+    const payload = paths.reduce<SQL>(
+      (value, path) => sql`jsonb_set(${value}, ${`{${path.join(',')}}`}::text[], '[]'::jsonb, false)`,
+      sql`${cache.payload}::jsonb`,
+    );
+    const rows = await this.db
+      .select({ key: cache.key, payload: sql<string>`(${payload})::text`, fetchedAt: cache.fetchedAt })
+      .from(cache)
+      .where(and(eq(cache.kind, kind), eq(cache.domain, domain), inArray(cache.key, keys), gt(cache.fetchedAt, cutoff)));
+    for (const { key, payload: text, fetchedAt } of rows) {
+      const value = JSON.parse(text) as T;
+      if (now - fetchedAt.getTime() < cacheTtlMs(kind, value)) found.set(key, value);
+    }
+    return found;
+  }
+
   async set(kind: DiscoverCacheKind, domain: string, key: string, value: unknown): Promise<void> {
     await this.setMany(kind, domain, new Map([[key, value]]));
   }

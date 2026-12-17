@@ -75,7 +75,14 @@ const MAX_CRITICS = 2;
 /** Where each book's latest summary is kept, by opinion key. */
 const LATEST_SUMMARY_DOMAIN = 'opinions:latest';
 /** Bumped when the saved shape gains data (more reviews, the rating spread), so older copies are fetched again in the background. */
-const SOURCES_VERSION = 2;
+const SOURCES_VERSION = 3;
+/**
+ * Bumped when summaries are asked for differently (longer points). It is part of each summary's key, so an older summary
+ * stays on show until the book's sources are next refreshed, then is rewritten once like any summary of earlier reviews.
+ */
+const SUMMARY_VERSION = 2;
+/** The review lists of saved sources: whether a book is due needs none of them, and they make up most of its size. */
+const SOURCE_LISTS = [['audible', 'reviews'], ['audible', 'helpful'], ['audible', 'critical'], ['critics']] as const;
 
 /** True for a saved answer that is still usable: one saved before reader reviews existed is looked up again. */
 function usable(cached: OpinionSources | undefined): cached is OpinionSources {
@@ -184,7 +191,7 @@ export class DiscoverOpinionsService {
     const keys = [...new Set(books.map(opinionKey))];
     const { region, domain } = await this.scope();
     const [sources, sentiments] = await Promise.all([
-      this.readMany<OpinionSources>('opinion-sources', domain, keys),
+      this.readMany<OpinionSources>('opinion-sources', domain, keys, SOURCE_LISTS),
       this.readMany<SavedSentiment>('opinion-sentiment', region, keys),
     ]);
     return new Map(
@@ -238,7 +245,12 @@ export class DiscoverOpinionsService {
     const reviews = [...(sources.audible?.helpful ?? []), ...(sources.audible?.critical ?? [])];
     const criticText = sources.critics.filter(({ excerpt }) => excerpt);
     // A single roundup can cover several different books.
-    const summaryKey = hash([identity, [...new Set(reviews.map(({ id }) => id))].sort(), criticText.map(({ review }) => review.url).sort()]);
+    const summaryKey = hash([
+      SUMMARY_VERSION,
+      identity,
+      [...new Set(reviews.map(({ id }) => id))].sort(),
+      criticText.map(({ review }) => review.url).sort(),
+    ]);
     const outcome: SummaryOutcome =
       reviews.length || criticText.length
         ? await this.summarize(summaryKey, key, book, sources, charge, skipSummary)
@@ -465,11 +477,17 @@ export class DiscoverOpinionsService {
     return { result: summaryResult(summary), saved: summary, called: true };
   }
 
-  private async readMany<T>(kind: DiscoverCacheKind, domain: string, keys: string[]): Promise<Map<string, T>> {
+  /** With `emptied`, those arrays are read as empty: their length and contents are not needed. */
+  private async readMany<T>(
+    kind: DiscoverCacheKind,
+    domain: string,
+    keys: string[],
+    emptied?: readonly (readonly string[])[],
+  ): Promise<Map<string, T>> {
     if (!keys.length) return new Map();
     const began = Date.now();
     try {
-      return await this.cache.getMany<T>(kind, domain, keys);
+      return await (emptied ? this.cache.getManyEmptied<T>(kind, domain, keys, emptied) : this.cache.getMany<T>(kind, domain, keys));
     } catch (error) {
       this.logCacheFailure(kind, 'read', began, error);
       return new Map();

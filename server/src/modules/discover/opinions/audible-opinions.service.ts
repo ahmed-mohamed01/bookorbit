@@ -10,9 +10,9 @@ import type { AudibleOpinions, AudibleReview, OpinionBook } from './opinion-sour
 import { readerSentiment } from './opinion-sentiment';
 
 /** Reviews asked for per sort: two requests a book, the critical page smaller as it runs out of low ratings sooner. */
-const FETCHED = { MostHelpful: 50, MostCritical: 20 } as const;
-/** Reviews shown per kind, most helpful first: up to fifteen in all. */
-const SHOWN = { helpful: 10, critical: 5 } as const;
+const FETCHED = { MostHelpful: 50, MostCritical: 30 } as const;
+/** Reviews shown per kind, most helpful first: up to fifty in all. */
+const SHOWN = { helpful: 35, critical: 15 } as const;
 /** Reviews kept for the AI summary per kind, so a saved answer stays small. */
 const KEPT_FOR_SUMMARY = { helpful: 25, critical: 15 } as const;
 

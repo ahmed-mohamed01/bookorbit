@@ -230,7 +230,7 @@ export interface DiscoverReaderReview {
 export interface DiscoverOpinionsResponse {
   audible: { rating: number; count: number; url: string } | null;
   critics: DiscoverCriticReview[];
-  /** At most fifteen, most helpful first, then most critical. Older servers send three; absent from older still. */
+  /** At most fifty, most helpful first, then most critical. Older servers send fifteen or three; absent from older still. */
   reviews?: DiscoverReaderReview[];
   /** From every Audible rating, not a sample. Null when Audible has no ratings; absent from older servers. */
   readers?: DiscoverReaderSentiment | null;

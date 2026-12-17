@@ -64,7 +64,7 @@ describe('Audible opinions', () => {
     expect(urls.map(({ searchParams }) => Object.fromEntries(searchParams))).toEqual(
       [
         ['MostHelpful', '50'],
-        ['MostCritical', '20'],
+        ['MostCritical', '30'],
       ].map(([sort_by, num_results]) => ({ num_results, response_groups: 'review_attrs,rating', sort_by })),
     );
   });
@@ -89,18 +89,21 @@ describe('Audible opinions', () => {
     ]);
   });
 
-  it('returns at most five critical reviews, not filled up with more, when helpful reviews are unavailable', async () => {
-    const critical = audibleFixture.customer_reviews.map((review) => ({ ...review, ratings: { ...review.ratings, overall_rating: 1 } }));
+  it('returns at most fifteen critical reviews, not filled up with more, when helpful reviews are unavailable', async () => {
+    const critical = Array.from({ length: 20 }, (_, index) => {
+      const review = audibleFixture.customer_reviews[index % audibleFixture.customer_reviews.length];
+      return { ...review, id: `critical-${index}`, ratings: { ...review.ratings, overall_rating: 1 } };
+    });
     fetchMock
       .mockResolvedValueOnce(Response.json({ ...audibleFixture, customer_reviews: [] }))
       .mockResolvedValueOnce(Response.json({ ...audibleFixture, customer_reviews: critical }));
     const answer = await createAudible().get({ ...book, audibleId: asin }, 'com');
-    expect(answer?.reviews).toHaveLength(5);
+    expect(answer?.reviews).toHaveLength(15);
     expect(answer?.reviews?.[0]).toMatchObject({ kind: 'critical', title: critical[0].title.trim(), rating: 1 });
     expect(answer?.reviews?.every(({ kind }) => kind === 'critical')).toBe(true);
   });
 
-  it('shows ten helpful and five critical reviews and keeps 25 and 15 for the summary', async () => {
+  it('shows 35 helpful and 15 critical reviews and keeps 25 and 15 for the summary', async () => {
     const many = (prefix: string, overall: number, count: number) =>
       Array.from({ length: count }, (_, index) => ({
         ...audibleFixture.customer_reviews[1],
@@ -109,9 +112,9 @@ describe('Audible opinions', () => {
       }));
     fetchMock
       .mockResolvedValueOnce(Response.json({ ...audibleFixture, customer_reviews: many('h', 5, 50) }))
-      .mockResolvedValueOnce(Response.json({ ...audibleFixture, customer_reviews: many('c', 2, 20) }));
+      .mockResolvedValueOnce(Response.json({ ...audibleFixture, customer_reviews: many('c', 2, 30) }));
     const answer = await createAudible().get({ ...book, audibleId: asin }, 'com');
-    expect(answer?.reviews?.map(({ kind }) => kind)).toEqual([...Array(10).fill('helpful'), ...Array(5).fill('critical')]);
+    expect(answer?.reviews?.map(({ kind }) => kind)).toEqual([...Array(35).fill('helpful'), ...Array(15).fill('critical')]);
     expect(answer?.helpful).toHaveLength(25);
     expect(answer?.critical).toHaveLength(15);
   });
