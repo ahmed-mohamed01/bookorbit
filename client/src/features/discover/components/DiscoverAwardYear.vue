@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RotateCcw, Trophy } from '@lucide/vue'
-import type { DiscoverAwardYearSummary, DiscoverItem } from '@bookorbit/types'
+import { RotateCcw } from '@lucide/vue'
+import type { DiscoverAwardId, DiscoverAwardYearSummary, DiscoverItem } from '@bookorbit/types'
 import { formatConjunctionList } from '@/i18n/formatters'
 import { awardBookSlots } from '../lib/discover-awards'
+import { awardIcon } from '../lib/discover-award-icons'
 import DiscoverBookAction from './DiscoverBookAction.vue'
 import DiscoverCard from './DiscoverCard.vue'
 import DiscoverCover from './DiscoverCover.vue'
 
 const props = defineProps<{
+  awardId: DiscoverAwardId | null
   summary: DiscoverAwardYearSummary
   books: DiscoverItem[]
   winnersOnly: boolean
@@ -22,6 +24,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ detail: [year: number, book: DiscoverItem, trigger: HTMLElement]; request: [book: DiscoverItem]; retry: [year: number] }>()
 const { t } = useI18n()
+const icon = computed(() => awardIcon(props.awardId))
 const slots = computed(() => awardBookSlots(props.summary, props.books.map(props.displayedBook), props.winnersOnly))
 
 function winnerLabel(book: DiscoverItem) {
@@ -84,7 +87,7 @@ function handleRetry() {
           >
             <DiscoverCover :book="book" :square="false" :read="book.read" class="row-span-3 w-20" />
             <span class="flex items-center gap-1.5 text-xs font-semibold text-warning">
-              <Trophy :size="13" aria-hidden="true" />
+              <component :is="icon" :size="15" aria-hidden="true" />
               {{ t('discover.winner') }}
             </span>
             <span class="line-clamp-2 text-sm leading-5 font-semibold wrap-anywhere" :title="book.title">{{ book.title }}</span>

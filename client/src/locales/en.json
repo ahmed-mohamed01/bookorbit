@@ -19534,6 +19534,7 @@
       "heading": "Awards",
       "wins": "{count, plural, one {# win} other {# wins}}",
       "nominations": "{count, plural, one {# nomination} other {# nominations}}",
+      "showAll": "Show all {count}",
       "allYears": "All years",
       "winnersOnly": "Winners only",
       "noWinners": "No winners are available for this award.",

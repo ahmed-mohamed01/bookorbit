@@ -14,24 +14,60 @@ function mountList(awards: DiscoverAwardMention[]) {
 }
 
 describe('DiscoverAwardsList', () => {
-  it('lists wins first, newest first, each with its medal and award page', () => {
+  it('shows wins first, newest first, each a medal that says its result and opens its award page', () => {
     const wrapper = mountList(witchKing)
     const entries = wrapper.findAll('[data-award-entry]')
-    expect(entries.map((entry) => entry.get('[data-award-name]').text())).toEqual(['Hugo Award', 'Locus Award: Fantasy', 'Nebula Award'])
+    const texts = (part: string) => entries.map((entry) => entry.get(`[data-award-${part}]`).text())
+    expect(texts('name')).toEqual(['Hugo', 'Locus', 'Nebula'])
+    expect(texts('result')).toEqual(['Winner', 'Winner', 'Nominee'])
+    expect(texts('when')).toEqual(['2025', '2024', '2024'])
+    expect(texts('category')).toEqual(['Best Novel', 'Fantasy Novel', 'Novel'])
     expect(entries.map((entry) => entry.get('[data-award-medal]').attributes('data-award-medal'))).toEqual(['gold', 'gold', 'silver'])
-    expect(entries[0]!.get('[data-award-detail]').text().replace(/\s+/g, ' ')).toBe('2025 · Winner · Best Novel')
-    expect(entries[2]!.get('[data-award-detail]').text().replace(/\s+/g, ' ')).toBe('2024 · Nominee · Novel')
+    expect(entries.map((entry) => entry.findAll(`svg[aria-hidden="true"]`).length)).toEqual([1, 1, 1])
     const links = wrapper.findAllComponents(RouterLinkStub)
+    expect(links[0]!.attributes('aria-label')).toBe('Hugo Award · 2025 · Winner · Best Novel')
+    expect(links[1]!.attributes('aria-label')).toBe('Locus Award: Fantasy · 2024 · Winner · Fantasy Novel')
     expect(links[0]!.props('to')).toEqual({ name: 'discover-award', params: { awardId: 'hugo-award' }, query: { year: '2025' } })
     expect(links[2]!.props('to')).toEqual({ name: 'discover-award', params: { awardId: 'nebula-award' }, query: { year: '2024' } })
     wrapper.unmount()
   })
 
-  it('has no box, border or arrow', () => {
-    const wrapper = mountList(witchKing)
-    const link = wrapper.findComponent(RouterLinkStub)
-    for (const element of [link, ...link.findAll('*')]) expect(element.classes().filter((name) => name.startsWith('border'))).toEqual([])
-    expect(wrapper.html()).not.toContain('chevron')
+  it("draws each award's own icon, the same for a win and a nomination", () => {
+    const wrapper = mountList([{ ...witchKing[0]!, result: 'winner' }, witchKing[0]!, { ...witchKing[2]!, result: 'nominee', year: 2000 }])
+    const [won, nominated, other] = wrapper.findAll('[data-award-entry] svg path').map((path) => path.attributes('d'))
+    expect(nominated).toBe(won)
+    expect(other).not.toBe(won)
+    wrapper.unmount()
+  })
+
+  it('gives a lone award its full name', () => {
+    const wrapper = mountList([{ awardId: 'locus_fantasy', title: 'Locus Award: Fantasy', category: null, year: 2024, result: 'winner' }])
+    expect(wrapper.get('[data-award-name]').text()).toBe('Locus Award: Fantasy')
+    expect(wrapper.find('[data-award-category]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows six awards until asked for the rest', async () => {
+    const many = Array.from({ length: 8 }, (_, index) => ({ ...witchKing[0]!, year: 2010 + index }))
+    const wrapper = mountList(many)
+    const toggle = wrapper.get('button')
+    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(6)
+    expect(toggle.text()).toBe('Show all 8')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find(`#${toggle.attributes('aria-controls')}`).element.tagName).toBe('UL')
+    await toggle.trigger('click')
+    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(8)
+    expect(toggle.text()).toBe('Less')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    await toggle.trigger('click')
+    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(6)
+    wrapper.unmount()
+  })
+
+  it('has no toggle for six awards or fewer', () => {
+    const wrapper = mountList(Array.from({ length: 6 }, (_, index) => ({ ...witchKing[0]!, year: 2010 + index })))
+    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(6)
+    expect(wrapper.find('button').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -44,23 +80,6 @@ describe('DiscoverAwardsList', () => {
     const wrapper = mountList(awards)
     expect(wrapper.get('h3').text()).toBe('Awards')
     expect(wrapper.get('[data-award-tally]').text()).toBe(text)
-    wrapper.unmount()
-  })
-
-  it('reads the detail line as spaced words, with only Winner set apart', () => {
-    const wrapper = mountList(witchKing)
-    const [winner, , nominee] = wrapper.findAll('[data-award-detail]')
-    expect(winner!.element.textContent).toBe('2025 · Winner · Best Novel')
-    expect(nominee!.element.textContent).toBe('2024 · Nominee · Novel')
-    expect(winner!.find('[aria-hidden]').exists()).toBe(false)
-    expect(winner!.findAll('span').map((span) => span.text())).toEqual(['Winner'])
-    expect(nominee!.findAll('span')).toHaveLength(0)
-    wrapper.unmount()
-  })
-
-  it('leaves a category out when there is none', () => {
-    const wrapper = mountList([{ ...witchKing[1]!, category: null }])
-    expect(wrapper.get('[data-award-detail]').text().replace(/\s+/g, ' ')).toBe('2024 · Winner')
     wrapper.unmount()
   })
 

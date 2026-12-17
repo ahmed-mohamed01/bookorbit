@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BookOpen, ChevronLeft, List, Sparkles, Trophy, X } from '@lucide/vue'
+import { BookOpen, ChevronLeft, List, Sparkles, X } from '@lucide/vue'
 import type { DiscoverItem, DiscoverSection } from '@bookorbit/types'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { useDiscoverLabels } from '../composables/useDiscoverLabels'
+import { awardIcon } from '../lib/discover-award-icons'
+import { shelfAwardId } from '../lib/discover-awards'
 import DiscoverRowList from './DiscoverRowList.vue'
 import DiscoverBookDetails from './DiscoverBookDetails.vue'
 
@@ -35,7 +37,13 @@ const source = computed(() => (props.section ? sourceDescription(props.section) 
 const open = computed(() => Boolean(props.section && (props.detail || props.fromRow)))
 const heading = useTemplateRef<HTMLElement>('heading')
 const icon = computed(() =>
-  props.section?.kind === 'for_you' ? Sparkles : props.section?.kind === 'award' ? Trophy : props.section?.kind === 'list' ? List : BookOpen,
+  props.section?.kind === 'for_you'
+    ? Sparkles
+    : props.section?.kind === 'award'
+      ? awardIcon(shelfAwardId(props.section.id))
+      : props.section?.kind === 'list'
+        ? List
+        : BookOpen,
 )
 let rowTrigger: HTMLElement | null = null
 

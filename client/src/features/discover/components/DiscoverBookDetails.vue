@@ -89,7 +89,7 @@ function handleAwardLink() {
           <li v-for="(signal, index) in signals" :key="index" class="wrap-anywhere">{{ signal }}</li>
         </ul>
       </div>
-      <DiscoverAwardsList :awards="awards" @award-link="handleAwardLink" />
+      <DiscoverAwardsList :key="`awards:${book.workKey}`" :awards="awards" @award-link="handleAwardLink" />
       <section v-if="book.description" class="mt-5 rounded-lg border border-border bg-card px-3 py-3" :aria-label="t('discover.about')">
         <h3 class="text-sm font-medium">{{ t('discover.about') }}</h3>
         <p

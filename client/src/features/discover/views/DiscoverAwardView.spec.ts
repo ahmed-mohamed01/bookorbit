@@ -347,6 +347,19 @@ describe('Discover award view', () => {
     expect(windows()).toEqual([])
   })
 
+  it("uses the award's own icon for its archive heading, its winners and its shelf panel", async () => {
+    const archive = await render('/discover/awards/hugo')
+    await vi.waitFor(() => expect(section(2026).text()).toContain('Dune'))
+    expect(archive.page.find('h1 .lucide-award-hugo').exists()).toBe(true)
+    expect(section(2026).find('li .lucide-award-hugo').exists()).toBe(true)
+    wrapper!.unmount()
+    const discover = await render('/discover')
+    await flushPromises()
+    await discover.page.get('[data-discover-shelf="award:hugo"] [data-discover-row]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[role="dialog"] header .lucide-award-hugo')).not.toBeNull()
+  })
+
   it('shows both award links in a book sheet and restores the Discover shelf on browser Back', async () => {
     const { page, router } = await render('/discover')
     await flushPromises()
@@ -358,8 +371,8 @@ describe('Discover award view', () => {
     rowBook!.click()
     await flushPromises()
     const hugoLink = document.querySelector<HTMLAnchorElement>('a[href="/discover/awards/hugo-award?year=2026"]')
-    expect(hugoLink?.textContent?.replace(/\s+/g, ' ')).toContain('2026 · Winner · Best Novel')
-    expect(document.querySelector('a[href="/discover/awards/nebula-award?year=2024"]')?.textContent?.replace(/\s+/g, ' ')).toContain(
+    expect(hugoLink?.getAttribute('aria-label')).toContain('2026 · Winner · Best Novel')
+    expect(document.querySelector('a[href="/discover/awards/nebula-award?year=2024"]')?.getAttribute('aria-label')).toContain(
       '2024 · Nominee · Best Novel',
     )
     hugoLink!.click()

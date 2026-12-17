@@ -2,7 +2,7 @@
 import { computed, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, ChevronLeft, Loader2, Trophy } from '@lucide/vue'
+import { ChevronDown, ChevronLeft, Loader2 } from '@lucide/vue'
 import type { DiscoverItem, DiscoverSection } from '@bookorbit/types'
 import EmptyState from '@/components/EmptyState.vue'
 import LoadErrorPanel from '@/components/LoadErrorPanel.vue'
@@ -13,6 +13,7 @@ import { useDiscoverAward } from '../composables/useDiscoverAward'
 import { useDiscoverLabels } from '../composables/useDiscoverLabels'
 import { useDiscoverRequests } from '../composables/useDiscoverRequests'
 import { awardHeadingYear, awardIdFromParam, awardLocation, displayAwardYears, isDiscoverAwardId } from '../lib/discover-awards'
+import { awardIcon } from '../lib/discover-award-icons'
 import DiscoverAwardYear from '../components/DiscoverAwardYear.vue'
 import DiscoverPanel from '../components/DiscoverPanel.vue'
 import DiscoverDestinationDialog from '../components/DiscoverDestinationDialog.vue'
@@ -34,6 +35,7 @@ const query = computed(() => route.query.year)
 const { session, catalog, award, error, activeWindows, retryBusy, refreshCatalog, loadNearby, booksFor, failed, loading, retryYear, displayedBook } =
   useDiscoverAward(id)
 const { enabled, pending, busy, requestBook, prompt, saveDestinations, cancelDestinations } = useDiscoverRequests()
+const icon = computed(() => awardIcon(id.value))
 const pageTitle = computed(() => award.value?.title ?? t('discover.awards.title'))
 // The menu chevron wraps with the title's last word, never onto a line of its own.
 const titleHead = computed(() => pageTitle.value.slice(0, pageTitle.value.lastIndexOf(' ') + 1))
@@ -117,7 +119,7 @@ watch(
 <template>
   <div ref="page" class="min-w-0 pt-2 pb-8 sm:pe-2">
     <div ref="heading" tabindex="-1" class="outline-none">
-      <PageTitleRow :title="award?.title ?? t('discover.awards.title')" :icon="Trophy">
+      <PageTitleRow :title="award?.title ?? t('discover.awards.title')" :icon="icon">
         <template #title>
           <DropdownMenu v-if="catalog?.length">
             <DropdownMenuTrigger as-child>
@@ -126,7 +128,7 @@ watch(
                 :aria-label="t('discover.awards.chooseAward')"
                 class="-ms-1 flex min-h-11 max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-md ps-1 pe-1.5 text-start text-[19px] leading-tight font-bold tracking-tight hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:text-[22px]"
               >
-                <Trophy :size="18" class="shrink-0 text-warning md:hidden" aria-hidden="true" />
+                <component :is="icon" :size="18" class="shrink-0 text-warning md:hidden" aria-hidden="true" />
                 <span class="min-w-0 break-words sm:whitespace-nowrap"
                   >{{ titleHead
                   }}<span class="whitespace-nowrap"
@@ -144,7 +146,7 @@ watch(
             </DropdownMenuContent>
           </DropdownMenu>
           <span v-else class="flex min-w-0 items-center gap-2 text-[19px] leading-tight font-bold tracking-tight sm:text-[22px]">
-            <Trophy :size="18" class="shrink-0 text-warning md:hidden" aria-hidden="true" />
+            <component :is="icon" :size="18" class="shrink-0 text-warning md:hidden" aria-hidden="true" />
             <span class="break-words">{{ award?.title ?? t('discover.awards.title') }}</span>
           </span>
         </template>
@@ -230,6 +232,7 @@ watch(
         <DiscoverAwardYear
           v-for="summary in years"
           :key="summary.year"
+          :award-id="id"
           :summary="summary"
           :books="booksFor(summary.year)"
           :winners-only="winnersOnly"

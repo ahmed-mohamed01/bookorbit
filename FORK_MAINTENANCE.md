@@ -1071,16 +1071,16 @@ book-move and scanner paths the slot and flag cascade together.
 
 Measured with `git diff -w --numstat upstream/main`; the After column was measured again on 2026-12-13.
 
-| File                                      |    Before |     After | Hook                                                                                              |
-| ----------------------------------------- | --------: | --------: | ------------------------------------------------------------------------------------------------- |
-| `packages/types/src/index.ts`             |      15/3 |      17/3 | Re-exports Discover responses, including the award catalog and mentions.                          |
-| `packages/types/src/app-info.ts`          |      2/16 |      7/21 | Advertises `discover` in `SERVER_FEATURES`.                                                       |
-| `server/src/app.module.ts`                |      22/0 |      24/0 | Imports and registers `DiscoverModule`.                                                           |
-| `scripts/e2e/suite-registry.mjs`          |    28/112 |    80/113 | Imports and registers the Discover suite.                                                         |
-| `uncovered-routes.fork.json`              |     193/0 |     195/0 | Records both Discover browse routes under the shared guards.                                      |
-| `client/src/router/fork-routes.ts`        |     132/0 |     138/0 | Registers the lazy full-list view in the existing fork routes spread.                             |
-| `client/src/composables/useSidebarNav.ts` |      28/1 |      37/1 | Adds the Discover row first in Browse, active in the award archive.                               |
-| `client/src/locales/en.json`              | 4613/2490 | 4618/2490 | Adds the Discover full-list title, back link, not-found message and the Awards heading and tally. |
+| File                                      |    Before |     After | Hook                                                                                                        |
+| ----------------------------------------- | --------: | --------: | ----------------------------------------------------------------------------------------------------------- |
+| `packages/types/src/index.ts`             |      15/3 |      17/3 | Re-exports Discover responses, including the award catalog and mentions.                                    |
+| `packages/types/src/app-info.ts`          |      2/16 |      7/21 | Advertises `discover` in `SERVER_FEATURES`.                                                                 |
+| `server/src/app.module.ts`                |      22/0 |      24/0 | Imports and registers `DiscoverModule`.                                                                     |
+| `scripts/e2e/suite-registry.mjs`          |    28/112 |    80/113 | Imports and registers the Discover suite.                                                                   |
+| `uncovered-routes.fork.json`              |     193/0 |     195/0 | Records both Discover browse routes under the shared guards.                                                |
+| `client/src/router/fork-routes.ts`        |     132/0 |     138/0 | Registers the lazy full-list view in the existing fork routes spread.                                       |
+| `client/src/composables/useSidebarNav.ts` |      28/1 |      37/1 | Adds the Discover row first in Browse, active in the award archive.                                         |
+| `client/src/locales/en.json`              | 4613/2490 | 3591/1787 | Adds the Discover full-list title, back link, not-found message and the Awards heading, tally and Show all. |
 
 The AI registration is included in the table below. Before and after use the starting worktree and
 the updated worktree against `upstream/main`. Git's default alignment of repetitive locale JSON
@@ -2396,7 +2396,7 @@ The fork owns `client/src/features/discover/`. The only upstream change for this
 English catalog. Details, dismissals, request batches and history reuse the fork's Discover
 components and signed-in session.
 
-Book details have one Request control for both formats. Their Awards section (`DiscoverAwardsList.vue`) heads the mentions with a wins and nominations tally and lists wins first, then newest, in two columns when the sheet is wide enough. Each entry is a gold (win) or silver (nomination) medal in the Achievements medal metals, the award name and a year, result and category line, with no box or arrow; the name underlines on hover and focus. Each links to `/discover/awards/:awardId?year=2025`. The award shelf's
+Book details have one Request control for both formats. Their Awards section (`DiscoverAwardsList.vue`) heads the mentions with a wins and nominations tally and shows centred medals, wins first, then newest: gold for a win, silver for a nomination, in the Achievements medal metals, with the award's icon, a Winner or Nominee bar over the bottom edge, and the name, year and category below. A lone award gets a larger medal and its full name; more get short names, six shown until Show all. The icons are the fork's own drawings in `lib/discover-award-icons.ts`, also used by the award archive and the award shelf's panel; an award without one keeps a trophy or ribbon. Each links to `/discover/awards/:awardId?year=2025`. The award shelf's
 row panel also links to All years. The archive shows the award and category, year range, sticky
 year strip and Winners only toggle. The toggle keeps years with winners and hides nominee cards.
 A link for an unavailable year picks the nearest earlier saved year, or the oldest saved year
