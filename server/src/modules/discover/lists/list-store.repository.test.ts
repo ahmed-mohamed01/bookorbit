@@ -81,14 +81,14 @@ describe('ListStoreRepository windows', () => {
     expect(off.statements().at(-1)!.params).not.toContain('hardcover');
   });
 
-  it('keeps Hardcover trending, but no popular list, on the Discover page', async () => {
+  it('keeps Hardcover trending on the Discover page', async () => {
     const { store, statements } = setup({ enabled: true, apiKey: 'key' });
     await store.current(now, 'page');
     const years = statements().find(({ sql }) => sql.startsWith('select "list_id", "year", "source"'));
     expect(years?.params).toContain('hardcover:trending');
   });
 
-  it('looks up the books on Hardcover lists refreshed in the last 30 days', async () => {
+  it('looks up the books on a Hardcover list refreshed in the last 30 days', async () => {
     const { store, statements } = setup();
     await store.nextUnmatched([], now);
     expect(statements()[0].params).toEqual(expect.arrayContaining(['npr', 'goodreads_choice', 'guardian', 'hardcover', '2026-11-13T12:00:00.000Z']));

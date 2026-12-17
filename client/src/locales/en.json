@@ -20914,7 +20914,7 @@
         "goodreads_choice": "the Goodreads Choice Awards",
         "goodreads_shelf": "Goodreads lists",
         "guardian": "The Guardian’s book lists",
-        "hardcover": "Hardcover’s trending books and popular lists",
+        "hardcover": "Hardcover’s trending books",
         "wikipedia": "Wikipedia's award lists"
       },
       "sourceRecommendations": "what {readers} who liked your books also enjoyed",
@@ -20925,7 +20925,7 @@
         "npr": "From {list}: picks by NPR staff and critics",
         "goodreads": "From {list}: voted by Goodreads readers",
         "guardian": "From The Guardian’s round-ups of the best new science fiction and fantasy",
-        "hardcover": "From Hardcover: what its readers are finishing, and their most liked lists",
+        "hardcover": "From Hardcover: what its readers are finishing",
         "moreAbout": "More about {award}"
       },
       "rateFinished": "Rate what you finished",

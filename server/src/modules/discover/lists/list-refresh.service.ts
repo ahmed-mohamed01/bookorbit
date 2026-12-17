@@ -21,7 +21,6 @@ import {
   CHOICE_CATEGORIES,
   GOODREADS_CHOICE_FIRST_YEAR,
   GOODREADS_SHELVES,
-  HARDCOVER_LISTS_INTERVAL_MS,
   HARDCOVER_TRENDING_INTERVAL_MS,
   LIST_DAY_MS,
   NPR_FIRST_YEAR,
@@ -118,22 +117,13 @@ export class ListRefreshService {
         });
       if (await this.hardcover?.enabled()) {
         const hardcover = this.hardcover!;
-        jobs.push(
-          {
-            id: 'refresh:hardcover:trending',
-            source: 'hardcover',
-            interval: HARDCOVER_TRENDING_INTERVAL_MS,
-            targets: [HARDCOVER_TRENDING_ID],
-            fetch: () => hardcover.trending(),
-          },
-          {
-            id: 'refresh:hardcover:lists',
-            source: 'hardcover',
-            interval: HARDCOVER_LISTS_INTERVAL_MS,
-            targets: [],
-            fetch: () => hardcover.popularLists(),
-          },
-        );
+        jobs.push({
+          id: 'refresh:hardcover:trending',
+          source: 'hardcover',
+          interval: HARDCOVER_TRENDING_INTERVAL_MS,
+          targets: [HARDCOVER_TRENDING_ID],
+          fetch: () => hardcover.trending(),
+        });
       }
       for (const published of years.npr) {
         if (published === notYet) continue;

@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HardcoverClient } from '../../metadata-fetch/providers/hardcover/hardcover.client';
 import { HardcoverRequestError } from '../../metadata-fetch/providers/hardcover/hardcover.errors';
 import type { ProviderConfigService } from '../../metadata-preferences/provider-config.service';
-import lists from './__fixtures__/hardcover-lists.json';
 import trendingBooks from './__fixtures__/hardcover-trending-books.json';
 import trendingIds from './__fixtures__/hardcover-trending-ids.json';
 import { HardcoverListsClient } from './hardcover-lists.client';
@@ -53,15 +52,6 @@ describe('HardcoverListsClient', () => {
     expect(post.mock.calls[1][2]).toEqual({ ids: readIds() });
   });
 
-  it('asks for the popular lists in one request', async () => {
-    post.mockResolvedValueOnce(lists);
-
-    expect((await client().popularLists()).map(({ listId }) => listId)).toEqual(['hardcover-list:3', 'hardcover-list:120']);
-    expect(post).toHaveBeenCalledOnce();
-    expect(post.mock.calls[0][2]).toEqual({ lists: 5, books: 40, minBooks: 10 });
-    expect(post.mock.calls[0][1]).toContain('order_by: { likes_count: desc }');
-  });
-
   it('fails rather than return an empty list when the answer cannot be read', async () => {
     post.mockResolvedValueOnce({ data: { books_trending: { ids: [1, 2] } } });
     await expect(client().trending()).rejects.toThrow('could not be read');
@@ -69,8 +59,8 @@ describe('HardcoverListsClient', () => {
   });
 
   it('passes on a failed request', async () => {
-    post.mockRejectedValueOnce(new HardcoverRequestError('discover-popular-lists', 429));
-    await expect(client().popularLists()).rejects.toThrow();
+    post.mockRejectedValueOnce(new HardcoverRequestError('discover-trending-ids', 429));
+    await expect(client().trending()).rejects.toThrow();
   });
 
   it('asks nothing while Hardcover is off', async () => {

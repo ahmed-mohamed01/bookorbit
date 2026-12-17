@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import lists from './__fixtures__/hardcover-lists.json';
 import trendingBooks from './__fixtures__/hardcover-trending-books.json';
 import trendingIds from './__fixtures__/hardcover-trending-ids.json';
-import { parseHardcoverLists, parseHardcoverTrending, readHardcoverBook, readTrendingIds } from './hardcover-lists.parser';
+import { parseHardcoverTrending, readHardcoverBook, readTrendingIds } from './hardcover-lists.parser';
 
 const now = new Date('2026-12-14T10:00:00Z');
 
@@ -85,31 +84,5 @@ describe('readHardcoverBook', () => {
   it('counts a contribution named Author as the author', () => {
     const book = readHardcoverBook({ title: 'One', cached_contributors: [{ author: { name: 'A' }, contribution: 'Author' }] });
     expect(book?.authors).toEqual(['A']);
-  });
-});
-
-describe('parseHardcoverLists', () => {
-  it('keeps the lists with enough books and a usable address', () => {
-    const parsed = parseHardcoverLists(lists)!;
-
-    expect(parsed.map(({ listId, title, url, publishedAt, books }) => [listId, title, url, publishedAt, books.length])).toEqual([
-      [
-        'hardcover-list:3',
-        'Hardcover list: NPR Top 100 Science Fiction & Fantasy',
-        'https://hardcover.app/@adam/lists/npr-top-100-science-fiction-fantasy',
-        '2026-11-30T08:15:00.000Z',
-        11,
-      ],
-      ['hardcover-list:120', 'Hardcover list: Cozy reads', 'https://hardcover.app/@reader_1/lists/cozy-reads', null, 10],
-    ]);
-    expect(parsed[0]).toMatchObject({ source: 'hardcover', lane: null, year: null });
-  });
-
-  it.each([
-    ['no lists', { data: { lists: [] } }],
-    ['lists with no readable books', { data: { lists: [{ id: 1, name: 'A', slug: 'a', user: { username: 'u' }, list_books: [] }] } }],
-    ['an error body', { errors: [{ message: 'denied' }] }],
-  ])('reads nothing from %s', (_name, body) => {
-    expect(parseHardcoverLists(body)).toBeNull();
   });
 });

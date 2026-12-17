@@ -346,7 +346,7 @@ describe('ListRefreshService', () => {
   });
 
   describe('Hardcover', () => {
-    const hardcover = { enabled: vi.fn(), trending: vi.fn(), popularLists: vi.fn() };
+    const hardcover = { enabled: vi.fn(), trending: vi.fn() };
     const withHardcover = () =>
       new ListRefreshService(
         store as never,
@@ -365,30 +365,17 @@ describe('ListRefreshService', () => {
       return store.claim.mock.calls[0][0] as { id: string; source: string; interval: number; targets: string[] }[];
     };
 
-    it('schedules trending every three days and the popular lists weekly while Hardcover is on', async () => {
+    it('schedules only trending, every three days, while Hardcover is on', async () => {
       hardcover.enabled.mockResolvedValue(true);
       const scheduled = (await jobs(withHardcover())).filter(({ source }) => source === 'hardcover');
       expect(scheduled.map(({ id, interval, targets }) => [id, interval / (24 * 60 * MINUTE), targets])).toEqual([
         ['refresh:hardcover:trending', 3, ['hardcover:trending']],
-        ['refresh:hardcover:lists', 7, []],
       ]);
     });
 
     it('schedules nothing from Hardcover while it is off', async () => {
       hardcover.enabled.mockResolvedValue(false);
       expect((await jobs(withHardcover())).some(({ source }) => source === 'hardcover')).toBe(false);
-    });
-
-    it('saves the popular lists it claimed', async () => {
-      hardcover.enabled.mockResolvedValue(true);
-      store.claim.mockResolvedValue({ listId: 'refresh:hardcover:lists', source: 'hardcover', at: NOW });
-      hardcover.popularLists.mockResolvedValue([{ ...parsed([book('One')]), listId: 'hardcover-list:3', source: 'hardcover' }]);
-
-      await withHardcover().tick();
-      const [, lists, expected, dueAt] = store.finish.mock.calls[0];
-      expect(lists).toMatchObject([{ listId: 'hardcover-list:3', details: [null] }]);
-      expect(expected).toEqual([]);
-      expect(dueAt).toEqual(new Date('2026-12-20T10:00:00Z'));
     });
   });
 

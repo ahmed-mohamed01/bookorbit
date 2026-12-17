@@ -2245,13 +2245,13 @@ contributes the newest qualifying recent science fiction and fantasy roundup. It
 with `GUARDIAN_API_KEY` in the request header, one request a second shared with book reviews, and
 keeps title, author and publication data from the article. Its row is absent without the key.
 
-Hardcover lists come through the metadata provider's `HardcoverClient`, with its key, rate limiter and
-host, and only while that provider is on with a key. Every three days one request reads the ids of the
-40 books Hardcover readers finished most this month and a second reads those books; weekly, one request
-reads the five most liked public lists with at least ten books, 40 books each. Hardcover's own cover is
-the book's `coverUrl`. Trending gets a home row and a browse header; the popular lists get browse headers
-and count as list mentions with weight 0.5, like a Goodreads shelf. Their books join the shared lookup
-queue and its per-tick budget. A Hardcover list not refreshed for 30 days is hidden and then deleted.
+Hardcover's trending list comes through the metadata provider's `HardcoverClient`, with its key, rate
+limiter and host, and only while that provider is on with a key. Every three days one request reads the
+ids of the 40 books Hardcover readers finished most this month and a second reads those books.
+Hardcover's own cover is the book's `coverUrl`. Trending gets a home row and a browse header and counts
+as a list mention with weight 0.5, like a Goodreads shelf. Its books join the shared lookup queue and
+its per-tick budget. The trending list is hidden after 30 days without a refresh. Hardcover's most liked
+lists are not read: checked on 17 December 2026, its API shows a key only its owner's own lists.
 
 Discover honors the admin Goodreads switch. Its shared budget allows 150 requests per 24 hours,
 with at least a minute between them. A refusal pauses requests for 24 hours. Two refusals in

@@ -308,18 +308,6 @@ export class ListStoreRepository {
           .set({ attemptedAt: claim.at, dueAt, failedSince: sql`coalesce(${table.failedSince}, ${claim.at.toISOString()}::timestamptz)` })
           .where(eq(table.listId, listId));
       }
-      // A list that has left Hardcover's most liked is no longer refreshed, so it goes once it is stale.
-      if (claim.source === 'hardcover' && lists.length) {
-        await tx
-          .delete(table)
-          .where(
-            and(
-              eq(table.source, 'hardcover'),
-              isNotNull(table.refreshedAt),
-              lte(table.refreshedAt, new Date(claim.at.getTime() - HARDCOVER_STALE_MS)),
-            ),
-          );
-      }
       if (claim.source === 'guardian' && lists.length) {
         await tx
           .delete(table)

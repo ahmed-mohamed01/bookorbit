@@ -164,16 +164,15 @@ describe('DiscoverBrowseService', () => {
     }
   });
 
-  it('offers Hardcover, with a header for each of its lists, once Hardcover lists are stored', async () => {
+  it('offers Hardcover, with a header for its trending list, once that is stored', async () => {
     const { service, lists, saved } = setup(12);
     lists.browse.mockResolvedValue([
       saved,
       { ...saved, source: 'hardcover', listId: 'hardcover:trending', title: 'Hardcover: trending this month', year: null, lane: null },
-      { ...saved, source: 'hardcover', listId: 'hardcover-list:3', title: 'Hardcover list: Cozy reads', year: null, lane: null },
     ]);
     const result = await service.browse(user, browseQuery);
     expect(result.offered.sources).toEqual(['for_you', 'top_picks', 'npr', 'goodreads', 'hardcover']);
-    expect(result.headers.filter(({ source }) => source === 'hardcover').map(({ id }) => id)).toEqual(['hardcover-list:3', 'hardcover:trending']);
+    expect(result.headers.filter(({ source }) => source === 'hardcover').map(({ id }) => id)).toEqual(['hardcover:trending']);
   });
 
   it('returns the legacy learning summary on the first browse page only', async () => {

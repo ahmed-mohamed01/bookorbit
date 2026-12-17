@@ -3,10 +3,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { HardcoverClient } from '../../metadata-fetch/providers/hardcover/hardcover.client';
 import { ProviderConfigService } from '../../metadata-preferences/provider-config.service';
 import { DiscoverSourceError } from '../providers/discover-source';
-import { HARDCOVER_LIST_BOOK_FIELDS, parseHardcoverLists, parseHardcoverTrending, readTrendingIds } from './hardcover-lists.parser';
+import { HARDCOVER_LIST_BOOK_FIELDS, parseHardcoverTrending, readTrendingIds } from './hardcover-lists.parser';
 import type { ParsedList } from './list-book';
 import { requestLists } from './list-request';
-import { HARDCOVER_LIST_BOOKS, HARDCOVER_MIN_BOOKS, HARDCOVER_POPULAR_LISTS, HARDCOVER_TRENDING_BOOKS, LIST_TIMEOUT_MS } from './list.config';
+import { HARDCOVER_MIN_BOOKS, HARDCOVER_TRENDING_BOOKS, LIST_TIMEOUT_MS } from './list.config';
 
 const SOURCE = 'Hardcover';
 
@@ -27,24 +27,10 @@ const BOOKS_BY_ID_QUERY = `
   }
 `;
 
-const POPULAR_LISTS_QUERY = `
-  query DiscoverPopularLists($lists: Int!, $books: Int!, $minBooks: Int!) {
-    lists(where: { public: { _eq: true }, books_count: { _gte: $minBooks } }, order_by: { likes_count: desc }, limit: $lists) {
-      id
-      name
-      slug
-      updated_at
-      user { username }
-      list_books(order_by: { position: asc }, limit: $books) {
-        book {
-          ${HARDCOVER_LIST_BOOK_FIELDS}
-        }
-      }
-    }
-  }
-`;
-
-/** Hardcover's trending books and most liked public lists, through the metadata provider's client, key and rate limit. */
+/**
+ * Hardcover's trending books, through the metadata provider's client, key and rate limit. Its readers' lists are not used:
+ * the API shows a key only its owner's own lists.
+ */
 @Injectable()
 export class HardcoverListsClient {
   private readonly logger = new Logger(HardcoverListsClient.name);
@@ -68,20 +54,6 @@ export class HardcoverListsClient {
       const list = parseHardcoverTrending(books, ids, new Date());
       return list ? [list] : null;
     });
-  }
-
-  async popularLists(): Promise<ParsedList[]> {
-    const apiKey = await this.requireKey();
-    return requestLists(this.logger, { event: 'discover.hardcover', source: SOURCE, fields: 'list=popular' }, async () =>
-      parseHardcoverLists(
-        await this.post(
-          'discover-popular-lists',
-          POPULAR_LISTS_QUERY,
-          { lists: HARDCOVER_POPULAR_LISTS, books: HARDCOVER_LIST_BOOKS, minBooks: HARDCOVER_MIN_BOOKS },
-          apiKey,
-        ),
-      ),
-    );
   }
 
   private async apiKey(): Promise<string | null> {
