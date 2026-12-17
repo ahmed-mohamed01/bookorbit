@@ -1,6 +1,7 @@
 import { normalizeTitleText, significantTokens, tokenizeTitleText } from '../../../common/text-match/title-match';
 import { stripHtml } from '../../metadata-fetch/providers/provider-utils';
 import { asRecord } from '../providers/discover-source';
+import { shortTitle } from './guardian-query';
 import { firstAuthorTokens, type GuardianOpinion, type OpinionBook } from './opinion-sources';
 
 const EXCERPT_LIMIT = 2_000;
@@ -13,12 +14,13 @@ function plainText(value: unknown): string {
   return typeof value === 'string' ? stripHtml(value).trim() : '';
 }
 
-function limitParagraph(paragraph: string, title: string): string {
+function limitParagraph(paragraph: string, titles: string[]): string {
   if (paragraph.length <= EXCERPT_LIMIT) return paragraph;
   const step = EXCERPT_LIMIT / 2;
   for (let start = 0; start < paragraph.length; start += step) {
     const excerpt = paragraph.slice(start, start + EXCERPT_LIMIT);
-    if (containsPhrase(normalizeTitleText(excerpt), title)) return excerpt;
+    const plain = normalizeTitleText(excerpt);
+    if (titles.some((title) => containsPhrase(plain, title))) return excerpt;
   }
   return '';
 }
@@ -115,11 +117,11 @@ function headerNamesBook(header: string, title: string, surname: string): boolea
  * The books a headline reviews: its leading part before the dash, cut before each " by " and split at ":", ";" or ",",
  * so "Sunrise on the Reaping by Suzanne Collins review – The Hunger Games prequel" names only the first book.
  */
-function headlineBooks(head: string): Set<string> {
+function headlineBooks(head: string, separators = /[:;,]/): Set<string> {
   const cuts = [head, ...[...head.matchAll(/\sby\s/gi)].map((by) => head.slice(0, by.index))];
   return new Set(
     cuts
-      .flatMap((cut) => [cut, ...cut.split(/[:;,]/)])
+      .flatMap((cut) => [cut, ...cut.split(separators)])
       .map((part) =>
         normalizeTitleText(part)
           .replace(/(?:^| )reviews?(?: roundup)?$/u, '')
@@ -142,24 +144,82 @@ function reviewedBy(text: string, title: string, surname: string): boolean {
   return false;
 }
 
+/** Where one title ends and the next may begin in a list or between sentences, but not after an initial ("N.K. Jemisin"). */
+const ENTRY_BREAK = /(?<!\b\p{Lu})\.|[!?;:,•(“”"‘–—]/u;
+
+/** True for the same first name, or one given as initials: "John Ronald Reuel", "J R R", "JRR" and "J" agree, "Tom" and "Toni" do not. */
+function sameGivenName(left: string[], right: string[]): boolean {
+  const [a, b] = [left[0], right[0]];
+  if (!a || !b) return a === b;
+  const initials = (names: string[]) => names.map((name) => name[0]).join('');
+  return a === b || ((a.length === 1 || b.length === 1) && a[0] === b[0]) || a === initials(right) || b === initials(left);
+}
+
+/** False when a headline or entry credits the title to someone else. A headline with no "by" credits nobody. */
+function creditsAuthor(text: string, title: string, author: string[]): boolean {
+  const plain = ` ${normalizeTitleText(text)} `;
+  if (!plain.includes(' by ')) return true;
+  const at = plain.indexOf(` ${title} by `);
+  if (at < 0) return false;
+  const credited = plain
+    .slice(at + title.length + 5)
+    .split(' ')
+    .slice(0, 5);
+  const surname = credited.indexOf(author.at(-1)!);
+  return surname >= 0 && sameGivenName(credited.slice(0, surname), author.slice(0, -1));
+}
+
 export function guardianOpinions(rows: unknown[], book: OpinionBook): GuardianOpinion[] {
   const wanted = normalizeTitleText(book.title);
-  const surname = firstAuthorTokens(book.author).at(-1) ?? '';
+  const author = firstAuthorTokens(book.author);
+  const surname = author.at(-1) ?? '';
   const needsSurname = significantTokens(tokenizeTitleText(wanted)).length <= 2 || wanted.length <= 12;
-  const mentionsBook = (head: string, context: string) =>
-    headlineBooks(head).has(wanted) && (!needsSurname || containsPhrase(normalizeTitleText(context), surname));
+  const short = surname ? shortTitle(book.title) : null;
+  const main = short ? normalizeTitleText(short.main) : '';
+  // Only a subtitle that merely describes the book ("A Novel") leaves the main part a full name for it. Otherwise the
+  // main part may be the first book of a series ("The Hunger Games: Mockingjay").
+  const ownName = short && !short.subtitleWords.length ? main : null;
+  const names = ownName ? [wanted, ownName] : [wanted];
+  const mentionsBook = (head: string, context: string, summary: string) => {
+    const books = headlineBooks(head);
+    const namesAuthor = containsPhrase(normalizeTitleText(context), surname);
+    if (books.has(wanted)) return !needsSurname || namesAuthor;
+    if (!short || !namesAuthor) return false;
+    const said = new Set(normalizeTitleText(summary).split(' '));
+    const says = (words: string[]) => words.every((word) => said.has(word));
+    const subtitle = normalizeTitleText(short.subtitle);
+    // Not split at a colon: "Mistborn: Shadows of Self" and "Morning Star: The Red Rising Saga" are other books of the series.
+    const unsplit = headlineBooks(head, /[;,]/);
+    // One part of the title is enough only when the headline or standfirst also has the other part's words.
+    return (
+      (unsplit.has(main) && says(short.subtitleWords) && creditsAuthor(head, main, author)) ||
+      (!!short.subtitleWords.length && unsplit.has(subtitle) && says(short.mainWords) && creditsAuthor(head, subtitle, author))
+    );
+  };
+  // "Home by Toni Morrison" must open a sentence or list entry, or "Coming Home by Toni Morrison" would pass for it.
+  const opensWithOwnName = (text: string) => {
+    const plain = normalizeTitleText(text);
+    return !!ownName && plain.startsWith(`${ownName} by `) && creditsAuthor(text, ownName, author);
+  };
   // Outside the headline the book must be listed as reviewed, "Title by Author" or "Author's Title", so a round-up that only
   // names it in passing ("from the author of The Martian") is not taken for a review of it.
   const listsBook = (text: string) => {
     const plain = ` ${normalizeTitleText(text)} `;
-    return !!surname && (reviewedBy(plain, wanted, surname) || plain.includes(` ${surname} s ${wanted} `));
+    return (
+      !!surname &&
+      (reviewedBy(plain, wanted, surname) || plain.includes(` ${surname} s ${wanted} `) || text.split(ENTRY_BREAK).some(opensWithOwnName))
+    );
   };
   // A round-up gives each book an entry that opens "Title by Author (Publisher, £price)", so a paragraph opening that
   // way is this book's own review; one that names it further in may be about several books.
   const opensEntry = (text: string) => {
     const plain = normalizeTitleText(text);
-    return plain.startsWith(`${wanted} by `) && reviewedBy(plain, wanted, surname);
+    return (plain.startsWith(`${wanted} by `) && reviewedBy(plain, wanted, surname)) || opensWithOwnName(text);
   };
+  const namesBook = (header: string) =>
+    headerNamesBook(header, wanted, surname) ||
+    // The author must follow a short name at once, or the header is for a longer title that starts with it.
+    (!!ownName && [`${ownName} ${author[0]}`, `${ownName} by ${author[0]}`].some((start) => headerNamesBook(header, start, surname)));
   const found = new Map<string, GuardianOpinion>();
 
   for (const row of rows) {
@@ -190,10 +250,10 @@ export function guardianOpinions(rows: unknown[], book: OpinionBook): GuardianOp
     const headlineContext = `${title} ${trail} ${paragraphs.slice(0, 2).join(' ')}`;
     const head = title.split(/\s[–-]\s/)[0] ?? '';
     const mentions = paragraphs.findIndex((paragraph) => listsBook(paragraph));
-    const headlineMatches = mentionsBook(head, headlineContext);
+    const headlineMatches = mentionsBook(head, headlineContext, `${title} ${trail}`);
     const trailMatches = listsBook(trail);
     const body = paragraphs.join(' ');
-    const entry = roundupEntry(body, (header) => headerNamesBook(header, wanted, surname));
+    const entry = roundupEntry(body, namesBook);
     if (!headlineMatches && !trailMatches && mentions < 0 && !entry) continue;
     // A headline naming several books ("In brief: A, B, C – review") is a round-up whose standfirst covers them all.
     const listsSeveral = /[,;]/.test(head);
@@ -206,7 +266,7 @@ export function guardianOpinions(rows: unknown[], book: OpinionBook): GuardianOp
 
     const mentionText =
       mentions >= 0
-        ? limitParagraph(paragraphs[mentions].length < 250 ? paragraphs.slice(mentions, mentions + 2).join('\n\n') : paragraphs[mentions], wanted)
+        ? limitParagraph(paragraphs[mentions].length < 250 ? paragraphs.slice(mentions, mentions + 2).join('\n\n') : paragraphs[mentions], names)
         : '';
     const ownEntry = !!surname && mentions >= 0 && opensEntry(paragraphs[mentions]) ? mentionText || null : null;
     const excerpt = entry
@@ -215,7 +275,7 @@ export function guardianOpinions(rows: unknown[], book: OpinionBook): GuardianOp
         ? mentionText
         : headlineMatches
           ? [trail, ...paragraphs].filter(Boolean).join('\n\n').slice(0, EXCERPT_LIMIT)
-          : limitParagraph(trail, wanted);
+          : limitParagraph(trail, names);
     const rawStars = fields?.starRating;
     const stars = typeof rawStars === 'number' || typeof rawStars === 'string' ? Number(rawStars) : NaN;
     found.set(url.href, {

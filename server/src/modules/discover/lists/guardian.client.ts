@@ -67,13 +67,14 @@ export class GuardianClient {
     });
   }
 
-  async reviews(title: string): Promise<unknown[]> {
+  /** Book reviews found by a search in the Guardian's own query syntax. */
+  async reviews(query: string): Promise<unknown[]> {
     if (!this.enabled) return [];
     if (Date.now() < this.reviewsPausedUntil) throw new DiscoverSourceError('The Guardian is paused after a refused request', 'source', true);
     return requestSearch(this.logger, { event: 'discover.guardian', source: SOURCE, fields: 'operation=reviews' }, async () => {
       const body = await this.search(
         {
-          q: `"${title.replaceAll('"', ' ').trim()}"`,
+          q: query,
           section: 'books',
           tag: 'tone/reviews',
           'show-fields': 'starRating,trailText,bodyText',

@@ -12,6 +12,7 @@ import { DiscoverStoreRepository } from '../discover-store.repository';
 import { GuardianClient } from '../lists/guardian.client';
 import { AudibleOpinionsService } from './audible-opinions.service';
 import { guardianOpinions } from './guardian-opinions';
+import { guardianReviewQuery } from './guardian-query';
 import { NprWriteupsService } from './npr-writeups.service';
 import type { AudibleOpinions, GuardianOpinion, OpinionBook, OpinionSources } from './opinion-sources';
 import { criticLean, itemSentiment, readersWithCounts, toneCounts, type SavedSentiment } from './opinion-sentiment';
@@ -329,7 +330,7 @@ export class DiscoverOpinionsService {
 
     const [listeners, reviews] = await Promise.allSettled([
       saved !== undefined ? Promise.resolve(saved) : scope.audibleEnabled ? this.audible.get(book, scope.region) : Promise.resolve(null),
-      this.guardian.reviews(book.title).then((rows) => guardianOpinions(rows, book)),
+      this.guardian.reviews(guardianReviewQuery(book)).then((rows) => guardianOpinions(rows, book)),
     ]);
     const guardianAsked = this.guardian.enabled;
     const fresh = { savedAt: began, version: SOURCES_VERSION };

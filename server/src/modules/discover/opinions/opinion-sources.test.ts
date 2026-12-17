@@ -7,6 +7,7 @@ import { AudibleSimilarClient } from '../providers/audible-similar.client';
 import audibleFixture from './__fixtures__/audible-reviews-project-hail-mary.json';
 import { AudibleOpinionsService } from './audible-opinions.service';
 import { guardianOpinions } from './guardian-opinions';
+import { guardianReviewQuery } from './guardian-query';
 
 const book = { title: 'Project Hail Mary', author: 'Andy Weir' };
 const asin = 'B08G9PRS1K';
@@ -266,10 +267,147 @@ describe('Guardian opinions', () => {
     expect(guardianOpinions([row], { title: 'Children of Time', author })).toMatchObject([{ review: { stars: 4 } }]);
   });
 
+  it.each([
+    ['a plain title', 'Catch-22', 'Joseph Heller', '"Catch-22"'],
+    [
+      'a subtitle that could be a title',
+      "The Testaments: The Sequel To The Handmaid's Tale",
+      'Margaret Atwood',
+      '("The Testaments" OR "The Sequel To The Handmaid\'s Tale") AND "Atwood"',
+    ],
+    ['a subtitle that only describes the book', 'Emma: A Novel', 'Jane Austen', '"Emma" AND "Austen"'],
+    ['a numbered subtitle', 'Dungeon Crawler Carl: Book 1', 'Matt Dinniman', '"Dungeon Crawler Carl" AND "Dinniman"'],
+    ['a later volume of a series', 'My Struggle: Book Two', 'Karl Ove Knausgaard', '"My Struggle Book Two"'],
+    ['an accented surname', 'Solitude: A Novel', 'Gabriel García Márquez', '"Solitude" AND "Márquez"'],
+    ['a suffix after the surname', 'Solitude: A Novel', 'Adrian Tchaikovsky Jr.', '"Solitude" AND "Tchaikovsky"'],
+    ['a colon with no author', 'Emma: A Novel', '', '"Emma A Novel"'],
+    ['a colon inside a name', 'Re:Zero', 'Tappei Nagatsuki', '"Re Zero"'],
+    ['marks the Guardian refuses', 'Oh! (What) [a] / "lovely" * war; #1', 'Ann Writer', '"Oh What a lovely war 1"'],
+  ])('asks the Guardian for %s in words it accepts', (_name, title, author, query) => {
+    expect(guardianReviewQuery({ title, author })).toBe(query);
+  });
+
+  describe('titles with a subtitle', () => {
+    const testaments = { title: "The Testaments: The Sequel To The Handmaid's Tale", author: 'Margaret Atwood' };
+    const row = (headline: string, trailText = '', bodyText = '') => {
+      const article = guardianRow('article', headline, bodyText, '4');
+      return { ...article, fields: { ...article.fields, trailText } };
+    };
+
+    it.each([
+      ['the headline leaves a descriptive subtitle out', 'Educated: A Memoir', 'Tara Westover', 'Educated by Tara Westover review – escape', ''],
+      ['the headline credits nobody', 'Educated: A Memoir', 'Tara Westover', 'Educated review – escape', 'Tara Westover’s childhood'],
+      ['the headline shortens the first name', 'Home: A Novel', 'John Ronald Reuel Tolkien', 'Home by JRR Tolkien review – hearth', ''],
+      ['the first volume is numbered', 'Red Rising: Book 1', 'Pierce Brown', 'Red Rising by Pierce Brown review – Mars', ''],
+      [
+        'the headline has the words of the subtitle',
+        testaments.title,
+        testaments.author,
+        'The Testaments by Margaret Atwood review – follow-up to The Handmaid’s Tale',
+        '',
+      ],
+      [
+        'the standfirst has them',
+        testaments.title,
+        testaments.author,
+        'The Testaments by Margaret Atwood review – a happy ending',
+        'The Handmaid’s Tale returns',
+      ],
+      [
+        'the headline gives only the part after the colon',
+        'The Hunger Games: Mockingjay',
+        'Suzanne Collins',
+        'Mockingjay by Suzanne Collins review – war',
+        'The Hunger Games ends',
+      ],
+    ])('finds the review when %s', (_name, title, author, headline, trail) => {
+      expect(guardianOpinions([row(headline, trail)], { title, author })).toMatchObject([{ review: { stars: 4 } }]);
+    });
+
+    it.each([
+      ['The Hunger Games: Mockingjay', 'Suzanne Collins', 'The Hunger Games by Suzanne Collins review – fight to the death'],
+      ['Red Rising: Dark Age', 'Pierce Brown', 'Red Rising by Pierce Brown review – Mars'],
+      ['My Struggle: Book Two', 'Karl Ove Knausgaard', 'My Struggle by Karl Ove Knausgaard review – a life'],
+      ['Dune: House Atreides', 'Brian Herbert', 'Dune by Frank Herbert review – the House of Atreides'],
+      ['Mistborn: The Well of Ascension', 'Brandon Sanderson', 'Mistborn – Shadows of Self by Brandon Sanderson review'],
+      ['Mistborn: The Well of Ascension', 'Brandon Sanderson', 'Mistborn: Shadows of Self by Brandon Sanderson review – more metal'],
+      ['The Two Towers: The Lord of the Rings', 'J.R.R. Tolkien', 'The Lord of the Rings by JRR Tolkien review – an epic'],
+      ['Golden Son: The Red Rising Saga', 'Pierce Brown', 'Morning Star: The Red Rising Saga by Pierce Brown review – an end'],
+      ['Emma: A Novel', 'Jane Austen', 'Persuasion: A Novel by Jane Austen review – second chances'],
+      ['Circe: A Novel', 'Madeline Miller', 'Circe by Jane Doe review – myths'],
+      ['Circe: A Novel', 'Madeline Miller', 'Circe by Mary Miller review – myths'],
+    ])('does not take for %s by %s the review "%s"', (title, author, headline) => {
+      expect(guardianOpinions([row(headline, `Better than ${author}.`, `${author} writes on.`)], { title, author })).toEqual([]);
+    });
+
+    it.each([
+      [
+        'Golden Son: The Red Rising Saga',
+        'Pierce Brown',
+        'Morning Star: The Red Rising Saga by Pierce Brown review – an end',
+        'After Golden Son, Darrow returns',
+        '',
+      ],
+      ['My Struggle: Volume V', 'Karl Ove Knausgaard', 'My Struggle by Karl Ove Knausgaard review – a life', '', ''],
+      ['My Struggle: Volume II', 'Karl Ove Knausgaard', 'My Struggle by Karl Ove Knausgaard review – a life', '', ''],
+      ['The Hunger Games: The Complete Trilogy', 'Suzanne Collins', 'The Hunger Games by Suzanne Collins review – a fight', '', ''],
+      ['The Hunger Games: The Complete Collection', 'Suzanne Collins', 'The Hunger Games by Suzanne Collins review – a fight', '', ''],
+      ['Circe: A Novel', 'Madeline Miller', 'Circe: Poems by Madeline Miller review – verse', '', ''],
+      ['Circe: A Novel', 'Madeline Miller', 'Circe review – myths', 'A witch speaks', ''],
+      ['Emma: A Novel', 'Jane Austen', 'Persuasion: A Novel by Jane Austen review – second chances', 'Unlike Emma, quiet', ''],
+      ['The Hunger Games: Mockingjay', 'Suzanne Collins', 'Mockingjay by Jane Doe review – birds', 'Not The Hunger Games of Suzanne Collins', ''],
+      ['The Hunger Games: Mockingjay', 'Suzanne Collins', 'The Hunger Games by Suzanne Collins review – a fight', '', 'Mockingjay comes later.'],
+    ])('does not take for %s by %s the article "%s" (%s)', (title, author, headline, trail, body) => {
+      expect(guardianOpinions([row(headline, trail, body)], { title, author })).toEqual([]);
+    });
+
+    it.each(['Home by N.K. Jemisin (Orbit, £9). A house.', 'Also good: Away by Al Other; Home by NK Jemisin, a house story.'])(
+      'finds the entry listed as "%s"',
+      (entry) => {
+        const home = { title: 'Home: A Novel', author: 'N.K. Jemisin' };
+        expect(guardianOpinions([row('The best recent books – roundup', '', entry)], home)).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      ['Home: A Novel', 'Toni Morrison', 'Coming Home by Toni Morrison (Chatto, £15). A return.'],
+      ['The Hunger Games: Mockingjay', 'Suzanne Collins', 'The Hunger Games by Suzanne Collins (Scholastic, £8). A fight.'],
+      ['Home: A Novel', 'Toni Morrison', 'Home by Tom Morrison (Chatto, £15). A return.'],
+    ])('does not take for %s by %s a round-up entry on another book', (title, author, entry) => {
+      expect(guardianOpinions([row('The best recent books – roundup', '', `Some fine novels.\n\n${entry}`)], { title, author })).toEqual([]);
+    });
+
+    it('reads the entry a round-up lists under the short name', () => {
+      const entry = 'Home by Toni Morrison (Chatto, £15). A return.';
+      const home = { title: 'Home: A Novel', author: 'Toni Morrison' };
+      expect(guardianOpinions([row('The best recent books – roundup', '', `Some fine novels.\n\n${entry}`)], home)).toMatchObject([
+        { review: { stars: null, excerpt: entry }, excerpt: entry },
+      ]);
+      expect(guardianOpinions([row('The best recent books – roundup', '', `Some fine novels. ${entry}`)], home)).toMatchObject([
+        { review: { excerpt: null } },
+      ]);
+    });
+
+    it('reads the entry in short reviews run together only under this title and author', () => {
+      const brief = (header: string) =>
+        row(
+          'In brief: Two books – reviews',
+          '',
+          `${header} Gollancz, £16.99, pp400 A heist in the ash. Deep Sea Bo Fisher Orbit, £9.99, pp300 A dive. • To order`,
+        );
+      const home = { title: 'Home: A Novel', author: 'Toni Morrison' };
+      expect(guardianOpinions([brief('Home Toni Morrison')], home)[0].review.excerpt).toBe('A heist in the ash.');
+      expect(guardianOpinions([brief('Home Fires Toni Morrison')], home)).toEqual([]);
+      expect(
+        guardianOpinions([brief('Mistborn Brandon Sanderson')], { title: 'Mistborn: The Well of Ascension', author: 'Brandon Sanderson' }),
+      ).toEqual([]);
+    });
+  });
+
   it('searches the books review tag with the quoted title and leaves the API key in the header', async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ response: { results: [] } }));
     const client = new GuardianClient({ guardianApiKey: 'example-key' });
-    await expect(client.reviews(book.title)).resolves.toEqual([]);
+    await expect(client.reviews(guardianReviewQuery(book))).resolves.toEqual([]);
     const [[url, options]] = fetchMock.mock.calls;
     expect(Object.fromEntries((url as URL).searchParams)).toEqual({
       q: '"Project Hail Mary"',

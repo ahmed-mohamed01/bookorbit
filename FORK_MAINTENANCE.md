@@ -2397,6 +2397,14 @@ the configured store for helpful and critical reviews and checks the US store on
 five distinct reviews are available. The rating links to the store that supplied it.
 The Guardian client uses `GUARDIAN_API_KEY` to look up book reviews. It requires the author's surname
 for short or common titles and excerpts the relevant text of a roundup before sending it to the model.
+The Guardian refuses (HTTP 400) a quoted phrase holding a colon, bracket, slash or similar mark, so
+`opinions/guardian-query.ts` turns those into spaces. Critics leave long subtitles out, so a title with
+one is searched by the part before the colon, or the subtitle when that could be a title itself, together
+with the author's surname as written: the search tells "Márquez" from "Marquez". A wrong review is worse
+than none, so `guardian-opinions.ts` takes the short name alone only when the subtitle merely describes the
+book ("A Novel"); otherwise the headline or standfirst must also have the other part's words, since the
+part before a colon may be the first book of a series. A later volume or set told only by its number or a
+word such as "Trilogy" goes by its full title, and a headline or entry that credits another author never matches a short name.
 
 Discover's shared provider cache keeps source answers by normalized book and optional ASIN, and
 summaries by the review IDs and article URLs for that book, until they are replaced. Sources are

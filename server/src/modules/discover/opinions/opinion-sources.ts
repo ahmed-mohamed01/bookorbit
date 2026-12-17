@@ -14,6 +14,13 @@ export function firstAuthorTokens(author: string): string[] {
   return tokens;
 }
 
+/** The first credited author's surname as written: the Guardian's search tells "Márquez" from "Marquez". */
+export function authorSurname(author: string): string {
+  const words = (parseAuthors(author)[0] ?? author).split(/\s+/).filter((word) => normalizeTitleText(word));
+  while (words.length > 1 && NAME_SUFFIXES.has(normalizeTitleText(words.at(-1)!))) words.pop();
+  return words.at(-1) ?? '';
+}
+
 export interface OpinionBook {
   title: string;
   author: string;
