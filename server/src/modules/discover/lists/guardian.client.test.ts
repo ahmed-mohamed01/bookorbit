@@ -25,7 +25,8 @@ describe('GuardianClient', () => {
   }
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    // The spacer reads the clock, so it is faked with the timers: a real millisecond passing would shorten the wait.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
   });
