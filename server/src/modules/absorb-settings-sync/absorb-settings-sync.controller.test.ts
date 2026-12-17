@@ -17,6 +17,7 @@ function service() {
     put: vi.fn().mockResolvedValue(undefined),
     listVersions: vi.fn().mockResolvedValue({ versions: [] }),
     getVersion: vi.fn().mockResolvedValue({ settings: { b: 2 }, updatedAt: 'x' }),
+    deleteVersion: vi.fn().mockResolvedValue(undefined),
     getAdminState: vi.fn().mockResolvedValue({ enabled: true, users: [] }),
     setEnabled: vi.fn().mockResolvedValue({ enabled: false, users: [] }),
     purgeUser: vi.fn().mockResolvedValue(undefined),
@@ -34,11 +35,13 @@ describe('AbsorbSettingsSyncController', () => {
     await controller.put({ settings: { b: 2 } }, user);
     await controller.listVersions(user);
     await controller.getVersion(12, user);
+    await controller.deleteVersion(12, user);
 
     expect(svc.get).toHaveBeenCalledWith(3);
     expect(svc.put).toHaveBeenCalledWith(3, { b: 2 });
     expect(svc.listVersions).toHaveBeenCalledWith(3);
     expect(svc.getVersion).toHaveBeenCalledWith(3, 12);
+    expect(svc.deleteVersion).toHaveBeenCalledWith(3, 12);
   });
 
   it('keeps nested keys through the global validation pipe', async () => {

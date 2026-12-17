@@ -5,7 +5,7 @@ import { unitText } from '../../story-guides/pipeline/profiles-step';
 import { mergeResult, reviewResult, textResult } from '../../story-guides/pipeline/step-context';
 import { storyLexicon } from '../../story-guides/pipeline/story-lexicon';
 import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
-import { previousSummary, SUMMARIES_SYSTEM, summariesAiStep, writeSummary } from '../../story-guides/pipeline/summaries-step';
+import { previousSummary, summariesAiStep, summariesRequest, writeSummary } from '../../story-guides/pipeline/summaries-step';
 import { narrationIndex, type PlusNarratorReview } from './narrator-ledger';
 
 export function plusSummariesStep(): AiStep<StoryGuideSubject> {
@@ -36,11 +36,12 @@ export function plusSummariesStep(): AiStep<StoryGuideSubject> {
       const summary = units.find(({ id }) => id === unit.id)!;
       const line = index.unit(summary.index);
       const lexicon = storyLexicon(ctx.subject.text.language);
+      const { system } = summariesRequest('', null, lexicon);
       return writeSummary(
         {
           complete: (request) =>
             ctx.complete(
-              line && request.system === SUMMARIES_SYSTEM
+              line && request.system === system
                 ? {
                     ...request,
                     system: `${request.system} The passage notes authorize the specified names for "I" in those passages. Describe an unnamed narrator in the third person.`,

@@ -30,6 +30,8 @@ import { plusTextResult } from './plus-mode';
 import { pairReveal } from './reveal-dates';
 
 const PLUS_REVIEW_ANSWER_TOKENS = 8000;
+/** Past any chapter, so `applyReview` treats every group as a reveal and leaves out its stricter checks; this step dates its own joins. */
+const AFTER_LAST_CHAPTER = Number.MAX_SAFE_INTEGER;
 const logger = new Logger('StoryGuidePlusReview');
 
 interface DatedLink {
@@ -103,7 +105,7 @@ export function applyPlusReview(
       })
     : modelGroups;
   const baseline = applyReview(
-    groups.map((group) => ({ ...group, modelFrom: null })),
+    groups.map((group) => ({ ...group, modelFrom: AFTER_LAST_CHAPTER })),
     merge,
     text,
     lexicon,
@@ -134,7 +136,7 @@ export function applyPlusReview(
     const overlaps = candidates.some((id) => groupCounts.get(id)! > 1 && blockers.get(id)?.has('another-person'));
     const conflicts = overlaps
       ? new Set(
-          applyReview([{ ...group, modelFrom: null }], merge, text, lexicon)
+          applyReview([{ ...group, modelFrom: AFTER_LAST_CHAPTER }], merge, text, lexicon)
             .blocked.filter(({ reason }) => reason === 'another-person')
             .map(({ id }) => id),
         )
@@ -446,6 +448,16 @@ function castFromDatedLinks(
   return { cast, joins: joins.sort((a, b) => compareSpans(order, a.at, b.at) || a.member - b.member) };
 }
 
+/** Upstream's closing rules speak of one array, which would cut off `groupIds` and `characterIds`. */
+function threeArrayRules(system: string) {
+  return system
+    .replace('Use each id at most once in the entire answer.', 'Use each id at most once across the groups.')
+    .replace(
+      'return {"groups": []}. Close the JSON after the last group and stop.',
+      'return an empty "groups" array. Close the JSON after the last array and stop.',
+    );
+}
+
 function plusReviewRequests(merge: PlusMergeResult, text: ReturnType<typeof plusTextResult>, lexicon: StoryLexicon, contextTokens?: number) {
   const entities = merge.entities.map((entity) => {
     const first = entity.what.find(({ text }) => text.trim());
@@ -457,7 +469,7 @@ function plusReviewRequests(merge: PlusMergeResult, text: ReturnType<typeof plus
   return reviewRequests({ ...merge, entities }, text, contextTokens, lexicon).map((request) => ({
     ...request,
     system:
-      request.system
+      (text.mode === 'nonfiction' ? request.system : threeArrayRules(request.system ?? ''))
         ?.replace('what it is where it first appears', 'first and latest descriptions')
         .replace('cast of one novel', text.mode === 'nonfiction' ? 'index of one nonfiction book' : 'cast of one novel') +
       (text.mode === 'nonfiction'

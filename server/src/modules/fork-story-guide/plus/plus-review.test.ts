@@ -50,10 +50,10 @@ function reviewContext(reply: Parameters<typeof fakeStepContext>[1]) {
   return fakeStepContext({ text: { book: text }, merge: { book: merge } }, reply, { bookId: 1 });
 }
 
-it('caps the review request while keeping the round-1 fingerprint', async () => {
+it('caps the review request and leaves the cap out of the fingerprint', async () => {
   const ctx = reviewContext(() => '{"groups":[]}');
   const step = plusReviewStep();
-  expect(step.fingerprint(ctx)).toBe('b911982bdd0c2be64f23931b4b9b3a99cd0c35b12c24bf3e5bda49ad5aba69cd');
+  expect(step.fingerprint(ctx)).toBe('2fb5724e890c27a4ea22b61ba2991a7c0271c9f5c7b0499f2604cada0d872d27');
   await step.run(ctx);
   expect(ctx.requests).toHaveLength(1);
   expect(ctx.requests[0].maxOutputTokens).toBe(8000);
@@ -306,4 +306,29 @@ it('matches an unindexed family check on mixed components', () => {
           .some((y) => (x.namedByFirst || y.namedByFirst) && x.words.at(-1) === y.words.at(-1) && namesConflict(x.words, y.words)),
       );
   for (const a of components) for (const b of components) expect(familyConflicts(a, b)).toBe(unindexed(a, b));
+});
+
+it.each([
+  ['a reveal', 2],
+  ['a group seen from the start', 1],
+])('still joins a first name with two surnames for %s', (_, from) => {
+  const { text, merge, id } = reviewFixture([['Anna Vale arrived.', 'Anna Reed stayed away.'], ['Anna Vale was really Anna Reed.']], {
+    c1p1: [['Anna Vale']],
+    c1p2: [['Anna Reed']],
+  });
+  const review = applyPlusReview([{ ids: [id('Anna Vale'), id('Anna Reed')], from, modelFrom: from }], merge, text);
+  expect(review.cast).toHaveLength(1);
+  expect(review.joins).toMatchObject([{ chapter: from, reveal: from === 2 }]);
+  expect(review.blocked).toEqual([]);
+});
+
+it('asks for all three arrays without a rule that stops after the groups', async () => {
+  const ctx = reviewContext(() => '{"groups":[]}');
+  await plusReviewStep().run(ctx);
+  const system = ctx.requests[0].system!;
+  expect(system).toContain('Use each id at most once across the groups.');
+  expect(system).toContain('return an empty "groups" array. Close the JSON after the last array and stop.');
+  expect(system).toContain('Also return groupIds and characterIds');
+  expect(system).not.toContain('in the entire answer');
+  expect(system).not.toContain('after the last group');
 });

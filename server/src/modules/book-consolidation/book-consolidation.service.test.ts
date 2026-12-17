@@ -1,97 +1,74 @@
-import type { BookConsolidationParticipants, ConsolidationTx } from './book-consolidation-participants';
-import type { BookConsolidationRepository } from './book-consolidation.repository';
+import type { BookMergeField } from '@bookorbit/types';
+
 import { BookConsolidationService } from './book-consolidation.service';
+import type { BookFacts } from './field-picks';
 
-const tx = { marker: 'tx' } as unknown as ConsolidationTx;
 const KEPT = 1;
-const SOURCE = 2;
+const MERGED = 2;
 
-function makeRepository(calls: string[]): BookConsolidationRepository {
-  const answers: Record<string, unknown> = {
-    lockBooks: [
-      { id: KEPT, libraryId: 5, libraryFolderId: 6, folderPath: '/kept', addedAt: null },
-      { id: SOURCE, libraryId: 5, libraryFolderId: 6, folderPath: '/source', addedAt: null },
-    ],
-    sourceReaderPage: [],
-    reconcileRatings: [],
-    moveKoboEntitlements: [],
-    hasKoboEntitlements: false,
-    readSnapshot: {},
-  };
-  const methods = new Map<string, ReturnType<typeof vi.fn>>();
-  return new Proxy({} as BookConsolidationRepository, {
-    get(_target, property: string) {
-      let method = methods.get(property);
-      if (!method) {
-        method = vi.fn((...args: unknown[]) => {
-          calls.push(property);
-          if (property === 'loadFacts') {
-            return Promise.resolve({
-              bookId: args[1],
-              metadata: null,
-              lockedFields: new Set(),
-              authors: [],
-              narrators: [],
-              series: [],
-              hasAudio: false,
-            });
-          }
-          return Promise.resolve(answers[property]);
-        });
-        methods.set(property, method);
-      }
-      return method;
-    },
-  });
+function facts(bookId: number, metadata: Record<string, unknown>): BookFacts {
+  return { bookId, metadata, lockedFields: new Set(), authors: [], narrators: [], series: [], hasAudio: false };
 }
 
-const input = { targetBookId: KEPT, sourceBookId: SOURCE, destination: null, fieldSources: new Map(), mergedByUserId: 9 };
+/** Merges `source` into `target` over a repository that only answers what the merge reads. */
+async function merge(target: BookFacts, source: BookFacts, fieldSources?: ReadonlyMap<BookMergeField, number>) {
+  const calls: string[] = [];
+  const answers: Record<string, unknown> = {
+    lockBooks: [KEPT, MERGED].map((id) => ({ id, libraryId: 1, libraryFolderId: 1, folderPath: `/path/to/library/${id}` })),
+    readSnapshot: {},
+    loadUserIds: [],
+    moveKoboEntitlements: [],
+    reconcileRatings: [],
+  };
+  const writeMetadata = vi.fn().mockResolvedValue(undefined);
+  const repository = new Proxy(
+    {},
+    {
+      get: (_, method: string) => {
+        if (method === 'then') return undefined;
+        if (method === 'writeMetadata') {
+          calls.push(method);
+          return writeMetadata;
+        }
+        return (...args: unknown[]) => {
+          calls.push(method);
+          if (method === 'loadFacts') return Promise.resolve(args[1] === KEPT ? target : source);
+          return Promise.resolve(answers[method] ?? []);
+        };
+      },
+    },
+  );
+  const service = new BookConsolidationService(repository as never);
+  await service.consolidate({} as never, { targetBookId: KEPT, sourceBookId: MERGED, mergedByUserId: null, fieldSources } as never);
+  return { values: writeMetadata.mock.calls[0]![2] as Record<string, unknown>, calls };
+}
 
-describe('BookConsolidationService.consolidate participants', () => {
-  it('moves participant rows on the same transaction after every upstream move and before the delete', async () => {
-    const calls: string[] = [];
-    const moveAll = vi.fn<BookConsolidationParticipants['moveAll']>(() => {
-      calls.push('moveAll');
-      return Promise.resolve();
-    });
-    const service = new BookConsolidationService(makeRepository(calls), { moveAll } as unknown as BookConsolidationParticipants);
+describe('BookConsolidationService with magazine issues', () => {
+  const july = {
+    publishedDate: '1928-07-01',
+    publishedYear: 1928,
+    publishedDatePrecision: 'month',
+    issueEndDate: '1928-08-01',
+    issueLabel: 'Annual',
+    issueSpecial: true,
+  };
 
-    await service.consolidate(tx, input);
+  it('takes how exact the date is, its end and the label along with the date', async () => {
+    const { values } = await merge(facts(KEPT, { publishedDate: null, publishedYear: null }), facts(MERGED, july));
 
-    expect(moveAll).toHaveBeenCalledExactlyOnceWith(tx, KEPT, SOURCE);
-    expect(calls.indexOf('moveAll')).toBe(calls.indexOf('deleteBook') - 1);
-    expect(calls.indexOf('fillBookLevelRows')).toBeLessThan(calls.indexOf('moveAll'));
-    expect(calls.indexOf('recordAlias')).toBeLessThan(calls.indexOf('moveAll'));
+    expect(values).toMatchObject(july);
   });
 
-  it('leaves the book undeleted when a participant fails', async () => {
-    const calls: string[] = [];
-    const failure = new Error('boom');
-    const service = new BookConsolidationService(makeRepository(calls), {
-      moveAll: () => Promise.reject(failure),
-    } as unknown as BookConsolidationParticipants);
+  it('takes none of them when the kept book has its own date', async () => {
+    const { values } = await merge(facts(KEPT, { publishedDate: '1928-07-15', publishedYear: 1928 }), facts(MERGED, july));
 
-    await expect(service.consolidate(tx, input)).rejects.toBe(failure);
-    expect(calls).not.toContain('deleteBook');
+    for (const column of Object.keys(july)) expect(values).not.toHaveProperty(column);
   });
 
-  it('works with no registry', async () => {
-    const calls: string[] = [];
-    await new BookConsolidationService(makeRepository(calls)).consolidate(tx, input);
-    expect(calls).toContain('deleteBook');
-  });
-});
+  it('places the kept book by its date once its series has been decided', async () => {
+    const { calls } = await merge(facts(KEPT, {}), { ...facts(MERGED, july), series: [{ name: 'Edge', seriesIndex: null }] as never });
 
-describe('BookConsolidationService.absorbDuplicate participants', () => {
-  it('moves participant rows and changes nothing else when no reader has data on the duplicate', async () => {
-    const calls: string[] = [];
-    const moveAll = vi.fn<BookConsolidationParticipants['moveAll']>(() => Promise.resolve());
-    const service = new BookConsolidationService(makeRepository(calls), { moveAll } as unknown as BookConsolidationParticipants);
-
-    const absorbed = await service.absorbDuplicate(tx, { targetBookId: KEPT, duplicateBookId: SOURCE, incomingFiles: [], mergedByUserId: 9 });
-
-    expect(absorbed).toBe(false);
-    expect(moveAll).toHaveBeenCalledWith(tx, KEPT, SOURCE);
-    expect(calls).toEqual(['lockBooks', 'carriesUserData']);
+    expect(calls.indexOf('replaceSeries')).toBeGreaterThan(calls.indexOf('writeMetadata'));
+    expect(calls.indexOf('syncIssueOrderDate')).toBeGreaterThan(calls.indexOf('replaceSeries'));
   });
 });

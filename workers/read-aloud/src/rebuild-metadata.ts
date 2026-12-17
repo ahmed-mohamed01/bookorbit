@@ -100,8 +100,7 @@ async function verifyReplayExclusions(context: StageContext, entries: MetadataEn
   };
   const epub = await Epub.from(context.paths.markedEpubPath);
   try {
-    const locale = new Intl.Locale(context.job.language);
-    const classifications = await classifySpine(epub, { locale });
+    const classifications = await classifySpine(epub);
     if (classifications.length !== report.spine.length) throw new RebuildMismatchError("Timing index report spine length changed");
     for (const classification of classifications) {
       context.signal.throwIfAborted();

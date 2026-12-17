@@ -31,7 +31,7 @@ const ready = computed(() => fields.value.every(({ libraryId }) => libraryId !==
 
 function handleLibrary(kind: BookRequestMediaKind, event: Event) {
   const libraryId = Number((event.target as HTMLSelectElement).value) || null
-  chosen[kind] = resolveDestination(props.prompt.libraries, { libraryId, folderId: null }, false, kind)
+  chosen[kind] = resolveDestination(props.prompt.libraries, { libraryId, folderId: null }, kind)
 }
 
 function handleFolder(kind: BookRequestMediaKind, event: Event) {

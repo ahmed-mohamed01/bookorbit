@@ -1,3 +1,4 @@
+import type { CoverMedium } from '@bookorbit/types';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 
 import { BookChangesService } from '../../common/book-changes/book-changes.service';
@@ -67,6 +68,25 @@ export class AudiobookshelfCoverRefreshService implements BulkCoverRefresher {
 
     const sidecar = await this.applySidecarFirstCovers(sidecarFirst, onProgress, options);
     return { processed: upstream.processed + sidecar.processed, updated: upstream.updated + sidecar.updated };
+  }
+
+  /**
+   * The sidecar cover wins only where the library ranks it first and it belongs in the slot being
+   * regenerated. Everything else, a locked slot included, gets upstream's answer.
+   */
+  async reExtractCover(id: number, user: RequestUser, medium?: CoverMedium, replaceCustom = false): Promise<{ processed: number; updated: number }> {
+    if (!medium && !replaceCustom) return this.bulkReExtractCover([id], user);
+
+    await this.bookService.resolveSelectionToIds({ bookIds: [id] }, user, 'editor');
+    const sidecarCoverPath = (await this.findSidecarFirstCovers([id])).get(id);
+    if (sidecarCoverPath) {
+      const outcome = await this.metadataService.applyCoverSource(id, { kind: 'sidecar', absolutePath: sidecarCoverPath }, { medium, replaceCustom });
+      if (outcome === 'saved') {
+        this.bookChanges.notify({ bookIds: [id] });
+        return { processed: 1, updated: 1 };
+      }
+    }
+    return this.bookService.reExtractCover(id, user, medium, replaceCustom);
   }
 
   /**

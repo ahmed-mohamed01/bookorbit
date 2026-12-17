@@ -110,7 +110,6 @@ describe('story guide status build stats', () => {
       {} as never,
       {} as never,
       { countCopies: vi.fn().mockResolvedValue(0) } as never,
-      { pending: vi.fn().mockResolvedValue(null), previousInfo: vi.fn().mockResolvedValue(null) } as never,
     );
     return service.status(3, undefined, user).then(({ status }) => status.guide);
   }

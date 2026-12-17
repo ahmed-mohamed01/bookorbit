@@ -34,11 +34,11 @@ import { useTtsKeyboard } from '@/features/tts/composables/useTtsKeyboard'
 import { getProviders, getVoices } from '@/features/tts/api/tts.api'
 import { useMediaOverlay } from './media-overlay/composables/useMediaOverlay'
 import { useReaderNarrationHandoff } from './media-overlay/composables/useReaderNarrationHandoff'
+import { useMediaOverlayPlaylist } from './media-overlay/composables/useMediaOverlayPlaylist'
 import { mediaOverlayFragmentSeconds, resolveMediaOverlayResume, type MediaOverlayResumePosition } from './media-overlay/lib/media-overlay-resume'
 import { injectMediaOverlayHighlightCss, MEDIA_OVERLAY_DEFAULT_ACTIVE_CLASS } from './media-overlay/lib/media-overlay-highlight'
 import { startMediaOverlayWithFallback } from './media-overlay/lib/media-overlay-start'
 import { mediaOverlayEntriesOverlapping } from './media-overlay/lib/media-overlay-range'
-import { loadMediaOverlayPlaylist } from './media-overlay/lib/media-overlay-playlist'
 import { narratedPieces } from './media-overlay/lib/index-narration'
 import { awaitIndexNarration } from './epub/foliate-loader'
 import { decideNarrationFollow, isNarrationInView } from './media-overlay/lib/media-overlay-follow'
@@ -60,18 +60,23 @@ import DictionaryPopover from './epub/components/DictionaryPopover.vue'
 import TranslationPopover from './epub/components/TranslationPopover.vue'
 import TranslationSheet from './epub/components/TranslationSheet.vue'
 import KeyboardShortcutsModal from './epub/components/KeyboardShortcutsModal.vue'
+import PdfLoading from './pdf-v4/components/PdfLoading.vue'
 import CbzReaderView from './cbz/CbzReaderView.vue'
 import AudiobookReaderView from './audiobook/AudiobookReaderView.vue'
 import type { ReaderState } from './epub/composables/useReaderState'
 import type { FoliateLocationContext, FoliateRenderer } from './epub/composables/useFoliate'
-import type { AudioReaderSettings, EpubMediaOverlayPlaylist, EpubReaderSettings } from '@bookorbit/types'
+import type { AudioReaderSettings, EpubReaderSettings } from '@bookorbit/types'
 import { findMatchingCfiRange } from './epub/utils'
 import { getFormatGroup } from '@bookorbit/types'
 import { resolveReaderResumeTarget } from '@/lib/reading-checkpoint'
 import { useAuth } from '@/features/auth/composables/useAuth'
 import { useCoverVersions } from '@/features/book/composables/useCoverVersions'
 
-const PdfV4ReaderView = defineAsyncComponent(() => import('./pdf-v4/PdfV4ReaderView.vue'))
+const PdfV4ReaderView = defineAsyncComponent({
+  loader: () => import('./pdf-v4/PdfV4ReaderView.vue'),
+  loadingComponent: PdfLoading,
+  delay: 0,
+})
 
 const { t } = useI18n()
 const route = useRoute()
@@ -336,11 +341,12 @@ function loadAudiobookDefaults() {
   audiobookDefaultsLoad ??= audiobookDefaults.load().catch(() => {})
   return audiobookDefaultsLoad
 }
+const { allowsNarration, load: loadMediaOverlayPlaylist } = useMediaOverlayPlaylist(bookId, fileId)
 let mediaOverlayStartId = 0
 // Null until the first narration start of this reader session picks the book's speed.
 let narrationRate: number | null = null
 
-const isMediaOverlayAvailable = computed(() => isTtsAvailable && hasMediaOverlay.value)
+const isMediaOverlayAvailable = computed(() => isTtsAvailable && hasMediaOverlay.value && allowsNarration.value === true)
 const isTtsActive = computed(() => isActive.value && currentBook.value?.bookFileId === fileId)
 // Narration started in this reader. Another book can still be narrating in the background, and
 // that must not drive this reader's controls or progress.
@@ -493,7 +499,9 @@ function scheduleNarrationPrepare() {
 
 async function prepareNarration() {
   const mo = getMediaOverlay()
-  if (!mo?.prepare || !isMediaOverlayAvailable.value || isNarratingHere.value) return
+  if (!mo?.prepare || !isTtsAvailable || isNarratingHere.value) return
+  await loadMediaOverlayPlaylist()
+  if (!isMediaOverlayAvailable.value || isNarratingHere.value) return
   void loadAudiobookDefaults()
   const saved = await resolveSavedNarrationPos()
   if (isNarratingHere.value) return
@@ -624,7 +632,11 @@ async function handleStartTts() {
 
 // The headphones button drives embedded narration when the book has media
 // overlays, otherwise it falls back to synthesized TTS.
-function handleStartListen() {
+async function handleStartListen() {
+  if (isTtsAvailable && hasMediaOverlay.value && allowsNarration.value === null) {
+    primeAudioContext()
+    await loadMediaOverlayPlaylist()
+  }
   if (isMediaOverlayAvailable.value) {
     void handleStartMediaOverlay()
     return
@@ -672,16 +684,12 @@ function getCurrentNarrationPos(): MediaOverlayResumePosition | null {
   return null
 }
 
-function loadReaderMediaOverlayPlaylist(): Promise<EpubMediaOverlayPlaylist | null> {
-  return loadMediaOverlayPlaylist(bookId, fileId).catch(() => null)
-}
-
 async function resolveSavedNarrationPos(): Promise<MediaOverlayResumePosition | null> {
   const current = getCurrentNarrationPos()
   if (current) return current
 
   if (progress.mediaOverlayFragment.value || (progress.positionSeconds.value != null && progress.positionSeconds.value > 0)) {
-    const playlist = await loadReaderMediaOverlayPlaylist()
+    const playlist = await loadMediaOverlayPlaylist()
     if (playlist) {
       const resolved = resolveMediaOverlayResume(playlist, {
         fragment: progress.mediaOverlayFragment.value,
@@ -846,6 +854,10 @@ async function handleReadFromHere() {
   if (!ensureTtsAvailable()) return
   const range = selection.selectionRange.value
 
+  if (hasMediaOverlay.value && allowsNarration.value === null) {
+    primeAudioContext()
+    await loadMediaOverlayPlaylist()
+  }
   // Embedded narration takes precedence: play the pre-recorded audio from the
   // selected sentence rather than synthesizing TTS.
   if (isMediaOverlayAvailable.value) {
@@ -985,7 +997,7 @@ async function offerNewerPosition() {
 }
 
 async function narrationSecondsAt(fragment: string, section: number | null): Promise<number | null> {
-  const playlist = await loadReaderMediaOverlayPlaylist()
+  const playlist = await loadMediaOverlayPlaylist()
   return playlist ? mediaOverlayFragmentSeconds(playlist, fragment, section) : null
 }
 
@@ -1135,6 +1147,10 @@ const narrationFollow = useMediaOverlayFollow({
   isScrolledFlow: () => getRenderer()?.getAttribute?.('flow') === 'scrolled',
   onScrollIntent: mediaOverlay.detach,
   onRelocate: trackNarrationInView,
+})
+
+watch(hasMediaOverlay, (available) => {
+  if (available && isTtsAvailable) void loadMediaOverlayPlaylist()
 })
 
 const {

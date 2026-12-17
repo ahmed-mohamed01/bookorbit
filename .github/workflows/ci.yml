@@ -255,6 +255,7 @@ jobs:
       client: ${{ steps.manual.outputs.client || steps.changes.outputs.client }}
       koreader: ${{ steps.manual.outputs.koreader || steps.changes.outputs.koreader }}
       novel_sources: ${{ steps.manual.outputs.novel_sources || steps.changes.outputs.novel_sources }}
+      obsidian_sync: ${{ steps.manual.outputs.obsidian_sync || steps.changes.outputs.obsidian_sync }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -271,6 +272,7 @@ jobs:
             echo "client=true"
             echo "koreader=true"
             echo "novel_sources=true"
+            echo "obsidian_sync=true"
           } >> "$GITHUB_OUTPUT"
 
       # For push events dorny/paths-filter diffs github.event.before..github.sha.
@@ -315,6 +317,14 @@ jobs:
               - 'pnpm-workspace.yaml'
               - '.github/actions/setup-node-pnpm/action.yml'
               - '.github/workflows/ci.yml'
+            obsidian_sync:
+              - 'packages/obsidian-sync/**'
+              - 'packages/types/**'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - '.github/actions/setup-node-pnpm/action.yml'
+              - '.github/workflows/ci.yml'
 
       - name: Print change scope
         shell: bash
@@ -323,6 +333,7 @@ jobs:
           echo "client=${{ steps.manual.outputs.client || steps.changes.outputs.client }}"
           echo "koreader=${{ steps.manual.outputs.koreader || steps.changes.outputs.koreader }}"
           echo "novel_sources=${{ steps.manual.outputs.novel_sources || steps.changes.outputs.novel_sources }}"
+          echo "obsidian_sync=${{ steps.manual.outputs.obsidian_sync || steps.changes.outputs.obsidian_sync }}"
 
   lint:
     name: Lint (${{ matrix.package_label }})
@@ -606,7 +617,7 @@ jobs:
           sudo apt-get install --yes --no-install-recommends luajit gettext
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -666,6 +677,37 @@ jobs:
       - name: Run tests
         run: pnpm --filter @bookorbit/novel-sources test
 
+  obsidian-sync:
+    name: Obsidian Sync
+    runs-on: ubuntu-latest
+    needs: [dependency-review, detect-changes]
+    timeout-minutes: 10
+    if: >
+      always() &&
+      (needs.dependency-review.result == 'success' || needs.dependency-review.result == 'skipped') &&
+      needs.detect-changes.result == 'success' &&
+      needs.detect-changes.outputs.obsidian_sync == 'true'
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          prefetch: "true"
+
+      - name: Run typecheck
+        run: pnpm --filter @bookorbit/obsidian-sync typecheck
+
+      - name: Run tests
+        run: pnpm --filter @bookorbit/obsidian-sync test
+
+      - name: Run build
+        run: pnpm --filter @bookorbit/obsidian-sync build
+
   quality-gate:
     name: Quality Gate
     runs-on: ubuntu-latest
@@ -678,6 +720,7 @@ jobs:
       - tests
       - koreader-plugin
       - novel-sources
+      - obsidian-sync
     timeout-minutes: 5
     if: always()
     steps:
@@ -697,6 +740,7 @@ jobs:
           echo "tests=${{ needs.tests.result }}"
           echo "koreader-plugin=${{ needs.koreader-plugin.result }}"
           echo "novel-sources=${{ needs.novel-sources.result }}"
+          echo "obsidian-sync=${{ needs.obsidian-sync.result }}"
 
   e2e-setup:
     name: Detect E2E Suites
@@ -713,7 +757,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -731,7 +775,12 @@ jobs:
 
   e2e:
     needs: [e2e-setup]
-    if: github.event_name == 'schedule' && needs.e2e-setup.outputs.matrix != '[]'
+    # A status function is required: without one, the jobs skipped further up the chain skip this job too.
+    if: >
+      !cancelled() &&
+      github.event_name == 'schedule' &&
+      needs.e2e-setup.result == 'success' &&
+      needs.e2e-setup.outputs.matrix != '[]'
     strategy:
       fail-fast: false
       matrix:

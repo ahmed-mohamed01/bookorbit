@@ -5,6 +5,7 @@ import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, ne, notI
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
+import { postgresTimeZone } from '../../db/postgres-timezone';
 import * as schema from '../../db/schema';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import {
@@ -1308,8 +1309,8 @@ export class AudiobookshelfRepository {
             attemptId: sql<number | null>`(
               select id from reading_attempts
               where user_id = ${userId} and book_id = ${session.bookId} and deleted_at is null
-                and (started_on is null or started_on <= (${session.startedAt} at time zone ${timeZone})::date)
-                and (ended_on   is null or ended_on   >= (${session.startedAt} at time zone ${timeZone})::date)
+                and (started_on is null or started_on <= (${session.startedAt} at time zone ${postgresTimeZone(timeZone)})::date)
+                and (ended_on   is null or ended_on   >= (${session.startedAt} at time zone ${postgresTimeZone(timeZone)})::date)
               order by started_on desc nulls last
               limit 1
             )`,

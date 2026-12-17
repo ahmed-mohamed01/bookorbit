@@ -41,7 +41,7 @@ export function useDiscoverDestinations() {
 
     const missing = kinds.filter((kind) => {
       if (current.destinations[kind]) return false
-      const resolved = resolveDestination(libraries.value, undefined, true, kind)
+      const resolved = resolveDestination(libraries.value, undefined, kind)
       if (resolved.libraryId !== null) current.destinations[kind] = resolved
       return resolved.libraryId === null && defaultFor(kind).libraryId === null
     })

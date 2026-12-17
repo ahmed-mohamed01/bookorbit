@@ -1,7 +1,7 @@
 import { BadGatewayException, Injectable } from '@nestjs/common';
 
 import { readBoundedText } from '../../../common/utils/bounded-response';
-import { safeFetch } from '../../../common/utils/safe-fetch';
+import { fetchUntrusted } from '../engines/untrusted-fetch.utils';
 import type { EngineUnitSpec } from '../engines/web-serial-engine';
 import type { MangaBakaSeries } from './mangabaka.client';
 import { WebSerialErrorCode } from '@bookorbit/types';
@@ -77,11 +77,10 @@ export class MangaDexClient {
 
   private async get<T>(path: string, signal?: AbortSignal): Promise<T> {
     const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
-    const response = await safeFetch(
-      `${BASE_URL}${path}`,
-      { headers: { Accept: 'application/json', 'User-Agent': USER_AGENT }, signal: requestSignal },
-      { signal: requestSignal },
-    );
+    const response = await fetchUntrusted(`${BASE_URL}${path}`, {
+      headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
+      signal: requestSignal,
+    });
     if (!response.ok) {
       void response.body?.cancel().catch(() => undefined);
       throw new BadGatewayException(codedError('MangaDex did not accept the request', WebSerialErrorCode.LookupFailed, { service: 'MangaDex' }));

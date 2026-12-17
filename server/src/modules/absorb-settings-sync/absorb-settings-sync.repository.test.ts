@@ -85,6 +85,30 @@ describe('AbsorbSettingsSyncRepository', () => {
     expect(params).toEqual([7, 42]);
   });
 
+  it('deletes one version of the caller under the history lock, but never the newest', async () => {
+    query.mockImplementation(({ text }) => Promise.resolve({ rows: text.startsWith('select "id" from "absorb') ? [[42]] : [], rowCount: 1 }));
+
+    await expect(repository.deleteVersion(9, 42)).resolves.toBe('latest');
+    expect(query.mock.calls.some(([{ text }]) => text.startsWith('delete'))).toBe(false);
+
+    query.mockClear();
+    await expect(repository.deleteVersion(9, 8)).resolves.toBe('deleted');
+    expect(query.mock.calls.map(([{ text }]) => text)).toEqual([
+      'begin',
+      expect.stringContaining('pg_advisory_xact_lock_shared'),
+      expect.stringContaining('for no key update'),
+      expect.stringContaining('order by "absorb_settings_versions"."id" desc limit'),
+      'delete from "absorb_settings_versions" where ("absorb_settings_versions"."user_id" = $1 and "absorb_settings_versions"."id" = $2)',
+      'commit',
+    ]);
+    expect(query.mock.calls[4]?.[1]).toEqual([9, 8]);
+  });
+
+  it('reports a version the caller does not have', async () => {
+    query.mockResolvedValue({ rows: [], rowCount: 0 });
+    await expect(repository.deleteVersion(9, 8)).resolves.toBe('missing');
+  });
+
   it('aggregates history per user and keeps users who only have a latest copy', () => {
     const history = repository.listStored().toSQL();
     expect(history.sql).toContain('left join lateral');

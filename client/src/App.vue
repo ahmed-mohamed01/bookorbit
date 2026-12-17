@@ -11,7 +11,7 @@ import MediaOverlayDock from '@/features/reader/media-overlay/components/MediaOv
 import { useMediaOverlay } from '@/features/reader/media-overlay/composables/useMediaOverlay'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { resolveRouteViewKey } from '@/router/view-key'
+import { isPdfReader, resolveRouteViewKey } from '@/router/view-key'
 import LegalNotices from '@/components/legal/LegalNotices.vue'
 import StoryGuideBuildDialog from '@/features/story-guide/components/StoryGuideBuildDialog.vue'
 import { useReadAloudMenuRequest } from '@/features/read-aloud/composables/useReadAloudMenuRequest'
@@ -69,7 +69,9 @@ watch(
   <TooltipProvider :delay-duration="0">
     <ServerReconnectScreen v-if="serverUnreachable" />
     <router-view v-slot="{ Component, route: activeRoute }">
-      <Transition name="page" mode="out-in">
+      <!-- A leaving viewer releases its image tiles immediately, before a CSS fade could finish. -->
+      <component v-if="isPdfReader(activeRoute)" :is="Component" :key="resolveRouteViewKey(activeRoute)" />
+      <Transition v-else name="page" mode="out-in">
         <component :is="Component" :key="resolveRouteViewKey(activeRoute)" />
       </Transition>
     </router-view>

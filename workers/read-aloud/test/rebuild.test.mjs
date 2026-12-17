@@ -287,7 +287,7 @@ async function run(sandbox, request, mode = "ok") {
   });
 }
 
-async function replayFixture(sandbox, version = "3.0", { pageBody, guide = true } = {}) {
+async function replayFixture(sandbox, version = "3.0", { pageBody, nav = true } = {}) {
   const { sourceChapterFingerprint } = await import("../dist/rebuild-metadata.js");
   const request = jobRequest(sandbox);
   await mkdir(join(request.workDir, "processed-audio"), { recursive: true });
@@ -301,7 +301,7 @@ async function replayFixture(sandbox, version = "3.0", { pageBody, guide = true 
       text = text
         .replace("</manifest>", '<item id="page" href="page.xhtml" media-type="application/xhtml+xml"/></manifest>')
         .replace('<itemref idref="c"/>', '<itemref idref="page"/><itemref idref="c"/>');
-      if (guide) text = text.replace("</package>", '<guide><reference type="cover" title="Cover" href="page.xhtml"/></guide></package>');
+      if (nav) text = text.replace('<item id="page"', '<item id="page" properties="nav"');
     }
     return text;
   };
@@ -515,7 +515,7 @@ test("a not-found chapter without an overlay replays after a title-only change",
   try {
     const { context, source, sourcePath, md5, report } = await replayFixture(sandbox, "3.0", {
       pageBody: "<p>The Calamitous Bob.</p><p>A story by its author.</p>",
-      guide: false,
+      nav: false,
     });
     const stored = report.spine.find((item) => item.href === "page.xhtml");
     assert.equal(stored.status, "not-found");
@@ -640,22 +640,22 @@ test("legacy textFingerprint is ignored and chapterFingerprint is validated", as
   }
 });
 
-for (const change of ["linear", "guide"])
+for (const change of ["linear", "nav"])
   test(`replay ${change} exclusion drift falls back to full alignment`, async () => {
     const sandbox = makeSandbox();
     try {
       const { request, context, source, sourcePath, report } = await replayFixture(sandbox, "3.0", {
-        ...(change === "guide" ? { pageBody: "<p>Hello from a text-bearing page.</p>" } : {}),
+        ...(change === "nav" ? { pageBody: "<p>Hello from a text-bearing page.</p>" } : {}),
       });
-      if (change === "guide") {
+      if (change === "nav") {
         const stored = report.spine.find((item) => item.href === "page.xhtml");
         assert.equal(stored.classification.verdict, "exclude");
-        assert.equal(stored.classification.decidedBy.source, "guide");
+        assert.equal(stored.classification.decidedBy.source, "nav");
       }
       source["OPS/book.opf"] =
         change === "linear"
           ? source["OPS/book.opf"].replace('<itemref idref="c"/>', '<itemref idref="c" linear="no"/>')
-          : source["OPS/book.opf"].replace(/<guide>.*?<\/guide>/, "");
+          : source["OPS/book.opf"].replace(' properties="nav"', "");
       await zip(sourcePath, source);
       const result = await runReplayFixture(sandbox, { request, context });
       assert.equal(result.status, "completed", result.error);
@@ -672,7 +672,7 @@ for (const change of ["linear", "guide"])
     }
   });
 
-for (const [storedDecision, currentDecision, guide, replays] of [
+for (const [storedDecision, currentDecision, nav, replays] of [
   ["included", "included", true, true],
   ["approved", "approved", true, true],
   ["excluded", "excluded", false, true],
@@ -681,16 +681,16 @@ for (const [storedDecision, currentDecision, guide, replays] of [
   ["excluded", null, false, false],
   [null, "excluded", false, false],
 ])
-  test(`replay compares stored ${storedDecision} and current ${currentDecision} decisions with guide=${guide}`, async () => {
+  test(`replay compares stored ${storedDecision} and current ${currentDecision} decisions with nav=${nav}`, async () => {
     const { rebuildFromIndex, RebuildMismatchError } = await import("../dist/rebuild.js");
     const sandbox = makeSandbox();
     try {
       const { context, md5, report } = await replayFixture(sandbox, "3.0", {
         pageBody: "<p>First sentence.</p><p>Second sentence.</p>",
-        guide,
+        nav,
       });
       const stored = report.spine.find((item) => item.href === "page.xhtml");
-      assert.equal(stored.classification.verdict, guide ? "exclude" : "include");
+      assert.equal(stored.classification.verdict, nav ? "exclude" : "include");
       stored.decision = storedDecision;
       stored.status = chapterAligned(stored.classification, storedDecision, true) ? "not-found" : "excluded";
       const indexPath = join(context.paths.workDir, context.job.rebuild.indexEntry);

@@ -122,7 +122,7 @@ describe('SettingsNav', () => {
 
   describe('group visibility', () => {
     it('shows personal and library preferences to a user without permissions', () => {
-      expect(groupLabels(mountNav())).toEqual(['You', 'Library'])
+      expect(groupLabels(mountNav())).toEqual(['You', 'Library', 'Server'])
     })
 
     it('shows every group to a superuser', () => {
@@ -130,7 +130,7 @@ describe('SettingsNav', () => {
     })
 
     it('shows the library group to a user who can manage libraries', () => {
-      expect(groupLabels(mountNav({ perms: ['manage_libraries'] }))).toEqual(['You', 'Library'])
+      expect(groupLabels(mountNav({ perms: ['manage_libraries'] }))).toEqual(['You', 'Library', 'Server'])
     })
   })
 

@@ -1,6 +1,7 @@
 [
   "DELETE /absorb-settings-sync/admin/users",
   "DELETE /absorb-settings-sync/admin/users/:userId",
+  "DELETE /absorb-settings-sync/versions/:id",
   "DELETE /audiobookshelf/books/:absLibraryItemId/link",
   "DELETE /audiobookshelf/settings",
   "DELETE /book-knowledge/xray/runs/:id",

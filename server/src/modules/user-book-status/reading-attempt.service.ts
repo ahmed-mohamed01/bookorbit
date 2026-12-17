@@ -13,6 +13,7 @@ import { ReadingAttemptRepository, type AttemptProjection } from './reading-atte
 import { ReadingAttemptEventsService } from './reading-attempt-events.service';
 import { READING_DATE_ERROR_CODES } from './user-book-status.constants';
 import { hasReachedProgressThreshold } from '../../common/utils/progress-threshold.utils';
+import { cawpileFromColumns, withoutCawpileColumns, type CawpileColumnValues } from '../../common/utils/cawpile.utils';
 
 import * as history from './reading-attempt-history.queries';
 import { isRecentFinish, repeatsLatestFinish } from './reading-attempt-reopen';
@@ -583,9 +584,16 @@ export class ReadingAttemptService {
       totalSeconds: number;
       createdAt: Date;
       updatedAt: Date;
-    },
+    } & Partial<CawpileColumnValues>,
     bookId: number,
   ): ReadingAttempt {
-    return { ...row, bookId, rating: row.rating ?? null, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() };
+    return {
+      ...withoutCawpileColumns(row),
+      bookId,
+      rating: row.rating ?? null,
+      cawpile: cawpileFromColumns(row),
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
   }
 }

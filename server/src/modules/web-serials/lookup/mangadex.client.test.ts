@@ -67,4 +67,14 @@ describe('MangaDexClient', () => {
     await expect(new MangaDexClient().chapterVolumes(series, units)).resolves.toBeNull();
     expect(safeFetch).toHaveBeenCalledTimes(3);
   });
+
+  it('follows a redirect through the checked fetch', async () => {
+    vi.mocked(safeFetch)
+      .mockResolvedValueOnce(new Response(null, { status: 301, headers: { location: 'https://api2.mangadex.org/manga' } }))
+      .mockImplementation(() => Promise.resolve(json({ data: [] })));
+
+    await new MangaDexClient().chapterVolumes(series, units);
+
+    expect(vi.mocked(safeFetch).mock.calls[1]![0]).toBe('https://api2.mangadex.org/manga');
+  });
 });

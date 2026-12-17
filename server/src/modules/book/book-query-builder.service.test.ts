@@ -48,6 +48,7 @@ import {
   READ_ALONG_FORMAT_PRIORITY,
   SORT_FIELDS,
   customRuleField,
+  isCawpileRuleField,
   type CustomMetadataFieldType,
   type RuleField,
   type RuleOperator,
@@ -170,6 +171,12 @@ function buildValueFor(operator: RuleOperator, field: RuleField): { value?: unkn
   ];
   const dateFields: RuleField[] = ['publishedDate', 'addedAt', 'startedAt', 'finishedAt'];
   const isNumericField = numericFields.includes(field);
+
+  if (isCawpileRuleField(field) && operator !== 'isEmpty' && operator !== 'isNotEmpty') {
+    if (field === 'cawpileKind') return { value: 'fiction' };
+    const [value, valueTo] = field === 'cawpileScore' ? [7.5, 8.6] : [8, 9];
+    return operator === 'between' ? { value, valueTo } : { value };
+  }
 
   switch (operator) {
     case 'isEmpty':
@@ -490,10 +497,10 @@ describe('BookQueryBuilder', () => {
 
     const result = builder.buildOrderBy([{ field: 'seriesIndex', dir: 'desc' }]);
 
-    // Unit rank, run, number, literal tie break, then the series name.
-    expect(result).toHaveLength(6);
-    expect(raw).toHaveBeenCalledTimes(5);
-    for (const call of [1, 2, 3, 4, 5]) expect(raw).toHaveBeenNthCalledWith(call, 'DESC');
+    // Unit rank, issue date, run, unnumbered issue, number, literal tie break, then the series name and the book id.
+    expect(result).toHaveLength(8);
+    expect(raw).toHaveBeenCalledTimes(6);
+    for (const call of [1, 2, 3, 4, 5, 6]) expect(raw).toHaveBeenNthCalledWith(call, 'DESC');
   });
 
   it('falls back to default order when runtime direction is invalid', () => {
@@ -1082,6 +1089,67 @@ describe('numericRuleToSql (via pageCount and publishedYear)', () => {
     expect(clause).toMatchObject({ type: 'gte', right: 10_485_760 });
     expect(clause.left).toMatchObject({ type: 'sql' });
     expect(collectColumnNames(clause.left)).toEqual(expect.arrayContaining(['size_bytes', 'id', 'primary_file_id']));
+  });
+
+  it.each([
+    ['pageCount', 100.5],
+    ['pageCount', 3_000_000_000],
+    ['publishedYear', 2000.5],
+    ['originalPublishedYear', 1999.5],
+    ['metadataScore', 50.5],
+    ['fileSize', 1500.5],
+    ['fileSize', 5_000_000_000],
+  ] as const)('binds %s %d against its integer column as numeric', (field, value) => {
+    const { builder } = makeBuilder();
+    const where = builder.buildWhere(wrapRule({ type: 'rule', field, operator: 'gte', value }) as never, BASE_CTX) as any;
+
+    expect(getRuleSql(where)).toMatchObject({ type: 'gte', right: { type: 'sql', text: '::numeric', values: [value] } });
+  });
+
+  it('binds both ends of a fractional range as numeric', () => {
+    const { builder } = makeBuilder();
+    const where = builder.buildWhere(
+      wrapRule({ type: 'rule', field: 'pageCount', operator: 'between', value: 99.5, valueTo: 101.5 }) as never,
+      BASE_CTX,
+    ) as any;
+    const clause = getRuleSql(where);
+
+    expect(clause.clauses[0]).toMatchObject({ type: 'gte', right: { type: 'sql', text: '::numeric', values: [99.5] } });
+    expect(clause.clauses[1]).toMatchObject({ type: 'lte', right: { type: 'sql', text: '::numeric', values: [101.5] } });
+  });
+
+  it('keeps a whole value in range as a plain parameter so the index still applies', () => {
+    const { builder } = makeBuilder();
+    const where = builder.buildWhere(wrapRule({ type: 'rule', field: 'pageCount', operator: 'gte', value: 2_147_483_647 }) as never, BASE_CTX) as any;
+
+    expect(getRuleSql(where)).toMatchObject({ type: 'gte', right: 2_147_483_647 });
+  });
+
+  it("binds a fractional value against the reader's own whole-star rating as numeric", () => {
+    const { builder } = makeBuilder();
+    const where = builder.buildWhere(wrapRule({ type: 'rule', field: 'rating', operator: 'gte', value: 3.5 }) as never, USER_CTX) as any;
+    const clause = getRuleSql(where) as any;
+
+    expect(clause.values[1]).toMatchObject({ type: 'sql', text: '::numeric', values: [3.5] });
+  });
+
+  it('binds a fractional community rating count as numeric but leaves a fractional community rating plain', () => {
+    const { builder } = makeBuilder();
+    const count = getRuleSql(
+      builder.buildWhere(
+        wrapRule({ type: 'rule', field: 'communityRatingCount', operator: 'gte', value: 10.5, provider: 'any' }) as never,
+        USER_CTX,
+      ) as any,
+    ) as any;
+    const rating = getRuleSql(
+      builder.buildWhere(
+        wrapRule({ type: 'rule', field: 'communityRating', operator: 'gte', value: 4.2, provider: 'any' }) as never,
+        USER_CTX,
+      ) as any,
+    ) as any;
+
+    expect(count.values[0].whereClause.clauses[1]).toMatchObject({ type: 'gte', right: { type: 'sql', text: '::numeric', values: [10.5] } });
+    expect(rating.values[0].whereClause.clauses[1]).toMatchObject({ type: 'gte', right: 4.2 });
   });
 });
 
@@ -2274,6 +2342,7 @@ describe('BookQueryBuilder.buildCollapseOrderBy', () => {
 
   it('generates seriesIndex with sort_title fallback when series is not in sort', () => {
     const result = collapseOrderBy([{ field: 'seriesIndex', dir: 'asc' }], 1);
+    expect(result).toContain('THEN 2 ELSE 0 END) ASC, series_order_date ASC, ARRAY[');
     expect(result).toContain("split_part(series_index::text, '.', 1)::numeric");
     expect(result).toContain('series_index COLLATE "C" ASC NULLS LAST');
     expect(result).toContain('sort_title ASC NULLS LAST, r.id ASC');
@@ -2338,6 +2407,21 @@ describe('BookQueryBuilder.buildCollapseOrderBy', () => {
 
   it('generates rating sort', () => {
     expect(collapseOrderBy([{ field: 'rating', dir: 'desc' }], 1)).toBe('rating DESC NULLS LAST, r.id ASC');
+  });
+
+  it('generates CAWPILE sorts on the representative row with unscored books last both ways', () => {
+    expect(collapseOrderBy([{ field: 'cawpileScore', dir: 'desc' }], 1)).toBe('r.cawpile_score_tenths DESC NULLS LAST, r.id ASC');
+    expect(collapseOrderBy([{ field: 'cawpileScore', dir: 'asc' }], 1)).toBe('r.cawpile_score_tenths ASC NULLS LAST, r.id ASC');
+    expect(collapseOrderBy([{ field: 'cawpileP', dir: 'asc' }], 1)).toBe('r.cawpile_p ASC NULLS LAST, r.id ASC');
+    expect(
+      collapseOrderBy(
+        [
+          { field: 'title', dir: 'asc' },
+          { field: 'cawpileE', dir: 'desc' },
+        ],
+        1,
+      ),
+    ).toBe('sort_title ASC NULLS LAST, r.cawpile_e DESC NULLS LAST, r.id ASC');
   });
 
   it('generates publisher sort', () => {

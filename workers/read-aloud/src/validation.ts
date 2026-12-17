@@ -1,10 +1,13 @@
-import { isCtcModelVariant } from "@storyteller/ghost-story/constants";
+import { ctcModelLanguages, isCtcModelVariant } from "@storyteller/ghost-story/constants";
 import {
+  isReadAloudModel,
   READ_ALOUD_MAX_AUDIO_FILES,
+  READ_ALOUD_MODELS,
   READ_ALOUD_REBUILD_MAX_CHUNKS,
   type ReadAloudRebuildRequest,
   type ReadAloudWorkerRebuildRequest,
   READ_ALOUD_WORKER_STAGES,
+  type ReadAloudModel,
   type ReadAloudChapterDecision,
   type ReadAloudDecisions,
   type ReadAloudWorkerStage,
@@ -16,6 +19,9 @@ const CHAPTER_DECISIONS: readonly ReadAloudChapterDecision[] = ["excluded", "inc
 const MAX_AUDIO_FILES = READ_ALOUD_MAX_AUDIO_FILES;
 const MAX_CHAPTER_DECISIONS = 10_000;
 const MAX_AUDIO_EXCLUSIONS = 1_000;
+const MMS_LANGUAGES = new Set<string>(ctcModelLanguages("mms"));
+/** Canonical subtags whose code in Storyteller's list differs. */
+const STORYTELLER_CODES: Record<string, string> = { fil: "tl", jv: "jw", nb: "no" };
 
 export function isJobId(value: string): boolean {
   return JOB_ID.test(value);
@@ -43,7 +49,8 @@ export function validateRequest(value: unknown): ReadAloudWorkerRebuildRequest {
   }
   if (typeof body.language !== "string" || body.language.length === 0 || body.language.length > 50) throw incompatible("language must be a string");
   if (body.granularity !== "sentence" && body.granularity !== "word") throw incompatible("granularity must be sentence or word");
-  if (body.model !== "quartznet15x5") throw incompatible("model must be quartznet15x5");
+  const model = body.model;
+  if (!isReadAloudModel(model)) throw incompatible(`model must be one of: ${READ_ALOUD_MODELS.join(", ")}`);
   if (!isNonNegativeInteger(body.sourceBytes)) throw incompatible("sourceBytes must be a non-negative integer");
   if (!isNonNegativeInteger(body.maxOutputBytes) || body.maxOutputBytes < 1) throw incompatible("maxOutputBytes must be a positive integer");
   const duration = body.audioDurationSeconds ?? null;
@@ -54,7 +61,7 @@ export function validateRequest(value: unknown): ReadAloudWorkerRebuildRequest {
   if (resumeFrom !== null && !(READ_ALOUD_WORKER_STAGES as readonly unknown[]).includes(resumeFrom)) {
     throw incompatible(`resumeFrom must be null or one of: ${READ_ALOUD_WORKER_STAGES.join(", ")}`);
   }
-  assertSupportedLanguage(body.language);
+  assertSupportedLanguage(body.language, model);
   return {
     jobId,
     epubPath: body.epubPath,
@@ -62,7 +69,7 @@ export function validateRequest(value: unknown): ReadAloudWorkerRebuildRequest {
     workDir: body.workDir,
     language: body.language,
     granularity: body.granularity,
-    model: body.model,
+    model,
     sourceBytes: body.sourceBytes,
     audioDurationSeconds: duration,
     maxOutputBytes: body.maxOutputBytes,
@@ -82,10 +89,23 @@ export function quartznetLanguage(language: string): string | null {
   return isCtcModelVariant(`quartznet15x5_${subtag}`) ? subtag : null;
 }
 
-function assertSupportedLanguage(language: string): void {
-  if (!quartznetLanguage(language)) {
+function assertSupportedLanguage(language: string, model: ReadAloudModel): void {
+  if (model === "quartznet15x5" && !quartznetLanguage(language)) {
     throw new RequestError(400, "unsupported_language", "The QuartzNet model has no variant for this language");
   }
+  if (model === "mms" && !mmsLanguage(language)) {
+    throw new RequestError(400, "unsupported_language", "The MMS model is not set up for this language");
+  }
+}
+
+export function mmsLanguage(language: string): boolean {
+  let subtag: string;
+  try {
+    subtag = new Intl.Locale(language).language;
+  } catch {
+    return false;
+  }
+  return MMS_LANGUAGES.has(STORYTELLER_CODES[subtag] ?? subtag);
 }
 
 function validateDecisions(value: unknown): ReadAloudDecisions {

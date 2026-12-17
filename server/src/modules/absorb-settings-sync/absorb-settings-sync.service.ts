@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
 import type { AbsorbSettingsSyncAdminState, AbsorbSettingsSyncDocument, AbsorbSettingsSyncVersionList } from '@bookorbit/types';
 import { DrizzleQueryError } from 'drizzle-orm';
 
@@ -11,6 +11,11 @@ import { ABSORB_SETTINGS_CATEGORY, AbsorbSettingsSyncRepository } from './absorb
 
 export const ABSORB_SETTINGS_SYNC_ENABLED_KEY = 'fork_absorb_settings_sync_enabled';
 export const ABSORB_SETTINGS_SYNC_DISABLED_CODE = 'ABSORB_SETTINGS_SYNC_DISABLED';
+
+/** The id column is a 32-bit integer; a larger value would fail the query. */
+function isVersionId(id: number): boolean {
+  return id > 0 && id <= 2_147_483_647;
+}
 
 /** One JSON settings blob per user for the Absorb app, kept in `user_preferences` under its own category. */
 @Injectable()
@@ -30,7 +35,7 @@ export class AbsorbSettingsSyncService {
   async get(userId: number): Promise<AbsorbSettingsSyncDocument> {
     await this.assertEnabled();
     const row = await this.preferences.findByCategory(userId, ABSORB_SETTINGS_CATEGORY);
-    if (!row) throw new NotFoundException('No Absorb settings are stored for this user');
+    if (!row) throw new NotFoundException('No Lectern settings are stored for this user');
     return { settings: row.data as Record<string, unknown>, updatedAt: row.updatedAt.toISOString() };
   }
 
@@ -50,9 +55,22 @@ export class AbsorbSettingsSyncService {
 
   async getVersion(userId: number, id: number): Promise<AbsorbSettingsSyncDocument> {
     await this.assertEnabled();
-    const row = id > 0 && id <= 2_147_483_647 ? await this.repository.findVersion(userId, id) : undefined;
-    if (!row) throw new NotFoundException('No such Absorb settings version');
+    const row = isVersionId(id) ? await this.repository.findVersion(userId, id) : undefined;
+    if (!row) throw new NotFoundException('No such Lectern settings version');
     return { settings: row.settings, updatedAt: row.createdAt.toISOString() };
+  }
+
+  async deleteVersion(userId: number, id: number): Promise<void> {
+    await this.assertEnabled();
+    let outcome = 'missing' as Awaited<ReturnType<AbsorbSettingsSyncRepository['deleteVersion']>>;
+    if (isVersionId(id)) {
+      await this.logged('absorb_settings_sync.delete_version', `userId=${userId} versionId=${id}`, async () => {
+        outcome = await this.repository.deleteVersion(userId, id);
+        return `outcome=${outcome}`;
+      });
+    }
+    if (outcome === 'latest') throw new ConflictException('The latest Lectern settings copy cannot be deleted');
+    if (outcome === 'missing') throw new NotFoundException('No such Lectern settings version');
   }
 
   async getAdminState(): Promise<AbsorbSettingsSyncAdminState> {
@@ -86,7 +104,7 @@ export class AbsorbSettingsSyncService {
 
   private async assertEnabled(): Promise<void> {
     if (await this.isEnabled()) return;
-    throw new ForbiddenException({ message: 'Absorb settings sync is turned off on this server', errorCode: ABSORB_SETTINGS_SYNC_DISABLED_CODE });
+    throw new ForbiddenException({ message: 'Lectern settings sync is turned off on this server', errorCode: ABSORB_SETTINGS_SYNC_DISABLED_CODE });
   }
 
   private async logged(event: string, ids: string, run: () => Promise<string>): Promise<void> {

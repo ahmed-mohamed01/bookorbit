@@ -145,6 +145,7 @@ function makeService(
     notifier as never,
     gateway as never,
     events as never,
+    { canSee: vi.fn().mockResolvedValue(false) } as never,
     batches as never,
     releaseFacts as never,
   );

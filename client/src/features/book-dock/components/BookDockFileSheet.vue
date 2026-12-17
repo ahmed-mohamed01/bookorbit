@@ -382,6 +382,7 @@ async function handleApply(patch: MetadataDiffApply) {
   const bookDockPatch = { ...p }
   delete bookDockPatch.customMetadata
   delete bookDockPatch.otherSeries
+  if (p.externalProviderIds && !p.externalProviderLinks) delete passthroughMetadata.value.externalProviderLinks
   passthroughMetadata.value = { ...passthroughMetadata.value, ...bookDockPatch }
   if ('title' in p) form.title = p.title ?? ''
   if ('subtitle' in p) form.subtitle = p.subtitle ?? ''

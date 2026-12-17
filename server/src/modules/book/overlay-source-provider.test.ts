@@ -107,7 +107,7 @@ describe('overlay source resolver seam', () => {
 
     await expect(t.service.syncFromAudioProgress(audioParams)).resolves.toBe(true);
     expect(resolver.resolveOverlaySource).toHaveBeenCalledWith(7, 5, [AUDIO, EPUB, INDEX]);
-    expect(mockBuildPlaylist).toHaveBeenCalledWith(INDEX.absolutePath, 5, INDEX.id);
+    expect(mockBuildPlaylist).toHaveBeenCalledWith(INDEX.absolutePath, 5, INDEX.id, { audioStoredElsewhere: true });
     expect(t.bookRepo.upsertSyncedEpubProgressIfNewer).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 7, fileId: EPUB.id, cfi: 'epubcfi(20-second)' }),
     );
@@ -129,7 +129,7 @@ describe('overlay source resolver seam', () => {
 
     await expect(t.service.syncFromAudioProgress(audioParams)).resolves.toBe(true);
     expect(resolver.resolveOverlaySource).not.toHaveBeenCalled();
-    expect(mockBuildPlaylist).toHaveBeenCalledWith(READ_ALONG.absolutePath, 5, READ_ALONG.id);
+    expect(mockBuildPlaylist).toHaveBeenCalledWith(READ_ALONG.absolutePath, 5, READ_ALONG.id, { audioStoredElsewhere: false });
   });
 
   it('passes the user to the resolver on the ebook to audio direction', async () => {

@@ -1,249 +1,58 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
-import { toast } from 'vue-sonner'
-import {
-  X,
-  FolderSync,
-  PackageOpen,
-  Mail,
-  ArrowRightLeft,
-  FileDown,
-  TriangleAlert,
-  BookOpenCheck,
-  Check,
-  ChevronDown,
-  Loader2,
-  PartyPopper,
-} from '@lucide/vue'
-import {
-  NOTIFICATION_TYPE_META,
-  NotificationSeverity,
-  NotificationType,
-  Permission,
-  type MonitoredFormat,
-  type NotificationItem,
-  type NotificationTypeMeta,
-} from '@bookorbit/types'
-import { usePermissions } from '@/features/auth/composables/usePermissions'
-import { requestMonitoredWork } from '@/features/monitored/api/monitored'
-import { monitoredErrorText } from '@/features/monitored/lib/api-error'
-import { dockDigestNotificationCopy } from '@/features/book-dock/lib/dock-digest-notification-copy'
-import { bulkRunNotificationCopy } from '@/features/jobs/lib/bulk-run-notification-copy'
-import { readAloudNotificationCopy } from '@/features/read-aloud/lib/read-aloud'
-import { storyGuideNotificationCopy } from '@/features/story-guide/lib/story-guide-notification-copy'
-import { useNotifications } from '../composables/useNotifications'
-import { NOTIFICATION_CATEGORY_ICONS } from '../lib/notification-category-groups'
-import { Button } from '@/components/ui/button'
+import { defineAsyncComponent } from 'vue'
+import { X } from '@lucide/vue'
+import type { NotificationItem } from '@bookorbit/types'
+import { useNotificationPresentation, type NotificationTone } from '../composables/useNotificationPresentation'
+import NotificationCount from './NotificationCount.vue'
+
+const MonitoredReleaseActions = defineAsyncComponent(() => import('@/features/monitored/components/MonitoredReleaseActions.vue'))
 
 const props = defineProps<{ notification: NotificationItem }>()
-const emit = defineEmits<{ read: [id: number]; dismiss: [id: number] }>()
+const emit = defineEmits<{ read: [id: number]; dismiss: [id: number]; navigate: [] }>()
 
-const router = useRouter()
-const { t, te } = useI18n()
-const { formatRelativeTime } = useNotifications()
+const ICON_CLASSES: Record<NotificationTone, string> = { error: 'text-destructive', warning: 'text-warning', success: 'text-success' }
 
-/** Types the client can phrase itself render in the reader's locale; the rest show the server's text. */
-const copy = computed(
-  () =>
-    readAloudNotificationCopy(props.notification, t, te) ??
-    bulkRunNotificationCopy(props.notification, t, te) ??
-    storyGuideNotificationCopy(props.notification, t) ??
-    dockDigestNotificationCopy(props.notification, t) ?? { title: props.notification.title, message: props.notification.message },
-)
+const { copy, icon, tone, time, follow } = useNotificationPresentation(() => props.notification)
 
-// Only types whose icon should differ from their category's. Everything else falls back to the
-// category icon, so a new type can never render as the wrong thing by being forgotten here.
-const TYPE_ICON_OVERRIDES: Partial<Record<NotificationItem['type'], typeof FolderSync>> = {
-  scan_completed: FolderSync,
-  scan_failed: FolderSync,
-  books_unavailable: TriangleAlert,
-  books_restored: BookOpenCheck,
-  book_dock_finalized: PackageOpen,
-  book_dock_finalized_with_errors: PackageOpen,
-  book_dock_digest: PackageOpen,
-  book_dock_digest_needs_review: PackageOpen,
-  email_sent: Mail,
-  email_failed: Mail,
-  migration_completed: ArrowRightLeft,
-  migration_failed: ArrowRightLeft,
-  file_write_back_completed: FileDown,
-  file_write_back_failed: FileDown,
-  file_rename_completed: FileDown,
-  file_rename_failed: FileDown,
-  monitored_release_available: PartyPopper,
-}
-
-const meta = computed(() => (NOTIFICATION_TYPE_META as Partial<Record<string, NotificationTypeMeta>>)[props.notification.type])
-const icon = computed(
-  () => TYPE_ICON_OVERRIDES[props.notification.type] ?? (meta.value ? NOTIFICATION_CATEGORY_ICONS[meta.value.category] : FolderSync),
-)
-const isFailed = computed(() => meta.value?.severity === NotificationSeverity.Error)
-const isWarning = computed(() => meta.value?.severity === NotificationSeverity.Warning)
-const relativeTime = computed(() => formatRelativeTime(props.notification.updatedAt))
-const occurrences = computed(() => props.notification.count)
-const { hasPermission } = usePermissions()
-const expanded = ref(false)
-// Roughly what one title line and two message lines hold in the sheet at phone width; shorter text
-// is never cut, so it gets no toggle and no footer row.
-const EXPAND_TITLE_CHARS = 40
-const EXPAND_MESSAGE_CHARS = 90
-const expandable = computed(() => copy.value.title.length > EXPAND_TITLE_CHARS || (copy.value.message?.length ?? 0) > EXPAND_MESSAGE_CHARS)
-const releaseRequest = computed(() => {
-  const meta = props.notification.meta
-  if (props.notification.type !== NotificationType.MonitoredReleaseAvailable || !hasPermission(Permission.BookRequestAccess)) return null
-  if (typeof meta?.workId !== 'string' || !Array.isArray(meta.formats)) return null
-  const formats = meta.formats.filter((format): format is MonitoredFormat => format === 'ebook' || format === 'audiobook')
-  return formats.length > 0 ? { workId: meta.workId, formats } : null
-})
-const requestStates = ref<Partial<Record<MonitoredFormat, 'pending' | 'requested'>>>({})
-const hasFooter = computed(() => releaseRequest.value !== null)
-
-function requestLabel(format: MonitoredFormat): string {
-  return format === 'ebook' ? t('notifications.request.ebook') : t('notifications.request.audiobook')
-}
-
-function handleToggleExpanded(e: Event) {
-  e.stopPropagation()
-  expanded.value = !expanded.value
-}
-
-async function handleRequest(e: Event, format: MonitoredFormat) {
-  e.stopPropagation()
-  const target = releaseRequest.value
-  if (target === null || requestStates.value[format]) return
-  requestStates.value = { ...requestStates.value, [format]: 'pending' }
-  try {
-    const work = await requestMonitoredWork(target.workId, { format, autoDownload: true })
-    requestStates.value = { ...requestStates.value, [format]: work.requestIds[format] !== undefined ? 'requested' : undefined }
-  } catch (cause) {
-    toast.error(monitoredErrorText(cause, t('notifications.requestFailed')))
-    requestStates.value = { ...requestStates.value, [format]: undefined }
-  }
-}
-
-// A cut-off item opens in place first; the tap after that is the one that leaves the sheet.
 function handleClick() {
-  if (!props.notification.read) {
-    emit('read', props.notification.id)
-  }
-  if (expandable.value && !expanded.value) {
-    expanded.value = true
-    return
-  }
-  const actionUrl = props.notification.actionUrl
-  const requestId = props.notification.meta?.requestId
-  if (actionUrl === '/requests' && typeof requestId === 'number' && props.notification.type.startsWith('book_request_')) {
-    const name = props.notification.type === NotificationType.BookRequestNeedsRelease ? 'book-request-releases' : 'book-request-detail'
-    router.push({ name, params: { id: requestId } })
-  } else if (actionUrl) {
-    if (actionUrl.startsWith('/')) {
-      router.push(actionUrl)
-    } else {
-      window.open(actionUrl, '_blank')
-    }
-  }
+  if (!props.notification.read) emit('read', props.notification.id)
+  if (follow()) emit('navigate')
 }
 
-function handleDismiss(e: Event) {
-  e.stopPropagation()
+function handleDismiss() {
   emit('dismiss', props.notification.id)
 }
 </script>
 
 <template>
-  <div class="group relative">
+  <div class="group relative" :class="notification.read ? '' : 'bg-primary/6'">
     <button
       type="button"
-      class="flex w-full cursor-pointer items-start gap-3 rounded-lg border px-3 py-3 pr-10 text-left transition-all hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      :class="[
-        notification.read
-          ? 'border-border/30 bg-muted/20 hover:border-border/50 hover:bg-muted/40'
-          : 'border-border/60 bg-card shadow-sm hover:bg-muted/30',
-        hasFooter ? 'pb-10' : '',
-        expandable ? 'min-h-15' : '',
-      ]"
+      class="flex w-full cursor-pointer items-start gap-2.5 px-4 py-2 text-start transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       @click="handleClick"
     >
-      <div class="relative mt-0.5 shrink-0">
-        <div
-          class="flex items-center justify-center rounded-lg p-1.5"
-          :class="isFailed ? 'bg-destructive/10' : isWarning ? 'bg-warning/10' : 'bg-success/10'"
-        >
-          <component :is="icon" :size="15" :class="isFailed ? 'text-destructive' : isWarning ? 'text-warning' : 'text-success'" />
-        </div>
-        <span v-if="!notification.read" class="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-primary ring-2 ring-background" />
-      </div>
-
-      <div class="min-w-0 flex-1">
-        <div class="flex items-start justify-between gap-2">
-          <p
-            class="text-sm leading-tight"
-            :class="[notification.read ? 'text-foreground' : 'font-semibold text-foreground', expanded ? 'break-words' : 'truncate']"
-          >
-            {{ copy.title }}
-          </p>
-          <div class="flex shrink-0 items-center gap-1.5">
-            <span
-              v-if="occurrences > 1"
-              class="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted-foreground"
-              :aria-label="$t('notifications.occurrences', { count: occurrences })"
-            >
-              {{ $t('notifications.occurrencesShort', { count: occurrences }) }}
-            </span>
-            <span class="text-[11px] text-muted-foreground">{{ relativeTime }}</span>
-          </div>
-        </div>
-        <p
-          v-if="copy.message"
-          class="mt-1 text-xs text-muted-foreground"
-          :class="
-            expanded ? 'break-words' : 'overflow-hidden text-ellipsis [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]'
-          "
-          data-testid="notification-message"
-        >
-          {{ copy.message }}
-        </p>
-      </div>
-    </button>
-
-    <!-- Outside the item's button, since a button may not nest inside another. -->
-    <div v-if="releaseRequest !== null" class="pointer-events-none absolute bottom-2 left-13 right-2 flex items-center gap-1">
-      <Button
-        v-for="format in releaseRequest.formats"
-        :key="format"
-        type="button"
-        variant="outline"
-        size="sm"
-        class="pointer-events-auto h-7 gap-1 px-2 text-xs"
-        :disabled="requestStates[format] !== undefined"
-        :data-testid="`notification-request-${format}`"
-        @click="handleRequest($event, format)"
+      <component :is="icon" :size="15" class="mt-0.5 shrink-0" :class="ICON_CLASSES[tone]" aria-hidden="true" />
+      <span class="min-w-0 flex-1 wrap-anywhere">
+        <span class="block text-[13.5px] leading-snug text-foreground" :class="notification.read ? 'font-medium' : 'font-semibold'">
+          <span v-if="!notification.read" class="sr-only">{{ $t('notifications.unread') }}</span>
+          {{ copy.title }}
+          <NotificationCount :count="notification.count" />
+        </span>
+        <span v-if="copy.message" class="mt-0.5 block text-[12.5px] leading-normal text-muted-foreground">{{ copy.message }}</span>
+      </span>
+      <span
+        class="min-w-7 shrink-0 whitespace-nowrap text-end text-[11.5px] text-muted-foreground group-focus-within:opacity-0 group-hover:opacity-0 pointer-coarse:me-8 pointer-coarse:group-focus-within:opacity-100 pointer-coarse:group-hover:opacity-100"
       >
-        <Loader2 v-if="requestStates[format] === 'pending'" :size="13" class="animate-spin" aria-hidden="true" />
-        <Check v-else-if="requestStates[format] === 'requested'" :size="13" aria-hidden="true" />
-        {{ requestStates[format] === 'requested' ? t('notifications.requested') : requestLabel(format) }}
-      </Button>
-    </div>
-
-    <button
-      v-if="expandable"
-      type="button"
-      class="absolute bottom-1 right-1 rounded-md p-1 text-muted-foreground transition-transform hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      :class="expanded ? 'rotate-180' : ''"
-      :aria-expanded="expanded"
-      :aria-label="expanded ? t('notifications.showLess') : t('notifications.showMore')"
-      data-testid="notification-expand"
-      @click="handleToggleExpanded"
-    >
-      <ChevronDown :size="14" aria-hidden="true" />
+        {{ time }}
+      </span>
     </button>
+
+    <MonitoredReleaseActions v-if="notification.type === 'monitored_release_available'" :notification="notification" />
 
     <button
       type="button"
       :aria-label="$t('notifications.dismiss')"
-      class="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
+      class="absolute end-2.5 top-1 grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 pointer-coarse:opacity-100"
       @click="handleDismiss"
     >
       <X :size="14" aria-hidden="true" />

@@ -24,6 +24,7 @@ import { useBookRequestVisibility } from '@/features/book-requests/composables/u
 import { useGlobalSearch } from '@/features/book/composables/useGlobalSearch'
 import { useCollections } from '@/features/collection/composables/useCollections'
 import { useLibraries } from '@/features/library/composables/useLibraries'
+import { seriesLocation } from '@/features/series/lib/series-location'
 import { searchSettingsNav, visibleSettingsNav } from '@/features/settings/lib/settings-nav'
 import { useSmartScopes } from '@/features/smart-scope/composables/useSmartScopes'
 import { useThemeStore } from '@/stores/theme'
@@ -563,7 +564,7 @@ export function useCommandPaletteResults(query: Ref<string>, tab: Ref<PaletteTab
       case 'author':
         return { name: 'author-detail', params: { id: item.author.id } }
       case 'series':
-        return { name: 'series-detail', params: { seriesId: item.series.id } }
+        return seriesLocation(item.series.id, item.series.kind)
       case 'place':
       case 'setting':
         return item.to

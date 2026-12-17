@@ -1,23 +1,30 @@
-// Fork: Absorb settings sync. Admin state for Settings › Fork.
+// Fork: Lectern settings sync. State for the admin section of Settings › Fork settings.
 import { ref } from 'vue'
 import type { AbsorbSettingsSyncAdminState } from '@bookorbit/types'
 
 import * as syncApi from '../api/absorb-settings-sync'
+import { useMyCopies } from './useMyCopies'
 
 export function useAbsorbSettingsSync() {
   const state = ref<AbsorbSettingsSyncAdminState | null>(null)
+  const mine = useMyCopies()
   const loading = ref(false)
   const acting = ref(false)
   const loadFailed = ref(false)
+  /** Counts reads and switch changes, so a read that a later one overtook is dropped. */
+  let request = 0
 
   async function load(): Promise<void> {
+    const current = ++request
     loading.value = state.value === null
     try {
-      state.value = await syncApi.fetchAbsorbSettingsSync()
+      const [loaded] = await Promise.all([syncApi.fetchAbsorbSettingsSync(), mine.load()])
+      if (current !== request) return
+      state.value = loaded
       loadFailed.value = false
     } catch {
       // Stale state stays on screen; the section says the refresh failed.
-      loadFailed.value = true
+      if (current === request) loadFailed.value = true
     } finally {
       loading.value = false
     }
@@ -39,7 +46,10 @@ export function useAbsorbSettingsSync() {
   async function setEnabled(enabled: boolean): Promise<boolean> {
     acting.value = true
     try {
-      state.value = await syncApi.updateAbsorbSettingsSync({ enabled })
+      const updated = await syncApi.updateAbsorbSettingsSync({ enabled })
+      request++
+      await mine.load()
+      state.value = updated
       return true
     } catch {
       return false
@@ -56,5 +66,5 @@ export function useAbsorbSettingsSync() {
     return act(() => syncApi.purgeAbsorbSettingsAll())
   }
 
-  return { state, loading, loadFailed, acting, load, setEnabled, purgeUser, purgeAll }
+  return { state, mine, loading, loadFailed, acting, load, setEnabled, purgeUser, purgeAll }
 }

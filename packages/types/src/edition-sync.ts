@@ -2,6 +2,7 @@ import type {
   ReadAloudDecisions,
   ReadAloudErrorCode,
   ReadAloudGranularity,
+  ReadAloudModel,
   ReadAloudReportSummary,
   ReadAloudWorkerHealth,
   ReadAloudWorkerRequest,
@@ -285,7 +286,7 @@ export interface EditionSyncProvenance {
   workerVersion: string | null;
   language: string;
   granularity: ReadAloudGranularity;
-  model: "quartznet15x5";
+  model: ReadAloudModel;
   epub: EditionSyncProvenanceFile & { chapterFingerprint?: string };
   audio: Array<EditionSyncProvenanceFile & { order: number; audioFingerprint?: string }>;
   sources: EditionSyncProvenanceSource[];

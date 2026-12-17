@@ -29,7 +29,6 @@ export const JOB_TYPES = [
   "cover-thumbnail-backfill",
   "audiobookshelf-sync",
   "whisper-alignment",
-  "story-guide-import",
 ] as const;
 export type JobType = (typeof JOB_TYPES)[number];
 

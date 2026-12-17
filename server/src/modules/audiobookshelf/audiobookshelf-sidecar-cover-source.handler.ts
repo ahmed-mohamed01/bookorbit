@@ -3,6 +3,7 @@ import { readFile, stat } from 'fs/promises';
 
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import type { CoverSource, CoverSourceHandler } from '../metadata/cover-source-handler';
+import { withoutPngText } from '../metadata/lib/cover';
 import { isDecodableImage } from './audiobookshelf-image.utils';
 
 const MAX_SIDECAR_COVER_BYTES = 20 * 1024 * 1024;
@@ -32,7 +33,7 @@ export class AudiobookshelfSidecarCoverSourceHandler implements CoverSourceHandl
         return null;
       }
 
-      return bytes;
+      return withoutPngText(bytes);
     } catch (error) {
       const errorClass = error instanceof Error ? error.name : 'Error';
       const errorMessage = sanitizeLogValue(error instanceof Error ? error.message : String(error));

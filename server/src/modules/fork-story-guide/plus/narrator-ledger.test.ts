@@ -784,6 +784,17 @@ it('passes narrator attribution and accepts the early world name in people, worl
   expect(summaries.requests[0].user).toContain(line);
 });
 
+it('keeps the narrator note in summaries of a book that is not in English', async () => {
+  const fixture = selfNamed();
+  await decide(fixture, known);
+  const ctx = fixture.context(() => '{"summary":"Warden cruza el muelle."}');
+  const spanish = { ...ctx, subject: { ...ctx.subject, text: { ...ctx.subject.text, language: 'es' } } };
+  await fixture.step('summaries').run(spanish, { id: 'c1' });
+  expect(ctx.requests[0].system).toContain('Write the summary in Spanish');
+  expect(ctx.requests[0].system).toContain('The passage notes authorize the specified names');
+  expect(ctx.requests[0].user).toContain("In this chapter, 'I' is Warden.");
+});
+
 it('grounds the attachment date and private name from the existing passage read', async () => {
   const prose = 'I heard the word Yalven. I told them my name was Yalven. I secretly called myself Fogspindle.';
   const fixture = book([[prose]], {}, {});
