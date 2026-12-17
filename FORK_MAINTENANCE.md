@@ -2162,6 +2162,7 @@ user on all routes.
 | `GET /api/v1/discover`                        | Records the view and returns visible picks, recent learning and the rating strip. |
 | `GET /api/v1/discover/awards`                 | Lists awards and their saved years, with counts for the reader.                   |
 | `GET /api/v1/discover/awards/:awardId/years`  | Returns years at or below optional `from`, up to `limit` (1 to 8, default 4).     |
+| `GET /api/v1/discover/library-awards`         | Returns the award mentions of each library book the reader can see, by book ID.   |
 | `POST /api/v1/discover/dismissals`            | Stores title, authors and an optional series name and returns the work key.       |
 | `DELETE /api/v1/discover/dismissals/:workKey` | Undoes that user's dismissal and returns 204, including on repeat.                |
 | `POST /api/v1/discover/likes`                 | Stores a liked work (as a dismissal is posted) and returns the work key.          |
@@ -2279,6 +2280,7 @@ not refreshed for 30 days is hidden. A failure reading them leaves the personal 
 | `award-detail-reuse.ts`     | Finds existing details for the same work in other awards.                                  |
 | `award-catalog.service.ts`  | Counts and pages the years each reader can see.                                            |
 | `award-mentions.service.ts` | Indexes the light catalog for work matching on response items.                             |
+| `library-awards.service.ts` | Answers `library-awards` for a reader's own books, for Lectern's book page.                |
 
 Award results come from `en.wikipedia.org`. It gets page names and a generic
 client name. Enabled metadata providers other than Goodreads get titles and authors. A candidate in another language
@@ -2420,6 +2422,13 @@ part of the summary key): a version bump fetches saved sources again in the back
 replaced the book's earlier summary, still on show until then, is rewritten once like any summary of
 earlier reviews. The warm-up's hourly plan reads saved sources with their review lists emptied in the
 database (`getManyEmptied`), since whether a book is due needs only its version and age.
+
+`library-awards` gives the awards of the reader's own books, which Discover items alone never carry. It
+starts from the award side: the catalog's authors go through the Discover ownership query 500 at a time,
+with the reader's libraries and content filters, and each book found is matched with the same work rules
+and order as `DiscoverItem.awards`, for every award whatever the reader's Discover settings. A dramatization,
+part, boxed set or companion is left out. Answers are kept in memory for five minutes per reader, libraries
+and filters, for at most 200 such keys, and a failed lookup answers 503 and is not kept.
 
 "What readers say" opens with one header (`DiscoverOpinionsSentiment.vue`, `lib/discover-opinions-header.ts`):
 the Audible average with stars (or, with only critics, the share positive), the share positive with

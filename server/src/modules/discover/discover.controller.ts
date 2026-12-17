@@ -5,12 +5,14 @@ import type {
   DiscoverBrowseResponse,
   DiscoverBrowseSettings,
   DiscoverHeaderPage,
+  DiscoverLibraryAwardsResponse,
   DiscoverOpinionsResponse,
   DiscoverResponse,
 } from '@bookorbit/types';
 
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { RequestUser } from '../../common/types/request-user';
+import { LibraryAwardsService } from './awards/library-awards.service';
 import { DiscoverBrowseService } from './browse/discover-browse.service';
 import { DiscoverService } from './discover.service';
 import { CreateDiscoverDismissalDto } from './dto/create-discover-dismissal.dto';
@@ -29,6 +31,7 @@ export class DiscoverController {
     private readonly discover: DiscoverService,
     private readonly opinionsService: DiscoverOpinionsService,
     private readonly discoverBrowse: DiscoverBrowseService,
+    private readonly libraryAwards: LibraryAwardsService,
   ) {}
 
   @Get('opinions')
@@ -64,6 +67,11 @@ export class DiscoverController {
   @Get('awards')
   awards(@CurrentUser() user: RequestUser): Promise<DiscoverAwardsResponse> {
     return this.discover.getAwards(user);
+  }
+
+  @Get('library-awards')
+  libraryAwardsForReader(@CurrentUser() user: RequestUser): Promise<DiscoverLibraryAwardsResponse> {
+    return this.libraryAwards.get(user);
   }
 
   @Get('awards/:awardId/years')

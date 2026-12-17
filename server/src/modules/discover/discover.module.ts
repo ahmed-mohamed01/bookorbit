@@ -14,6 +14,7 @@ import { AwardCatalogService } from './awards/award-catalog.service';
 import { AwardMatcherService } from './awards/award-matcher.service';
 import { DiscoverCoverCheck } from './pipeline/cover-check';
 import { AwardMentionsService } from './awards/award-mentions.service';
+import { LibraryAwardsService } from './awards/library-awards.service';
 import { AwardRefreshService } from './awards/award-refresh.service';
 import { AwardStoreRepository } from './awards/award-store.repository';
 import { WikipediaClient } from './awards/wikipedia.client';
@@ -106,6 +107,7 @@ import { DiscoverSchemaBootstrap } from './schema/discover-schema-bootstrap';
     DiscoverRefreshService,
     DiscoverOwnershipRepository,
     DiscoverOwnershipService,
+    LibraryAwardsService,
     AudibleSimilarClient,
     WikipediaClient,
     AwardMatcherService,

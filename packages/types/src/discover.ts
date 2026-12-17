@@ -165,6 +165,14 @@ export interface DiscoverAwardYearsResponse {
   years: DiscoverAwardYear[];
 }
 
+/**
+ * The awards of every library book the reader can see that has any, by book ID: the same mentions, in the same order, as a
+ * Discover item's `awards`, whatever the reader's Discover settings. A book with no award is left out.
+ */
+export interface DiscoverLibraryAwardsResponse {
+  books: Record<string, DiscoverAwardMention[]>;
+}
+
 /** A critic's review of a book: a Guardian review or an NPR staff write-up. */
 export interface DiscoverCriticReview {
   /** "npr" is a staff write-up from NPR's Books We Love; older servers send only "guardian". */

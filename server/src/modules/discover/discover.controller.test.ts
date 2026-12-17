@@ -3,6 +3,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { LibraryAwardsService } from './awards/library-awards.service';
 import { normalizeSettings } from './browse/browse-settings';
 import { DiscoverBrowseService } from './browse/discover-browse.service';
 import { DiscoverController } from './discover.controller';
@@ -23,6 +24,7 @@ describe('DiscoverController', () => {
     }),
   };
   const opinions = { get: vi.fn() };
+  const libraryAwards = { get: vi.fn() };
   const browse = { browse: vi.fn(), header: vi.fn(), getSettings: settings.get, saveSettings: settings.save };
   const service = {
     get: vi.fn(),
@@ -41,6 +43,7 @@ describe('DiscoverController', () => {
         { provide: DiscoverService, useValue: service },
         { provide: DiscoverOpinionsService, useValue: opinions },
         { provide: DiscoverBrowseService, useValue: browse },
+        { provide: LibraryAwardsService, useValue: libraryAwards },
       ],
     }).compile();
     app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
@@ -173,6 +176,15 @@ describe('DiscoverController', () => {
     const response = await app.inject({ method: 'GET', url: `/discover/awards/${path}` });
     expect(response.statusCode).toBe(400);
     expect(service.getAwardYears).not.toHaveBeenCalled();
+  });
+
+  it('returns the awards of the current reader’s own library books', async () => {
+    const books = { 12: [{ awardId: 'hugo', title: 'Hugo Award', category: 'Best Novel', year: 2026, result: 'winner' }] };
+    libraryAwards.get.mockResolvedValue({ books });
+    const response = await app.inject({ method: 'GET', url: '/discover/library-awards', headers: { 'x-test-reader': 'other' } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ books });
+    expect(libraryAwards.get).toHaveBeenCalledWith(otherUser);
   });
 
   it('returns the opinions response for a valid book and reader', async () => {
