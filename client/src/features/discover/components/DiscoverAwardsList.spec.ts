@@ -1,7 +1,15 @@
 import { mount, RouterLinkStub } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { DiscoverAwardMention } from '@bookorbit/types'
 import DiscoverAwardsList from './DiscoverAwardsList.vue'
+
+const resized = vi.hoisted(() => ({ callback: null as null | ((entries: { contentRect: { width: number } }[]) => void) }))
+vi.mock('@vueuse/core', async (original) => ({
+  ...(await original<typeof import('@vueuse/core')>()),
+  useResizeObserver: (_target: unknown, callback: typeof resized.callback) => {
+    resized.callback = callback
+  },
+}))
 
 const witchKing: DiscoverAwardMention[] = [
   { awardId: 'nebula', title: 'Nebula Award', category: 'Novel', year: 2024, result: 'nominee' },
@@ -47,11 +55,11 @@ describe('DiscoverAwardsList', () => {
     wrapper.unmount()
   })
 
-  it('shows six awards until asked for the rest', async () => {
+  it('shows one row of awards, five until measured, until asked for the rest', async () => {
     const many = Array.from({ length: 8 }, (_, index) => ({ ...witchKing[0]!, year: 2010 + index }))
     const wrapper = mountList(many)
     const toggle = wrapper.get('button')
-    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(6)
+    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(5)
     expect(toggle.text()).toBe('Show all 8')
     expect(toggle.attributes('aria-expanded')).toBe('false')
     expect(wrapper.find(`#${toggle.attributes('aria-controls')}`).element.tagName).toBe('UL')
@@ -60,12 +68,28 @@ describe('DiscoverAwardsList', () => {
     expect(toggle.text()).toBe('Less')
     expect(toggle.attributes('aria-expanded')).toBe('true')
     await toggle.trigger('click')
-    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(6)
+    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(5)
     wrapper.unmount()
   })
 
-  it('has no toggle for six awards or fewer', () => {
+  it.each([
+    { width: 300, shown: 2 },
+    { width: 311, shown: 3 },
+    { width: 520, shown: 5 },
+    { width: 620, shown: 6 },
+    { width: 50, shown: 1 },
+  ])('fits $shown awards on one row $width pixels wide', async ({ width, shown }) => {
+    const wrapper = mountList(Array.from({ length: 8 }, (_, index) => ({ ...witchKing[0]!, year: 2010 + index })))
+    resized.callback!([{ contentRect: { width } }])
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(shown)
+    wrapper.unmount()
+  })
+
+  it('has no toggle when every award fits on the row', async () => {
     const wrapper = mountList(Array.from({ length: 6 }, (_, index) => ({ ...witchKing[0]!, year: 2010 + index })))
+    resized.callback!([{ contentRect: { width: 620 } }])
+    await wrapper.vm.$nextTick()
     expect(wrapper.findAll('[data-award-entry]')).toHaveLength(6)
     expect(wrapper.find('button').exists()).toBe(false)
     wrapper.unmount()

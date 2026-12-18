@@ -22,13 +22,33 @@ describe('DiscoverBookDetails', () => {
       global: { stubs: { RouterLink: RouterLinkStub, SheetTitle: true, DiscoverCover: true, DiscoverBookAction: true, DiscoverOpinions: true } },
     })
     const medals = () => wrapper.findAll('[data-award-entry]').length
-    expect(medals()).toBe(6)
+    expect(medals()).toBe(5)
     await wrapper.get('button[aria-expanded="false"]').trigger('click')
     expect(medals()).toBe(8)
     await wrapper.setProps({ book: book('first') })
     expect(medals()).toBe(8)
     await wrapper.setProps({ book: book('second') })
-    expect(medals()).toBe(6)
+    expect(medals()).toBe(5)
     wrapper.unmount()
+  })
+  it('keeps only the lists in the line under the author when the medals name the awards', () => {
+    const mount_ = (awardsShown: DiscoverAwardMention[]) =>
+      mount(DiscoverBookDetails, {
+        props: {
+          book: { ...book('gods'), awards: awardsShown, sources: ['Hugo winner 2002', 'BSFA nominee 2002', 'NPR 2020'] } as DiscoverItem,
+          section,
+          canRequest: false,
+          busy: false,
+          pending: null,
+        },
+        global: { stubs: { RouterLink: RouterLinkStub, SheetTitle: true, DiscoverCover: true, DiscoverBookAction: true, DiscoverOpinions: true } },
+      })
+    const withMedals = mount_(awards)
+    expect(withMedals.text()).toContain('NPR 2020')
+    expect(withMedals.text()).not.toContain('Hugo winner 2002')
+    withMedals.unmount()
+    const without = mount_([])
+    expect(without.text()).toContain('Hugo winner 2002, BSFA nominee 2002')
+    without.unmount()
   })
 })

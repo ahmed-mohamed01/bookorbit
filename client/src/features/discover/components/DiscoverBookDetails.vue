@@ -14,6 +14,8 @@ import DiscoverBookAction from './DiscoverBookAction.vue'
 import DiscoverAwardsList from './DiscoverAwardsList.vue'
 import DiscoverOpinions from './DiscoverOpinions.vue'
 
+const AWARD_SOURCE = / (winner|nominee) \d{4}$/
+
 const props = defineProps<{ book: DiscoverItem; section: DiscoverSection; canRequest: boolean; busy: boolean; pending: string | null }>()
 const emit = defineEmits<{ request: [book: DiscoverItem]; dismiss: [book: DiscoverItem]; awardLink: [] }>()
 const { t } = useI18n()
@@ -23,9 +25,12 @@ const liked = computed(() => isLiked(props.book))
 const liking = ref(false)
 
 const authors = computed(() => authorsText(props.book.authors))
-const reason = computed(() => reasonText(props.book))
 const signals = computed(() => props.book.signals?.slice(0, 3).map(signalText).filter(Boolean) ?? [])
 const awards = computed(() => awardMentions(props.book))
+// The medals below name every award, so the line under the author keeps only the lists ("Hugo winner 2002" is a medal).
+const reason = computed(() =>
+  reasonText(awards.value.length ? { ...props.book, sources: props.book.sources?.filter((source) => !AWARD_SOURCE.test(source)) } : props.book),
+)
 const dismissible = computed(() => canDismiss(props.section, props.book))
 const longDescription = computed(() => isLongDescription(props.book.description))
 const descriptionOpen = ref(false)
