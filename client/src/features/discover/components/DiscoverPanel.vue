@@ -31,9 +31,9 @@ const emit = defineEmits<{
   awardLink: []
 }>()
 const { t } = useI18n()
-const { sectionTitle, sourceDescription } = useDiscoverLabels()
+const { sectionTitle, panelDescription } = useDiscoverLabels()
 const title = computed(() => (props.section ? sectionTitle(props.section) : ''))
-const source = computed(() => (props.section ? sourceDescription(props.section) : ''))
+const source = computed(() => (props.section ? panelDescription(props.section) : ''))
 const open = computed(() => Boolean(props.section && (props.detail || props.fromRow)))
 const heading = useTemplateRef<HTMLElement>('heading')
 const icon = computed(() =>
@@ -137,7 +137,7 @@ watch(open, (value) => {
               <ChevronLeft :size="15" class="shrink-0 rtl:rotate-180" aria-hidden="true" />
               <span class="truncate">{{ title }}</span>
             </button>
-            <span v-else class="flex-1 text-[13px] text-muted-foreground">{{ t('discover.bookDetailsPanel') }}</span>
+            <span v-else class="flex-1" />
           </template>
           <template v-else>
             <span class="grid size-9 shrink-0 place-items-center rounded-[9px] border border-primary/30 bg-primary/12 text-primary">

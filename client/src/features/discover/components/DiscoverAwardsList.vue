@@ -6,7 +6,7 @@ import type { DiscoverAwardMention } from '@bookorbit/types'
 import { useDiscoverLabels } from '../composables/useDiscoverLabels'
 import { awardIcon } from '../lib/discover-award-icons'
 import { awardLocation } from '../lib/discover-awards'
-import { awardTally, briefAwardName, sortAwardMentions } from '../lib/discover-award-list'
+import { briefAwardName, sortAwardMentions } from '../lib/discover-award-list'
 
 // Each award is w-24 with a gap-x-2 between: the folded list shows as many as fit on one row.
 const ENTRY_WIDTH = 96
@@ -45,12 +45,6 @@ const entries = computed(() =>
   }),
 )
 const shown = computed(() => (expanded.value ? entries.value : entries.value.slice(0, perRow.value)))
-const tally = computed(() => {
-  const { wins, nominations } = awardTally(props.awards)
-  return [wins && t('discover.awards.wins', { count: wins }), nominations && t('discover.awards.nominations', { count: nominations })]
-    .filter(Boolean)
-    .join(' · ')
-})
 
 function toggleExpanded() {
   expanded.value = !expanded.value
@@ -64,10 +58,8 @@ function handleAwardLink(event: MouseEvent) {
 
 <template>
   <section v-if="entries.length" class="mt-5">
-    <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-      <h3 class="text-sm font-semibold">{{ t('discover.awards.heading') }}</h3>
-      <span data-award-tally class="text-[13px] text-muted-foreground tabular-nums">{{ tally }}</span>
-    </div>
+    <!-- No wins and nominations tally: each medal says Winner or Nominee. -->
+    <h3 class="text-sm font-semibold">{{ t('discover.awards.heading') }}</h3>
     <ul :id="listId" ref="list" class="mt-3 flex flex-wrap justify-center gap-x-2 gap-y-5">
       <li
         v-for="{ awardId, name, label, icon, year, won, result, category } in shown"

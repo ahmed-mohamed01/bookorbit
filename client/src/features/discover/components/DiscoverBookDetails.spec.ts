@@ -51,4 +51,28 @@ describe('DiscoverBookDetails', () => {
     expect(without.text()).toContain('Hugo winner 2002, BSFA nominee 2002')
     without.unmount()
   })
+  it('says why once: no line under the author when Why this pick names the same book, and no Audible rating there', () => {
+    const wrapper = mount(DiscoverBookDetails, {
+      props: {
+        book: {
+          ...book('pick'),
+          awards: [],
+          reason: { kind: 'seeds', seedTitle: 'Dune', otherSeedCount: 2 },
+          signals: [
+            { kind: 'seeds', seedTitle: 'Dune', otherSeedCount: 2 },
+            { kind: 'rating', source: 'audible', average: 4.6, count: 12000 },
+          ],
+        } as DiscoverItem,
+        section,
+        canRequest: false,
+        busy: false,
+        pending: null,
+      },
+      global: { stubs: { RouterLink: RouterLinkStub, SheetTitle: true, DiscoverCover: true, DiscoverBookAction: true, DiscoverOpinions: true } },
+    })
+    expect(wrapper.text().match(/Like Dune/g)).toHaveLength(1)
+    expect(wrapper.text()).toContain('Like Dune and 2 others')
+    expect(wrapper.text()).not.toContain('on Audible')
+    wrapper.unmount()
+  })
 })

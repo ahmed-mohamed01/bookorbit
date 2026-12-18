@@ -86,7 +86,7 @@ describe('DiscoverHeaderView', () => {
     expect(api).toHaveBeenCalledWith(`${endpoint}?page=1`)
     expect(view.get('h1').text()).toBe(title)
     expect(view.findAllComponents(DiscoverIndexRow)).toHaveLength(38)
-    expect(view.find('[aria-label="Rows per page"]').exists()).toBe(false)
+    expect(view.find('[aria-label="Lists per page"]').exists()).toBe(false)
     expect(view.find('[data-discover-sources]').exists()).toBe(false)
 
     await view.get('[data-discover-work="Book 1"]').trigger('click')
@@ -100,9 +100,7 @@ describe('DiscoverHeaderView', () => {
 
   it('says in full where the books come from under the title, with More for an award', async () => {
     const { view } = await render()
-    const about = view.get('[data-discover-about]')
-    expect(about.text()).toBe('From NPR Books We Love 2025: picks by NPR staff and critics')
-    expect(about.classes()).not.toContain('line-clamp-2')
+    expect(view.find('[data-discover-about]').exists()).toBe(false)
 
     wrapper?.unmount()
     const summary = 'Chosen by working science fiction and fantasy writers.'

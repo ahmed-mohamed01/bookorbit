@@ -55,15 +55,8 @@ const view = computed(() => {
       value.rating !== null
         ? t('discover.sentiment.ratingLabel', { rating: oneDecimal(value.rating) })
         : percent && t('discover.sentiment.positiveShare', { percent }),
-    side: value.total
-      ? [
-          value.rating !== null ? t('discover.sentiment.positiveShare', { percent }) : t('discover.sentiment.positiveWord'),
-          value.ratings ? t('discover.sentiment.ratings', { count: value.ratings, shown: formatCompactNumber(value.ratings) }) : '',
-          value.toned ? t('discover.sentiment.criticCount', { count: value.toned }) : '',
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : '',
+    // How many rated and how many critics sit on the Listeners and Critics lines below, so the score line gives only the share.
+    side: value.total ? (value.rating !== null ? t('discover.sentiment.positiveShare', { percent }) : t('discover.sentiment.positiveWord')) : '',
     bar: value.total ? TONES.map((tone) => ({ tone, width: `${Math.round((value.counts[tone] / value.total) * 1000) / 10}%` })) : null,
     legend: value.total ? toneList(value.counts, false).join(' · ') : '',
     listeners: listeners

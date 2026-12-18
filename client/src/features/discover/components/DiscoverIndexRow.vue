@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { DiscoverItem, TableDensity } from '@bookorbit/types'
 import { useDiscoverSentimentLine } from '../composables/useDiscoverSentimentLine'
-import { useDiscoverLabels } from '../composables/useDiscoverLabels'
+import { useDiscoverLabels, type CardRow } from '../composables/useDiscoverLabels'
 import { isAwardWinner } from '../lib/discover-awards'
 import DiscoverBookAction from './DiscoverBookAction.vue'
 import DiscoverCover from './DiscoverCover.vue'
@@ -14,19 +14,21 @@ const props = defineProps<{
   eager?: boolean
   density: TableDensity
   showSentiment?: boolean
+  /** The row the book sits in, so its line leaves out what the row's heading already says. */
+  row?: CardRow
   canRequest: boolean
   busy: boolean
   pending: string | null
 }>()
 const emit = defineEmits<{ detail: [book: DiscoverItem, trigger: HTMLElement]; request: [book: DiscoverItem] }>()
 const { t } = useI18n()
-const { authorsText, reasonText, signalText } = useDiscoverLabels()
+const { authorsText, cardReason, rowGivesReason, signalText } = useDiscoverLabels()
 const authors = computed(() => authorsText(props.book.authors))
 const why = computed(() => {
   const { reason, signals } = props.book
   // Highly recommended names its awards and lists, which say more than the one result.
-  const text = reasonText(props.book, true)
-  if (text) return text
+  const text = cardReason(props.book, props.row)
+  if (text || rowGivesReason(props.book, props.row)) return text
   if (reason?.kind === 'award') return t(reason.result === 'winner' ? 'discover.winner' : 'discover.awards.nominee')
   return signals?.[0] ? signalText(signals[0]) : null
 })

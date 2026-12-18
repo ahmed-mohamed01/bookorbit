@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { DiscoverItem } from '@bookorbit/types'
 import { useDiscoverSentimentLine } from '../composables/useDiscoverSentimentLine'
-import { useDiscoverLabels } from '../composables/useDiscoverLabels'
+import { useDiscoverLabels, type CardRow } from '../composables/useDiscoverLabels'
 import { isAwardWinner } from '../lib/discover-awards'
 import DiscoverBookAction from './DiscoverBookAction.vue'
 import DiscoverCover from './DiscoverCover.vue'
@@ -13,6 +13,8 @@ const props = defineProps<{
   square?: boolean
   eager?: boolean
   showReason?: boolean
+  /** The row the card sits in, so its line leaves out what the row's heading already says. */
+  row?: CardRow
   showSentiment?: boolean
   canRequest: boolean
   busy: boolean
@@ -20,7 +22,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ detail: [book: DiscoverItem, trigger: HTMLElement]; request: [book: DiscoverItem] }>()
 const { t } = useI18n()
-const { authorsText, reasonText } = useDiscoverLabels()
+const { authorsText, cardReason } = useDiscoverLabels()
 const authors = computed(() => (props.book ? authorsText(props.book.authors) : ''))
 const winner = computed(() => !!props.book && isAwardWinner(props.book))
 const detailLabel = computed(() => {
@@ -28,7 +30,7 @@ const detailLabel = computed(() => {
   const label = t(winner.value ? 'discover.winnerDetails' : 'discover.bookDetails', { title: props.book.title })
   return props.book.read ? t('discover.picks.withRead', { label }) : label
 })
-const like = computed(() => (props.showReason && props.book ? reasonText(props.book, true) : null))
+const like = computed(() => (props.showReason && props.book ? cardReason(props.book, props.row) : null))
 
 const sentiment = useDiscoverSentimentLine(() => (props.showSentiment ? props.book?.sentiment : undefined), t)
 

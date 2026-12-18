@@ -29,15 +29,10 @@ const summaryNote = computed(() => {
   const { audibleReviews, criticReviews } = summary.value
   const audible = audibleReviews ? t('discover.opinions.audibleReviews', { count: audibleReviews }) : ''
   const critic = criticReviews ? t('discover.opinions.criticReviews', { count: criticReviews }) : ''
-  if (audible && critic) return withShown(t('discover.opinions.summaryNoteBoth', { audible, critic }), audibleReviews)
+  if (audible && critic) return t('discover.opinions.summaryNoteBoth', { audible, critic })
   const source = audible || critic
-  return source ? withShown(t('discover.opinions.summaryNote', { source }), audibleReviews) : ''
+  return source ? t('discover.opinions.summaryNote', { source }) : ''
 })
-// The summary reads a different number of Audible reviews than the list shows, so say how many are below.
-function withShown(note: string, audibleReviews: number): string {
-  const shown = readerReviews.value.length
-  return audibleReviews && shown && shown !== audibleReviews ? t('discover.opinions.summaryShown', { note, count: shown }) : note
-}
 // What is inside, so the closed row says whether opening it is worth it. Looking while loading, "none" when nothing came.
 const ratingCount = computed(() => readers.value?.count ?? audible.value?.count ?? 0)
 const contents = computed(() => {
@@ -53,8 +48,6 @@ const contents = computed(() => {
   if (line) return line
   return t(limited.value ? 'discover.opinions.limit' : 'discover.opinions.none')
 })
-// A status (looking, none, limit) rather than a list; the open body says it too, so the open row keeps only its space.
-const contentsIsStatus = computed(() => loading.value || !(summary.value || ratingCount.value || critics.value.length || readerReviews.value.length))
 const criticCards = computed(() =>
   critics.value.map((review) => {
     const year = new Date(review.publishedAt).getUTCFullYear()
@@ -68,7 +61,7 @@ const criticCards = computed(() =>
       source: t(isNpr ? 'discover.opinions.npr' : 'discover.opinions.guardian'),
       text: review.excerpt?.trim() || review.title,
       byline: review.byline?.trim() ? t('discover.opinions.by', { name: review.byline.trim() }) : '',
-      action: t(isNpr ? 'discover.opinions.readNpr' : 'discover.opinions.readGuardian'),
+      action: t('discover.opinions.readReview'),
       tone: review.tone ? { label: t(`discover.sentiment.tones.${review.tone}`), class: TONE_CLASSES[review.tone] } : null,
     }
   }),
@@ -106,12 +99,9 @@ function toggleReview(index: number) {
     >
       <span class="min-w-0">
         <span class="block text-sm font-semibold">{{ t('discover.opinions.title') }}</span>
-        <span
-          class="block text-xs text-muted-foreground"
-          :class="{ invisible: expanded && contentsIsStatus }"
-          :aria-hidden="expanded && contentsIsStatus ? 'true' : undefined"
-          >{{ contents }}</span
-        >
+        <span class="block text-xs text-muted-foreground" :class="{ invisible: expanded }" :aria-hidden="expanded ? 'true' : undefined">{{
+          contents
+        }}</span>
       </span>
       <ChevronDown :size="16" class="shrink-0 text-muted-foreground" :class="{ 'rotate-180': expanded }" aria-hidden="true" />
     </button>
@@ -144,7 +134,7 @@ function toggleReview(index: number) {
           <p v-if="answer?.summaryState === 'limit'" class="text-xs text-muted-foreground">{{ t('discover.opinions.limit') }}</p>
           <section v-if="criticCards.length" class="space-y-2">
             <h3 class="text-[13px] font-semibold text-muted-foreground">
-              {{ t('discover.sentiment.criticsHeading', { count: criticCards.length }) }}
+              {{ t('discover.opinions.criticsHeading') }}
             </h3>
             <a
               v-for="card in criticCards"

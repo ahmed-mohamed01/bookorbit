@@ -1,13 +1,5 @@
 import { useI18n } from 'vue-i18n'
-import type {
-  DiscoverAwardId,
-  DiscoverBrowseHeader,
-  DiscoverItem,
-  DiscoverLearned,
-  DiscoverSection,
-  DiscoverSignal,
-  DiscoverSource,
-} from '@bookorbit/types'
+import type { DiscoverAwardId, DiscoverBrowseHeader, DiscoverItem, DiscoverSection, DiscoverSignal, DiscoverSource } from '@bookorbit/types'
 import { formatConjunctionList, formatList, formatNumber } from '@/i18n/formatters'
 import { shelfAwardId } from '../lib/discover-awards'
 
@@ -36,6 +28,9 @@ const CATEGORY_TITLED: ReadonlySet<DiscoverAwardId> = new Set<DiscoverAwardId>([
   'audie_romance',
   'audie_history',
 ])
+
+/** The row a card sits in, so its line leaves out what the row's heading says. */
+export type CardRow = { kind: DiscoverBrowseHeader['kind']; title: string }
 
 export function useDiscoverLabels() {
   const { t } = useI18n({ useScope: 'global' })
@@ -89,13 +84,9 @@ export function useDiscoverLabels() {
         return t('discover.picks.header.topPicks')
       case 'award':
         return header.about ?? t('discover.picks.sourceFrom', { sources: t('discover.picks.sourceDetails.wikipedia') })
-      case 'list': {
-        if (header.source === 'guardian') return t('discover.picks.header.guardian')
-        if (header.source === 'hardcover') return t('discover.picks.header.hardcover')
-        if (header.source !== 'npr' && header.source !== 'goodreads') return ''
-        const name = t(`discover.picks.sourceDetails.${header.source === 'npr' ? 'npr' : 'goodreads_choice'}`)
-        return t(`discover.picks.header.${header.source}`, { list: header.year === null ? name : `${name} ${header.year}` })
-      }
+      // A list's own title already says where it comes from; only Hardcover's needs saying what it ranks.
+      case 'list':
+        return header.source === 'hardcover' ? t('discover.picks.header.hardcover') : ''
       case 'genre': {
         const sources = sourcesText({ ...header, kind: 'genre' })
         const genre = header.lane ? t(`discover.picks.lanes.${header.lane}`) : header.title
@@ -129,7 +120,7 @@ export function useDiscoverLabels() {
           return t('discover.picks.goodreadsSimilar', { title: signal.seedTitle })
         }
         return signal.otherSeedCount
-          ? t('discover.picks.similar', { title: signal.seedTitle, count: signal.otherSeedCount })
+          ? t('discover.likeOthers', { title: signal.seedTitle, count: signal.otherSeedCount })
           : t('discover.like', { title: signal.seedTitle })
       case 'list': {
         const { listTitle, year } = signal
@@ -150,14 +141,47 @@ export function useDiscoverLabels() {
     }
   }
 
-  function learnedText(events: DiscoverLearned[] = []): string {
-    if (!events.length) return ''
-    const entries = events
-      .slice(0, 3)
-      .map(({ kind, title, rating }) =>
-        t(`discover.picks.events.${kind}`, { title, rating: rating === undefined ? '' : formatNumber(rating) }).trim(),
-      )
-    return t('discover.picks.learned', { events: entries.join(', ') }) + (events.length > 3 ? '…' : '')
+  /**
+   * A row's source tag, or '' when it would repeat the row: an award row's source is where the data was found, not news to a
+   * reader, and a tag whose brand the title or the line under it already names ("Goodreads lists" beside "Goodreads shelf:
+   * Fantasy", "Audible + Goodreads" above "From what Audible listeners and Goodreads readers...") says nothing new.
+   */
+  function rowSourceTag(header: Pick<DiscoverBrowseHeader, 'kind'>, source: string, ...shown: string[]): string {
+    if (header.kind === 'award') return ''
+    const text = shown.join(' ')
+    const named = (part: string) => {
+      const brand = part.split(' ')[0] ?? part
+      return new RegExp(`(^|[^\\p{L}\\p{N}])${brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'iu').test(text)
+    }
+    return !source || source.split(' + ').every(named) ? '' : source
+  }
+
+  /**
+   * The short line under a book in a row. A reason the row's heading already gives is left out: every book in a list's row is
+   * on that list, so it says only what else names the book, and under "Because you finished Dune" each "Like Dune" is dropped.
+   */
+  function cardReason(book: DiscoverItem, row?: CardRow): string | null {
+    const reason = book.reason
+    if (!row || book.sources?.some((source) => source.trim())) return reasonText(book, true)
+    if (row.kind === 'list' && reason?.kind === 'list') {
+      return reason.otherListCount ? t('discover.picks.alsoOnLists', { count: reason.otherListCount }) : null
+    }
+    if (row.kind === 'because_you_read' && reason?.kind === 'seeds' && !!reason.seedTitle && row.title.endsWith(reason.seedTitle)) return null
+    return reasonText(book, true)
+  }
+
+  /** True when the row's heading already gives the book's reason, so nothing else should stand in for it either. */
+  function rowGivesReason(book: DiscoverItem, row?: CardRow): boolean {
+    const reason = book.reason
+    if (!row || book.sources?.some((source) => source.trim())) return false
+    return (row.kind === 'list' && reason?.kind === 'list') || (row.kind === 'because_you_read' && reason?.kind === 'seeds')
+  }
+
+  /** The panel's line under its title. A list's or award's title already names it, so only Hardcover's says what it ranks. */
+  function panelDescription(section: DiscoverSection): string {
+    if (section.kind === 'award') return ''
+    if (section.kind === 'list') return section.sources?.includes('hardcover') ? t('discover.picks.header.hardcover') : ''
+    return sourceDescription(section)
   }
 
   return {
@@ -168,7 +192,10 @@ export function useDiscoverLabels() {
     headerDescription,
     reasonText,
     signalText,
-    learnedText,
+    rowSourceTag,
+    cardReason,
+    rowGivesReason,
+    panelDescription,
     authorsText: formatConjunctionList,
   }
 }

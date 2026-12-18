@@ -51,7 +51,7 @@ describe('DiscoverBrowseBar', () => {
     await flushPromises()
     expect(wrapper.get('[data-browse-grow]').classes()).toContain('md:max-w-md')
     const tabs = () => wrapper.get('[data-discover-sources]').findAll('button')
-    expect(tabs().map((tab) => tab.text())).toEqual(['For you', 'Top picks', 'NPR', 'Goodreads', 'Guardian', 'Awards'])
+    expect(tabs().map((tab) => tab.text())).toEqual(['For you', 'Highly recommended', 'NPR', 'Goodreads', 'Guardian', 'Awards'])
     expect(tabs()[0]?.attributes('aria-pressed')).toBe('true')
     await tabs()[0]?.trigger('click')
     expect(wrapper.emitted('toggleSource')).toEqual([['for_you']])
@@ -70,16 +70,16 @@ describe('DiscoverBrowseBar', () => {
     switches[1]?.click()
     expect(wrapper.emitted('toggleAward')).toEqual([['nebula']])
 
-    await wrapper.get('button[aria-label="Rows per page"]').trigger('click')
+    await wrapper.get('button[aria-label="Lists per page"]').trigger('click')
     await flushPromises()
-    const pageSizes = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"][aria-label="Rows per page"] button')]
+    const pageSizes = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"][aria-label="Lists per page"] button')]
     expect(pageSizes.map((size) => size.textContent?.trim())).toEqual(['10', '20', '50'])
     expect(pageSizes[1]?.getAttribute('aria-pressed')).toBe('true')
     pageSizes[2]?.click()
     expect(wrapper.emitted('pageSize')).toEqual([[50]])
 
     await wrapper.setProps({ offered: { sources: sources.filter((source) => source !== 'guardian'), awards: ['hugo'] } })
-    expect(tabs().map((tab) => tab.text())).toEqual(['For you', 'Top picks', 'NPR', 'Goodreads', 'Awards'])
+    expect(tabs().map((tab) => tab.text())).toEqual(['For you', 'Highly recommended', 'NPR', 'Goodreads', 'Awards'])
     await wrapper.setProps({ settings: { sourcesOff: ['awards'], awardsOff: [], libraryId: null, pageSize: 20 } })
     expect(awardsTab().attributes('aria-label')).toBe('Awards: off')
     expect(awardsTab().classes()).not.toContain('bg-surface-4')

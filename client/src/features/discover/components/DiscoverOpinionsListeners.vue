@@ -48,7 +48,8 @@ const cards = computed(() =>
       index,
       meta: meta.filter(Boolean).join(' · '),
       long: review.body.length > LONG_BODY,
-      tag: t(review.kind === 'critical' ? 'discover.opinions.critical' : 'discover.opinions.helpful'),
+      // The filter already names both kinds; only the minority, critical reviews, needs a tag.
+      tag: review.kind === 'critical' && filter.value === 'all' ? t('discover.opinions.critical') : '',
       bodyId: `${contentId}-review-${index}`,
     }
   }),
@@ -63,7 +64,7 @@ function pick(value: Filter) {
 <template>
   <section class="space-y-2">
     <h3 class="text-[13px] font-semibold text-muted-foreground">
-      {{ t('discover.sentiment.listenersHeading', { shown: cards.length, total: pool.length }) }}
+      {{ t('discover.opinions.listenersHeading') }}
     </h3>
     <div v-if="filters.length" role="group" :aria-label="t('discover.sentiment.filter')" class="flex overflow-hidden rounded-md border border-border">
       <button
@@ -84,7 +85,7 @@ function pick(value: Filter) {
     <article v-for="card in cards" :key="card.index" class="flex flex-col gap-2 rounded-md border border-border px-3 py-3">
       <div class="flex items-center justify-between gap-2">
         <PersonalRatingStars :rating="card.review.rating" :size="14" />
-        <span class="text-xs" :class="card.review.kind === 'critical' ? 'text-warning' : 'text-muted-foreground'">{{ card.tag }}</span>
+        <span v-if="card.tag" class="text-xs text-warning">{{ card.tag }}</span>
       </div>
       <h4 class="text-sm leading-snug font-semibold wrap-anywhere">{{ card.review.title }}</h4>
       <p

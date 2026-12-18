@@ -28,15 +28,18 @@ const emit = defineEmits<{
   request: [book: DiscoverItem]
 }>()
 const { t } = useI18n()
-const { sectionTitle, sourceLabel, headerDescription, awardShortTitle } = useDiscoverLabels()
+const { sectionTitle, sourceLabel, headerDescription, awardShortTitle, rowSourceTag, cardReason } = useDiscoverLabels()
 const headingId = useId()
 const sourceId = useId()
 const section = computed(() => ({ ...props.header, kind: props.header.kind === 'highly_recommended' ? ('list' as const) : props.header.kind }))
 const title = computed(() => sectionTitle(section.value))
-const source = computed(() => sourceLabel(section.value) || t(`discover.browse.sources.${props.header.source}`))
+const cardRow = computed(() => ({ kind: props.header.kind, title: props.header.title }))
 const square = computed(() => usesSquareCover(section.value.kind))
-const showSource = computed(() => source.value !== title.value)
 const about = computed(() => headerDescription(props.header))
+const source = computed(() =>
+  rowSourceTag(props.header, sourceLabel(section.value) || t(`discover.browse.sources.${props.header.source}`), title.value, about.value),
+)
+const showSource = computed(() => Boolean(source.value))
 const awardName = computed(() => (props.header.awardId ? awardShortTitle(props.header.awardId, title.value) : title.value))
 const rail = useTemplateRef<HTMLElement>('rail')
 const { width } = useElementSize(rail)
@@ -46,6 +49,8 @@ const visibleCount = computed(() => {
   return Math.min(8, Math.floor((width.value + props.gridGap) / (coverWidth.value + props.gridGap)))
 })
 const shown = computed(() => props.header.items.slice(0, visibleCount.value))
+// The reason line keeps one height across the row, but only when some card has a reason to show.
+const showReason = computed(() => shown.value.some((book) => cardReason(book, cardRow.value)))
 const showAll = computed(() => headerLocation(props.header))
 
 function handleRow(event: MouseEvent) {
@@ -77,9 +82,6 @@ function handleRequest(book: DiscoverItem) {
       </button>
       <span v-if="showSource" :id="sourceId" class="max-w-[35%] shrink-0 truncate text-[11px] text-muted-foreground">{{ source }}</span>
       <span class="h-px flex-1 bg-border" />
-      <span data-discover-total aria-hidden="true" class="text-[10.5px] font-bold text-muted-foreground tabular-nums">{{
-        formatNumber(header.total)
-      }}</span>
     </h2>
     <!-- More sits beside the clamped text, so a long summary or large text can never hide it. -->
     <div v-if="about" data-discover-about class="-mt-1 mb-2 flex max-w-prose items-end gap-1.5 text-xs text-muted-foreground">
@@ -100,7 +102,8 @@ function handleRequest(book: DiscoverItem) {
         :book="book"
         :square="square"
         :eager="eager"
-        show-reason
+        :show-reason="showReason"
+        :row="cardRow"
         :show-sentiment="header.kind === 'highly_recommended'"
         :style="{ width: `${coverWidth}px` }"
         :can-request="canRequest"
@@ -118,6 +121,7 @@ function handleRequest(book: DiscoverItem) {
         :square="square"
         :eager="eager"
         :density="rowDensity"
+        :row="cardRow"
         :show-sentiment="header.kind === 'highly_recommended'"
         :can-request="canRequest"
         :busy="busy"

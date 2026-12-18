@@ -13,7 +13,7 @@ export function useDiscoverSentimentLine(
       value.readersPositive === null
         ? ''
         : t('discover.browse.readers', {
-            label: t('discover.sentiment.readers'),
+            label: t('discover.sentiment.listeners'),
             percent: formatPercent(value.readersPositive / 100),
           })
     const critics =

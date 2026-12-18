@@ -25,12 +25,27 @@ const liked = computed(() => isLiked(props.book))
 const liking = ref(false)
 
 const authors = computed(() => authorsText(props.book.authors))
-const signals = computed(() => props.book.signals?.slice(0, 3).map(signalText).filter(Boolean) ?? [])
-const awards = computed(() => awardMentions(props.book))
-// The medals below name every award, so the line under the author keeps only the lists ("Hugo winner 2002" is a medal).
-const reason = computed(() =>
-  reasonText(awards.value.length ? { ...props.book, sources: props.book.sources?.filter((source) => !AWARD_SOURCE.test(source)) } : props.book),
+// The Audible rating leads What readers say below, so Why this pick leaves it out.
+const signals = computed(
+  () =>
+    props.book.signals
+      ?.filter((signal) => signal.kind !== 'rating')
+      .slice(0, 3)
+      .map(signalText)
+      .filter(Boolean) ?? [],
 )
+const awards = computed(() => awardMentions(props.book))
+// Left out when Why this pick already names the same book or list; the medals below name every award, so it keeps only the lists.
+const reason = computed(() => {
+  const { reason: why, signals: lines } = props.book
+  const told = lines?.some(
+    (signal) =>
+      (why?.kind === 'seeds' && signal.kind === 'seeds' && signal.seedTitle === why.seedTitle) ||
+      (why?.kind === 'list' && !why.otherListCount && signal.kind === 'list' && signal.listTitle === why.listTitle),
+  )
+  if (told && !props.book.sources?.some((source) => source.trim())) return null
+  return reasonText(awards.value.length ? { ...props.book, sources: props.book.sources?.filter((source) => !AWARD_SOURCE.test(source)) } : props.book)
+})
 const dismissible = computed(() => canDismiss(props.section, props.book))
 const longDescription = computed(() => isLongDescription(props.book.description))
 const descriptionOpen = ref(false)

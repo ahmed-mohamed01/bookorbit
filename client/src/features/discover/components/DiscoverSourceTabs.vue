@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Check } from '@lucide/vue'
 import type { DiscoverAwardId, DiscoverBrowseSettings, DiscoverBrowseSource } from '@bookorbit/types'
 import { segmentItem, segmentTrack } from '@/components/browse-header/browse-header'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -59,9 +60,7 @@ function handleAward(award: DiscoverAwardId) {
             @click="handleAward(award)"
           >
             {{ t(`discover.browse.awards.${award}`) }}
-            <span class="rounded-sm border border-border px-1.5 text-xs text-muted-foreground" aria-hidden="true">
-              {{ t(awardEnabled(award) ? 'discover.browse.on' : 'discover.browse.off') }}
-            </span>
+            <Check v-if="awardEnabled(award)" :size="15" class="shrink-0 text-primary" aria-hidden="true" />
           </button>
         </PopoverContent>
       </Popover>

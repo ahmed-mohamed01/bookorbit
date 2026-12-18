@@ -20,7 +20,7 @@ const emit = defineEmits<{
   requestAll: []
 }>()
 const { t } = useI18n()
-const { authorsText, reasonText } = useDiscoverLabels()
+const { authorsText, cardReason } = useDiscoverLabels()
 const options = [
   { id: 'all', icon: BookOpen },
   { id: 'available', icon: WandSparkles },
@@ -37,12 +37,6 @@ const square = computed(() => usesSquareCover(props.section.kind))
 const awardId = computed(() => (props.section.kind === 'award' ? shelfAwardId(props.section.id) : null))
 const total = computed(() => Math.max(props.total ?? 0, props.section.items.length))
 const partial = computed(() => total.value > props.section.items.length)
-const countsText = computed(() => {
-  const values = { count: counts.value.all, owned: formatNumber(counts.value.owned), requested: formatNumber(counts.value.requested) }
-  return partial.value
-    ? t('discover.rowCountsPartial', { ...values, count: formatNumber(counts.value.all), total: formatNumber(total.value) })
-    : t('discover.rowCounts', values)
-})
 const showAll = computed(() => (partial.value && !awardId.value ? headerLocation(props.section) : null))
 const sourceUrl = computed(() => (props.section.kind === 'list' ? httpsUrl(props.section.sourceUrl)?.href : undefined))
 const books = computed(() =>
@@ -52,7 +46,7 @@ const books = computed(() =>
       book,
       authors: authorsText(book.authors),
       winner: book.reason?.kind === 'award' && book.reason.result === 'winner',
-      like: isPersonalSection(props.section.kind) ? reasonText(book, true) : null,
+      like: isPersonalSection(props.section.kind) ? cardReason(book, { kind: props.section.kind, title: props.section.title }) : null,
     })),
 )
 
@@ -82,10 +76,8 @@ function handleRequestAll() {
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
     <div class="border-b border-border px-5 pb-4">
-      <p class="text-[13px] text-muted-foreground tabular-nums">
-        {{ countsText }}
-      </p>
-      <div class="mt-4 flex flex-wrap items-center gap-2">
+      <!-- No count line: Show all, the Request button and the filter menu each carry their own number. -->
+      <div class="flex flex-wrap items-center gap-2">
         <RouterLink
           v-if="awardId"
           :to="awardLocation(awardId)"

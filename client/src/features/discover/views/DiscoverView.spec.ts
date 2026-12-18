@@ -282,7 +282,7 @@ describe('Discover page', () => {
       '4.9Rated 4.9 out of 5Listeners4.9(319K ratings)Critics1 review',
       summaryPoints.join(''),
       'AI summary of 8 Audible reviews and 2 critic reviews',
-      `Critics · 1The GuardianDecember 2026${guardianReview.title}Read the review`,
+      `CriticsThe GuardianDecember 2026${guardianReview.title}Read the review`,
     ])
     const audible = panel.querySelector<HTMLAnchorElement>('a')!
     expect(audible.textContent).toBe('AI summary of 8 Audible reviews and 2 critic reviews')
@@ -384,7 +384,7 @@ describe('Discover page', () => {
     expect(nprCard?.textContent).not.toContain('December')
     expect(nprCard?.textContent).toContain('A funny, big-hearted space story.')
     expect(nprCard?.textContent).toContain('by Jane Doe')
-    expect(nprCard?.textContent).toContain('Read on NPR')
+    expect(nprCard?.textContent).toContain('Read the review')
     expect(nprCard?.querySelector('p, .line-clamp-3')).not.toBeNull()
     expect(panel().textContent).toContain('Critics')
   })
@@ -399,7 +399,7 @@ describe('Discover page', () => {
     expect(panel().textContent).toContain('Listeners on Audible')
     const cards = [...panel().querySelectorAll('article')]
     expect(cards).toHaveLength(2)
-    expect(cards[0]?.textContent).toContain('Most helpful')
+    expect(cards[0]?.textContent).not.toContain('Most helpful')
     expect(cards[0]?.textContent).toContain('Best in years')
     expect(cards[0]?.textContent).toContain('Story 4 · Narration 5 · May 2021')
     expect(cards[1]?.textContent).toContain('Most critical')
@@ -833,7 +833,8 @@ describe('Discover page', () => {
     unmount()
     const updated = render()
     expect(updated.findAll('article').map((card) => card.find('p').text())).toEqual(['Fresh', 'Emma', 'Nova'])
-    expect(updated.get('h2 [id]').text()).toBe('Audible')
+    // The line under the heading already names Audible, so no Audible tag beside it.
+    expect(updated.find('h2 [id]').exists()).toBe(false)
     await flushPromises()
   })
 
@@ -909,7 +910,7 @@ describe('Discover page', () => {
     const detailOpener = button('Details for Nova', panel)
     await click(detailOpener)
     expect(document.activeElement).toBe(sheet().querySelector('h2'))
-    expect(sheet().textContent).toContain('Like Dune and 2 other books')
+    expect(sheet().textContent).toContain('Like Dune and 2 others')
     expect(sheet().textContent).toContain('The Cradle Series, book 2')
     expect(sheet().textContent).toContain('A space opera.')
     document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
@@ -1009,7 +1010,8 @@ describe('Discover requests', () => {
     await flushPromises()
     await click(button('For you, 300 books'))
     const panel = sheet()
-    expect(panel.textContent).toContain('2 of 300 books shown, 0 in your library, 0 requested')
+    // Show all carries the total, so there is no count sentence above it.
+    expect(panel.textContent).not.toContain('books shown')
     const showAll = page.findAllComponents(RouterLinkStub).find((link) => link.text().includes('Show all 300'))
     expect(showAll?.props('to')).toBe(`/discover/list/${base.pinned[0].id}`)
   })
@@ -1020,7 +1022,7 @@ describe('Discover requests', () => {
     const panel = await openRow()
     await selectFilter('To request')
     await click(button('Request Nova, ebook and audiobook', panel))
-    expect(panel.textContent).toContain('2 books, 0 in your library, 1 requested')
+    expect(panel.textContent).toContain('Request 1')
     expect(button('Details for Nova', panel)).toBeDefined()
     expect(panel.textContent).toContain('Requested')
     await selectFilter('To request')
@@ -1259,11 +1261,11 @@ describe('Discover dismissals', () => {
 describe('Discover recommendations', () => {
   const listReason = { kind: 'list', listTitle: 'NPR Books We Love 2026', otherListCount: 2 } as const
   const list = {
-    ...shelf('npr', [pick('Collected', { authors: ['An Author'], year: 2024, reason: listReason })], 'list', 'NPR picks'),
+    ...shelf('npr', [pick('Collected', { authors: ['An Author'], year: 2024, reason: listReason })], 'list', 'Staff picks'),
     sourceUrl: 'https://apps.npr.example/books',
   }
 
-  it.each<{ section: DiscoverSection; label: string; description: string }>([
+  it.each<{ section: DiscoverSection; label: string; description: string | null }>([
     {
       section: { ...picks, sources: ['audible', 'future_source' as DiscoverSource, 'goodreads'] },
       label: 'Audible + Goodreads',
@@ -1282,27 +1284,27 @@ describe('Discover recommendations', () => {
     {
       section: { ...list, sources: ['npr'] },
       label: 'NPR',
-      description: 'From NPR Books We Love',
+      description: null,
     },
     {
       section: { ...list, sources: ['goodreads_choice'] },
       label: 'Goodreads Choice',
-      description: 'From the Goodreads Choice Awards',
+      description: null,
     },
     {
       section: { ...list, sources: ['goodreads_shelf'] },
       label: 'Goodreads lists',
-      description: 'From Goodreads lists',
+      description: null,
     },
     {
       section: { ...list, sources: ['guardian'] },
       label: 'Guardian',
-      description: 'From The Guardian’s book lists',
+      description: null,
     },
     {
       section: { ...award, sources: ['wikipedia'] },
       label: 'Wikipedia',
-      description: "From Wikipedia's award lists",
+      description: null,
     },
   ])('attributes the $label shelf in its header and panel', async ({ section, label, description }) => {
     answer = response([section])
@@ -1310,15 +1312,19 @@ describe('Discover recommendations', () => {
     await flushPromises()
 
     const row = page.get('[data-discover-row]')
-    const source = page.get('h2 [id]')
-    expect(source.text()).toBe(label)
-    expect(page.get('[data-discover-total]').text()).toBe(String(section.items.length))
-    expect(row.attributes('aria-describedby')).toBe(source.attributes('id'))
+    // A list tag shows when the title does not name it; the line under a personal row names its sources, and an award's
+    // source is only where the data was found.
+    const tagged = section.kind === 'list'
+    const source = page.find('h2 [id]')
+    expect(source.exists() ? source.text() : null).toBe(tagged ? label : null)
+    expect(row.attributes('aria-describedby')).toBe(tagged ? source.attributes('id') : undefined)
+    expect(page.find('[data-discover-total]').exists()).toBe(false)
 
     await click(row.element as HTMLButtonElement)
     const line = sheet().querySelector('[data-slot="sheet-title"] + [data-slot="sheet-description"]')
-    expect(line?.textContent).toBe(description)
-    expect(line?.classList.contains('sr-only')).toBe(false)
+    // A list's or award's title already names it, so its panel line is left to screen readers.
+    expect(line?.textContent).toBe(description ?? 'Discover shelf')
+    expect(line?.classList.contains('sr-only')).toBe(description === null)
     expect(sheet().getAttribute('aria-describedby')).toBe(line?.id)
     const href = section.sourceUrl ? sheet().querySelector('a')?.getAttribute('href') : undefined
     expect(href).toBe(section.sourceUrl)
@@ -1355,7 +1361,7 @@ describe('Discover recommendations', () => {
     await click(button('Details for Nova', sheet()))
     expect(button('Not interested in Nova', sheet())).toBeDefined()
     await click(button('Close', sheet()))
-    await click(button('NPR picks, 1 book'))
+    await click(button('Staff picks, 1 book'))
     expect(sheet().querySelector('a')?.getAttribute('href')).toBe(list.sourceUrl)
     expect(sheet().textContent).toContain('An Author')
     expect(sheet().textContent).not.toContain('2024')
@@ -1386,7 +1392,7 @@ describe('Discover recommendations', () => {
     expect(row.find('[aria-label="Request Seen, ebook and audiobook"]').exists()).toBe(true)
     expect(row.find('[aria-label="Open Kept"]').exists()).toBe(true)
     expect(row.find('[aria-label="Request Kept, ebook and audiobook"]').exists()).toBe(false)
-    await click(button('NPR picks, 3 books'))
+    await click(button('Staff picks, 3 books'))
     expect([...sheet().querySelectorAll('[data-discover-read]')].map((mark) => mark.textContent?.trim())).toEqual(['Read', 'Read'])
     expect(sheet().querySelector('[aria-label="Details for Kept, read"]')).not.toBeNull()
     expect(sheet().querySelector('[aria-label="Request Seen, ebook and audiobook"]')).not.toBeNull()
@@ -1396,7 +1402,7 @@ describe('Discover recommendations', () => {
     answer = response([{ ...list, sourceUrl }])
     render()
     await flushPromises()
-    await click(button('NPR picks, 1 book'))
+    await click(button('Staff picks, 1 book'))
     expect(sheet().textContent).not.toContain('View source list')
   })
 
@@ -1423,11 +1429,13 @@ describe('Discover recommendations', () => {
     expect([...sheet().querySelectorAll('li')].map((line) => line.textContent)).toEqual([
       'Like Cradle and 2 others',
       'NPR Books We Love 2026',
-      '4.7 on Audible, 31k ratings',
+      'Fits your fantasy reading',
     ])
+    expect(sheet().textContent).not.toContain('on Audible')
     await click(button('Close', sheet()))
     await click(button('Details for Genre'))
     expect(sheet().textContent).toContain('Fits your LitRPG reading')
+    // Why this pick does not name the list, so the line under the author still does.
     expect(sheet().textContent).toContain('NPR Books We Love 2026')
     expect(sheet().textContent).not.toContain('other list')
     for (const title of ['Old', 'Empty']) {
@@ -1597,8 +1605,8 @@ describe('Discover opinions sentiment and listener filter', () => {
     const score = line(panel, 'score')!
     expect(score.querySelector('.text-3xl')?.textContent).toBe('4.6')
     expect(score.querySelector('.sr-only')?.textContent).toBe('Rated 4.6 out of 5')
-    // 4,998 / 407 / 407 listeners worked out from the shares, plus 2 positive and 1 mixed critic.
-    expect(score.textContent).toContain('86% positive · 5.8K ratings · 3 critics')
+    // The counts sit on the Listeners and Critics lines, so the score line gives only the share.
+    expect(score.textContent).toBe('4.6Rated 4.6 out of 586% positive')
     const split = line(panel, 'split')!
     expect(barWidths(split)).toEqual(['86%', '7%', '7%'])
     expect([...split.querySelectorAll('[aria-hidden="true"] > span')].map((part) => part.className)).toEqual([
@@ -1619,7 +1627,7 @@ describe('Discover opinions sentiment and listener filter', () => {
     const tones = cards.map((card) => card.querySelector('[data-tone]'))
     expect(tones.map((tone) => tone?.textContent)).toEqual(['Positive', 'Positive', 'Mixed'])
     expect(tones[0]?.classList.contains('text-success')).toBe(true)
-    expect([...panel.querySelectorAll('h3')].map((node) => node.textContent)).toContain('Critics · 3')
+    expect([...panel.querySelectorAll('h3')].map((node) => node.textContent)).toContain('Critics')
     expect(panel.textContent).not.toContain('more critic')
     expect(tones[2]?.classList.contains('text-muted-foreground')).toBe(true)
     // On the source line itself, so a tone arriving late adds no height.
@@ -1631,7 +1639,7 @@ describe('Discover opinions sentiment and listener filter', () => {
     const panel = await expand(async () =>
       Response.json({ ...noOpinions, audible: ratings, readers: { ...readers, count: 100 }, critics: [guardianReview] }),
     )
-    expect(line(panel, 'score')?.textContent).toContain('86% positive · 100 ratings')
+    expect(line(panel, 'score')?.textContent).not.toContain('100 ratings')
     expect(line(panel, 'split')?.querySelector('p')?.textContent).toBe('86 positive · 7 mixed · 7 negative')
     expect(line(panel, 'critics')?.textContent).toBe('Critics1 review')
     expect(panel.querySelector('[data-tone]')).toBeNull()
@@ -1657,7 +1665,7 @@ describe('Discover opinions sentiment and listener filter', () => {
     expect(score.querySelector('.text-3xl')?.textContent).toBe('67%')
     // The figure is hidden from screen readers, so its stand-in reads the share out.
     expect(score.querySelector('.sr-only')?.textContent).toBe('67% positive')
-    expect(score.textContent).toContain('positive · 3 critics')
+    expect(score.textContent).not.toContain('3 critics')
     expect(line(panel, 'listeners')).toBeNull()
     expect(line(panel, 'critics')?.textContent).toBe('Critics2 positive, 1 mixed')
   })
@@ -1694,7 +1702,7 @@ describe('Discover opinions sentiment and listener filter', () => {
       Response.json({ ...labelled, readers: { ...readers, count: 143 }, critics: [toned[0]!], criticTone: { positive: 1, mixed: 0, negative: 0 } }),
     )
     expect(button('What readers say', sheet()).textContent).toBe('What readers say143 ratings · 1 critic')
-    expect(line(panel, 'score')?.textContent).toContain('positive · 143 ratings · 1 critic')
+    expect(line(panel, 'score')?.textContent).not.toContain('143 ratings')
     expect(line(panel, 'listeners')?.textContent).toBe('Listeners4.6(143 ratings)')
   })
 
@@ -1781,10 +1789,10 @@ describe('Discover opinions sentiment and listener filter', () => {
     const heading = () => [...panel.querySelectorAll('h3')].find((node) => node.textContent?.startsWith('Listeners'))?.textContent
     expect(pressed()).toEqual(['All:true', 'Most helpful:false', 'Most critical:false'])
     expect(titles()).toHaveLength(6)
-    expect(heading()).toBe('Listeners on Audible · 6 of 15')
+    expect(heading()).toBe('Listeners on Audible')
     await click(button('More reviews (9)', panel))
     expect(titles()).toHaveLength(15)
-    expect(heading()).toBe('Listeners on Audible · 15 of 15')
+    expect(heading()).toBe('Listeners on Audible')
     expect(titles().at(-1)).toBe('critical 5')
     await click(button('Fewer reviews', panel))
     expect(titles()).toHaveLength(6)
@@ -1794,7 +1802,7 @@ describe('Discover opinions sentiment and listener filter', () => {
     expect(titles()).toEqual(['critical 1', 'critical 2', 'critical 3', 'critical 4', 'critical 5'])
     expect(panel.textContent).not.toContain('Fewer reviews')
     expect(panel.textContent).not.toContain('More reviews')
-    expect(heading()).toBe('Listeners on Audible · 5 of 5')
+    expect(heading()).toBe('Listeners on Audible')
     await click(button('Most helpful', filter))
     expect(titles()).toHaveLength(6)
     expect(titles().every((title) => title?.startsWith('helpful'))).toBe(true)
@@ -1898,13 +1906,11 @@ describe('Discover browse interaction', () => {
     expect(page.text()).toContain('Nova')
   })
 
-  it('shows the subtitle and what Discover learned', async () => {
-    answer = response([picks], { learned: [{ kind: 'finished', title: 'Dune' }] })
+  it('shows no subtitle and no log of what Discover learned', async () => {
+    answer = response([picks], { learned: [{ kind: 'finished', title: 'The Left Hand of Darkness' }] })
     const page = render()
     await flushPromises()
-    expect(page.text()).toContain('Picks from what you read, then award winners')
-    expect(page.text()).toContain('Based on lately:')
-    expect(page.text()).toContain('finished Dune')
+    expect(page.text()).not.toContain('The Left Hand of Darkness')
   })
 
   it('shows failed settings saves in a toast', async () => {

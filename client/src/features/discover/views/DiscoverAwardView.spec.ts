@@ -232,7 +232,7 @@ describe('Discover award view', () => {
     api.mockImplementation((path) => (path.includes('/years?') ? flight.promise : original(path)))
     const { shell, page } = await render('/discover/awards/hugo?year=1965')
     await flushPromises()
-    expect(page.text()).toContain('71 years, back to 1956')
+    expect(page.text()).not.toContain('years, back to')
     expect(page.findAll('[data-award-year]')).toHaveLength(71)
     expect(shell.scrollTop).toBe(24480)
     const reserved = section(1965)

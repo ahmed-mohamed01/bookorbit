@@ -20700,16 +20700,16 @@
     }
   },
   "discover": {
-    "subtitle": "Picks from what you read, then award winners",
     "loading": "Loading Discover",
     "loadError": "Discover could not be loaded.",
     "empty": "No books to show yet",
     "browse": {
       "searchPlaceholder": "Search books or authors",
+      "bookCount": "{count, plural, one {{shown} book} other {{shown} books}}",
       "sourcesLabel": "Sources",
       "sources": {
         "for_you": "For you",
-        "top_picks": "Top picks",
+        "top_picks": "Highly recommended",
         "npr": "NPR",
         "goodreads": "Goodreads",
         "guardian": "Guardian",
@@ -20745,11 +20745,10 @@
         "oldest": "Oldest",
         "source": "Source A–Z"
       },
-      "on": "On",
-      "off": "Off",
       "sourceOn": "{name}: on",
       "sourceOff": "{name}: off",
-      "rowsPerPage": "Rows per page",
+      "rowsPerPage": "Lists per page",
+      "perPage": "{count, plural, one {{shown} list} other {{shown} lists}}",
       "showAll": "Show all {count}",
       "allSourcesOff": "All Discover sources are hidden.",
       "listTitle": "Discover list",
@@ -20783,18 +20782,15 @@
     },
     "providerSettings": "Open Metadata Providers",
     "like": "Like {title}",
-    "likeOthers": "{count, plural, one {Like {title} and # other book} other {Like {title} and # other books}}",
+    "likeOthers": "{count, plural, one {Like {title} and # other} other {Like {title} and # others}}",
     "winner": "Winner",
     "awards": {
       "title": "Book awards",
       "chooseAward": "Choose award",
-      "history": "{count, plural, one {# year, back to {year}} other {# years, back to {year}}}",
       "nameYear": "{title} {year}",
       "nominee": "Nominee",
       "nominees": "Nominees",
       "heading": "Awards",
-      "wins": "{count, plural, one {# win} other {# wins}}",
-      "nominations": "{count, plural, one {# nomination} other {# nominations}}",
       "showAll": "Show all {count}",
       "allYears": "All years",
       "winnersOnly": "Winners only",
@@ -20834,8 +20830,6 @@
     "shelfPanel": "Discover shelf",
     "openShelf": "{count, plural, one {{shelf}, # book} other {{shelf}, # books}}",
     "backToShelf": "Back to {shelf}",
-    "rowCounts": "{count, plural, one {# book} other {# books}}, {owned} in your library, {requested} requested",
-    "rowCountsPartial": "{count} of {total} books shown, {owned} in your library, {requested} requested",
     "authorYear": "{authors}, {year}",
     "seriesNumber": "{series}, book {number}",
     "requestAll": "Request all {count}",
@@ -20876,7 +20870,7 @@
     "likeFailed": "Your choice could not be saved.",
     "picks": {
       "otherLists": "{count, plural, one {{title} +# other list} other {{title} +# other lists}}",
-      "similar": "{count, plural, one {Like {title} and # other} other {Like {title} and # others}}",
+      "alsoOnLists": "{count, plural, one {Also on # other list} other {Also on # other lists}}",
       "why": "Why this pick",
       "read": "Read",
       "withRead": "{label}, read",
@@ -20888,13 +20882,6 @@
         "science_fiction": "science fiction",
         "fantasy": "fantasy",
         "nonfiction": "nonfiction"
-      },
-      "learned": "Based on lately: {events}",
-      "events": {
-        "finished": "finished {title}",
-        "rated": "rated {title} {rating}",
-        "requested": "requested {title}",
-        "dismissed": "not interested in {title}"
       },
       "viewSource": "View source list",
       "sources": {
@@ -20922,10 +20909,7 @@
       "header": {
         "genre": "Your picks in {genre}, from {sources}",
         "topPicks": "Books that three or more of these lists and awards name",
-        "npr": "From {list}: picks by NPR staff and critics",
-        "goodreads": "From {list}: voted by Goodreads readers",
-        "guardian": "From The Guardian’s round-ups of the best new science fiction and fantasy",
-        "hardcover": "From Hardcover: what its readers are finishing",
+        "hardcover": "What Hardcover readers are finishing",
         "moreAbout": "More about {award}"
       },
       "rateFinished": "Rate what you finished",
@@ -20943,11 +20927,9 @@
       "criticReviews": "{count, plural, one {# critic review} other {# critic reviews}}",
       "summaryNote": "AI summary of {source}",
       "summaryNoteBoth": "AI summary of {audible} and {critic}",
-      "summaryShown": "{note} ({count} shown below)",
       "guardian": "The Guardian",
       "npr": "NPR Books We Love",
-      "readGuardian": "Read the review",
-      "readNpr": "Read on NPR",
+      "readReview": "Read the review",
       "by": "by {name}",
       "criticsHeading": "Critics",
       "listenersHeading": "Listeners on Audible",
@@ -20966,15 +20948,12 @@
     },
     "sentiment": {
       "label": "Sentiment",
-      "readers": "Readers",
       "critics": "Critics",
       "listeners": "Listeners",
       "positiveShare": "{percent} positive",
       "positiveWord": "positive",
       "ratingLabel": "Rated {rating} out of 5",
       "reviews": "{count, plural, one {{shown} review} other {{shown} reviews}}",
-      "ratings": "{count, plural, one {{shown} rating} other {{shown} ratings}}",
-      "criticCount": "{count, plural, one {# critic} other {# critics}}",
       "listenerCount": "({count, plural, one {{shown} rating} other {{shown} ratings}})",
       "toneCount": {
         "positive": "{shown} positive",
@@ -20990,9 +20969,7 @@
       "filter": "Filter reviews",
       "all": "All",
       "moreReviews": "More reviews ({count})",
-      "fewerReviews": "Fewer reviews",
-      "criticsHeading": "Critics · {count}",
-      "listenersHeading": "Listeners on Audible · {shown} of {total}"
+      "fewerReviews": "Fewer reviews"
     }
   },
   "titles": {

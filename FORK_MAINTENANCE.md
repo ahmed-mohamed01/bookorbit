@@ -2484,6 +2484,21 @@ The fork owns `client/src/features/discover/`. The only upstream change for this
 English catalog. Details, dismissals, request batches and history reuse the fork's Discover
 components and signed-in session.
 
+The page says each thing once. The Discover header has no log of recent ratings (the server still sends
+`learned`; the web page doesn't show it). A row or list page leaves out its source label when the title
+already names it (`namesSource`), and a list's own description unless it adds something (only Hardcover's
+does). A book in a list's own row or page doesn't name that list again: it says "Also on N other lists", or
+nothing (`cardReason`); under "Because you finished Dune" each "Like Dune" is dropped too. A source tag
+beside a row heading shows only when neither the title nor the line under it names that brand (`rowSourceTag`),
+and never on award rows. A list's or award's panel has no line under its title (`panelDescription`). There
+is no page subtitle, no bare count beside a row heading, and no count sentence in a row's panel: Show all,
+Request and the filter menu carry the numbers. The reason line under cards is held only when a card in the row
+has one. Book details leave out the line under the author when Why this pick names the same book or list, and
+Why this pick leaves out the Audible rating, which What readers say leads with. What readers say gives each
+count once: the closed summary line hides when open, the score line gives only the share positive, the Critics
+and Listeners headings carry no counts, and only critical listener reviews get a tag. The Awards section has no
+wins and nominations tally. Audible ratings on cards are Listeners, as in the reviews block.
+
 Book details have one Request control for both formats. Their Awards section (`DiscoverAwardsList.vue`) heads the mentions with a wins and nominations tally and shows centred medals, wins first, then newest: gold for a win, silver for a nomination, in the Achievements medal metals, with the award's icon, a Winner or Nominee bar over the bottom edge, and the name, year and category below. A lone award gets a larger medal and its full name; more get short names and smaller medals, one row shown until Show all: as many as fit the panel's width, measured as it resizes. When the medals are shown, the line under the author drops the award names it would repeat ("Hugo winner 2002") and keeps the lists. The icons are the fork's own drawings in `lib/discover-award-icons.ts`, also used by the award archive and the award shelf's panel; an award without one keeps a trophy or ribbon. Each links to `/discover/awards/:awardId?year=2025`. The award shelf's
 row panel also links to All years. The archive shows the award and category, year range, sticky
 year strip and Winners only toggle. The toggle keeps years with winners and hides nominee cards.

@@ -6,8 +6,8 @@ import DiscoverIndexRow from './DiscoverIndexRow.vue'
 
 describe('DiscoverIndexRow', () => {
   it.each<{ sentiment?: DiscoverItemSentiment; text: string }>([
-    { sentiment: { readersPositive: 86, critics: 'positive' }, text: 'Readers 86% | Critics Positive' },
-    { sentiment: { readersPositive: 0, critics: null }, text: 'Readers 0%' },
+    { sentiment: { readersPositive: 86, critics: 'positive' }, text: 'Listeners 86% | Critics Positive' },
+    { sentiment: { readersPositive: 0, critics: null }, text: 'Listeners 0%' },
     { sentiment: { readersPositive: null, critics: 'negative' }, text: 'Critics Negative' },
     { sentiment: { readersPositive: null, critics: null }, text: '' },
     { text: '' },

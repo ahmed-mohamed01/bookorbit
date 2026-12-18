@@ -95,15 +95,10 @@ describe('DiscoverAwardsList', () => {
     wrapper.unmount()
   })
 
-  it.each<{ awards: DiscoverAwardMention[]; text: string }>([
-    { awards: witchKing, text: '2 wins · 1 nomination' },
-    { awards: witchKing.slice(1, 2), text: '1 win' },
-    { awards: witchKing.slice(0, 1), text: '1 nomination' },
-    { awards: [witchKing[0]!, { ...witchKing[0]!, year: 2023 }], text: '2 nominations' },
-  ])('heads the list with the tally ($text)', ({ awards, text }) => {
-    const wrapper = mountList(awards)
+  it('heads the list with no tally, since each medal says Winner or Nominee', () => {
+    const wrapper = mountList(witchKing)
     expect(wrapper.get('h3').text()).toBe('Awards')
-    expect(wrapper.get('[data-award-tally]').text()).toBe(text)
+    expect(wrapper.text()).not.toMatch(/\d+ wins?\b|\d+ nominations?\b/)
     wrapper.unmount()
   })
 

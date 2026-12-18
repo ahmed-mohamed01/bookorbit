@@ -23,7 +23,7 @@ import { awardLocation } from '../lib/discover-awards'
 import { canDismiss, isPersonalSection, usesSquareCover } from '../lib/discover-books'
 
 const { t } = useI18n()
-const { sectionTitle, sourceLabel, headerDescription, awardShortTitle } = useDiscoverLabels()
+const { sectionTitle, sourceLabel, headerDescription, awardShortTitle, rowSourceTag, cardReason } = useDiscoverLabels()
 const session = useDiscoverSession()
 const { response, q, shownQuery, state, setPage, setQuery, refresh, latestBook } = useDiscoverHeader(session)
 const { enabled, pending, busy, requestBook, prompt, saveDestinations, cancelDestinations } = useDiscoverRequests({
@@ -44,12 +44,13 @@ const section = computed<DiscoverSection | null>(() => {
   return header ? { ...header, kind: header.kind === 'highly_recommended' ? 'list' : header.kind } : null
 })
 const title = computed(() => (section.value ? sectionTitle(section.value) : t('discover.browse.listTitle')))
+const cardRow = computed(() => (response.value ? { kind: response.value.header.kind, title: response.value.header.title } : undefined))
+const about = computed(() => (response.value ? headerDescription(response.value.header) : ''))
 const source = computed(() => {
   if (!section.value || !response.value) return ''
   const label = sourceLabel(section.value) || t(`discover.browse.sources.${response.value.header.source}`)
-  return label === title.value ? '' : label
+  return rowSourceTag(response.value.header, label, title.value, about.value)
 })
-const about = computed(() => (response.value ? headerDescription(response.value.header) : ''))
 const awardLink = computed(() => {
   const header = response.value?.header
   return header?.kind === 'award' && header.about && header.awardId ? awardLocation(header.awardId, header.year ?? undefined) : null
@@ -62,6 +63,8 @@ const books = computed(() => {
 })
 const square = computed(() => !!section.value && usesSquareCover(section.value.kind))
 const showSentiment = computed(() => response.value?.header.kind === 'highly_recommended')
+// The reason line keeps one height across the page, but only when some card has a reason to show.
+const showReason = computed(() => books.value.some((book) => cardReason(book, cardRow.value)))
 const gridStyle = computed(() => ({
   gridTemplateColumns: `repeat(auto-fill, min(100%, ${portraitCoverSize.value}px))`,
   gap: `${gridGap.value}px`,
@@ -134,7 +137,8 @@ watch(detail, (book) => {
         @search="setQuery"
       >
         <template v-if="response" #subtitle>
-          <span v-if="source">{{ source }} · </span>{{ formatNumber(response.header.total) }}
+          <span v-if="source">{{ source }} · </span
+          >{{ t('discover.browse.bookCount', { count: response.header.total, shown: formatNumber(response.header.total) }) }}
           <p v-if="about" data-discover-about class="max-w-prose wrap-anywhere">
             {{ about }}
             <RouterLink
@@ -202,7 +206,8 @@ watch(detail, (book) => {
             class="w-full!"
             :book="book"
             :square="square"
-            show-reason
+            :show-reason="showReason"
+            :row="cardRow"
             :show-sentiment="showSentiment"
             :can-request="canRequest"
             :busy="busy"
@@ -218,6 +223,7 @@ watch(detail, (book) => {
             :book="book"
             :square="square"
             :density="tableDensity"
+            :row="cardRow"
             :show-sentiment="showSentiment"
             :can-request="canRequest"
             :busy="busy"

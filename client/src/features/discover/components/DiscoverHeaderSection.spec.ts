@@ -48,11 +48,72 @@ describe('DiscoverHeaderSection', () => {
     await nextTick()
     expect(wrapper.findAll('article')).toHaveLength(2)
     expect(wrapper.get('[data-discover-row]').attributes('aria-label')).toBe('NPR Books We Love, 38 books')
-    // The button already says the count, so the bare figure beside it is not read out again.
-    expect(wrapper.get('[data-discover-total]').attributes('aria-hidden')).toBe('true')
+    // Show all carries the number, so no bare figure sits beside the heading.
+    expect(wrapper.find('[data-discover-total]').exists()).toBe(false)
     width.value = 0
     wrapper.unmount()
   })
+  it('names a list once: no source label its title already gives, and no list name under each of its books', async () => {
+    const items = [
+      pick('Solo', { reason: { kind: 'list', listTitle: 'NPR Books We Love 2026', otherListCount: 0 } }),
+      pick('Shared', { reason: { kind: 'list', listTitle: 'NPR Books We Love 2026', otherListCount: 2 } }),
+    ]
+    const props = {
+      header: { ...header, items },
+      viewMode: 'list',
+      coverSize: 120,
+      gridGap: 12,
+      rowDensity: 'comfortable',
+      canRequest: false,
+      busy: false,
+      pending: null,
+    } as const
+    const wrapper = mount(DiscoverHeaderSection, { props, global: { stubs: { RouterLink: RouterLinkStub, BookCoverPlaceholder: true } } })
+    expect(wrapper.get('h2').text()).not.toMatch(/NPR\s*NPR|BooksNPR/)
+    expect(wrapper.find('h2 [id]').exists()).toBe(false)
+    await wrapper.setProps({ header: { ...header, items, title: 'Unprecedented times' } })
+    expect(wrapper.get('h2 [id]').text()).toBe('NPR')
+    await wrapper.setProps({ header: { ...header, items } })
+    expect(wrapper.text()).not.toContain('NPR Books We Love 2026')
+    expect(wrapper.text()).toContain('Also on 2 other lists')
+    await wrapper.setProps({ viewMode: 'grid' })
+    expect(wrapper.text()).not.toContain('NPR Books We Love 2026')
+    expect(wrapper.text()).toContain('Also on 2 other lists')
+    wrapper.unmount()
+  })
+
+  it('drops "Like Dune" under each book in a Because you finished Dune row, and the source tag the line below names', () => {
+    const items = [
+      pick('Seeded', { reason: { kind: 'seeds', seedTitle: 'Dune', otherSeedCount: 0 } }),
+      pick('Other', { reason: { kind: 'seeds', seedTitle: 'Hyperion', otherSeedCount: 0 } }),
+    ]
+    const because = {
+      ...header,
+      id: 'because:dune',
+      kind: 'because_you_read',
+      source: 'for_you',
+      title: 'Because you finished Dune',
+      year: null,
+      sources: ['audible'],
+      items,
+    } satisfies DiscoverBrowseHeader
+    const props = {
+      header: because,
+      viewMode: 'grid',
+      coverSize: 120,
+      gridGap: 12,
+      rowDensity: 'comfortable',
+      canRequest: false,
+      busy: false,
+      pending: null,
+    } as const
+    const wrapper = mount(DiscoverHeaderSection, { props, global: { stubs: { RouterLink: RouterLinkStub, BookCoverPlaceholder: true } } })
+    const lines = wrapper.findAll('article').map((card) => card.findAll('p')[2]?.text())
+    expect(lines).toEqual(['', 'Like Hyperion'])
+    expect(wrapper.find('h2 [id]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('says under each header where its books come from', async () => {
     const props = {
       header,
@@ -66,14 +127,16 @@ describe('DiscoverHeaderSection', () => {
     } as const
     const wrapper = mount(DiscoverHeaderSection, { props, global: { stubs: { RouterLink: RouterLinkStub, BookCoverPlaceholder: true } } })
     const about = () => wrapper.find('[data-discover-about]')
-    expect(about().text()).toBe('From NPR Books We Love 2026: picks by NPR staff and critics')
+    // A list's title already says where it comes from, so only Hardcover's says more.
+    expect(about().exists()).toBe(false)
+    await wrapper.setProps({ header: { ...header, id: 'goodreads-choice:2025:fantasy', source: 'goodreads', year: 2025 } })
+    expect(about().exists()).toBe(false)
+    await wrapper.setProps({ header: { ...header, id: 'guardian:2025', source: 'guardian' } })
+    expect(about().exists()).toBe(false)
+    await wrapper.setProps({ header: { ...header, id: 'hardcover:trending', source: 'hardcover' } })
+    expect(about().text()).toBe('What Hardcover readers are finishing')
     expect(about().classes()).toContain('text-muted-foreground')
     expect(about().get('[data-discover-about-text]').classes()).toContain('line-clamp-2')
-
-    await wrapper.setProps({ header: { ...header, id: 'goodreads-choice:2025:fantasy', source: 'goodreads', year: 2025 } })
-    expect(about().text()).toBe('From the Goodreads Choice Awards 2025: voted by Goodreads readers')
-    await wrapper.setProps({ header: { ...header, id: 'guardian:2025', source: 'guardian' } })
-    expect(about().text()).toBe('From The Guardian’s round-ups of the best new science fiction and fantasy')
     await wrapper.setProps({ header: { ...header, id: 'highly_recommended', kind: 'highly_recommended', source: 'top_picks' } })
     expect(about().text()).toBe('Books that three or more of these lists and awards name')
 
@@ -161,15 +224,16 @@ describe('DiscoverHeaderSection', () => {
     })
     expect(wrapper.findAll('article')).toHaveLength(3)
     expect(wrapper.getComponent(RouterLinkStub).text()).toBe('Show all 8')
-    expect(wrapper.findAll('article').map((card) => card.findAll('p').length)).toEqual([4, 4, 4])
-    expect(wrapper.findAll('article')[1]?.findAll('p')[3]?.text()).toBe('')
+    // No card has a reason, so no blank reason line; the sentiment line is still held for every card.
+    expect(wrapper.findAll('article').map((card) => card.findAll('p').length)).toEqual([3, 3, 3])
+    expect(wrapper.findAll('article')[1]?.findAll('p')[2]?.text()).toBe('')
 
     width.value = 1500
     await nextTick()
     expect(wrapper.findAll('article')).toHaveLength(8)
     expect(wrapper.findComponent(RouterLinkStub).exists()).toBe(false)
     await wrapper.setProps({ header })
-    expect(wrapper.findAll('article')[0]?.findAll('p')).toHaveLength(3)
+    expect(wrapper.findAll('article')[0]?.findAll('p')).toHaveLength(2)
     wrapper.unmount()
   })
 })

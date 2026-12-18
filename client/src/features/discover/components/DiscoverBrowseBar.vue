@@ -173,7 +173,7 @@ function handleRowDensity(value: TableDensity) {
             :aria-label="t('discover.browse.rowsPerPage')"
             :title="t('discover.browse.rowsPerPage')"
           >
-            {{ formatNumber(settings.pageSize) }}
+            {{ t('discover.browse.perPage', { count: settings.pageSize, shown: formatNumber(settings.pageSize) }) }}
             <ChevronDown :size="13" class="-ms-0.5 text-muted-foreground" aria-hidden="true" />
           </button>
         </template>

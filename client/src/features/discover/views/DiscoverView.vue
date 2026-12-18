@@ -12,7 +12,6 @@ import { useDisplaySettings } from '@/composables/useDisplaySettings'
 import { useLibraries } from '@/features/library/composables/useLibraries'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { formatNumber } from '@/i18n/formatters'
-import { useDiscoverLabels } from '../composables/useDiscoverLabels'
 import { useDiscoverRatings } from '../composables/useDiscoverRatings'
 import { useDiscoverBrowse } from '../composables/useDiscoverBrowse'
 import { useDiscoverBrowseSections } from '../composables/useDiscoverBrowseSections'
@@ -29,7 +28,6 @@ import DiscoverPanel from '../components/DiscoverPanel.vue'
 import DiscoverDestinationDialog from '../components/DiscoverDestinationDialog.vue'
 
 const { t } = useI18n()
-const { learnedText } = useDiscoverLabels()
 const { hasPermission } = usePermissions()
 const session = useDiscoverSession()
 const browse = useDiscoverBrowse(session)
@@ -65,7 +63,6 @@ watch(
 watch(fetchError, (failed) => {
   if (failed && response.value) toast.error(t('discover.loadError'))
 })
-const learned = computed(() => learnedText(response.value?.learned))
 
 const canRequest = computed(() => enabled.value && !response.value?.restricted)
 const allSourcesOff = computed(() => {
@@ -269,12 +266,7 @@ watch([selectedSection, detail], ([section, book]) => {
         @toggle-award="handleAward"
         @page-size="handlePageSize"
         @library="handleLibrary"
-      >
-        <template #subtitle>
-          <p>{{ t('discover.subtitle') }}</p>
-          <p v-if="learned">{{ learned }}</p>
-        </template>
-      </DiscoverBrowseBar>
+      />
     </div>
 
     <div ref="scroller" data-discover-scroll class="@container/page min-h-0 flex-1 overflow-y-auto pt-3 pe-2 pb-8">

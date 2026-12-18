@@ -150,11 +150,9 @@ watch(
             <span class="break-words">{{ award?.title ?? t('discover.awards.title') }}</span>
           </span>
         </template>
-        <template v-if="award" #subtitle>
-          <span class="block truncate">
-            <template v-if="award.category">{{ award.category }} · </template
-            >{{ t('discover.awards.history', { count: award.years.length, year: award.years.at(-1)?.year }) }}
-          </span>
+        <!-- The year strip below shows the years, so the subtitle gives only the category. -->
+        <template v-if="award?.category" #subtitle>
+          <span class="block truncate">{{ award.category }}</span>
         </template>
       </PageTitleRow>
       <div class="mt-2 flex items-center justify-between gap-3">
