@@ -2,3 +2,13 @@
 # kepubify only converts local files and never verifies certificates.
 # Drop this once kepubify ships a build with Go 1.27.3 or later.
 CVE-2026-111943
+
+# Go net/http, mime/multipart and proxy flaws in the bundled kepubify binaries (built with Go 1.27.4).
+# kepubify only converts local files: it serves no HTTP, parses no multipart and uses no proxy.
+# Drop these once kepubify ships a build with Go 1.27.5 or later.
+CVE-2026-97044 exp:2027-01-19
+CVE-2026-97047 exp:2027-01-19
+CVE-2026-97048 exp:2027-01-19
+CVE-2026-97049 exp:2027-01-19
+CVE-2026-97050 exp:2027-01-19
+CVE-2026-97053 exp:2027-01-19
