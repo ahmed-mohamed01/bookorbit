@@ -157,6 +157,8 @@ export function storyGuideNoticeShort(notice: StoryGuideNotice): string | null {
       return t('book.detail.storyGuide.card.reasons.pausedUser')
     case 'lowCoverage':
       return t('book.detail.storyGuide.card.reasons.lowCoverage')
+    case 'thinkingLimit':
+      return t('book.detail.storyGuide.card.reasons.thinkingLimit')
     case 'requester':
       return t('book.detail.storyGuide.card.reasons.requester')
     case 'sourceChanged':
