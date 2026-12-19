@@ -33,7 +33,7 @@ export const AI_JOB_PAUSE_REASONS = [
 export type AiJobPauseReason = (typeof AI_JOB_PAUSE_REASONS)[number];
 
 /** Why a job ended. `provider-down` and `quota` end a job that stayed paused for them too long. */
-export const AI_JOB_FAILURE_REASONS = ["low-coverage", "requester", "source-changed", "unreadable", "provider-down", "quota", "error"] as const;
+export const AI_JOB_FAILURE_REASONS = ["low-coverage", "thinking-limit", "requester", "source-changed", "unreadable", "provider-down", "quota", "error"] as const;
 export type AiJobFailureReason = (typeof AI_JOB_FAILURE_REASONS)[number];
 
 export type AiJobReason = AiJobPauseReason | AiJobFailureReason;

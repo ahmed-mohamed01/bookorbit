@@ -3632,7 +3632,7 @@ known from the start. Private self-names still follow their own visibility dates
 carries an optional stand-in flag on the entry and card.
 
 **Beta fixes.** A provider outage during guise classification pauses the job. A bad request
-still skips that optional unit. Cast review fails after two invalid JSON replies, so Try again
+still skips that optional unit. Cast review fails after two invalid JSON replies on any batch, so Try again
 can rerun it. The names pass uses upstream's reply-length splitter, combines names and relations
 in passage order, and grounds them once against the full passage. Nonfiction names keep the term
 checklist and omit the fiction tie rules. Nonfiction retention decides up to 60 IDs per request
@@ -3883,9 +3883,28 @@ using that model. The variable replaces the defaults entirely and `{}` disables 
 Selection logs the configured model IDs at startup. An unregistered Selection module leaves the hook inert.
 
 Plus fiction passage reads budget 6000 answer tokens and review budgets 8000, each with the
-existing 4096-token reasoning allowance. A whole-cast review that exceeds its token allowance
-retries in parallel with upstream's name-aware batches and waits for all batches to settle before
-propagating a failure. Both steps keep their existing fingerprints.
+existing 4096-token reasoning allowance. A whole-cast review that exceeds its token allowance,
+or answers with invalid JSON twice, retries in parallel with upstream's name-aware batches and waits
+for all batches to settle before propagating a failure. A review reply cut short with at least 90%
+of its output spent on reasoning ends the job with the fork failure reason `thinking-limit`, without
+splitting: smaller batches do not stop a model thinking past its allowance (seen with GLM Flash on
+effort low, 2026-12-11 and 2026-12-19). The Story Guide card and Jobs area tell the admin to lower the
+Careful model's effort or choose another model, then dismiss the job and build again. Try again keeps
+the models and effort recorded on the job's first claim, so it would fail the same way; a new build
+records the slots afresh and reuses every cached step, since the failed review left no cached result. Anthropic reports no separate reasoning count, so
+there the reply still splits. Both steps keep their existing fingerprints.
+
+`thinking-limit` hooks these upstream files. Measured with `git diff -w --numstat` on 2026-12-19:
+the feature column against `HEAD`, the total against `upstream/main`.
+
+| Upstream file                                                     | Feature added / removed | Total added / removed | Hook                                                          |
+| ----------------------------------------------------------------- | ----------------------: | --------------------: | ------------------------------------------------------------- |
+| `packages/types/src/ai-jobs.ts`                                   |                   1 / 1 |                 1 / 1 | `thinking-limit` in `AI_JOB_FAILURE_REASONS`                  |
+| `client/src/features/story-guide/lib/story-guide-presentation.ts` |                   3 / 0 |                 3 / 0 | `thinkingLimit` notice kind, failed-reason map, settings hint |
+| `client/src/features/story-guide/lib/story-guide-card-view.ts`    |                   2 / 0 |                 2 / 0 | Card short reason                                             |
+| `client/src/features/story-guide/lib/story-guide-copy.ts`         |                   2 / 0 |                 2 / 0 | Card sentence                                                 |
+| `client/src/features/jobs/lib/job-copy.ts`                        |                   1 / 0 |                 9 / 7 | Jobs area reason                                              |
+| `client/src/locales/en.json`                                      |                   3 / 0 |            3158 / 161 | Three `thinkingLimit` / `thinking-limit` strings              |
 
 ## Remote read-aloud worker: local work folders
 

@@ -23,6 +23,7 @@ const AI_REASONS = new Set([
   'slot-empty',
   'user',
   'low-coverage',
+  'thinking-limit',
   'requester',
   'source-changed',
   'unreadable',

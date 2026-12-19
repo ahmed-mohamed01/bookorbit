@@ -10619,6 +10619,7 @@
             "pausedOff": "Guides were turned off",
             "pausedUser": "Waiting to be resumed",
             "lowCoverage": "AI refused too much",
+            "thinkingLimit": "AI spent its reply thinking",
             "requester": "Starter lost permission",
             "sourceChanged": "File changed mid-build",
             "unreadable": "File couldn't be read",
@@ -10744,6 +10745,7 @@
           "languageUnsupported": "Story guides don't support this book's language yet.",
           "unreadable": "This book's file couldn't be read.",
           "lowCoverage": "The AI provider refused too much of this book. A different model may work.",
+          "thinkingLimit": "The AI model spent its whole reply thinking and never answered. Lower the Careful model's effort in AI settings or choose another model, then dismiss this and build again.",
           "requester": "The person who started this build can no longer build story guides.",
           "sourceChanged": "This book's file changed during the build.",
           "couldNotBuild": "The story guide couldn't be built."
@@ -20158,6 +20160,7 @@
         "slot-empty": "No AI model is chosen for it.",
         "user": "Paused until someone resumes it.",
         "low-coverage": "The AI provider refused too much of the book.",
+        "thinking-limit": "The AI model spent its whole reply thinking. Lower its effort or choose another model, then dismiss it and build again.",
         "requester": "The person who asked can no longer build it.",
         "source-changed": "The book's file changed during the build.",
         "unreadable": "The book's file couldn't be read.",

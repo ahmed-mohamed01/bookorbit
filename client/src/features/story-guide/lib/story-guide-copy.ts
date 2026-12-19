@@ -172,6 +172,8 @@ export function storyGuideNoticeSentence(notice: StoryGuideNotice): string {
       return t('book.detail.storyGuide.reasons.unreadable')
     case 'lowCoverage':
       return t('book.detail.storyGuide.reasons.lowCoverage')
+    case 'thinkingLimit':
+      return t('book.detail.storyGuide.reasons.thinkingLimit')
     case 'requester':
       return t('book.detail.storyGuide.reasons.requester')
     case 'sourceChanged':
