@@ -7,6 +7,7 @@ import { useTtsMediaSession } from './useTtsMediaSession'
 import { useTtsSleepTimer } from './useTtsSleepTimer'
 import { useTtsReadingSession } from './useTtsReadingSession'
 import type { TtsCurrentBook } from '../lib/tts-state'
+import { stretchSpeech } from '../lib/tts-time-stretch'
 import { i18n } from '@/i18n'
 
 const PREFETCH_AHEAD = 3
@@ -103,7 +104,7 @@ function internalReset(): void {
 async function decodeAudioBlob(blob: Blob): Promise<AudioBuffer> {
   const ctx = getOrCreateAudioContext()
   const ab = await blob.arrayBuffer()
-  return ctx.decodeAudioData(ab)
+  return stretchSpeech(ctx, await ctx.decodeAudioData(ab), speed.value)
 }
 
 function cancelSettingsResync(): void {
@@ -301,7 +302,7 @@ export function useTtsPlayer() {
         text,
         voiceId: currentVoiceId.value,
         providerId: currentProviderId.value,
-        speed: speed.value,
+        speed: 1,
         format: 'mp3',
       },
       signal,

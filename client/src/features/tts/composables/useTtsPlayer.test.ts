@@ -76,6 +76,10 @@ vi.mock('../api/tts.api', () => ({
   }),
 }))
 
+vi.mock('../lib/tts-time-stretch', () => ({
+  stretchSpeech: vi.fn<(ctx: unknown, buffer: AudioBuffer, speed: number) => AudioBuffer>((_ctx, buffer) => buffer),
+}))
+
 vi.mock('./useTtsPosition', () => ({
   useTtsPosition: () => ({
     scheduleSave: vi.fn<() => void>(),
@@ -113,6 +117,7 @@ vi.mock('./useTtsReadingSession', () => ({
 
 import * as ttsApi from '../api/tts.api'
 import { useTtsPlayer } from './useTtsPlayer'
+import { stretchSpeech } from '../lib/tts-time-stretch'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -559,7 +564,7 @@ describe('useTtsPlayer (AudioContext)', () => {
 
     it.each([
       ['voice', (player: ReturnType<typeof useTtsPlayer>) => player.setVoice('provider2', 'voice2'), { voiceId: 'voice2', speed: 1 }],
-      ['speed', (player: ReturnType<typeof useTtsPlayer>) => player.setSpeed(1.5), { voiceId: 'voice1', speed: 1.5 }],
+      ['speed', (player: ReturnType<typeof useTtsPlayer>) => player.setSpeed(1.5), { voiceId: 'voice1', speed: 1 }],
     ])('moves on to the next block after a %s change once the playing block ends', async (_, change, expected) => {
       const player = await startPrefetched()
 
@@ -599,7 +604,7 @@ describe('useTtsPlayer (AudioContext)', () => {
       expect(synthesisRequests().slice(3)).toEqual([{ text: 'B4.', voiceId: 'voice2', speed: 1 }])
     })
 
-    it('sends one round of requests for a burst of speed changes, at the final speed', async () => {
+    it('sends one round of normal-speed requests for a burst of speed changes, stretched to the final speed', async () => {
       const player = await startPrefetched()
 
       player.setSpeed(1.25)
@@ -610,10 +615,12 @@ describe('useTtsPlayer (AudioContext)', () => {
 
       await passResyncDelay()
       expect(synthesisRequests()).toEqual([
-        { text: 'B1.', voiceId: 'voice1', speed: 1.75 },
-        { text: 'B2.', voiceId: 'voice1', speed: 1.75 },
-        { text: 'B3.', voiceId: 'voice1', speed: 1.75 },
+        { text: 'B1.', voiceId: 'voice1', speed: 1 },
+        { text: 'B2.', voiceId: 'voice1', speed: 1 },
+        { text: 'B3.', voiceId: 'voice1', speed: 1 },
       ])
+      const stretchSpeeds = (stretchSpeech as Mock).mock.calls.map(([, , speed]) => speed as number)
+      expect(stretchSpeeds.slice(-3)).toEqual([1.75, 1.75, 1.75])
     })
 
     it('cancels the requests still in flight for the old voice', async () => {

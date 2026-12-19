@@ -1108,6 +1108,27 @@ Measured with `git diff -w --numstat upstream/main`.
 | -------------------------------------------------------- | -----: | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `server/src/modules/book-request/book-request.module.ts` |   56/5 |  61/5 | `LateCompletionSweepService` import and provider beside the watchdog; `BookRequestCompanionLinkService` import, provider and export for the Watchlist. |
 
+### TTS speed applied in the browser
+
+The web TTS player asks the provider for normal-speed audio and applies the listener's speed to each
+decoded block with a pitch-preserving time-stretch (WSOLA) in the fork-owned
+`client/src/features/tts/lib/tts-time-stretch.ts`. Models told to talk faster drop syllables (Kokoro
+at 1.5x), and Web Audio's `playbackRate` would raise the pitch. Every speed now shares one server
+cache entry per block. A block starts and ends on the provider's own samples, so it joins the next
+without a tick. Decoded audio is at the AudioContext's rate (usually 48 kHz): a 30-second block takes
+about 39 ms at 1.5x and 215 ms at 0.25x on an M4 Pro, slower speeds costing more; a phone is a few
+times slower. It runs on the main thread; a Worker is the next step if slow speeds stall phones. Lectern makes the same change on its side (`ForkServerTts`), so both clients ask for
+1.0; the server still honours `speed` for older app builds. A speed change still re-requests the
+queued blocks, as upstream's resync does; the server cache answers them. Merge hazard: if upstream
+replaces the Web Audio scheduler or `decodeAudioBlob`, move the stretch onto the new decode point.
+
+Measured with `git diff -w --numstat upstream/main`.
+
+| File                                                       | Lines | Hook                                                                                |
+| ---------------------------------------------------------- | ----: | ----------------------------------------------------------------------------------- |
+| `client/src/features/tts/composables/useTtsPlayer.ts`      |   3/2 | Import, `stretchSpeech` around `decodeAudioData`, `speed: 1` in the synthesis call. |
+| `client/src/features/tts/composables/useTtsPlayer.test.ts` |  12/5 | Identity mock of the stretch; requests expect `speed: 1`; stretch gets the speed.   |
+
 ### Absorb settings sync hooks
 
 Measured with `git diff -w --numstat upstream/main`.
