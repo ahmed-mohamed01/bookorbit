@@ -235,8 +235,9 @@ function handleShowAll() {
       <span :class="ELBOW" />
       <component :is="isBook ? FileText : File" :size="12" class="mt-1 shrink-0" :class="{ 'text-primary': ticked }" aria-hidden="true" />
       <span ref="nameElement" :class="FILE_NAME" :style="mask" :title="tree.name" data-testid="tree-name" @scroll="handleScroll">
-        <span v-if="prefix" ref="prefixElement" class="text-muted-foreground" data-testid="tree-prefix">{{ prefix }}</span
-        >{{ tree.name.slice(prefix?.length ?? 0) }}
+        <span v-if="prefix" ref="prefixElement" class="text-muted-foreground" data-testid="tree-prefix">{{ prefix }}</span>{{
+          tree.name.slice(prefix?.length ?? 0)
+        }}
       </span>
       <span v-if="!isBook" class="mt-0.5 shrink-0 rounded-xs bg-muted px-1 text-[10px] leading-4 font-medium">{{
         t('bookRequests.batch.tree.notBook')

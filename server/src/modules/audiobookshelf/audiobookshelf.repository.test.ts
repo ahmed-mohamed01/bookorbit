@@ -858,6 +858,7 @@ describe('AudiobookshelfRepository', () => {
       const values = chain.set.mock.calls[0][0] as Record<string, unknown>;
       expect(values.capturedAt).toBe(capturedAt);
       expect(values.revision).toBeDefined();
+      expect(values.clientKind).toBeNull();
       // operationId / manifestRevision identify a player save; ABS must not claim one.
       expect(values).not.toHaveProperty('operationId');
       expect(values).not.toHaveProperty('manifestRevision');

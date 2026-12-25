@@ -331,6 +331,7 @@ export class ReadingAlignmentRepository {
           percentage,
           revision: sql`${schema.audiobookProgress.revision} + 1`,
           capturedAt: updatedAt,
+          clientKind: null,
           updatedAt,
         },
         setWhere: lt(schema.audiobookProgress.updatedAt, updatedAt),

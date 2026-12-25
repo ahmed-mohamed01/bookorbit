@@ -75,7 +75,7 @@ async function openCardSheet(card = plusCard, s = 7, extra: Partial<ForkStoryGui
 class FakeResizeObserver {
   static all: FakeResizeObserver[] = []
   targets = new Set<Element>()
-  constructor(private readonly callback: ResizeObserverCallback) {
+  constructor(readonly callback: ResizeObserverCallback) {
     FakeResizeObserver.all.push(this)
   }
   observe(target: Element) {

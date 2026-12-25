@@ -36,8 +36,7 @@ function cancel() {
         <p class="text-xs text-muted-foreground">{{ t('webSerials.acquisition.requestDetail') }}</p>
       </div>
       <button type="button" class="h-10 rounded-lg border border-border px-3 text-sm" :disabled="busy || !missing.length" @click="allMissing">
-        {{ t('webSerials.acquisition.allMissing') }}</button
-      ><button
+        {{ t('webSerials.acquisition.allMissing') }}</button><button
         type="button"
         class="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
         :disabled="busy || !chosen.length"

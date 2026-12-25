@@ -1,5 +1,6 @@
 import type { ForkStoryGuideOrigin, ForkStoryGuidePeekPlace, ForkStoryGuidePeekTarget } from '@bookorbit/types'
-import type { LocationQuery, RouteLocationRaw, RouteParamsGeneric } from 'vue-router'
+import type { LocationQuery, RouteLocationAsRelativeGeneric, RouteLocationRaw, RouteParamsGeneric } from 'vue-router'
+import { peekLocation } from '@/features/book/lib/peek-files'
 
 const STORY_GUIDE_PEEK_FROM = 'story-guide'
 
@@ -26,12 +27,11 @@ export function peekPlaceKey(fileId: number, place: ForkStoryGuidePeekPlace): st
 
 /** Opens the reader in Peek mode at the target, remembering the place label, how precisely it lands and the guide's book for the notice. */
 export function storyGuidePeekRoute(target: ForkStoryGuidePeekTarget, place: string, guideBookId: number): RouteLocationRaw {
+  const reader = peekLocation(target.bookId, { id: target.fileId, format: target.format }) as RouteLocationAsRelativeGeneric
   return {
-    name: 'reader',
-    params: { bookId: target.bookId, fileId: target.fileId },
+    ...reader,
     query: {
-      format: target.format,
-      mode: 'peek',
+      ...reader.query,
       cfi: target.cfi,
       from: STORY_GUIDE_PEEK_FROM,
       guide: String(guideBookId),

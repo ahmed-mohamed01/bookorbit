@@ -855,6 +855,7 @@ describe('BookService', () => {
         userId: 12,
         q: 'dune',
         timeZone: 'UTC',
+        contentFilters: user.contentFilters,
       });
       expect(bookRepo.countWhere).toHaveBeenCalledWith('WHERE_CLAUSE');
     });
@@ -3796,7 +3797,6 @@ describe('BookService', () => {
       expect(userBookStatusService.autoUpdate).toHaveBeenCalledWith(user.id, 11, 50, 3, 97, {
         origin: 'bookorbit',
         timeZone: 'UTC',
-        strongRereadEvidence: false,
       });
     });
 
@@ -3834,7 +3834,6 @@ describe('BookService', () => {
       expect(userBookStatusService.autoUpdate).toHaveBeenCalledWith(user.id, 11, 50, 3, 97, {
         origin: 'bookorbit',
         timeZone: 'UTC',
-        strongRereadEvidence: false,
       });
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('[book.progress_status_update] [fail] userId=1 bookId=11 libraryId=2'));
       warnSpy.mockRestore();
@@ -3869,7 +3868,6 @@ describe('BookService', () => {
       expect(userBookStatusService.autoUpdate).toHaveBeenCalledWith(user.id, 11, 50, 4, 90, {
         origin: 'bookorbit',
         timeZone: 'UTC',
-        strongRereadEvidence: false,
       });
     });
 
@@ -3950,7 +3948,6 @@ describe('BookService', () => {
         expect(userBookStatusService.autoUpdate).toHaveBeenCalledWith(user.id, 11, 32, 4, 90, {
           origin: 'bookorbit',
           timeZone: 'UTC',
-          strongRereadEvidence: false,
         });
       });
 
@@ -4355,6 +4352,7 @@ describe('BookService', () => {
       } as never);
 
       expect(bookRepo.findCardsCollapsed).toHaveBeenCalledWith({
+        titleOrder: 'library',
         where: 'WHERE',
         sort: [{ field: 'title', dir: 'asc' }],
         limit: 20,
@@ -4386,7 +4384,7 @@ describe('BookService', () => {
       } as never);
 
       expect(libraryService.verifyAccess).toHaveBeenCalledWith(expect.objectContaining({ id: 42, isSuperuser: false }), 7);
-      expect(queryBuilder.buildOrderBy).toHaveBeenCalledWith([{ field: 'title', dir: 'asc' }], 42, undefined, {});
+      expect(queryBuilder.buildOrderBy).toHaveBeenCalledWith([{ field: 'title', dir: 'asc' }], 42, undefined, { titleOrder: 'library' });
       expect(bookRepo.findJumpBuckets).toHaveBeenCalledWith(
         expect.objectContaining({ where: 'WHERE', field: 'title', kind: 'letter', userId: 42, maxBuckets: 24, orderBy: ['ORDER'] }),
       );
@@ -5146,9 +5144,10 @@ describe('BookService', () => {
     });
 
     it.each([
-      { scores: { c: 10, a: 10, w: 9, p: 9, i: 9, l: 9, e: 7 }, stars: 5 },
-      { scores: { c: 5, a: 5, w: 5, p: 5, i: 4, l: 4, e: 4 }, stars: 3 },
-      { scores: { c: 1, a: 1, w: 1, p: 1, i: 1, l: 1, e: 1 }, stars: 1 },
+      { scores: { c: 10, a: 10, w: 10, p: 10, i: 10, l: 10, e: 10 }, stars: 5 },
+      { scores: { c: 10, a: 10, w: 9, p: 9, i: 9, l: 9, e: 7 }, stars: 4.5 },
+      { scores: { c: 5, a: 5, w: 5, p: 5, i: 4, l: 4, e: 4 }, stars: 2.5 },
+      { scores: { c: 1, a: 1, w: 1, p: 1, i: 1, l: 1, e: 1 }, stars: 0.5 },
     ])('saveCawpile sets $stars stars for its scores', async ({ scores, stars }) => {
       const { service, bookRepo } = makeService();
       vi.spyOn(service, 'verifyBookAccess').mockResolvedValue(undefined);
@@ -5352,8 +5351,19 @@ describe('BookService', () => {
       const user = makeUser({ id: 11 });
       vi.spyOn(service, 'verifyLibraryAccessForBookIds').mockResolvedValue(undefined);
 
-      await expect(service.bulkSetMetadata([7], 'originalPublishedYear', 999, user)).rejects.toThrow(BadRequestException);
+      await expect(service.bulkSetMetadata([7], 'originalPublishedYear', 0, user)).rejects.toThrow(BadRequestException);
+      await expect(service.bulkSetMetadata([7], 'originalPublishedYear', 2201, user)).rejects.toThrow(BadRequestException);
       expect(bookRepo.bulkUpdateMetadataFields).not.toHaveBeenCalled();
+    });
+
+    it('bulkSetMetadata stores a first published year from before year 1000', async () => {
+      const { service, bookRepo } = makeService();
+      const user = makeUser({ id: 11 });
+      vi.spyOn(service, 'verifyLibraryAccessForBookIds').mockResolvedValue(undefined);
+
+      await service.bulkSetMetadata([7], 'originalPublishedYear', 200, user);
+
+      expect(bookRepo.bulkUpdateMetadataFields).toHaveBeenCalledWith([7], { originalPublishedYear: 200, updatedAt: expect.any(Date) });
     });
 
     it('bulkSetMetadata skips books where the field is metadata-locked', async () => {
@@ -5616,7 +5626,20 @@ describe('BookService', () => {
       expect(result.fields.originalPublishedYear).toEqual({ updated: 1, skippedLocked: 1 });
     });
 
-    it.each([999, 2201, 1965.5])('rejects a first published year of %s before writing anything', async (year) => {
+    it.each([1, 200, 999])('applies a first published year of %s from before year 1000', async (year) => {
+      const { service, bookRepo } = makeService();
+      const user = makeUser();
+      vi.spyOn(service, 'verifyLibraryAccessForBookIds').mockResolvedValue(undefined);
+      const tx = {};
+      bookRepo.withTransaction.mockImplementation(async (cb: (value: unknown) => Promise<unknown>) => cb(tx));
+
+      const result = await service.bulkEditMetadata([7], makeFields({ originalPublishedYear: { value: year } }), user);
+
+      expect(bookRepo.bulkUpdateMetadataFields).toHaveBeenCalledWith([7], { originalPublishedYear: year, updatedAt: expect.any(Date) }, tx);
+      expect(result.fields.originalPublishedYear).toEqual({ updated: 1, skippedLocked: 0 });
+    });
+
+    it.each([0, -300, 2201, 1965.5])('rejects a first published year of %s before writing anything', async (year) => {
       const { service, bookRepo } = makeService();
       const user = makeUser();
       const access = vi.spyOn(service, 'verifyLibraryAccessForBookIds').mockResolvedValue(undefined);
@@ -7239,7 +7262,7 @@ describe('BookService', () => {
 
       const result = await service.executeBooksQuery(12, undefined, query);
 
-      expect(queryBuilder.buildOrderBy).toHaveBeenCalledWith(query.sort, 12, undefined, {});
+      expect(queryBuilder.buildOrderBy).toHaveBeenCalledWith(query.sort, 12, undefined, { titleOrder: 'library' });
       expect(bookRepo.findCards).toHaveBeenCalledWith({
         where: undefined,
         orderBy: 'order-by',
@@ -7264,7 +7287,7 @@ describe('BookService', () => {
 
       await service.executeBooksQuery(12, undefined, query, { defaultCollectionId: 42 });
 
-      expect(queryBuilder.buildOrderBy).toHaveBeenCalledWith(query.sort, 12, undefined, { defaultCollectionId: 42 });
+      expect(queryBuilder.buildOrderBy).toHaveBeenCalledWith(query.sort, 12, undefined, { defaultCollectionId: 42, titleOrder: 'library' });
       expect(bookRepo.findCards).toHaveBeenCalledWith(expect.objectContaining({ orderBy: 'collection-order' }));
     });
 
@@ -7310,6 +7333,7 @@ describe('BookService', () => {
 
       expect(hasSeriesSelectionFilterSpy).toHaveBeenCalledWith(undefined);
       expect(bookRepo.findCardsCollapsed).toHaveBeenCalledWith({
+        titleOrder: 'library',
         where: 'where',
         sort: query.sort,
         limit: 25,
@@ -7484,6 +7508,7 @@ describe('BookService', () => {
       await service.executeBooksQuery(12, undefined, query, { defaultCollectionId: 42 });
 
       expect(bookRepo.findCardsCollapsed).toHaveBeenCalledWith({
+        titleOrder: 'library',
         where: undefined,
         sort: query.sort,
         limit: 50,
@@ -7512,7 +7537,7 @@ describe('BookService', () => {
       await service.executeBooksQuery(12, undefined, query);
 
       expect(customMetadataService.getActiveFieldTypes).toHaveBeenCalledWith([7]);
-      expect(queryBuilder.buildOrderBy).toHaveBeenCalledWith(query.sort, 12, fieldTypes, {});
+      expect(queryBuilder.buildOrderBy).toHaveBeenCalledWith(query.sort, 12, fieldTypes, { titleOrder: 'library' });
     });
 
     it('does not query custom metadata field types when no custom sort is used', async () => {
@@ -7577,6 +7602,7 @@ describe('BookService', () => {
       );
 
       expect(bookRepo.findCardsCollapsed).toHaveBeenCalledWith({
+        titleOrder: 'library',
         where: 'scope-where',
         sort: [{ field: 'series', dir: 'asc' }],
         limit: 50,
@@ -7718,6 +7744,95 @@ describe('BookService', () => {
     });
   });
 
+  describe('content filters on explicit id selections and exports', () => {
+    const HIDDEN_ID = 99;
+    const filters = { includeTagIds: [], excludeTagIds: [9], includeGenreIds: [], excludeGenreIds: [] };
+    const withFilters = (user: RequestUser) => {
+      user.contentFilters = filters;
+      return user;
+    };
+    const restricted = () => withFilters(makeUser({ id: 21 }));
+    const rowsFor = (ids: number[], contentFilters?: unknown) =>
+      ids.filter((id) => !contentFilters || id !== HIDDEN_ID).map((id) => ({ id, libraryId: 5 }));
+
+    function makeFilteringService() {
+      const ctx = makeService();
+      ctx.bookRepo.findLibraryIdsByBookIds.mockImplementation((ids: number[], contentFilters?: unknown) =>
+        Promise.resolve(rowsFor(ids, contentFilters)),
+      );
+      return ctx;
+    }
+
+    it('treats a hidden book as not found in an explicit bulk selection', async () => {
+      const { service, bookRepo } = makeFilteringService();
+
+      await expect(service.resolveSelectionToIds({ bookIds: [1, HIDDEN_ID] }, restricted(), 'editor')).rejects.toThrow(NotFoundException);
+      expect(bookRepo.findLibraryIdsByBookIds).toHaveBeenCalledWith([1, HIDDEN_ID], filters);
+    });
+
+    it('does not filter an explicit bulk selection for a superuser', async () => {
+      const { service, bookRepo } = makeFilteringService();
+
+      await expect(service.resolveSelectionToIds({ bookIds: [1, HIDDEN_ID] }, withFilters(makeUser({ isSuperuser: true })))).resolves.toEqual([
+        1,
+        HIDDEN_ID,
+      ]);
+      expect(bookRepo.findLibraryIdsByBookIds).toHaveBeenCalledWith([1, HIDDEN_ID]);
+    });
+
+    it('refuses to export a hidden book as files, before reading any of its files', async () => {
+      const { service, bookRepo } = makeFilteringService();
+
+      await expect(service.getExportFiles([1, HIDDEN_ID], restricted(), 'all')).rejects.toThrow(`Some selected books were not found: ${HIDDEN_ID}`);
+      expect(bookRepo.findLibraryIdsByBookIds).toHaveBeenCalledWith([1, HIDDEN_ID], filters);
+      expect(bookRepo.findAllFilesByBookIds).not.toHaveBeenCalled();
+      expect(bookRepo.findPrimaryFilesByBookIds).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'preflight',
+        (service: BookService, user: RequestUser) =>
+          service.getMetadataExportPreflight({ bookIds: [1, HIDDEN_ID], format: 'csv', viewType: 'library' } as never, user),
+      ],
+      [
+        'export',
+        (service: BookService, user: RequestUser) =>
+          service.buildMetadataExport({ bookIds: [1, HIDDEN_ID], format: 'csv', viewType: 'library' } as never, user),
+      ],
+    ])('refuses a metadata %s that names a hidden book', async (_name, run) => {
+      const { service } = makeFilteringService();
+      const executeSpy = vi.spyOn(service, 'executeBooksQuery');
+
+      await expect(run(service, restricted())).rejects.toThrow(NotFoundException);
+      expect(executeSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'preflight',
+        (service: BookService, user: RequestUser) =>
+          service.getMetadataExportPreflight({ query: {}, format: 'csv', viewType: 'library' } as never, user),
+      ],
+      [
+        'export',
+        (service: BookService, user: RequestUser) => service.buildMetadataExport({ query: {}, format: 'csv', viewType: 'library' } as never, user),
+      ],
+    ])('scopes a whole-library metadata %s to what the requester may see', async (_name, run) => {
+      const { service, libraryService, queryBuilder, bookRepo } = makeFilteringService();
+      libraryService.findAccessibleLibraryIds.mockResolvedValue([5]);
+      queryBuilder.buildWhere.mockReturnValue('WHERE_CLAUSE' as never);
+      bookRepo.countWhere.mockResolvedValue(0);
+
+      await expect(run(service, restricted())).rejects.toThrow(BadRequestException);
+      expect(queryBuilder.buildWhere).toHaveBeenCalledWith(undefined, expect.objectContaining({ contentFilters: filters }));
+
+      queryBuilder.buildWhere.mockClear();
+      await expect(run(service, withFilters(makeUser({ isSuperuser: true })))).rejects.toThrow(BadRequestException);
+      expect(queryBuilder.buildWhere).toHaveBeenCalledWith(undefined, expect.objectContaining({ contentFilters: undefined }));
+    });
+  });
+
   describe('resolveSelectionToIds', () => {
     it('verifies access and returns explicit book ids', async () => {
       const { service } = makeService();
@@ -7787,7 +7902,7 @@ describe('BookService', () => {
       bookRepo.findLibraryIdsByBookIds.mockResolvedValue([{ id: 1, libraryId: 5 }]);
 
       await expect(service.resolveSelectionToIds({ bookIds: [1, 2] }, makeUser())).rejects.toThrow(NotFoundException);
-      expect(bookRepo.findLibraryIdsByBookIds).toHaveBeenCalledWith([1, 2]);
+      expect(bookRepo.findLibraryIdsByBookIds).toHaveBeenCalledWith([1, 2], EMPTY_CONTENT_FILTER_RULES);
     });
 
     it('resolves query selections across all accessible libraries', async () => {

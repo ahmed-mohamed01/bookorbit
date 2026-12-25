@@ -24,7 +24,7 @@ const error = ref<string | null>(null)
 // ".../chap02.xhtml#sentence14". Used to persist + resume the exact sentence.
 const currentFragment = ref<string | null>(null)
 // True once the reader has scrolled or paged away from the narrated sentence.
-// While detached the view stays put and the mini player offers "Narrate from here".
+// While detached the view stays put and the reader's narration controls offer "Narrate from here".
 const isDetached = ref(false)
 // True while narration is waiting for audio to arrive over the network.
 const isBuffering = ref(false)
@@ -218,12 +218,18 @@ registerAudioFocusOwner('media-overlay', () => {
   if (isPlaying.value) pause()
 })
 
+// A session restored after a reload has no engine to step yet, so the press starts it at the saved sentence.
+function stepSentence(step: 'next' | 'prev') {
+  if (instance) instance[step]()
+  else if (isActive.value) resume()
+}
+
 function nextSentence() {
-  instance?.next()
+  stepSentence('next')
 }
 
 function prevSentence() {
-  instance?.prev()
+  stepSentence('prev')
 }
 
 function seekTo(seconds: number) {
@@ -317,7 +323,7 @@ function registerMediaSession(book: TtsCurrentBook) {
 }
 
 // Browsers block audio that starts without a user gesture, so a restored or reloaded session shows
-// its pill paused and only starts once the user presses play.
+// its controls paused and only starts once the user presses play.
 function enterPausedState(book: TtsCurrentBook, position: NarrationPosition, background: boolean) {
   currentBook.value = book
   currentFragment.value = position.fragment
@@ -400,7 +406,7 @@ function playSection(sectionIndex: number) {
 export function useMediaOverlay() {
   // `mo` is the foliate MediaOverlay instance (view.mediaOverlay) and `startFn` is
   // view.startMediaOverlay, both obtained from useFoliate in the reader. `actions` are offered by
-  // the mini player once the user has scrolled away from the narrated sentence.
+  // the reader's narration controls once the user has scrolled away from the narrated sentence.
   function start<T>(
     mo: FoliateMediaOverlay,
     startFn: () => T,

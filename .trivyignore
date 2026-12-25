@@ -1,14 +1,8 @@
-# Go crypto/x509 flaw in the bundled kepubify binaries (built with Go 1.27.2).
-# kepubify only converts local files and never verifies certificates.
-# Drop this once kepubify ships a build with Go 1.27.3 or later.
-CVE-2026-111943
-
-# Go net/http, mime/multipart and proxy flaws in the bundled kepubify binaries (built with Go 1.27.4).
-# kepubify only converts local files: it serves no HTTP, parses no multipart and uses no proxy.
-# Drop these once kepubify ships a build with Go 1.27.5 or later.
-CVE-2026-97044 exp:2027-01-19
-CVE-2026-97047 exp:2027-01-19
-CVE-2026-97048 exp:2027-01-19
-CVE-2026-97049 exp:2027-01-19
-CVE-2026-97050 exp:2027-01-19
-CVE-2026-97053 exp:2027-01-19
+# Alpine 3.24 already ships these fixes for x86_64 (busybox r35, sqlite-libs r1) but the aarch64
+# repository still serves busybox r32 and sqlite-libs r0, so the arm64 image cannot be upgraded
+# yet and Trivy fails it. Low exposure here: wget only probes the local health endpoint, the app
+# runs no user-controlled shell input, and only the sqlite library is installed, not its CLI.
+# Each entry expires so the ignore cannot outlive the lag; delete the file once aarch64 catches up.
+CVE-2026-124747 exp:2027-01-08
+CVE-2026-38754 exp:2027-01-08
+CVE-2026-119586 exp:2027-01-08

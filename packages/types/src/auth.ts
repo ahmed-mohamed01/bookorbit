@@ -49,6 +49,7 @@ export type ProvisioningMethod = (typeof ProvisioningMethod)[keyof typeof Provis
 export interface UserSettings {
   metadataReminderPreferences?: import("./metadata-reminders").MetadataReminderPreferences;
   showBookRequests?: boolean;
+  discoveryAcknowledged?: boolean;
   syncReaderPreferences?: boolean;
   syncThemePreferences?: boolean;
   statisticsConfig?: import("./statistics").StatisticsSettings;
@@ -86,6 +87,8 @@ export interface AuthUser {
   provisioningMethod: ProvisioningMethod;
   authenticationMethod?: AuthenticationMethod;
   permissions: string[];
+  /** This session is a public demo visitor: browse, read and listen only. Absent for every other session. */
+  publicDemo?: boolean;
 }
 
 export interface OidcPublicConfig {
@@ -110,6 +113,8 @@ export interface LoginOptionsResponse {
   passwordLoginEnabled: boolean;
   allowRegistration: boolean;
   oidcProviders: OidcProviderPublic[];
+  magicLinkTurnstileSiteKey?: string;
+  publicDemo?: boolean;
 }
 
 export interface OidcProviderConfig {

@@ -17,6 +17,8 @@ function mountScrubber(props: Partial<InstanceType<typeof MediaScrubber>['$props
     props: { current: 0, duration: 200, ariaLabel: 'Episode position', ...props },
   })
   const rail = wrapper.get('[role="slider"]')
+  // jsdom refuses to capture a pointer that has no trusted event behind it.
+  rail.element.setPointerCapture = vi.fn<(pointerId: number) => void>()
   // jsdom lays nothing out, so the rail geometry the pointer maths reads has to be stood up.
   vi.spyOn(rail.element, 'getBoundingClientRect').mockReturnValue({
     left: 0,

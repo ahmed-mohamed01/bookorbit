@@ -150,6 +150,18 @@ describe('useNarrationSleep', () => {
     expect(state.sleepTimer.activeMinutes.value).toBeNull()
   })
 
+  it('replaces end of chapter with minutes started outside the narration controls', async () => {
+    await startAt('c1.xhtml#s1')
+    sleep().select('chapter')
+    await nextTick()
+    useMediaOverlay().sleepTimer.startTimer(15)
+    await nextTick()
+
+    expect(sleep().mode.value).toBe('15')
+    await playOn('c2.xhtml#s1')
+    expect(useMediaOverlay().pause).not.toHaveBeenCalled()
+  })
+
   it('selects a timer, end of chapter, or off', () => {
     const value = sleep()
     expect(value.options.value.map((option) => option.label)).toEqual(['Off', '5 minutes', '15 minutes', 'End of chapter'])

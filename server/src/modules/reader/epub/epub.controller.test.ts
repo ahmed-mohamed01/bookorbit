@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { FASTIFY_ROUTE_CONFIG_METADATA } from '@nestjs/platform-fastify/constants.js';
 import { PassThrough, Readable } from 'stream';
 
@@ -13,6 +13,7 @@ describe('EpubController', () => {
   };
 
   const controller = new EpubController(epubService as any);
+  const nativeClient = { headers: {} } as any;
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -75,6 +76,7 @@ describe('EpubController', () => {
       13,
       { range: undefined, ifRange: undefined, ifNoneMatch: undefined },
       user,
+      'OPS/text/Chapter%201.xhtml',
     );
     expect(reply.code).toHaveBeenCalledWith(200);
     expect(reply.header).toHaveBeenCalledWith('Content-Type', 'application/xhtml+xml');
@@ -106,6 +108,7 @@ describe('EpubController', () => {
       13,
       { range: 'bytes=0-99', ifRange: '"v1"', ifNoneMatch: '"v0"' },
       user,
+      'OEBPS/Audio/00001.mp4',
     );
     expect(reply.code).toHaveBeenCalledWith(206);
     expect(reply.header).toHaveBeenCalledWith('Accept-Ranges', 'bytes');
@@ -124,6 +127,8 @@ describe('EpubController', () => {
     expect(reply.header).toHaveBeenCalledWith('Content-Length', 321);
     expect(result.openBody).not.toHaveBeenCalled();
     expect(reply.send).toHaveBeenCalledWith(expect.any(Readable));
+    expect(reply.header).toHaveBeenCalledWith('Content-Security-Policy', "sandbox; default-src 'none'");
+    expect(reply.header).toHaveBeenCalledWith('Vary', 'Sec-Fetch-Dest');
   });
 
   it('answers a matching If-None-Match with 304 and no body', async () => {
@@ -134,9 +139,88 @@ describe('EpubController', () => {
     await controller.getFile(9, 'OEBPS/Audio/00001.mp4', '13', user, { method: 'GET', headers: { 'if-none-match': '"v1"' } } as any, reply as any);
 
     expect(reply.code).toHaveBeenCalledWith(304);
+    expect(reply.header).toHaveBeenCalledWith('Content-Security-Policy', "sandbox; default-src 'none'");
+    expect(reply.header).toHaveBeenCalledWith('Vary', 'Sec-Fetch-Dest');
     expect(reply.header).toHaveBeenCalledWith('ETag', '"v1"');
     expect(reply.header).not.toHaveBeenCalledWith('Content-Length', expect.anything());
     expect(result.openBody).not.toHaveBeenCalled();
+  });
+
+  describe('book resources opened or embedded by a browser', () => {
+    const user = { id: 1, isSuperuser: false, permissions: [] } as any;
+    const request = (destination: string) => ({ headers: { 'sec-fetch-dest': destination } }) as any;
+    const makeReply = () => ({ code: vi.fn().mockReturnThis(), header: vi.fn(), send: vi.fn() });
+
+    it.each([
+      'document',
+      'iframe',
+      'frame',
+      'embed',
+      'object',
+      'script',
+      'worker',
+      'sharedworker',
+      'serviceworker',
+      'xslt',
+      'manifest',
+      'fencedframe',
+    ])('refuses %s requests for an entry before reading the book', async (destination) => {
+      await expect(controller.getFile(9, 'OPS/x.js', undefined, user, request(destination), makeReply() as any)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      await expect(controller.getMediaOverlayFile(9, 'OPS/a.mp3', undefined, user, request(destination), makeReply() as any)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(epubService.streamFile).not.toHaveBeenCalled();
+      expect(epubService.streamMediaOverlayFile).not.toHaveBeenCalled();
+    });
+
+    it.each(['empty', 'image', 'font', 'audio', 'video', 'track', 'style'])('serves %s requests', async (destination) => {
+      epubService.streamFile.mockResolvedValue(fileResult({ contentType: 'image/png', size: 3 }).result);
+      await controller.getFile(9, 'OPS/x.png', undefined, user, request(destination), makeReply() as any);
+      expect(epubService.streamFile).toHaveBeenCalledOnce();
+    });
+
+    it('serves clients that send no fetch metadata, as the native readers do', async () => {
+      epubService.streamFile.mockResolvedValue(fileResult({ contentType: 'text/javascript', size: 3 }).result);
+      const reply = makeReply();
+      await controller.getFile(9, 'OPS/x.js', undefined, user, nativeClient, reply as any);
+      expect(reply.header).toHaveBeenCalledWith('Content-Type', 'text/javascript');
+    });
+
+    it('makes every served entry inert and keyed on its fetch destination', async () => {
+      epubService.streamFile.mockResolvedValue(fileResult({ contentType: 'image/svg+xml', size: 3 }).result);
+      const reply = makeReply();
+      await controller.getFile(9, 'OPS/x.svg', undefined, user, request('empty'), reply as any);
+      expect(reply.header).toHaveBeenCalledWith('Content-Security-Policy', "sandbox; default-src 'none'");
+      expect(reply.header).toHaveBeenCalledWith('Vary', 'Sec-Fetch-Dest');
+    });
+
+    it('serves only audio or video types for narration, whatever the manifest declares', async () => {
+      const served = async (contentType: string) => {
+        epubService.streamMediaOverlayFile.mockResolvedValue({
+          body: new PassThrough(),
+          length: 1,
+          contentType,
+          size: 1,
+          status: 200,
+          contentRange: null,
+        });
+        const reply = makeReply();
+        await controller.getMediaOverlayFile(9, 'OPS/a', undefined, user, request('audio'), reply as any);
+        expect(reply.header).toHaveBeenCalledWith('Content-Security-Policy', "sandbox; default-src 'none'");
+        expect(reply.header).toHaveBeenCalledWith('Vary', 'Sec-Fetch-Dest');
+        return reply.header.mock.calls.find(([name]) => name === 'Content-Type')?.[1];
+      };
+
+      expect(await served('audio/mpeg')).toBe('audio/mpeg');
+      expect(await served('audio/mp4')).toBe('audio/mp4');
+      expect(await served('video/mp4')).toBe('video/mp4');
+      expect(await served('text/html')).toBe('application/octet-stream');
+      expect(await served('application/xhtml+xml')).toBe('application/octet-stream');
+      expect(await served('image/svg+xml')).toBe('application/octet-stream');
+      expect(await served('text/javascript')).toBe('application/octet-stream');
+    });
   });
 
   it('delegates media-overlay playlist requests', async () => {
@@ -250,11 +334,12 @@ describe('EpubController', () => {
 
     expect(reply.header).toHaveBeenCalledWith('Content-Type', 'application/xml');
     expect(reply.header).not.toHaveBeenCalledWith('Content-Length', expect.anything());
+    expect(reply.header).toHaveBeenCalledWith('Cache-Control', 'private, max-age=3600');
   });
 
   it('rejects malformed encoded file paths', async () => {
     await expect(
-      controller.getFile(9, 'OPS/text/%E0%A4%A', undefined, { id: 1, isSuperuser: false, permissions: [] } as any, { headers: {} } as any, {} as any),
+      controller.getFile(9, 'OPS/text/%E0%A4%A', undefined, { id: 1, isSuperuser: false, permissions: [] } as any, nativeClient, {} as any),
     ).rejects.toThrow(new BadRequestException('Invalid file path'));
   });
 });

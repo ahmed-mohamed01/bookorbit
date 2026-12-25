@@ -10,6 +10,8 @@ import {
   type JumpBucket,
   type SortSpec,
 } from '@bookorbit/types'
+import { useForkGridRefresh } from './fork-grid-refresh'
+import { useRefreshOnBookChanges } from './useRefreshOnBookChanges'
 import { useBookProgressRefresh } from './useBookProgressRefresh'
 import { BOOK_WINDOW_BLOCK_SIZE, useBookWindow, type BookWindowQuery } from './useBookWindow'
 import { useJumpBuckets } from './useJumpBuckets'
@@ -159,26 +161,29 @@ export function useBookViewWindow<Id extends ViewScopeId = number>(options: {
   })
 
   let active = true
-  let refreshDue = false
-  function refreshProgress() {
+  let stale = false
+  async function refreshOrder() {
     if (!active) {
-      refreshDue = true
+      stale = true
       return
     }
-    refreshDue = false
+    stale = false
+    if (!listEndpoint.value) return
     window.reset()
-    return bucketsApi.refresh()
+    await bucketsApi.refresh()
   }
+  const gridRefresh = useForkGridRefresh(refreshOrder)
   if (getCurrentInstance()) {
+    useRefreshOnBookChanges(gridRefresh.onBooksChanged, false)
     onDeactivated(() => {
       active = false
     })
     onActivated(() => {
       active = true
-      if (refreshDue) void refreshProgress()
+      if (stale) void refreshOrder()
     })
   }
-  useBookProgressRefresh(refreshProgress)
+  useBookProgressRefresh(gridRefresh.onProgress)
 
   const railVisible = computed(() => railEligible.value && bucketsApi.buckets.value.length >= 2)
   const activeBucketKey = computed(() => bucketsApi.activeBucket.value?.key ?? null)

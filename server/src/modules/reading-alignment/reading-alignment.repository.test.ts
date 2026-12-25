@@ -29,7 +29,14 @@ describe('ReadingAlignmentRepository.projectAudiobookProgress', () => {
     });
 
     const conflict = onConflictDoUpdate.mock.calls[0]![0];
-    expect(conflict.set).toMatchObject({ currentFileId: 900, positionSeconds: 12.5, percentage: 30, capturedAt: updatedAt, updatedAt });
+    expect(conflict.set).toMatchObject({
+      currentFileId: 900,
+      positionSeconds: 12.5,
+      percentage: 30,
+      capturedAt: updatedAt,
+      clientKind: null,
+      updatedAt,
+    });
     expect(new PgDialect().sqlToQuery(conflict.set.revision).sql).toBe('"audiobook_progress"."revision" + 1');
     // The newest-wins guard must survive the revision bump: a stale projection still loses the race.
     expect(new PgDialect().sqlToQuery(conflict.setWhere).sql).toContain('"updated_at" <');

@@ -15,6 +15,9 @@ vi.mock('@/features/settings/composables/useAppInfo', () => ({
   }),
 }))
 
+const publicDemo = ref(false)
+vi.mock('@/composables/usePublicDemo', () => ({ usePublicDemo: () => ({ publicDemo }) }))
+
 function book(format: string, role = 'primary') {
   return { files: [{ format, role }] } as BookDetail
 }
@@ -49,6 +52,16 @@ describe('useStoryGuideTabAvailability', () => {
     expect(useStoryGuideTabAvailability(() => book('epub')).value).toBe(true)
     storyGuides.value = { building: true, served: false }
     expect(useStoryGuideTabAvailability(() => book('m4b')).value).toBe(true)
+  })
+})
+
+describe('useStoryGuideTabAvailability in a public demo', () => {
+  it('hides the tab from demo visitors', () => {
+    const available = useStoryGuideTabAvailability(() => book('epub'))
+    expect(available.value).toBe(true)
+    publicDemo.value = true
+    expect(available.value).toBe(false)
+    publicDemo.value = false
   })
 })
 

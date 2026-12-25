@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { AudioLines, ChevronDown, Headphones, LoaderCircle, Pause, Play } from '@lucide/vue'
+import { AudioLines, Headphones, LoaderCircle, Pause, Play } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { useMediaOverlay } from '../composables/useMediaOverlay'
 import { installNarrationSleepWatchers } from '../composables/useNarrationSleep'
 import { useNarrationDockPosition } from '../composables/useNarrationDockPosition'
-import { useNarrationDockLayout } from '../composables/useNarrationDockLayout'
-import { useNarrationDockClearance } from '../composables/useNarrationDockClearance'
-import { useNarrationOutsideReader } from '../composables/useNarrationOutsideReader'
 import { useNarrationReaderLayer } from '../composables/useNarrationReaderLayer'
+import { useNowPlayingOwner } from '@/features/audio-player/composables/useNowPlayingOwner'
+import { useNowPlayingSlot } from '@/features/audio-player/composables/useNowPlayingSlot'
 import { useTtsMiniPlayerUi } from '@/features/tts/composables/useTtsMiniPlayerUi'
 import CoverFill from '@/features/book/components/CoverFill.vue'
 import MediaOverlayDetachedChips from './MediaOverlayDetachedChips.vue'
@@ -17,62 +16,52 @@ import MediaOverlayFullPlayer from './MediaOverlayFullPlayer.vue'
 const collapsed = ref(true)
 
 const { t } = useI18n()
-const { isActive, isPlaying, isWaitingForAudio, isDetached, isBackground, isAwaitingPlay, currentBook, error, toggle } = useMediaOverlay()
+const { isActive, isPlaying, isWaitingForAudio, isDetached, isBackground, isAwaitingPlay, currentBook, error, toggle, pause } = useMediaOverlay()
 const toggleLabel = computed(() => {
   if (isWaitingForAudio.value) return t('reader.narration.buffering')
   return isPlaying.value ? t('reader.narration.pause') : t('reader.narration.play')
 })
 const { isReaderFooterVisible } = useTtsMiniPlayerUi()
+const { slotMounted, fullPlayerOpen } = useNowPlayingSlot()
+const { owner } = useNowPlayingOwner()
 installNarrationSleepWatchers()
 
 const expandedRoot = ref<HTMLElement | null>(null)
 const openButton = ref<HTMLButtonElement | null>(null)
 
 const positionClass = useNarrationDockPosition()
-const isOutsideReader = useNarrationOutsideReader()
-const readerLayer = useNarrationReaderLayer()
-const {
-  side,
-  canDrag,
-  canMinimise,
-  isMini,
-  anchorClass,
-  transformOrigin,
-  dragStyle,
-  frameCursorClass,
-  setMini,
-  handlePointerDown,
-  handleClickCapture,
-} = useNarrationDockLayout()
+const { openReaders, readerLayer } = useNarrationReaderLayer()
 
-// Inside a reader the pill stays off the page while the toolbars are hidden, so nothing covers the
+// The app shell shows narration in its own bar and the full audiobook player owns the whole screen, so
+// these controls are for reader pages, and only while no other player has the bottom edge.
+const isShown = computed(() => openReaders.value > 0 && !slotMounted.value && !fullPlayerOpen.value && owner.value === 'read-along')
+
+// In the ebook reader the pill stays off the page while the toolbars are hidden, so nothing covers the
 // text. It comes back with the toolbars, and on its own when the reader has moved away from the
 // narrated sentence, playback failed, or a reloaded reader is waiting for play, since those need
-// acting on.
+// acting on. The other readers do not say when their toolbars show, so there it always stays.
 const surface = computed(() => {
-  if (!isActive.value) return null
+  if (!isShown.value) return null
   if (!collapsed.value) return 'full'
-  if (isMini.value && !error.value) return 'mini'
-  return isOutsideReader.value || isAwaitingPlay.value || isReaderFooterVisible.value || isDetached.value || error.value ? 'pill' : null
+  return !readerLayer.value || isAwaitingPlay.value || isReaderFooterVisible.value || isDetached.value || error.value ? 'pill' : null
 })
 
-watch(isActive, (active) => {
-  if (active) collapsed.value = true
+watch(isShown, (shown) => {
+  if (!shown) collapsed.value = true
 })
+
+// The full audiobook player has no controls for it, so narration never plays on unseen behind it.
+watch(
+  () => fullPlayerOpen.value && isActive.value && isPlaying.value,
+  (unseen) => {
+    if (unseen) pause()
+  },
+  { immediate: true },
+)
 
 watch(isBackground, (background) => {
   if (background) collapsed.value = true
 })
-
-useNarrationDockClearance(surface, side, canDrag)
-
-function handleCollapseToMini() {
-  setMini(true)
-}
-
-function handleExpandFromMini() {
-  setMini(false)
-}
 
 async function expand() {
   collapsed.value = false
@@ -128,7 +117,7 @@ function removeOutsideListeners() {
 }
 
 watch(
-  () => isActive.value && !collapsed.value,
+  () => surface.value === 'full',
   (listening) => {
     if (listening) addOutsideListeners()
     else removeOutsideListeners()
@@ -137,9 +126,8 @@ watch(
 
 onBeforeUnmount(removeOutsideListeners)
 
-// Both surfaces are anchored at the same bottom point (centre, or the side the pill was moved to),
-// so scaling each from there while they cross-fade reads as the pill stretching into the player and
-// the player shrinking back into the pill.
+// Both surfaces are anchored at the same bottom centre point, so scaling each from there while they
+// cross-fade reads as the pill stretching into the player and the player shrinking back into the pill.
 const PILL_SCALE = '0.25 0.15'
 const PLAYER_SCALE = '2.5 2'
 const EASING = 'cubic-bezier(0.2, 0.8, 0.2, 1)'
@@ -149,7 +137,7 @@ function animationTarget(el: Element): HTMLElement | null {
   const target = (el as HTMLElement).dataset.dock === 'full' ? el.firstElementChild : el
   if (!(target instanceof HTMLElement) || typeof target.animate !== 'function') return null
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return null
-  target.style.transformOrigin = transformOrigin.value
+  target.style.transformOrigin = 'bottom center'
   return target
 }
 
@@ -173,6 +161,8 @@ function handleEnter(el: Element, done: () => void) {
 }
 
 function handleLeave(el: Element, done: () => void) {
+  // Another player is taking the bottom edge, so these controls do not fade out over its bar.
+  if (owner.value && owner.value !== 'read-along') return done()
   const to = (el as HTMLElement).dataset.dock === 'full' ? PILL_SCALE : PLAYER_SCALE
   runAnimation(
     el,
@@ -196,21 +186,12 @@ function handleLeave(el: Element, done: () => void) {
         v-else-if="surface === 'pill'"
         key="pill"
         data-dock="pill"
-        class="z-50 flex flex-col items-center gap-1.5 transition-[bottom] duration-300"
-        :class="[readerLayer ? 'absolute' : 'fixed', anchorClass, positionClass]"
-        :style="dragStyle"
+        class="left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-1.5 transition-[bottom] duration-300"
+        :class="[readerLayer ? 'absolute' : 'fixed', positionClass]"
       >
         <div class="flex items-center gap-2">
           <MediaOverlayDetachedChips side="back" />
-          <div
-            class="flex items-center gap-1 rounded-full border p-1.5 shadow-2xl"
-            :class="[
-              isOutsideReader ? 'border-primary/50 bg-popover/95 ring-4 ring-primary/15 backdrop-blur-md' : 'border-border bg-card',
-              frameCursorClass,
-            ]"
-            @pointerdown="handlePointerDown"
-            @click.capture="handleClickCapture"
-          >
+          <div class="flex items-center gap-1 rounded-full border border-border bg-card p-1.5 shadow-2xl">
             <button
               v-if="isBackground"
               ref="openButton"
@@ -251,17 +232,6 @@ function handleLeave(el: Element, done: () => void) {
             >
               <AudioLines class="h-4 w-4" :class="{ 'animate-pulse': isPlaying }" />
             </button>
-            <button
-              v-if="canMinimise"
-              type="button"
-              data-test="collapse-to-mini"
-              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
-              :aria-label="t('reader.narration.collapseToMini')"
-              :title="t('reader.narration.collapseToMini')"
-              @click="handleCollapseToMini"
-            >
-              <ChevronDown class="h-4 w-4" />
-            </button>
           </div>
           <MediaOverlayDetachedChips side="from-here" />
         </div>
@@ -272,37 +242,6 @@ function handleLeave(el: Element, done: () => void) {
         >
           {{ error }}
         </div>
-      </div>
-      <div
-        v-else-if="surface === 'mini'"
-        key="mini"
-        data-dock="mini"
-        class="fixed z-50 right-4 transition-[bottom] duration-300"
-        :class="positionClass"
-      >
-        <button
-          type="button"
-          data-test="mini-expand"
-          class="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full bg-muted shadow-2xl ring-2 ring-primary focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/55"
-          :aria-label="t('reader.narration.expandFromMini')"
-          :title="t('reader.narration.expandFromMini')"
-          @click="handleExpandFromMini"
-        >
-          <CoverFill v-if="currentBook?.coverUrl" :src="currentBook.coverUrl" />
-          <Headphones v-else class="h-5 w-5 text-muted-foreground" />
-        </button>
-        <button
-          type="button"
-          data-test="mini-toggle"
-          class="absolute -right-1.5 -bottom-1.5 flex h-7 w-7 items-center justify-center rounded-full border-2 border-background bg-primary text-primary-foreground shadow-lg hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
-          :aria-label="toggleLabel"
-          :title="toggleLabel"
-          @click="toggle"
-        >
-          <LoaderCircle v-if="isWaitingForAudio" class="h-3.5 w-3.5 animate-spin" />
-          <Pause v-else-if="isPlaying" class="h-3.5 w-3.5" />
-          <Play v-else class="h-3.5 w-3.5" />
-        </button>
       </div>
     </Transition>
   </Teleport>

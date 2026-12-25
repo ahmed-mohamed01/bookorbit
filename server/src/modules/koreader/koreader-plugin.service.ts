@@ -6,7 +6,7 @@ import type { ReadStatus, UserBookStatus } from '@bookorbit/types';
 import type { RequestUser } from '../../common/types/request-user';
 import { mapWithConcurrency } from '../../common/utils/batch.utils';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
-import { isDateKey, resolveTimeZone } from '../../common/utils/timezone.utils';
+import { isDateKey, resolveTimeZone, toDateKeyInTimeZone } from '../../common/utils/timezone.utils';
 import { ACHIEVEMENT_EVENT_BOOK_RATING_CHANGED, AchievementEventsService } from '../achievement/achievement-events.service';
 import { UserBookNoteService, type UserBookNoteDto } from '../user-book-note/user-book-note.service';
 import { BookService } from '../book/book.service';
@@ -29,7 +29,8 @@ type ResolvedBookFile = { bookFileId: number; bookId: number; libraryId: number;
 const DEVICE_STATUS_TO_READ_STATUS: Record<string, ReadStatus> = {
   reading: 'reading',
   complete: 'read',
-  abandoned: 'abandoned',
+  // KOReader's stored name for its "On hold" button; it has no abandoned status of its own.
+  abandoned: 'on_hold',
 };
 
 const READ_STATUS_TO_DEVICE_STATUS: Record<ReadStatus, string> = {
@@ -466,13 +467,20 @@ export class KoreaderPluginService {
     const existing = state.statuses.get(bookId);
     if (existing) {
       if (existing.status === mapped) return true;
-      // Newest change wins at date granularity; a same-day tie keeps the server value.
-      const serverDate = existing.updatedAt.slice(0, 10);
-      if (!statusModified || statusModified <= serverDate) return false;
+      // A device echo cannot distinguish server statuses that project to the same value.
+      if (READ_STATUS_TO_DEVICE_STATUS[existing.status] === deviceStatus) return false;
+      const serverDate = toDateKeyInTimeZone(new Date(existing.updatedAt), state.timeZone);
+      // Every synced position dates the server's Reading status today, so a finish or a hold made on
+      // the device the same day would otherwise always lose to the reading that led up to it.
+      const endsReading = (mapped === 'read' || mapped === 'on_hold') && (existing.status === 'reading' || existing.status === 'rereading');
+      if (!statusModified || statusModified < serverDate || (statusModified === serverDate && !endsReading)) return false;
     }
 
     const finishedOn =
-      mapped === 'read' && statusModified && isDateKey(statusModified) && (!existing?.startedAt || statusModified >= existing.startedAt.slice(0, 10))
+      mapped === 'read' &&
+      statusModified &&
+      isDateKey(statusModified) &&
+      (!existing?.startedAt || statusModified >= toDateKeyInTimeZone(new Date(existing.startedAt), state.timeZone))
         ? statusModified
         : undefined;
     // KOReader supplies a calendar day, which must not shift with the reader's timezone.

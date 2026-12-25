@@ -4,6 +4,7 @@ import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
+import type { ClientBase } from 'pg';
 
 import { createPostgresClientConfig } from '../db/postgres-connection-config';
 import { parkRowsBlockingPendingCheckConstraints } from './check-constraint-row-parking';
@@ -38,6 +39,12 @@ async function runMigrations() {
       max: 3,
       idleTimeoutMillis: 10_000,
       connectionTimeoutMillis: 5_000,
+      // Parallel index rebuilds can exhaust Docker's default shared memory.
+      ...({
+        onConnect: async (client) => {
+          await client.query('SET max_parallel_maintenance_workers = 0');
+        },
+      } satisfies { onConnect: (client: ClientBase) => Promise<void> }),
     }),
   );
 

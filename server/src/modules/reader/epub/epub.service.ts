@@ -493,14 +493,18 @@ export class EpubService {
     fileId: number | undefined,
     conditions: EpubFileConditions,
     user: RequestUser,
+    routerPath?: string,
   ): Promise<EpubFileStream> {
     if (filePath.includes('..')) throw new ForbiddenException('Invalid path');
-    const normalizedPath = normalizeZipPath(filePath);
-    if (!normalizedPath) throw new ForbiddenException('Invalid path');
+    const decodedPath = normalizeZipPath(filePath);
+    if (!decodedPath) throw new ForbiddenException('Invalid path');
 
     const resolved = await this.resolveEpubFile(bookId, fileId, user);
     const epubPath = resolved.readerPath;
     const cached = await this.getCachedEntry(epubPath);
+    // The router has already unwrapped the manifest href. Decoding %40 again can select a different declared file.
+    const escapedAtPath = routerPath?.includes('%40') ? normalizeZipPath(routerPath) : null;
+    const normalizedPath = escapedAtPath && cached.validPaths.has(escapedAtPath) ? escapedAtPath : decodedPath;
     if (!cached.validPaths.has(normalizedPath)) {
       // Fork: narration streams its audio through this route, and a timing index's is the audiobook.
       const request = { bookId, fileId: resolved.fileId, epub: cached, user };
@@ -567,6 +571,9 @@ export class EpubService {
     const libraryId = await this.bookReadService.findLibraryIdByBookId(bookId);
     if (libraryId === null) throw new NotFoundException(`Book ${bookId} not found`);
     await this.libraryService.verifyAccess(user, libraryId);
+    if (!user.isSuperuser && user.contentFilters && !(await this.bookReadService.checkBookPassesContentFilters(bookId, user.contentFilters))) {
+      throw new NotFoundException(`Book ${bookId} not found`);
+    }
 
     if (fileId != null) {
       const file = await this.bookReadService.findFileById(fileId);

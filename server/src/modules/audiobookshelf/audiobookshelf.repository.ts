@@ -1261,6 +1261,7 @@ export class AudiobookshelfRepository {
         positionSeconds,
         percentage,
         capturedAt,
+        clientKind: null,
         revision: sql`${schema.audiobookProgress.revision} + 1`,
         updatedAt: now,
       })

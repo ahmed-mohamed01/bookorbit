@@ -51,6 +51,8 @@ function makeContext(
     browseCounts: BrowseCounts | null
     hasMagazines: boolean
     storyGuidesBuilding: boolean
+    discoverEnabled: boolean
+    publicDemo: boolean
   }> = {},
 ) {
   const permissions = overrides.permissions ?? []
@@ -66,6 +68,8 @@ function makeContext(
     browseCounts: overrides.browseCounts ?? null,
     hasMagazines: overrides.hasMagazines,
     storyGuidesBuilding: overrides.storyGuidesBuilding,
+    discoverEnabled: overrides.discoverEnabled,
+    publicDemo: overrides.publicDemo,
   }
 }
 
@@ -139,6 +143,25 @@ describe('sidebar nav registry', () => {
     const reading = SIDEBAR_NAV_REGISTRY.filter((candidate) => candidate.zone === 'reading').map((candidate) => candidate.id)
 
     expect(reading).toEqual(['statistics', 'reading-history', 'achievements', 'annotations'])
+  })
+
+  it('shows a public demo visitor only the browsing and reading entries, whatever the account holds', () => {
+    const everything = makeContext({
+      permissions: ['*', 'book_dock_access', 'book_request_access', 'manage_libraries'],
+      discoverEnabled: true,
+      hasMagazines: true,
+    })
+    expect(allowedIds({ ...everything, publicDemo: true }).sort()).toEqual([
+      'achievements',
+      'annotations',
+      'authors',
+      'dashboard',
+      'genres',
+      'magazines',
+      'reading-history',
+      'series',
+      'statistics',
+    ])
   })
 
   it('hides Achievements when the user has turned achievements off', () => {
@@ -334,6 +357,14 @@ describe('sidebar nav registry', () => {
       expect(resolveNavEntry(entry(id), makeContext(), makeRoute('dashboard'), id).badge).toBeNull()
       expect(resolveNavEntry(entry(id), zeroed, makeRoute('dashboard'), id).badge).toBeNull()
     }
+  })
+
+  it('shows Discover under Browse only to a reader with the permission once an admin turned it on', () => {
+    expect(entry('discover').zone).toBe('browse')
+    expect(allowedIds(makeContext({ discoverEnabled: true }))).not.toContain('discover')
+    expect(allowedIds(makeContext({ permissions: [Permission.DiscoverExternal] }))).not.toContain('discover')
+    expect(allowedIds(makeContext({ permissions: [Permission.DiscoverExternal], discoverEnabled: true }))).toContain('discover')
+    expect(resolveNavEntry(entry('discover'), makeContext(), makeRoute('discover'), 'Discover').isActive).toBe(true)
   })
 
   it('shows Magazines right after Series, and only to someone who has them', () => {

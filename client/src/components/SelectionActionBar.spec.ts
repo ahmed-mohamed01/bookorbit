@@ -21,6 +21,17 @@ describe('SelectionActionBar', () => {
     wrapper.unmount()
   })
 
+  it('sits above every bar that publishes a bottom clearance', () => {
+    const wrapper = mountBar()
+    const bottom = wrapper
+      .get('div.fixed')
+      .classes()
+      .find((name) => name.startsWith('bottom-'))
+
+    expect(bottom).toBe('bottom-[max(1.5rem,var(--now-playing-clearance,0px),var(--tts-mini-player-clearance,0px))]')
+    wrapper.unmount()
+  })
+
   it('renders the footer slot under the actions in a rounded card', () => {
     const wrapper = mountBar({ content: '<span>row</span>', footer: '<span data-testid="footer">under</span>' })
     const container = wrapper.get('div.fixed')

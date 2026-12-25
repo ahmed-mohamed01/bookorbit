@@ -228,6 +228,42 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
 
 ### Merge log
 
+- **2026-12-23, upstream `c79c0a583..d977950a2`, 47 commits.** 28 conflicts. Migrations 0185 to 0190 (audiobook
+  Up Next, Discover, xpointer failures, first published year range, title and series sort keys, AI job stalls)
+  came in unchanged and recreate no constraint the fork widens. Fable ruled on the verdicts and the owner approved
+  them. Opus and Codex each resolved one half and reviewed the other's.
+
+  | Commit                                | Overlap                                  | Verdict     | Reason                                                                                                                                                                                                                        |
+  | ------------------------------------- | ---------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `f60904b1a`, `b3fc81b4a`, `5342863bc` | `recordActivity`, recent-finish catch-up | Combine     | Upstream's on-hold guard, opening-session rule and session adoption. The fork keeps the 24-hour reopen, the clock-skew clause and the late-session attach. `meaningfulActivity` is gone; `activityStartedAt` marks a session. |
+  | `ab055a951`                           | Narration dock                           | Wrap        | The app shell shows upstream's bars, read-along included. `MediaOverlayDock` is the control on reader pages only. `useNowPlayingOwner` allows one bar at a time: the player that played last, then upstream's order.          |
+  | `96aad2e0c`                           | Sort keys, grid refresh, ABS sidecars    | Take + wrap | Sidecar titles go through upstream's refresh. `audio-convert.repository.ts` is listed as a writer that leaves sort inputs alone. Grids use `fork-grid-refresh.ts` (see the hooks table).                                      |
+  | `c2b62e40f`, `0e98b1f7b`, `18c765317` | EPUB file routes                         | Wrap        | Upstream's passive-fetch check, inert headers, `%40` paths and filters on the fork's Range, validator, HEAD and 304 contract. `narrationContentType` applies to the media-overlay route only.                                 |
+  | `b1f7ab70d`                           | `otherSeries`                            | Wrap        | Upstream's supplements run first, then `resolveOtherSeries` over providers and supplements. Upstream's `resolveSeriesMemberships` stays removed.                                                                              |
+  | `fe556d8ee`, `8142ae303`, `652e5ce6f` | Watchlist, Web Serials                   | Keep both   | Discover recommends and saves; the Watchlist subscribes, tracks and grabs.                                                                                                                                                    |
+  | `7b7582a3c`                           | `RequestSearchPanel.vue`                 | Wrap        | Upstream's form and sender. The fork keeps the monitor action and the reactive URL prefill; its language default is gone.                                                                                                     |
+  | `2d4ee8d2b`                           | Peek                                     | Wrap        | Upstream's file picker. `story-guide-peek.ts` builds on upstream's `peekLocation`.                                                                                                                                            |
+  | `d7f94aa8f`                           | Plus jobs                                | Wrap        | `forPipeline`, step groups and `thinking-limit` stay beside upstream's stalled-run limit.                                                                                                                                     |
+  | `eef2a219f`, `e4016c7f6`, `f2646ec96` | Covers, Goodreads                        | Wrap        | Upstream's registry, co-authors and preferred medium with the fork's placeholders and bibliography access.                                                                                                                    |
+  | `9e0ce834b`                           | Fork routes and nav                      | Take        | Off by default, and its guard denies every route it does not list. The guide tab is hidden for demo visitors.                                                                                                                 |
+  | `397c5152a`, `03cecc428`              | Align patch, ONNX                        | Keep        | The fork's align patch and its `onnxruntime-node` 1.31.1 pin stay beside upstream's patches. Lockfile taken from upstream and regenerated.                                                                                    |
+  | `fe556d8ee`                           | kepubify                                 | Replace     | Upstream ships Go 1.27.5 builds, so the fork's `.trivyignore` entries are gone.                                                                                                                                               |
+
+  The other commits are plain takes. Owner decisions: more than 24 hours after a finish only an opening session or
+  strong evidence opens a reread; upstream may infer a start for an Audiobookshelf read, which later Audiobookshelf
+  dates then do not replace.
+  The key `book.detail.details.peek` is upstream's and stays in place unused; do not delete it. The floating
+  narration pill outside the reader is gone by owner decision, with its dragging, side and mini states. On the first boot upstream links stored sessions to reads and
+  touches those reads, so Hardcover sync may push the affected books again once.
+  The fork reads `reading_attempts.updated_at` as the time of a finish, and upstream's `inferStarts` now writes it too.
+  A read that gets its missing start that way can be reopened for up to 48 hours instead of 24. The fix is a finish
+  timestamp of the fork's own.
+  Follow-ups: live Audiobookshelf sessions stored as `read` and counted twice beside imported history;
+  `linkSessionsToRead` (never `inferStarts`) from `importUnlinkedRead`; `fetchUntrusted` over upstream's
+  `safeFetchFollowingRedirects`; the permission on the Watchlist settings route and duplicate monitor clicks;
+  other series for a Book Dock file whose series is embedded; narration preload on upstream's standby element; upstream's `findActingUser` for the
+  Audiobookshelf, Watchlist and Web Serials jobs; the lazy dialogs in `App.vue`; an end-of-chapter sleep that upstream's read-along bar neither shows nor cancels; natural sorting and paged matching in the Watchlist.
+
 - **2026-12-17, upstream `8ce8bae54..c79c0a583`, 61 commits.** 55 conflicts. Migrations 0181 to 0184 (CAWPILE
   ratings, PDF page bookmarks, KOReader chapter extractor version, magazines) came in unchanged and touch no
   constraint the fork widens. Fable ruled on the verdicts and the owner approved them.
@@ -1143,6 +1179,29 @@ Measured with `git diff -w --numstat upstream/main`.
 | `SettingsSidebar.spec.ts`         |   2/2 | The same.                                                                         |
 | `uncovered-routes.fork.json`      |   8/0 | Fork-only inventory entries for the sync, version and admin routes.               |
 | `architecture-boundaries.test.ts` |   1/0 | Allowlist entry for the schema bootstrap service, which injects `DB` directly.    |
+
+### 2026-12-23 upstream merge hooks
+
+Measured with `git diff -w --numstat d977950a2`. Before is HEAD against its merge base.
+
+| File                                                                | Before | After | Hook                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------- | -----: | ----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client/src/App.vue`                                                |   20/8 |  13/6 | `MediaOverlayDock` once outside upstream's player block; the floating TTS bar only when it owns the bar.                                                                                                                                                                                                               |
+| `client/src/features/audio-player/components/NowPlayingSlot.vue`    |    0/0 | 10/12 | `useNowPlayingOwner` picks the single bar; a bar that hands over leaves at once.                                                                                                                                                                                                                                       |
+| `client/src/features/audio-player/components/PlayerDock.vue`        |    0/0 |   3/1 | Visible only while the audiobook owns the bar.                                                                                                                                                                                                                                                                         |
+| `client/src/features/audio-player/composables/useNowPlayingSlot.ts` |    0/0 |   4/2 | Measures the slot, not the bar, which is still sliding in when it is measured after a reload.                                                                                                                                                                                                                          |
+| `client/src/features/book/composables/useBookViewWindow.ts`         |   19/2 |   5/7 | `useForkGridRefresh`. The server announces each progress change again as `books:changed`, which names no cause; an echo within 2 seconds waits out the 30-second progress interval. A real edit in that window shows up to 30 seconds late.                                                                            |
+| `client/src/components/SelectionActionBar.vue`                      |    6/1 |   6/1 | Clears the docked player and TTS bar too.                                                                                                                                                                                                                                                                              |
+| `client/src/features/auth/composables/useAuth.ts`                   |    6/5 |   7/5 | Parallel hydration inside upstream's demo check.                                                                                                                                                                                                                                                                       |
+| `server/src/modules/user-book-status/reading-attempt.service.ts`    |   47/7 |  58/8 | One reread gate; see the merge log.                                                                                                                                                                                                                                                                                    |
+| `server/src/modules/reader/epub/epub.controller.ts`                 |  36/11 | 36/12 | Range contract with upstream's resource policy.                                                                                                                                                                                                                                                                        |
+| `server/src/modules/metadata-fetch/metadata-fetch-pipeline.ts`      |  67/18 | 68/19 | `otherSeries` counts as a rule that lets an audiobook source answer for an ebook.                                                                                                                                                                                                                                      |
+| `server/src/modules/metadata-fetch/metadata-fetch.module.ts`        |    9/1 |   2/0 | Exports `HardcoverClient` and `GoodreadsProvider`.                                                                                                                                                                                                                                                                     |
+| `server/src/db/book-sort-title-writers.test.ts`                     |    0/0 |   1/0 | Lists the audio-convert repository as a writer that leaves sort inputs alone.                                                                                                                                                                                                                                          |
+| `server/src/scripts/migrate.ts`                                     |    4/0 |  11/0 | Migration connections run with `max_parallel_maintenance_workers=0`. Migration 0189 rebuilds the `book_metadata` indexes in parallel, which failed at 52,287 books on Docker's default 64 MB `/dev/shm`; with the hook all pending migrations take 9 seconds. The setting needs a direct or session-pooled connection. |
+
+Resolved by hand with the same size as before: `ai-job-runner.service.ts`,
+`epub.service.ts`, `DetailsTab.vue`, `BookDetailTabs.vue`, `useSidebarNav.ts` and `RequestSearchPanel.vue`.
 
 ### 2026-12-17 upstream merge hooks
 
@@ -2343,7 +2402,7 @@ with Range/ETag through `epub-media-stream.service.ts` / `epub-zip-range.ts`, un
 
 The fork carries a **fifth** overlay: the player for EPUB3 media-overlay narration (read-along books:
 upstream's read-aloud output or Storyteller-built EPUBs). Upstream shows `MediaOverlayMiniPlayer`, a 480px bar at the bottom of the
-reader that covers the text. The fork replaces it with a small floating **pill** (play/pause and an
+reader that covers the text. On reader pages the fork shows a small **pill** instead (play/pause and an
 "open controls" button) that expands into a **full player** (cover, title, chapter dropdown, speed,
 previous/next sentence, sleep timer with an end-of-chapter option). When the reader has moved away from
 the narrated sentence, "Back to narration" and "Narrate from here" chips sit beside the pill. A
@@ -2351,10 +2410,10 @@ the narrated sentence, "Back to narration" and "Narrate from here" chips sit bes
 through upstream's `useMediaOverlay.ts`; the sleep-timer carry-over across restarts is done with
 watchers. Since the 2026-10-13 background-playback work the fork does edit that composable (one
 playlist timeline, a resume snapshot, background playback: 435 semantic lines on 2026-10-30), so it is
-now this overlay's largest upstream hunk and the first file to check on an upstream narration change. Upstream's `MediaOverlayMiniPlayer.vue` is left in place,
-unused, so upstream changes to it merge cleanly.
+now this overlay's largest upstream hunk and the first file to check on an upstream narration change. Outside the reader, narration uses
+upstream's `MediaOverlayMiniPlayer.vue` unchanged, docked in the app shell. `useNowPlayingOwner.ts` keeps it to one bar at a time.
 
-Since the v3.10.0 follow-ups, the start button and in-reader dock sit inside upstream's reader
+Since the v3.10.0 follow-ups, the start button and dock sit inside upstream's reader
 content wrapper with `absolute` positioning. The start button registers the dock target, and
 `MediaOverlayDock` teleports into it, so the controls centre on the text with a pinned sidebar.
 
@@ -2363,13 +2422,15 @@ content wrapper with `absolute` positioning. The start button registers the dock
 `components/MediaOverlayDock.vue` (+ `.test.ts`), `components/MediaOverlayFullPlayer.vue`
 (+ `.test.ts`), `components/MediaOverlayDetachedChips.vue`, `components/MediaOverlayStartButton.vue`
 (+ `.test.ts`), `composables/useNarrationChapters.ts` (+ `.test.ts`),
-`composables/useNarrationSleep.ts` (+ `.test.ts`) and `composables/useNarrationDockPosition.ts`.
+`composables/useNarrationSleep.ts` (+ `.test.ts`), `composables/useNarrationReaderLayer.ts` and
+`composables/useNarrationDockPosition.ts`; plus `useNowPlayingOwner.ts` and the slot clearance composable in
+`client/src/features/audio-player/composables/`.
 
 **Seams / hooks in shared files (keep minimal + generic):**
 
 | Shared file      | Hook                                                                                                                                                                                                                       | Conflict cost     |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `App.vue`        | import and render `MediaOverlayDock` in place of `MediaOverlayMiniPlayer`                                                                                                                                                  | 2 lines, trivial  |
+| `App.vue`        | import and render `MediaOverlayDock` in place of the floating `MediaOverlayMiniPlayer`                                                                                                                                     | 2 lines, trivial  |
 | `ReaderView.vue` | `MediaOverlayStartButton` import and render, the `showNarrationStart` computed, `registerNarrationChapters` import and its registration wrapped in `onUnmounted`, `sectionHasMediaOverlay` in the `useFoliate` destructure | additive          |
 | `useFoliate.ts`  | `sectionHasMediaOverlay` on the returned API + the `sections` field on the view's `book` type                                                                                                                              | 2 lines, additive |
 | `en.json`        | `reader.narration.*` additions                                                                                                                                                                                             | additive, en-only |

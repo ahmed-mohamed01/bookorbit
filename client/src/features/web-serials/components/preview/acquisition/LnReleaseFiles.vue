@@ -41,8 +41,9 @@ watch(selectedUnits, (selected) => emit('change', new Set(selected)), { deep: tr
 <template>
   <div class="space-y-2 border-t border-border px-4 pt-3 pb-3.5">
     <div class="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
-      <span>{{ t('webSerials.acquisition.fileHint', manifest.units.length) }}</span
-      ><span>{{ t('webSerials.acquisition.ticked', { count: selectedUnits.size, size: formatBytes(selectedSizeBytes) }, selectedUnits.size) }}</span>
+      <span>{{ t('webSerials.acquisition.fileHint', manifest.units.length) }}</span><span>{{
+        t('webSerials.acquisition.ticked', { count: selectedUnits.size, size: formatBytes(selectedSizeBytes) }, selectedUnits.size)
+      }}</span>
     </div>
     <ReleaseFileTree
       v-if="tree"
