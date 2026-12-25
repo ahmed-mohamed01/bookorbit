@@ -658,6 +658,7 @@ describe('Web Serials (e2e)', () => {
       expect(result.results[0]).toMatchObject({
         kind: 'manga',
         title: 'Metadata Hero',
+        altTitles: ['Hero of Metadata'],
         year: 2021,
         authors: ['Canonical Writer'],
         artists: ['Canonical Artist'],
@@ -666,7 +667,6 @@ describe('Web Serials (e2e)', () => {
         inLibrary: false,
         url: 'https://mangabaka.org/900',
       });
-      expect(JSON.stringify(result)).not.toContain('Hero of Metadata');
       expect(suwayomi().count(/./)).toBe(0);
       expect(ctx.fakes.mangabaka.count('search')).toBe(1);
     });

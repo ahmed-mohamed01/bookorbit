@@ -38,6 +38,8 @@ export type MetadataNoopMock = {
   measureAudioFile: ReturnType<typeof vi.fn>;
   aggregateAudioDuration: ReturnType<typeof vi.fn>;
   extractAudioChaptersAndNarrators: ReturnType<typeof vi.fn>;
+  getCoverSource: ReturnType<typeof vi.fn>;
+  applyCoverSource: ReturnType<typeof vi.fn>;
 };
 
 const ADMIN_SETUP_DTO = {
@@ -59,6 +61,8 @@ export function makeMetadataNoopMock(): MetadataNoopMock {
     measureAudioFile: vi.fn().mockResolvedValue(null),
     aggregateAudioDuration: vi.fn().mockResolvedValue(undefined),
     extractAudioChaptersAndNarrators: vi.fn().mockResolvedValue(undefined),
+    getCoverSource: vi.fn().mockResolvedValue(null),
+    applyCoverSource: vi.fn().mockResolvedValue('saved'),
   };
 }
 

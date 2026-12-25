@@ -1203,6 +1203,18 @@ Measured with `git diff -w --numstat d977950a2`. Before is HEAD against its merg
 Resolved by hand with the same size as before: `ai-job-runner.service.ts`,
 `epub.service.ts`, `DetailsTab.vue`, `BookDetailTabs.vue`, `useSidebarNav.ts` and `RequestSearchPanel.vue`.
 
+### End-to-end tests that follow fork behaviour
+
+Measured with `git diff -w --numstat d977950a2`. Before is HEAD against its merge base.
+
+| File                                       | Before | After | Hook                                                                                                                                                                           |
+| ------------------------------------------ | -----: | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server/test/e2e/app-harness.ts`           |    0/0 |   4/0 | The metadata stand-in gains `getCoverSource` and `applyCoverSource`, which the fork scanner calls.                                                                             |
+| `server/test/jobs.e2e-spec.ts`             |    0/0 |   9/4 | Editors also see `whisper-alignment`, so they may ask for everyone's jobs and still see only their own of the other types; request users also see their own `watchlist-fetch`. |
+| `server/test/reading-attempts.e2e-spec.ts` |    0/0 |   2/2 | The first read ends in the past, because the fork ignores reading dated no later than the last finish.                                                                         |
+| `server/test/story-guides.e2e-spec.ts`     |    0/0 |   2/0 | Speeds for the Plus steps `strands` and `guises`, without which a build has no time estimate.                                                                                  |
+| `server/test/ai-admin.e2e-spec.ts`         |    0/0 |   1/0 | `book-knowledge` in the feature list.                                                                                                                                          |
+
 ### 2026-12-17 upstream merge hooks
 
 Measured with `git diff -w --numstat upstream/main`. Before is HEAD against its merge base.

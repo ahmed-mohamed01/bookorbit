@@ -600,7 +600,7 @@ describe('Reading attempts main-flow simulation (docker e2e)', { timeout: TIMEOU
 
   it('10. simulates KOReader strong and repeated progress signals idempotently', async () => {
     const book = await createBook();
-    await patchStatus(book.bookId, { status: 'read' });
+    await patchStatus(book.bookId, { status: 'read', startedAt: '2026-01-01', finishedAt: '2026-01-10' });
     const statuses = ctx.app.get(UserBookStatusService);
     await statuses.autoUpdate(adminUserId, book.bookId, 20, 1, 98, {
       origin: 'koreader',
@@ -687,7 +687,7 @@ describe('Reading attempts main-flow simulation (docker e2e)', { timeout: TIMEOU
 
   it('12. converges concurrent multi-device reread signals to one active attempt', async () => {
     const book = await createBook();
-    await patchStatus(book.bookId, { status: 'read' });
+    await patchStatus(book.bookId, { status: 'read', startedAt: '2026-01-01', finishedAt: '2026-01-10' });
     const attempts = ctx.app.get(ReadingAttemptService);
     await Promise.all([
       attempts.recordActivity({
