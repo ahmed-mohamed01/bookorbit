@@ -110,13 +110,13 @@ export function progressGain(from: number, to: number): number {
   return Math.round(Math.max(-100, Math.min(100, to - from)) * 100) / 100;
 }
 
-function toReaderChange(session: ReadingSession, after: { startedAt: Date; endedAt: Date } | null): ReaderChangedSession {
+function toReaderChange(session: ReadingSession, after: ReaderChangedSession['after']): ReaderChangedSession {
   return {
     id: session.id,
     sessionId: session.sessionId,
     attemptId: session.attemptId,
-    before: { startedAt: session.startedAt, endedAt: session.endedAt },
-    after: after && { startedAt: after.startedAt, endedAt: after.endedAt },
+    before: { startedAt: session.startedAt, endedAt: session.endedAt, endProgress: session.endProgress },
+    after: after && { startedAt: after.startedAt, endedAt: after.endedAt, endProgress: after.endProgress },
   };
 }
 
@@ -756,7 +756,7 @@ export class ReadingSessionRepository {
         .where(eq(readingSessions.id, id));
       await this.settleReaderChange(tx, scope, [current], [{ ...current, startedAt, endedAt, durationSeconds, endProgress, progressDelta }]);
     }
-    return toReaderChange(current, { startedAt, endedAt });
+    return toReaderChange(current, { startedAt, endedAt, endProgress });
   }
 
   /**

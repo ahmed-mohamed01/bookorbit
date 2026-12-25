@@ -1046,9 +1046,21 @@ export class AudiobookshelfRepository {
           when ${this.progressUnchangedClause(userId, bookId, expectedProgressUpdatedAt)} then null
           else coalesce(${audiobookshelfBookState.pushPendingAt}, now())
         end`,
+        // This push moves the item's update time, which must not read as new listening after an undone read.
+        readUndoneAt: sql`case when ${audiobookshelfBookState.readUndoneAt} < ${lastSyncedPositionAbsUpdate}::bigint
+          then ${lastSyncedPositionAbsUpdate}::bigint else ${audiobookshelfBookState.readUndoneAt} end`,
         updatedAt: new Date(),
       })
       .where(and(eq(audiobookshelfBookState.userId, userId), eq(audiobookshelfBookState.absLibraryItemId, absLibraryItemId)));
+  }
+
+  /** Read at the moment a book is applied: its reader may have taken a finish back while the run was going. */
+  async findReadUndoneAt(userId: number, absLibraryItemId: string): Promise<number | null> {
+    const [row] = await this.db
+      .select({ readUndoneAt: audiobookshelfBookState.readUndoneAt })
+      .from(audiobookshelfBookState)
+      .where(and(eq(audiobookshelfBookState.userId, userId), eq(audiobookshelfBookState.absLibraryItemId, absLibraryItemId)));
+    return row?.readUndoneAt ?? null;
   }
 
   async updateBookState(

@@ -9,6 +9,7 @@ import { UserBookStatusService } from './user-book-status.service';
 import { ReadingAttemptRepository } from './reading-attempt.repository';
 import { ReadingAttemptService } from './reading-attempt.service';
 import { ReadingAttemptBackfillService } from './reading-attempt-backfill.service';
+import { ReadingFalseFinishService } from './reading-false-finish.service';
 import { ReadingAttemptEventsModule } from './reading-attempt-events.module';
 import { ReadingSessionLinkBackfillService } from './reading-session-link-backfill.service';
 import { ReadingSessionRelinkService } from './reading-session-relink.service';
@@ -25,8 +26,10 @@ import { ReadingSessionRelinkService } from './reading-session-relink.service';
     ReadingAttemptBackfillService,
     ReadingSessionLinkBackfillService,
     ReadingSessionRelinkService,
+    ReadingFalseFinishService,
   ],
   exports: [
+    ReadingFalseFinishService,
     KoreaderReadingAttemptService,
     UserBookStatusService,
     ReadingAttemptService,

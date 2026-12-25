@@ -1156,6 +1156,68 @@ writers in `server/src/db/reading-session-edits.ts`:
   not hold it; the web app no longer calls that route.
   `server/test/audiobookshelf-session-edits.e2e-spec.ts` shows each case on real locks.
 
+### Finishes taken back with their sessions
+
+A player left running overnight finishes the book, and restarting it in the morning opens a second read. Deleting
+those sessions, or changing where they ended, takes the finish back. `ReadingFalseFinishService`
+(`user-book-status/reading-false-finish.service.ts`, SQL in `reading-false-finish.queries.ts`) runs from upstream's
+`ReadingSessionRelinkService.recordChange`, on its transaction and under the book's read lock, for single and bulk
+changes from the reading log and the Timeline.
+
+- **Evidence.** `user_book_status.source` cannot tell a finish made by hand, so the sessions have to. A finish is
+  taken back only when a changed session of that read (or one with no read) had reached the library's finish threshold,
+  covers the day the read ended give or take one, and the read was not closed before that session began; and when no
+  session left in the read reaches the threshold. A session entered by hand never takes a finish back, but one that
+  reached the end keeps it, on purpose: the reader said so. A session that only moves, or
+  only gets shorter while it still ends at the end, changes nothing.
+- **Same-day restart.** A book finished at 01:00 and restarted at 08:00 has two reads on one day, and ingest files the
+  finishing session under the later one. Such a session still counts for the finished read when it began before the restart
+  was opened (`created_at`). A read's own session never takes back the finish before it as well, nor
+  does one that undid a read with other sessions left. Only empty reads, which a player bouncing off the end leaves behind, share one.
+- **Never touched:** reads with origin `manual`, `hardcover` or `migration`, reads with an external id, and books whose
+  status is anything but Read (no open read) or Reading/Rereading (open read). An open read that does not qualify
+  protects the finished one before it too. Two reads that both carry a rating are not joined.
+- **Result.** The read is reopened, or folded into the open read after it with upstream's `mergeEarlierRead` and
+  `absorb`, once per finish the night made. A read with no sessions left is removed, unless it is rated. An open read whose
+  last session is deleted is removed too; it stays while a session of the shared day has no read, since that could be its
+  own. The book then shows the open read, else the finish that ended last, else Unread, whatever was abandoned or skimmed since.
+- **Position.** An audio position still at the end, put there since the deleted session began, goes to where the
+  last session left in the read ended; `revision` moves on, so an open player is refused and reads it again. An ebook gets
+  the percentage only: its CFI, page, Kobo, KOReader and narration places are cleared, and every reader opens at the
+  percentage. Where the reading alignment wrote the percentage after the last read
+  (`alignment_projected_at` not before `last_read_at`), the reader's own place and times stay and only the percentage moves. With no session left
+  that knows its place, nothing moves.
+- **Position, one delete at a time.** A position the undo wrote moves on with later deletes until something saves. The
+  audio row's `operation_id` is a fixed UUID that ends in the row's own `revision`, so every save ends the mark; it has no
+  UUID version, so playback validation refuses it from a player. An ebook row
+  is recognised by its shape: no place at all, `text_updated_at` equal to `updated_at`, and `last_read_at` before both. Every
+  save brings a place or moves one of those times. A percentage the alignment projected follows the audio.
+- **Locks.** Reads first, then status, as upstream's `rebuildProjection` does without the book's lock.
+- **Known limits,** accepted:
+  - A sync or a player save that is halfway through while the finish is undone can bring it back.
+  - An undo made while a sync is paused can hide a real finish that sync had not brought yet.
+  - Two separate false finishes undone one by one, oldest first, leave the older one.
+  - With push off and no position pulled before, a forced sync can bring back an old unfinished Audiobookshelf position.
+  - When only the ebook moves and the status does not change, Hardcover and open pages hear of it at the next change.
+  - A sync reads the stamp once per book it applies.
+  - Reading chosen by hand on a read activity had opened leaves no trace, so that read can still be removed.
+  - Read chosen by hand while a session was playing is undone if that session went on to the end and is deleted.
+  - A restart whose only session is the misfiled one is removed with it, until its own sessions arrive.
+  - Two real finishes on one day, where the first survives an undo, are stored as one Audiobookshelf finish.
+  - A same-day restart first synced after its own sessions looks as if they came before it. Deleting one that reached the
+    end then takes back the finish before it, unless a session of that finish still reaches the threshold.
+  - Audiobookshelf can finish an item below the library's threshold; that finish stays, because no session reached it.
+- **Audiobookshelf.** The service tells registered `ReadUndoParticipant`s on its transaction; the Audiobookshelf one
+  stamps `audiobookshelf_book_state.read_undone_at` (bootstrap SQL). A finish dated up to then, or progress updated up to
+  then, is ignored, forced syncs included. Our own position push raises the stamp, so it is not taken for listening.
+  A finish deleted before the stamp does not block a later one on the same day.
+- **Announcing.** After the commit, as `notifyAutoStatusChanged` does. A book that falls back to an earlier finish only
+  reaches Kobo: a `read` status event would count towards achievements as a finish made now.
+
+`findDeletedActiveByOrigin` no longer takes an open read that upstream's "merge with previous read" absorbed for one its
+reader deleted: a live read that starts no later and ends after it began shows it was merged. Before, the next
+listen opened a `manual` read dated today. `server/test/reading-false-finish.e2e-spec.ts` covers all of this.
+
 ## Landed seams - the pattern to copy
 
 Both live in upstream files, contain **zero ABS identifiers**, and are supplied from
@@ -1229,6 +1291,18 @@ Measured with `git diff -w --numstat upstream/main`.
 | `SettingsSidebar.spec.ts`         |   2/2 | The same.                                                                         |
 | `uncovered-routes.fork.json`      |   8/0 | Fork-only inventory entries for the sync, version and admin routes.               |
 | `architecture-boundaries.test.ts` |   1/0 | Allowlist entry for the schema bootstrap service, which injects `DB` directly.    |
+
+### False finish hooks
+
+Measured with `git diff -w --numstat 692ebcd06`.
+
+| File                                                                    | Before | After | Hook                                                                                                                                                                   |
+| ----------------------------------------------------------------------- | -----: | ----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/user-book-status/reading-session-relink.service.ts` |    0/0 |   8/5 | `ReadingFalseFinishService` as an `@Optional()` argument, called at the end of the transaction and after the commit; `endProgress` on both sides of a changed session. |
+| `server/src/modules/user-book-status/user-book-status.module.ts`        |    8/1 |  11/1 | Provides and exports `ReadingFalseFinishService`.                                                                                                                      |
+| `server/src/modules/reading-session/reading-session.repository.ts`      |    0/0 |   4/4 | `toReaderChange` carries `endProgress`.                                                                                                                                |
+| `server/src/modules/reading-session/reading-session.repository.test.ts` |    0/0 |  10/4 | Three expectations carry `endProgress`.                                                                                                                                |
+| `scripts/e2e/suite-registry.mjs`                                        |   27/0 |  30/0 | Spreads `FORK_E2E_SUITES` from the fork-owned `fork-suites.mjs`. New fork suites go there.                                                                             |
 
 ### 2026-12-25 upstream merge hooks
 

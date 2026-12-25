@@ -1,16 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 
 import { toDateKeyInTimeZone } from '../../common/utils/timezone.utils';
 import { ReadingAttemptEventsService } from './reading-attempt-events.service';
 import { ReadingAttemptRepository, type AttemptTransaction } from './reading-attempt.repository';
+import { ReadingFalseFinishService } from './reading-false-finish.service';
 
 /** A session its reader added, changed or deleted. `before` is null for a new one, `after` for one that is gone. */
 export interface ReaderChangedSession {
   id: number;
   sessionId: string;
   attemptId: number | null;
-  before: { startedAt: Date; endedAt: Date } | null;
-  after: { startedAt: Date; endedAt: Date } | null;
+  before: { startedAt: Date; endedAt: Date; endProgress?: number | null } | null;
+  after: { startedAt: Date; endedAt: Date; endProgress?: number | null } | null;
 }
 
 /**
@@ -24,6 +25,7 @@ export class ReadingSessionRelinkService {
   constructor(
     private readonly repo: ReadingAttemptRepository,
     private readonly events: ReadingAttemptEventsService,
+    @Optional() private readonly falseFinish?: ReadingFalseFinishService,
   ) {}
 
   /** Runs the change under the book's read lock, the first one a device upload takes too. */
@@ -32,12 +34,13 @@ export class ReadingSessionRelinkService {
     persist: (tx: AttemptTransaction) => Promise<ReaderChangedSession[]>,
   ): Promise<void> {
     const { userId, bookId } = scope;
-    const changed = await this.repo.bookTransaction(userId, bookId, async (tx) => {
+    const { changed, undone } = await this.repo.bookTransaction(userId, bookId, async (tx) => {
       const sessions = await persist(tx);
       await this.relink(tx, scope, sessions);
-      return sessions.length > 0;
+      return { changed: sessions.length > 0, undone: await this.falseFinish?.undo(tx, scope, sessions) };
     });
     if (changed) this.events.notifyChanged(userId);
+    if (undone) await this.falseFinish?.announce(userId, bookId, undone);
   }
 
   private async relink(

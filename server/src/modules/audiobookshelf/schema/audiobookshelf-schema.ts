@@ -23,6 +23,7 @@ export const AUDIOBOOKSHELF_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS "audiobooks
 	"last_synced_position_abs_update" bigint,
 	"last_synced_progress_at" timestamp with time zone,
 	"push_pending_at" timestamp with time zone,
+	"read_undone_at" bigint,
 	"sync_error" text,
 	"sync_excluded" boolean DEFAULT false NOT NULL,
 	"manual_unlinked" boolean DEFAULT false NOT NULL,
@@ -78,6 +79,8 @@ ALTER TABLE "audiobookshelf_book_state" ADD COLUMN IF NOT EXISTS "abs_library_na
 ALTER TABLE "audiobookshelf_book_state" ADD COLUMN IF NOT EXISTS "abs_path" text;
 --> statement-breakpoint
 ALTER TABLE "audiobookshelf_book_state" ADD COLUMN IF NOT EXISTS "abs_library_id" varchar(255);
+--> statement-breakpoint
+ALTER TABLE "audiobookshelf_book_state" ADD COLUMN IF NOT EXISTS "read_undone_at" bigint;
 --> statement-breakpoint
 ALTER TABLE "audiobookshelf_book_state" DROP COLUMN IF EXISTS "last_synced_progress";
 --> statement-breakpoint

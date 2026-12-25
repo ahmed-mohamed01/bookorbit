@@ -1,3 +1,5 @@
+import { FORK_E2E_SUITES } from "./fork-suites.mjs";
+
 const TEST_RESULTS_DIR = "../test-results/server";
 
 export const E2E_GLOBAL_CHANGE_PATHS = Object.freeze([
@@ -2103,6 +2105,7 @@ export const E2E_SUITES = Object.freeze({
       ...SHARED_DB_AND_HELPER_PATHS,
     ],
   },
+  ...FORK_E2E_SUITES,
   "book-merge": {
     id: "book-merge",
     name: "Book Merge",

@@ -422,7 +422,7 @@ describe('ReadingSessionRepository - insertManualSession', () => {
       sessionId: 'manual:abc',
       attemptId: null,
       before: null,
-      after: { startedAt: session.startedAt, endedAt: session.endedAt },
+      after: { startedAt: session.startedAt, endedAt: session.endedAt, endProgress: 60 },
     });
     expect(inserted.get(readingSessions)).toEqual([{ ...session, userId: 1, bookId: 2, source: 'manual' }]);
     expect(inserted.get(userReadingDailyStats)).toEqual([
@@ -868,8 +868,8 @@ describe('ReadingSessionRepository - changeSession', () => {
       id: 5,
       sessionId: 'web-5',
       attemptId: 30,
-      before: { startedAt: row.startedAt, endedAt: row.endedAt },
-      after: { startedAt: row.startedAt, endedAt: row.endedAt },
+      before: { startedAt: row.startedAt, endedAt: row.endedAt, endProgress: 25 },
+      after: { startedAt: row.startedAt, endedAt: row.endedAt, endProgress: 25 },
     });
     expect(updates).toEqual([]);
     expect(deleteFn).not.toHaveBeenCalled();
@@ -1004,7 +1004,13 @@ describe('ReadingSessionRepository - deleteSessions', () => {
     const { repo, tx, inserted, deleteFn } = makeChangeHarness([[], [sessionRow()], [], [left]]);
 
     await expect(repo.deleteSessions(tx, READER, [5])).resolves.toEqual([
-      { id: 5, sessionId: 'web-5', attemptId: 30, before: { startedAt: recorded.startedAt, endedAt: recorded.endedAt }, after: null },
+      {
+        id: 5,
+        sessionId: 'web-5',
+        attemptId: 30,
+        before: { startedAt: recorded.startedAt, endedAt: recorded.endedAt, endProgress: 25 },
+        after: null,
+      },
     ]);
 
     expect(inserted.get(readingSessionDeletions)).toEqual([[recorded]]);
