@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { AiJobPause, type AiRunContext, type AiStep, type AiStepRequest } from '../../ai-jobs/ai-feature';
 import { hashOf } from '../../ai-jobs/ai-fingerprint';
+import { AiOutsideHours } from '../../ai-jobs/ai-job-runner.service';
 import { parseJsonReply } from '../../story-guides/pipeline/json-reply';
 import { nameKey, WORD_CHAR } from '../../story-guides/pipeline/name-text';
 import { mergeResult, passageById, reviewResult, textResult } from '../../story-guides/pipeline/step-context';
@@ -71,6 +72,11 @@ function readVerdict(answer: Record<string, unknown> | null, candidates: Readonl
     selfNameShared: selfName !== null && answer.selfNameShared === true,
     otherNames,
   };
+}
+
+/** The run stops here and comes back later, so this must not be stored as an answer. */
+function endsRun(error: unknown): boolean {
+  return error instanceof AiJobPause || error instanceof AiOutsideHours;
 }
 
 export function narratorStep(): AiStep<StoryGuideSubject> {
@@ -174,7 +180,7 @@ export function narratorStep(): AiStep<StoryGuideSubject> {
               }
             }
           } catch (error) {
-            if (attempt === attempts - 1 || error instanceof AiJobPause || ctx.signal.aborted) throw error;
+            if (attempt === attempts - 1 || endsRun(error) || ctx.signal.aborted) throw error;
           }
         }
         if (!result) {
@@ -192,7 +198,7 @@ export function narratorStep(): AiStep<StoryGuideSubject> {
         logger.warn(
           `[story_guide.plus_narrator] [fail] ${ids} durationMs=${Date.now() - start} errorClass=${error instanceof Error ? error.name : 'UnknownError'} error="${message}" - narrator naming is unknown`,
         );
-        if (error instanceof AiJobPause || ctx.signal.aborted) throw error;
+        if (endsRun(error) || ctx.signal.aborted) throw error;
         return null;
       }
     },

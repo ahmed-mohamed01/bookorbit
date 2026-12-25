@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ADMIN, CONN, jobRow, mangaSeries, setupServices, USER } from '../../../test/support/web-serials/web-serials-test-fixtures';
 import { WebSerialsRepository } from './web-serials.repository';
+import { LibraryAccessLostError } from './web-serials-import.errors';
 
 vi.mock('./web-serials-engine-registry.service', () => ({ WebSerialsEngineRegistry: class {} }));
 vi.mock('./web-serials-cover.service', () => ({ WebSerialsCoverService: class {} }));
@@ -528,5 +529,19 @@ describe('WebSerialJobMoveService move failure handling', () => {
 
     expect(repo.moveJob).not.toHaveBeenCalled();
     expect(repo.restoreAfterMove).toHaveBeenCalledWith(11);
+  });
+});
+
+describe('WebSerialJobMoveService library access', () => {
+  it('refuses a move into a library the owner can no longer edit before touching the job', async () => {
+    const { service, repo, client, importer } = setup();
+    importer.assertOwnerMayFile.mockRejectedValue(new LibraryAccessLostError());
+
+    await expect(service.moveJob(11, { seriesKey: 'm:2' }, USER)).rejects.toBeInstanceOf(LibraryAccessLostError);
+
+    expect(importer.assertOwnerMayFile).toHaveBeenCalledWith(7, 3);
+    expect(client.getSeries).not.toHaveBeenCalled();
+    expect(repo.pauseJob).not.toHaveBeenCalled();
+    expect(repo.moveJob).not.toHaveBeenCalled();
   });
 });

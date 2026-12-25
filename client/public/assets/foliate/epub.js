@@ -1549,7 +1549,7 @@ class Loader {
       }
       for (const el of doc.querySelectorAll('[style]')) {
         const css = await this.replaceCSS(el.getAttribute('style'), href, parents)
-        el.setAttribute('style', isInSVG(el) ? css : await this.transformCSS(css, href))
+        el.setAttribute('style', isInSVG(el) ? css : await this.transformCSS(css, href, true))
       }
       // TODO: replace inline scripts? probably not worth the trouble
       const result = new XMLSerializer().serializeToString(doc)
@@ -1562,8 +1562,8 @@ class Loader {
   }
   // Lets the host rewrite book CSS before it is used. CSS that styles SVG is never passed here,
   // because its sizes belong to the drawing's coordinate system rather than to the text.
-  async transformCSS(css, href) {
-    const detail = { data: css }
+  async transformCSS(css, href, isStyleAttribute = false) {
+    const detail = { data: css, isStyleAttribute }
     Object.defineProperty(detail, 'name', { value: href })
     this.eventTarget.dispatchEvent(new CustomEvent('css', { detail }))
     return await detail.data

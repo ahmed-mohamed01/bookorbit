@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { and, asc, eq, gt, inArray, isNull, isNotNull, ne, notInArray } from 'drizzle-orm';
 
 import { AudiobookshelfRepository, type AbsBookStateUpsert } from './audiobookshelf.repository';
+import type { AbsMappedSession } from './audiobookshelf-sessions.util';
 import { audiobookshelfBookState, audiobookshelfUserSettings } from './schema/audiobookshelf.schema';
 import * as schema from '../../db/schema';
 import { AUDIO_FORMATS } from '../scanner/lib/classify';
@@ -982,6 +985,179 @@ describe('AudiobookshelfRepository', () => {
           someCall(notInArray, (c, v) => c === audiobookshelfBookState.absLibraryId && Array.isArray(v) && v.length === 1 && v[0] === 'lib-excluded'),
         ).toBe(true);
       }
+    });
+  });
+
+  describe('ingestSessions and what a reader changed', () => {
+    const dialect = new PgDialect();
+    const day = (date: string, hour = 10) => new Date(`2026-03-${date}T${String(hour).padStart(2, '0')}:00:00.000Z`);
+    const session = (sessionId: string, date: string, overrides: Partial<AbsMappedSession> = {}): AbsMappedSession => ({
+      sessionId,
+      bookId: 9,
+      libraryId: 3,
+      bookFileId: 4,
+      startedAt: day(date),
+      endedAt: day(date, 11),
+      durationSeconds: 3600,
+      endProgress: 20,
+      ...overrides,
+    });
+    const stored = (id: number, { sessionId, startedAt, endedAt, durationSeconds, endProgress }: AbsMappedSession) => ({
+      id,
+      sessionId,
+      startedAt,
+      endedAt,
+      durationSeconds,
+      endProgress,
+      progressDelta: null,
+    });
+
+    function setup({
+      existing = [] as unknown[],
+      upserted = [] as unknown[],
+      deleted = [] as string[],
+      deltas = [] as unknown[],
+      storedInDays = [] as unknown[],
+    }) {
+      const order: string[] = [];
+      const upsert = makeChain(upserted);
+      const stats = makeChain(undefined);
+      const removals: { table: unknown; chain: Record<string, ReturnType<typeof vi.fn>> }[] = [];
+      const statements: { sql: string; params: unknown[] }[] = [];
+      let sessionReads = 0;
+      const tx = {
+        select: vi.fn(() => ({
+          from: vi.fn((table: unknown) => {
+            if (table === schema.readingSessionDeletions) {
+              order.push('deletions');
+              return makeChain(deleted.map((sessionId) => ({ sessionId })));
+            }
+            return makeChain(sessionReads++ < 2 ? existing : storedInDays);
+          }),
+        })),
+        insert: vi.fn((table: unknown) => {
+          if (table === schema.readingSessions) order.push('upsert');
+          return table === schema.readingSessions ? upsert : stats;
+        }),
+        delete: vi.fn((table: unknown) => {
+          const chain = makeChain(undefined);
+          removals.push({ table, chain });
+          return chain;
+        }),
+        execute: vi.fn((query: SQL) => {
+          const statement = dialect.sqlToQuery(query);
+          statements.push(statement);
+          return Promise.resolve({ rows: statement.sql.includes('with batch as') ? deltas : [] });
+        }),
+      };
+      const repo = new AudiobookshelfRepository({ transaction: (run: (value: typeof tx) => unknown) => run(tx) } as never);
+      return {
+        repo,
+        order,
+        upsert,
+        stats,
+        sessionRemovals: () => removals.filter(({ table }) => table === schema.readingSessions).map(({ chain }) => chain.where.mock.calls[0]![0]),
+        lockedLibraries: () => statements.filter(({ sql }) => sql.includes('::int, ')).map(({ params }) => params[1]),
+        deltaStatement: () => statements.find(({ sql }) => sql.includes('with batch as')),
+        recomputedDays: () =>
+          (inArray as unknown as { mock: { calls: unknown[][] } }).mock.calls
+            .filter(([column]) => column === schema.userReadingDailyStats.day)
+            .flatMap(([, days]) => days as string[]),
+      };
+    }
+
+    it('removes a deleted session its upsert brought back, and reports or counts nothing for it', async () => {
+      const gone = session('abs-gone', '01');
+      const { repo, order, stats, sessionRemovals, lockedLibraries, deltaStatement } = setup({ upserted: [stored(51, gone)], deleted: ['abs-gone'] });
+
+      await expect(repo.ingestSessions(7, 'UTC', [gone])).resolves.toEqual({
+        insertedSessionIds: [],
+        updated: 0,
+        affectedSessionIds: [],
+        progressDeltaBySessionId: new Map(),
+      });
+
+      expect(sessionRemovals()).toEqual([{ __op: 'inArray', args: [schema.readingSessions.id, [51]] }]);
+      expect(order).toEqual(['upsert', 'deletions']);
+      expect(deltaStatement()).toBeUndefined();
+      expect(lockedLibraries()).toEqual([]);
+      expect(stats.values).not.toHaveBeenCalled();
+    });
+
+    it('does not count a session as updated when its reader deletes it during the ingest', async () => {
+      const gone = session('abs-gone', '01');
+      const kept = session('abs-kept', '02');
+      const { repo, recomputedDays, deltaStatement } = setup({
+        existing: [{ ...stored(50, gone), libraryId: 3 }],
+        upserted: [stored(51, gone), stored(52, kept)],
+        deleted: ['abs-gone'],
+      });
+
+      await expect(repo.ingestSessions(7, 'UTC', [kept, gone])).resolves.toMatchObject({
+        insertedSessionIds: ['abs-kept'],
+        updated: 0,
+        affectedSessionIds: ['abs-kept'],
+      });
+      expect(deltaStatement()!.params.flat()).not.toContain('abs-gone');
+      expect(recomputedDays()).toEqual(['2026-03-02']);
+    });
+
+    it('updates only a row its reader has not edited', async () => {
+      const edited = session('abs-edited', '01');
+      const { repo, upsert, sessionRemovals, lockedLibraries, deltaStatement } = setup({
+        existing: [{ ...stored(50, edited), libraryId: 3, progressDelta: 20 }],
+      });
+
+      await expect(repo.ingestSessions(7, 'UTC', [edited])).resolves.toMatchObject({ insertedSessionIds: [], updated: 0, affectedSessionIds: [] });
+
+      const { setWhere } = upsert.onConflictDoUpdate.mock.calls[0]![0] as { setWhere: SQL };
+      expect(dialect.sqlToQuery(setWhere).sql.replace(/\s+/g, ' ')).toMatch(
+        /^ ?"reading_sessions"\."edited_at" is null and \( .* or .*"end_progress" is distinct from excluded\.end_progress \) ?$/,
+      );
+      expect(sessionRemovals()).toEqual([]);
+      expect(lockedLibraries()).toEqual([]);
+      expect(deltaStatement()).toBeUndefined();
+    });
+
+    it('keeps the delta of an edited row unless it was entered by hand', async () => {
+      const added = session('abs-1', '01');
+      const { repo, deltaStatement } = setup({ upserted: [stored(50, added)] });
+      await repo.ingestSessions(7, 'UTC', [added]);
+      expect(deltaStatement()!.sql).toContain("and (rs.edited_at is null or rs.source = 'manual')");
+    });
+
+    it('recomputes the days the stored row had and has, not the days of the payload', async () => {
+      const sent = session('abs-1', '09');
+      const before = { ...stored(50, session('abs-1', '01', { endedAt: day('03', 0) })), libraryId: 8 };
+      const { repo, lockedLibraries, recomputedDays } = setup({ existing: [before], upserted: [{ ...before, endedAt: day('01', 12) }] });
+
+      await repo.ingestSessions(7, 'UTC', [sent]);
+
+      expect(lockedLibraries()).toEqual([8]);
+      expect(recomputedDays()).toEqual(['2026-03-01', '2026-03-02']);
+    });
+
+    it('adds up a day from its stored rows, an edited one with what its reader made of it', async () => {
+      const added = session('abs-new', '01');
+      const edited = { startedAt: day('01', 14), endedAt: day('01', 15), durationSeconds: 600, progressDelta: 1 };
+      const { repo, stats } = setup({ upserted: [stored(52, added)], storedInDays: [{ ...stored(52, added), progressDelta: 4 }, edited] });
+
+      await repo.ingestSessions(7, 'UTC', [added]);
+
+      expect(stats.values).toHaveBeenCalledExactlyOnceWith([
+        expect.objectContaining({ day: '2026-03-01', readingSeconds: 4200, progressDelta: 5, sessionsCount: 2 }),
+      ]);
+    });
+
+    it('takes the daily totals locks in ascending library id and the sessions oldest first', async () => {
+      const late = session('abs-late', '05', { libraryId: 12 });
+      const early = session('abs-early', '02', { libraryId: 3 });
+      const { repo, upsert, lockedLibraries } = setup({ upserted: [stored(2, late), stored(1, early)] });
+
+      await repo.ingestSessions(7, 'UTC', [late, early]);
+
+      expect(lockedLibraries()).toEqual([3, 12]);
+      expect((upsert.values.mock.calls[0]![0] as { sessionId: string }[]).map(({ sessionId }) => sessionId)).toEqual(['abs-early', 'abs-late']);
     });
   });
 });

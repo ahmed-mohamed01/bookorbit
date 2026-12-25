@@ -1,5 +1,7 @@
 import { setImmediate } from 'node:timers/promises';
 import type { AiStep } from '../../ai-jobs/ai-feature';
+import { AiJobFailure } from '../../ai-jobs/ai-feature';
+import { AiOutsideHours } from '../../ai-jobs/ai-job-runner.service';
 import { defaultAnswer } from '../../ai-jobs/testing/fake-ai-feature';
 import { createRunnerHarness } from '../../ai-jobs/testing/in-memory-ai-jobs';
 import { fakeStepContext, syntheticNames, syntheticText } from '../../story-guides/pipeline/step-context.testing';
@@ -153,6 +155,15 @@ describe('alongside steps', () => {
     }
     expect(h.saves).toContainEqual(expect.objectContaining({ step: 'profiles' }));
     expect(settled).toHaveBeenCalledWith({ kind: 'failed', reason: 'error', step: 'summaries', detail: 'summary failed' });
+  });
+
+  it('waits for the allowed hours when they end in the leader, whatever its followers make of that', async () => {
+    const h = createRunnerHarness();
+    h.feature.steps = [
+      step('strands', () => Promise.reject(new AiOutsideHours())),
+      follower('profiles', () => Promise.reject(new AiJobFailure('error', 'Strands step failed'))),
+    ];
+    expect(await h.run(h.job())).toEqual({ kind: 'outside-hours' });
   });
 
   it('runs closing only after all three chains have finished', async () => {
@@ -322,7 +333,7 @@ describe('alongside steps', () => {
     const requests = (kind: 'people' | 'entries') =>
       h.client.calls
         .filter(({ system }) => system?.startsWith(`You keep reference cards for ${kind}`))
-        .map((request) => ({ ...request, signal: undefined }));
+        .map((request) => ({ ...request, signal: undefined, beforeSend: undefined }));
     const saved = (id: string) => h.saves.filter(({ step }) => step === id);
     const job = h.job();
     h.feature.steps = [...prior, ...chains.map((item) => ({ ...item, alongside: undefined, prepare: undefined, ready: undefined }))];

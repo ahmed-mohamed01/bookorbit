@@ -56,6 +56,7 @@ function batchRequest(): BookRequestItem {
     authors: [],
     seriesName: null,
     seriesIndex: null,
+    narrator: null,
     isbn10: null,
     isbn13: null,
     publishedYear: null,

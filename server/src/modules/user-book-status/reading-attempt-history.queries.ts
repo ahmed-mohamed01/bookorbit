@@ -31,6 +31,7 @@ export async function hasSessionsSince(tx: AttemptTransaction, userId: number, b
   return row?.value === true;
 }
 
+// Held without the key, as `ReadingAttemptRepository.findActive` is: a session being stored takes a share of its read's key.
 export async function findByOriginAndEndedOn(
   tx: AttemptTransaction,
   userId: number,
@@ -50,7 +51,7 @@ export async function findByOriginAndEndedOn(
       ),
     )
     .limit(1)
-    .for('update');
+    .for('no key update');
   return row ?? null;
 }
 
@@ -73,6 +74,6 @@ export async function findDeletedActiveByOrigin(
       ),
     )
     .limit(1)
-    .for('update');
+    .for('no key update');
   return row ?? null;
 }

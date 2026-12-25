@@ -410,6 +410,7 @@ export class AiClient {
     const attempt: Attempt = { number, startedAt: new Date() };
     let response: AiHttpResponse;
     try {
+      await request.beforeSend?.();
       response = await this.http.send(httpRequest, {
         networkProfile: connection.networkProfile,
         timeoutMs: connection.timeoutMs,

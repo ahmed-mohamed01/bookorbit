@@ -48,6 +48,7 @@ export const WebSerialErrorCode = {
   VolumesUnavailable: "WEB_SERIAL_VOLUMES_UNAVAILABLE",
   SelectionInvalid: "WEB_SERIAL_SELECTION_INVALID",
   LibraryNotFound: "WEB_SERIAL_LIBRARY_NOT_FOUND",
+  LibraryAccessLost: "WEB_SERIAL_LIBRARY_ACCESS_LOST",
   LibraryFormatRefused: "WEB_SERIAL_LIBRARY_FORMAT_REFUSED",
   FolderNotInLibrary: "WEB_SERIAL_FOLDER_NOT_IN_LIBRARY",
   LibraryHasNoFolder: "WEB_SERIAL_LIBRARY_HAS_NO_FOLDER",
@@ -201,7 +202,7 @@ export interface WebSerialMangaSource {
 
 /** What the user-facing pages need to know before rendering search. */
 export interface WebSerialCapabilities {
-  /** `defaultLibraryId`: the admin's target library for this kind, when the user can add books to it. `targetFolderId`: the admin's folder in that library, null when none is set or the library is not usable. */
+  /** `defaultLibraryId`: the admin's target library for this kind, when the user can see it. Downloading there also needs editor access. `targetFolderId`: the admin's folder in that library, null when none is set or the library is not usable. */
   manga: { available: boolean; searchable: boolean; defaultLibraryId: number | null; targetFolderId: number | null };
   novel: { available: boolean; searchable: boolean; acceptsLinks: boolean; defaultLibraryId: number | null; targetFolderId: number | null };
 }

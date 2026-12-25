@@ -23,6 +23,7 @@ vi.mock('vue-router', async (importOriginal) => ({
   useRoute: () => ({ query: {} }),
   useRouter: () => ({ replace: vi.fn<() => Promise<void>>() }),
 }))
+vi.mock('@/features/auth/composables/usePermissions', () => ({ usePermissions: () => ({ hasPermission: () => true, isSuperuser: { value: true } }) }))
 vi.mock('@/features/library/composables/useLibraries', async () => {
   const { ref } = await import('vue')
   const libraries = ref([{ id: 1, name: 'Manga', accessLevel: 'owner', folders: [{ id: 11, path: '/manga' }] }])

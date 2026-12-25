@@ -17,7 +17,7 @@ import {
 import type { WebSerialJobItemRow, WebSerialJobRow } from './schema/web-serials.schema';
 import { mergeCbzChapters } from './web-serials-cbz-merge.utils';
 import { EngineCredentialsRejectedException } from './engines/engine-http.utils';
-import { DuplicateBookError, ImportStageError } from './web-serials-import.errors';
+import { DuplicateBookError, ImportStageError, LibraryAccessLostError } from './web-serials-import.errors';
 import type { WebSerialUnitImport } from './web-serials-import.service';
 import { WebSerialsJobRunnerService } from './web-serials-job-runner.service';
 
@@ -176,6 +176,7 @@ function setup(
   let nextBook = 500;
   const importer = {
     assertDestinationWritable: vi.fn().mockResolvedValue(undefined),
+    assertOwnerMayFile: vi.fn().mockResolvedValue(undefined),
     importUnit: vi.fn<(request: WebSerialUnitImport) => Promise<number>>(async () => nextBook++),
     prepareUnitWorkDir: vi.fn().mockResolvedValue(options.workDir ?? '/tmp/web-serial-work'),
     saveWorkDownload: vi.fn().mockResolvedValue(10),
@@ -219,6 +220,31 @@ describe('WebSerialsJobRunnerService.runJob', () => {
     expect(client.startUnit).not.toHaveBeenCalled();
     expect(client.download).not.toHaveBeenCalled();
     expect(importer.importUnit).not.toHaveBeenCalled();
+  });
+
+  it('ends a job whose owner lost editor access before fetching, and keeps its units for a retry', async () => {
+    const { runner, repo, client, importer, items, notifications } = setup();
+    importer.assertOwnerMayFile.mockRejectedValue(new LibraryAccessLostError());
+
+    await runner.runJob(job());
+
+    expect(importer.assertOwnerMayFile).toHaveBeenCalledExactlyOnceWith(7, 2);
+    expect(client.startUnit).not.toHaveBeenCalled();
+    expect(importer.importUnit).not.toHaveBeenCalled();
+    expect(items.map((item) => item.status)).toEqual(['pending', 'pending', 'pending']);
+    expect(finalTransition(repo)[2]).toMatchObject({ status: 'failed', message: expect.stringContaining('can no longer add books') });
+    expect(notifications.upsertByGroupKey).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends the job when the access goes while a unit downloads', async () => {
+    const { runner, repo, importer, items } = setup();
+    importer.importUnit.mockRejectedValueOnce(new LibraryAccessLostError());
+
+    await runner.runJob(job());
+
+    expect(importer.importUnit).toHaveBeenCalledTimes(1);
+    expect(items.map((item) => item.status)).toEqual(['pending', 'pending', 'pending']);
+    expect(finalTransition(repo)[2]).toMatchObject({ status: 'failed' });
   });
 
   it('expands the selection, downloads and imports every unit, then completes', async () => {

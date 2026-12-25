@@ -6,11 +6,13 @@ import { join } from 'path';
 import { Readable } from 'stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DuplicateBookError, ImportStageError } from './web-serials-import.errors';
+import { DuplicateBookError, ImportStageError, LibraryAccessLostError } from './web-serials-import.errors';
 import { WEB_SERIAL_CHAPTER_SIZE_CAP, WebSerialsImportService, type WebSerialUnitImport } from './web-serials-import.service';
 
 vi.mock('../book-dock/book-dock-finalize.service', () => ({ BookDockFinalizeService: class {} }));
 vi.mock('../book-dock/book-dock.repository', () => ({ BookDockRepository: class {} }));
+vi.mock('../library/library.service', () => ({ LibraryService: class {} }));
+vi.mock('../user/user.service', () => ({ UserService: class {} }));
 vi.mock('./web-serials-series-unit.service', () => ({ WebSerialsSeriesUnitService: class {} }));
 
 let dir: string;
@@ -35,9 +37,19 @@ async function setup(finalize: Record<string, unknown> = { success: true, bookId
   const config = { getOrThrow: vi.fn((key: string) => (key === 'storage.bookDockPath' ? dir : root)) };
   const seriesUnits = { markChapter: vi.fn().mockResolvedValue(true) };
   const paths = { beginFileWrites: vi.fn().mockImplementation(() => Promise.resolve(new DisposableStack())) };
-  const service = new WebSerialsImportService(config as never, dockRepo as never, dockFinalize as never, seriesUnits as never, paths as never);
+  const libraryService = { verifyAccessLevel: vi.fn().mockResolvedValue(undefined) };
+  const users = { findByIdWithPermissions: vi.fn().mockResolvedValue({ id: 7, isSuperuser: false }) };
+  const service = new WebSerialsImportService(
+    config as never,
+    dockRepo as never,
+    dockFinalize as never,
+    seriesUnits as never,
+    paths as never,
+    libraryService as never,
+    users as never,
+  );
   await service.onApplicationBootstrap();
-  return { service, dockRepo, dockFinalize, seriesUnits, paths };
+  return { service, dockRepo, dockFinalize, seriesUnits, paths, libraryService, users };
 }
 
 function request(overrides: Partial<WebSerialUnitImport> = {}, body: string | Buffer = 'cbz-bytes'): WebSerialUnitImport {
@@ -277,5 +289,28 @@ describe('WebSerialsImportService', () => {
     expect((await service.listWorkJobIds()).sort()).toEqual([3, 4]);
     await service.removeJobWorkDir(3);
     expect(await service.listWorkJobIds()).toEqual([4]);
+  });
+});
+
+describe('WebSerialsImportService owner access', () => {
+  it('files nothing once the owner can no longer edit the library', async () => {
+    const { service, dockRepo, dockFinalize, libraryService } = await setup();
+    libraryService.verifyAccessLevel.mockRejectedValue(new ForbiddenException('Insufficient library access level'));
+    const unit = request();
+
+    await expect(service.importUnit(unit)).rejects.toBeInstanceOf(LibraryAccessLostError);
+
+    expect(libraryService.verifyAccessLevel).toHaveBeenCalledWith({ id: 7, isSuperuser: false }, unit.targetLibraryId, 'editor');
+    expect(dockRepo.create).not.toHaveBeenCalled();
+    expect(dockFinalize.finalizeManagedFile).not.toHaveBeenCalled();
+  });
+
+  it('refuses an owner who is gone, and passes on a failure that says nothing about access', async () => {
+    const { service, libraryService, users } = await setup();
+    libraryService.verifyAccessLevel.mockRejectedValueOnce(new Error('database is down'));
+    await expect(service.assertOwnerMayFile(7, 2)).rejects.toThrow('database is down');
+
+    users.findByIdWithPermissions.mockResolvedValue(null);
+    await expect(service.assertOwnerMayFile(7, 2)).rejects.toBeInstanceOf(LibraryAccessLostError);
   });
 });

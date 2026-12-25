@@ -42,7 +42,7 @@ export interface HardcoverSearchDocument {
 
 export interface HardcoverBooksResponse {
   data?: {
-    books?: HardcoverBookWithEditions[];
+    books?: (HardcoverBookWithEditions & { pinned_editions?: HardcoverEdition[] })[];
   };
 }
 

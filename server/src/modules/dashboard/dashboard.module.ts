@@ -7,6 +7,7 @@ import { AuthorsModule } from '../authors/authors.module';
 import { BookModule } from '../book/book.module';
 import { BookCoverStoreModule } from '../book-cover-store/book-cover-store.module';
 import { BookRequestModule } from '../book-request/book-request.module';
+import { CollectionModule } from '../collection/collection.module';
 import { PositionConverterModule } from '../position-converter/position-converter.module';
 import { EpubModule } from '../reader/epub/epub.module';
 import { ReadingHelpModule } from '../reading-help/reading-help.module';
@@ -34,6 +35,7 @@ import { DashboardWidgetService } from './dashboard-widget.service';
     BookModule,
     BookCoverStoreModule,
     BookRequestModule,
+    CollectionModule,
     EpubModule,
     LibraryModule,
     PositionConverterModule,

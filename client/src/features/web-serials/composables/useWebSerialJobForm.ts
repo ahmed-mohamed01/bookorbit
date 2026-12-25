@@ -1,4 +1,5 @@
 import { computed, ref, watch, type Ref } from 'vue'
+import { Permission } from '@bookorbit/types'
 import type {
   Library,
   WebSerialCapabilities,
@@ -10,6 +11,7 @@ import type {
 } from '@bookorbit/types'
 import { i18n } from '@/i18n'
 import { useLibraries } from '@/features/library/composables/useLibraries'
+import { useLibraryPermissions } from '@/features/library/composables/useLibraryPermissions'
 import { createSerialJob, fetchCapabilities } from '../api/webSerials'
 import { messageOf } from '../lib/messageOf'
 import { isSeriesLoading } from '../lib/seriesLoading'
@@ -55,11 +57,6 @@ function rememberLibraryId(userId: number | null, id: number): void {
   }
 }
 
-/** A viewer cannot add books, so offering their library would only end in a rejection. */
-export function canAddToLibrary(library: Pick<Library, 'accessLevel'>): boolean {
-  return library.accessLevel !== 'viewer'
-}
-
 const KIND_FORMAT: Record<WebSerialSeriesDetail['kind'], string> = { manga: 'cbz', novel: 'epub' }
 
 /** An empty list means the library takes every format. */
@@ -79,6 +76,7 @@ export function useWebSerialJobForm(
   userId: Ref<number | null> = ref(null),
 ) {
   const { libraries: allLibraries, loaded: librariesLoaded, fetchLibraries } = useLibraries()
+  const { hasLibraryPermission } = useLibraryPermissions()
 
   const packaging = ref<WebSerialPackaging>('chapter')
   const range = ref<SerialRangeDraft>({ mode: 'all', fromSequence: '', toSequence: '' })
@@ -93,7 +91,11 @@ export function useWebSerialJobForm(
   const awaitingRangeEnd = ref(false)
   const rangeIncludesImportedGap = ref(false)
 
-  const libraries = computed(() => allLibraries.value.filter((library) => canAddToLibrary(library) && acceptsKind(library, detail.value?.kind)))
+  const libraries = computed(() =>
+    allLibraries.value.filter(
+      (library) => hasLibraryPermission(Permission.WebSerialAccess, library.id, 'editor') && acceptsKind(library, detail.value?.kind),
+    ),
+  )
   const writableLibraries = computed(() => libraries.value.filter((library) => !library.readOnly))
   const folders = computed(() => libraries.value.find((library) => library.id === libraryId.value)?.folders ?? [])
   const units = computed(() => detail.value?.units ?? [])

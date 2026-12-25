@@ -63,6 +63,14 @@ describe('Story Guide tab actions', () => {
     expect(perform).toHaveBeenCalledWith(action)
   })
 
+  it.each([
+    ['until when a build waits for the allowed hours', new Date(Date.now() + 3_600_000).toISOString(), 'only at set hours'],
+    ['that a build waits its turn', null, 'waiting to start'],
+  ])('says %s', (_case, startsAt, text) => {
+    status.value = { ...empty, job: { id: 'job', kind: 'build', state: 'queued', startsAt, queuedAhead: 0 } as unknown as StoryGuideStatus['job'] }
+    expect(mountTab().get('[data-testid="story-guide-tab-empty"]').text()).toContain(text)
+  })
+
   it('offers the guide actions from the menu to those who can manage guides only', async () => {
     status.value = built
     const tab = mountTab()

@@ -3,6 +3,7 @@ import { computed, useId } from 'vue'
 import { AlertTriangle, Check, Circle, Loader2, Orbit, Sparkles } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
+import { buildsStartTime } from '@/features/ai/lib/ai-hours'
 import {
   storyGuideActionLabel,
   storyGuideEstimateLine,
@@ -45,7 +46,10 @@ const detail = computed(() => {
     return storyGuidePhaseText(steps.value.find((step) => step.state === 'now')?.phase ?? progress.value.phase)
   }
   if (progress.value) return storyGuidePhaseText(progress.value.phase)
-  if (waiting.value) return t('book.detail.storyGuide.waiting')
+  if (waiting.value) {
+    const time = buildsStartTime(waiting.value.startsAt)
+    return time ? t('book.detail.storyGuide.waitingForHours', { time }) : t('book.detail.storyGuide.waiting')
+  }
   return notice.value ? storyGuideNoticeSentence(notice.value.notice) : ''
 })
 const aside = computed(() => {

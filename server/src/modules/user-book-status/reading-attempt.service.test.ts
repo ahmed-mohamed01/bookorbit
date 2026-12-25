@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReadingAttemptService } from './reading-attempt.service';
 import { ReadingAttemptEventsService } from './reading-attempt-events.service';
@@ -600,6 +600,91 @@ describe('ReadingAttemptService', () => {
     expect(fake.projections).toHaveLength(0);
   });
 
+  describe('merging a read with the one before it', () => {
+    const add = (startedOn: string | null, endedOn: string | null, extra: Record<string, unknown> = {}) =>
+      fake.repo.create({}, { userId: 1, bookId: 10, startedOn, endedOn, outcome: 'completed', origin: 'bookorbit', ...extra } as never);
+
+    it('leaves one read over both spans and shows its dates on the book', async () => {
+      const first = await add('2026-09-30', '2026-11-02');
+      const second = await add('2026-11-03', '2026-11-04');
+
+      await expect(service.mergeWithPrevious(1, 10, second.id, first.id)).resolves.toBeNull();
+
+      expect(fake.repo.absorb).toHaveBeenCalledWith({}, 1, second.id, first.id, expect.anything());
+      expect(fake.rows.filter((row) => row.deletedAt === null)).toEqual([
+        expect.objectContaining({ id: second.id, startedOn: '2026-09-30', endedOn: '2026-11-04', outcome: 'completed' }),
+      ]);
+      expect(fake.projections.at(-1)).toMatchObject({
+        status: 'read',
+        startedAt: new Date('2026-09-30T00:00:00.000Z'),
+        finishedAt: new Date('2026-11-04T00:00:00.000Z'),
+      });
+    });
+
+    it('puts a book back in progress when the later read is still open', async () => {
+      const finished = await add('2026-09-30', '2026-11-02');
+      const open = await add('2026-11-03', null, { outcome: null });
+
+      await service.mergeWithPrevious(1, 10, open.id, finished.id);
+
+      expect(open).toMatchObject({ startedOn: '2026-09-30', endedOn: null, outcome: null });
+      expect(fake.projections.at(-1)).toMatchObject({ status: 'reading', startedAt: new Date('2026-09-30T00:00:00.000Z'), finishedAt: null });
+      expect(fake.repo.linkSessionsToRead).not.toHaveBeenCalled();
+    });
+
+    it('also takes sessions that belonged to neither read but fall in the merged one', async () => {
+      const first = await add('2026-09-30', '2026-11-02');
+      const second = await add('2026-11-05', '2026-11-06');
+
+      await service.mergeWithPrevious(1, 10, second.id, first.id);
+
+      expect(fake.repo.linkSessionsToRead).toHaveBeenCalledWith({}, 1, 10, second.id, 'UTC');
+      expect(fake.repo.absorb.mock.invocationCallOrder[0]).toBeLessThan(fake.repo.linkSessionsToRead.mock.invocationCallOrder[0]!);
+    });
+
+    it('passes on the stars it took over only when the book follows this read', async () => {
+      const first = await add('2026-01-01', '2026-01-10', { rating: 5, ratingExact: 4.5 });
+      const second = await add('2026-01-11', '2026-01-12', { rating: null });
+      const third = await add('2026-01-13', '2026-01-14', { rating: null });
+
+      await expect(service.mergeWithPrevious(1, 10, second.id, first.id)).resolves.toBeNull();
+      await expect(service.mergeWithPrevious(1, 10, third.id, second.id)).resolves.toEqual({ rating: 4.5, cawpile: undefined });
+      expect(third).toMatchObject({ rating: 5, ratingExact: 4.5 });
+    });
+
+    it('refuses a history that changed since the reader saw it', async () => {
+      const first = await add('2026-01-01', '2026-01-10');
+      const between = await add('2026-01-11', '2026-01-12');
+      const last = await add('2026-01-13', '2026-01-14');
+
+      await expect(service.mergeWithPrevious(1, 10, last.id, first.id)).rejects.toBeInstanceOf(ConflictException);
+      await expect(service.mergeWithPrevious(1, 10, first.id, between.id)).rejects.toBeInstanceOf(ConflictException);
+      await expect(service.mergeWithPrevious(1, 10, last.id, last.id)).rejects.toBeInstanceOf(ConflictException);
+      expect(fake.repo.absorb).not.toHaveBeenCalled();
+      expect(fake.projections).toHaveLength(0);
+    });
+
+    it("does not reach another reader's attempts", async () => {
+      const first = await add('2026-01-01', '2026-01-10');
+      const second = await add('2026-01-11', '2026-01-12');
+
+      await expect(service.mergeWithPrevious(2, 10, second.id, first.id)).rejects.toBeInstanceOf(NotFoundException);
+      expect(fake.repo.absorb).not.toHaveBeenCalled();
+    });
+
+    it('tells the caches that count finished reads', async () => {
+      const events = new ReadingAttemptEventsService();
+      const notifyChanged = vi.spyOn(events, 'notifyChanged');
+      service = new ReadingAttemptService(fake.repo as never, events);
+      const first = await add('2026-01-01', '2026-01-10');
+      const second = await add('2026-01-11', '2026-01-12');
+
+      await service.mergeWithPrevious(1, 10, second.id, first.id);
+
+      expect(notifyChanged).toHaveBeenCalledExactlyOnceWith(1);
+    });
+  });
+
   it('does not resurrect a tombstoned Hardcover read', async () => {
     const row = await fake.repo.create(
       {},
@@ -729,6 +814,7 @@ describe('ReadingAttemptService', () => {
       await expect(push(100)).resolves.toMatchObject({ status: 'read' });
       expect(fake.rows).toHaveLength(1);
       expect(fake.rows[0]).toMatchObject({ id: row.id, endedOn: today(), outcome: 'completed' });
+      for (const [, , , , patch] of fake.repo.update.mock.calls) expect(patch).not.toHaveProperty('startedOn');
     });
     it('requires an opening session to start a new read after the window without strong evidence', async () => {
       await finish(25);
@@ -743,6 +829,12 @@ describe('ReadingAttemptService', () => {
       expect(fake.rows).toHaveLength(1);
       await expect(push(40, true)).resolves.toMatchObject({ status: 'rereading' });
       expect(fake.rows).toHaveLength(2);
+    });
+    it('marks the start of a repeat finish outside the window as inferred', async () => {
+      await finish(25, '2023-03-01');
+      await push(100);
+      expect(fake.rows).toHaveLength(2);
+      expect(fake.rows[1]).toMatchObject({ startedOn: today(), outcome: 'completed', startInferred: true });
     });
     it('labels a reopened subsequent read rereading', async () => {
       await finish(100, '2023-03-01');
@@ -967,6 +1059,12 @@ describe('ReadingAttemptService', () => {
     it('still records a first finish', async () => {
       await expect(push(100, false)).resolves.toMatchObject({ status: 'read' });
       expect(fake.rows).toHaveLength(1);
+    });
+
+    it('marks the start of a read that activity opens as inferred', async () => {
+      await push(40, true);
+      expect(fake.rows).toHaveLength(1);
+      expect(fake.rows[0]).toMatchObject({ outcome: null, startInferred: true });
     });
   });
 

@@ -35,6 +35,7 @@ local BookOrbitApi = require("bookorbit_api")
 local BookOrbitBookSync = require("bookorbit_book_sync")
 local BookOrbitCatalog = require("bookorbit_catalog")
 local BookOrbitChapterMap = require("bookorbit_chapter_map")
+local BookOrbitHeadersFile = require("bookorbit_headers_file")
 local BookOrbitHighlightSummary = require("bookorbit_highlight_summary")
 local BookOrbitLifecycleOutbox = require("bookorbit_lifecycle_outbox")
 local BookOrbitOpenAnnotationScheduler = require("bookorbit_open_annotation_scheduler")
@@ -52,7 +53,7 @@ local BookOrbitSweep = require("bookorbit_sweep")
 local BookOrbitUpdater = require("bookorbit_updater")
 local BookOrbitWifiSession = require("bookorbit_wifi_session")
 
-local PLUGIN_VERSION = "2.6.6"
+local PLUGIN_VERSION = "2.7.0"
 
 local SYNC_STRATEGY = {
     PROMPT = 1,
@@ -110,8 +111,8 @@ BookOrbit.default_settings = {
     menu_bar_icon = true,
     ui_scale = 1.05,
     catalog_dashboard_cache = nil,
-    catalog_detail_cache = nil,
     update_check_last_at = 0,
+    custom_headers = {},
 }
 
 function BookOrbit:init()
@@ -181,6 +182,7 @@ function BookOrbit:init()
     self.settings.ui_scale = require("bookorbit_board_metrics").setUserScale(self.settings.ui_scale)
 
     self:applyProvision()
+    self:applyHeadersFile()
     BookOrbitStateManager.setAccount(self.settings)
 
     if self.settings.auto_sync and Device:hasSeamlessWifiToggle() and G_reader_settings:readSetting("wifi_enable_action") ~= "turn_on" then
@@ -228,13 +230,43 @@ function BookOrbit:applyProvision()
         return
     end
 
-    local fingerprint = md5(table.concat({
+    local custom_headers
+    if provision.custom_headers ~= nil then
+        custom_headers = BookOrbitHeadersFile.forProvision(provision.custom_headers, server_url)
+        if not custom_headers then
+            logger.warn("BookOrbit: invalid custom headers in provision file; settings unchanged")
+            UIManager:nextTick(function()
+                Toast.error(_("Check the HTTPS address and headers in bookorbit_provision.lua. Settings were unchanged."))
+            end)
+            return
+        end
+    end
+    local fingerprint_parts = {
         server_url, provision.username, provision.userkey, tostring(provision.generated_at),
-    }, "\0"))
+    }
+    if custom_headers then
+        table.insert(fingerprint_parts, "headers")
+        local keys = {}
+        for k in pairs(custom_headers) do table.insert(keys, k) end
+        table.sort(keys)
+        for _, k in ipairs(keys) do
+            table.insert(fingerprint_parts, k .. "=" .. custom_headers[k])
+        end
+    end
+    local fingerprint = md5(table.concat(fingerprint_parts, "\0"))
     if self.settings.provision_fingerprint ~= fingerprint then
+        if BookOrbitApi.sameServer(self.settings.server_url, server_url) then
+            server_url = self.settings.server_url
+        elseif not custom_headers then
+            self:clearCustomHeaders()
+        end
         self.settings.server_url = server_url
         self.settings.username = provision.username
         self.settings.userkey = provision.userkey
+        if custom_headers then
+            self.settings.custom_headers = custom_headers
+            self.settings.custom_headers_server_url = server_url
+        end
         self.settings.provision_fingerprint = fingerprint
         self.provision_applied = true
         G_reader_settings:flush()
@@ -256,7 +288,167 @@ function BookOrbit:apiOpts(background_requests)
         device_model = Device.model,
         plugin_version = PLUGIN_VERSION,
         background_requests = background_requests == true,
+        custom_headers = self:headersForServer(),
     }
+end
+
+-- Only send headers to the server they were configured for, so a changed
+-- server address never receives gateway credentials saved for another one.
+function BookOrbit:headersForServer(server_url)
+    local target_url = server_url or self.settings.server_url
+    local bound_url = self.settings.custom_headers_server_url
+    if not bound_url or not target_url then return nil end
+    if bound_url == target_url or BookOrbitApi.sameServer(bound_url, target_url) then
+        return self.settings.custom_headers
+    end
+end
+
+function BookOrbit:adoptUnassignedHeaders(server_url)
+    local settings = self.settings
+    if type(settings.custom_headers) == "table"
+            and next(settings.custom_headers) ~= nil
+            and settings.custom_headers_server_url == nil then
+        settings.custom_headers_server_url = server_url
+        return true
+    end
+    return false
+end
+
+local function editableHeaders(settings)
+    if settings.server_url then
+        if BookOrbitApi.sameServer(settings.custom_headers_server_url, settings.server_url) then
+            return settings.custom_headers
+        end
+        return nil
+    end
+    if settings.custom_headers_server_url == nil then
+        return settings.custom_headers
+    end
+    return nil
+end
+
+function BookOrbit:readHeadersFile(server_url)
+    local text, err = BookOrbitHeadersFile.readText()
+    if not text and err ~= "invalid" then return nil, nil, "missing" end
+    local destination = BookOrbitHeadersFile.serverUrl(text)
+    if destination and not BookOrbitApi.sameServer(destination, server_url) then return nil, nil, "wrong_server" end
+    local fingerprint = text and md5(text)
+    if fingerprint and self.settings.headers_file_fingerprint == fingerprint then
+        return nil, fingerprint, "already_imported"
+    end
+    local entries = destination and BookOrbitHeadersFile.parse(text)
+    if not entries then
+        logger.warn("BookOrbit: invalid headers file left in place")
+        UIManager:nextTick(function()
+            Toast.error(_("Check bookorbit_headers.txt. No headers were imported."))
+        end)
+        return nil, nil, "invalid"
+    end
+    return entries, fingerprint, "pending"
+end
+
+-- Only consume the exact file that was imported, including after a sign-in
+-- request or a previous failure to remove it.
+function BookOrbit:finishHeadersImport(fingerprint)
+    local text = BookOrbitHeadersFile.readText()
+    if not text or md5(text) ~= fingerprint then return end
+    self.settings.headers_file_fingerprint = fingerprint
+    G_reader_settings:flush()
+    if os.remove(BookOrbitHeadersFile.path()) then
+        self.settings.headers_file_fingerprint = nil
+        G_reader_settings:flush()
+    end
+end
+
+-- Headers for a sign-in attempt, without committing them. Saved headers for
+-- another server are never included, and the headers file is only consumed
+-- once sign-in succeeds.
+function BookOrbit:headersForSignIn(server_url)
+    if not server_url then return nil end
+    local base = self:headersForServer(server_url)
+    local file_headers, fingerprint, state = self:readHeadersFile(server_url)
+    local file_fingerprint
+    if state == "pending" or state == "already_imported" then
+        file_fingerprint = fingerprint
+    end
+    if state ~= "pending" then file_headers = nil end
+    local headers = file_headers and BookOrbitHeadersFile.merge(base, file_headers) or base
+    headers = BookOrbitApi.normalizeCustomHeaders(headers)
+    if next(headers) == nil then headers = nil end
+    self.pending_headers = {
+        server_url = server_url,
+        headers = headers,
+        file_fingerprint = file_fingerprint,
+    }
+    return headers
+end
+
+function BookOrbit:commitHeadersForServer(server_url)
+    local pending = self.pending_headers
+    self.pending_headers = nil
+    if not pending or pending.server_url ~= server_url then return end
+    if pending.headers then
+        self.settings.custom_headers = pending.headers
+        self.settings.custom_headers_server_url = server_url
+    elseif not self:adoptUnassignedHeaders(server_url) then
+        self:clearCustomHeaders()
+    end
+    G_reader_settings:flush()
+    if pending.file_fingerprint then self:finishHeadersImport(pending.file_fingerprint) end
+end
+
+-- Imports headers copied into the headers text file into saved settings, so
+-- they appear in the settings list and can be edited afterwards. Like the
+-- provision file, the file is removed once imported; file headers replace
+-- saved ones with the same name. A file is left untouched until a server
+-- address has been chosen for it.
+function BookOrbit:applyHeadersFile(server_url)
+    local target_url = server_url or self.settings.server_url
+    if not target_url then return end
+    local headers, fingerprint, state = self:readHeadersFile(target_url)
+    if state == "missing" then
+        if self.settings.headers_file_fingerprint ~= nil then
+            self.settings.headers_file_fingerprint = nil
+            G_reader_settings:flush()
+        end
+        return
+    elseif state == "already_imported" then
+        self:finishHeadersImport(fingerprint)
+        return
+    elseif state ~= "pending" then
+        return
+    end
+    self.settings.custom_headers = BookOrbitHeadersFile.merge(self:headersForServer(target_url), headers)
+    self.settings.custom_headers_server_url = target_url
+    G_reader_settings:flush()
+    self:finishHeadersImport(fingerprint)
+    logger.info("BookOrbit: imported headers from the headers file")
+end
+
+function BookOrbit:saveCustomHeaders(headers)
+    self.settings.custom_headers = headers
+    self.settings.custom_headers_server_url = self.settings.server_url
+    G_reader_settings:flush()
+    self:refreshActiveCatalogApi(false)
+end
+
+function BookOrbit:setCustomHeader(name, value)
+    local clean_name, clean_value, err = BookOrbitApi.validateCustomHeader(name, value)
+    if not clean_name then return nil, err end
+    local headers = BookOrbitApi.normalizeCustomHeaders(editableHeaders(self.settings))
+    local existing = BookOrbitApi.findCustomHeader(headers, clean_name)
+    if existing and existing ~= clean_name then headers[existing] = nil end
+    headers[clean_name] = clean_value
+    self:saveCustomHeaders(headers)
+    return clean_name, clean_value
+end
+
+function BookOrbit:removeCustomHeader(name)
+    if type(name) ~= "string" then return end
+    local headers = BookOrbitApi.normalizeCustomHeaders(editableHeaders(self.settings))
+    local existing = BookOrbitApi.findCustomHeader(headers, name)
+    if existing then headers[existing] = nil end
+    self:saveCustomHeaders(headers)
 end
 
 function BookOrbit:newClient()
@@ -398,6 +590,32 @@ function BookOrbit:enqueueLifecycleSnapshot(snap, reason)
     return entry
 end
 
+-- A status or a rating the catalog sets without the server goes into KOReader's
+-- own record of the book, and is queued like the changes of a book just closed.
+-- state: see BookOrbitSidecar.stateFromServerResult.
+function BookOrbit:saveBookState(file, state)
+    local ui = self.ui
+    local digest = BookOrbitStateManager.digestOf(file)
+    state.edited = true
+    if digest then
+        BookOrbitStateManager.mutateScoped({ digests = { digest }, global = false }, function(session)
+            BookOrbitSidecar.rememberEdit(session:getBook(digest), state, os.time())
+        end)
+    end
+    local snap
+    if ui and ui.document and ui.document.file == file then
+        BookOrbitSidecar.applyServerStateLive(ui, state)
+        snap = BookOrbitBookSync.capture(self)
+    else
+        BookOrbitSidecar.applyServerStateSidecar(file, state)
+        local queued = digest and self:getLifecycleOutbox():queuedEntry(digest, file)
+        snap = digest and BookOrbitBookSync.captureClosed(file, digest, queued and queued.snapshot)
+    end
+    -- Not queued, the change is still in the record, where the next full sync
+    -- finds it.
+    if snap then self:enqueueLifecycleSnapshot(snap, "close") end
+end
+
 -- `interactive` drains may bring Wi-Fi up (and prompt); lifecycle and
 -- background drains only run when a connection already exists, so closing or
 -- suspending never triggers a connectivity prompt or leaves the radio on.
@@ -411,6 +629,8 @@ function BookOrbit:requestLifecycleOutboxDrain(source, interactive)
             local entry = outbox:nextEntry{ include_blocked = interactive == true }
             if not entry then
                 self:scheduleLifecycleOutboxRetry()
+                if self.catalog_edits_sent and self.catalog_browser then self.catalog_browser:offlineChangesSent() end
+                self.catalog_edits_sent = nil
                 return
             end
             self:submitSyncJob{
@@ -421,7 +641,7 @@ function BookOrbit:requestLifecycleOutboxDrain(source, interactive)
                 interactive = false,
                 async = true,
                 run = function(done)
-                    local current = outbox:readLatest(entry.id)
+                    local current = not outbox:isSending(entry.id) and outbox:readLatest(entry.id)
                         or outbox:nextEntry{ include_blocked = interactive == true }
                     if not current then
                         done()
@@ -447,8 +667,9 @@ function BookOrbit:requestLifecycleOutboxDrain(source, interactive)
 
                     local snap = started.snapshot
                     snap.stats_ids = snap.stats_ids or {}
+                    local state_book = BookOrbitStateManager.getBook(snap.digest)
+                    local edited = state_book ~= nil and (state_book.statusEdit ~= nil or state_book.ratingEdit ~= nil)
                     if (not snap.file or lfs.attributes(snap.file, "mode") ~= "file") then
-                        local state_book = BookOrbitStateManager.getBook(snap.digest)
                         if state_book and state_book.file
                                 and lfs.attributes(state_book.file, "mode") == "file" then
                             snap.file = state_book.file
@@ -491,6 +712,7 @@ function BookOrbit:requestLifecycleOutboxDrain(source, interactive)
                             end
                         end
                         done()
+                        if complete and edited then self.catalog_edits_sent = true end
                         if complete and (not err or unmatched) then
                             self:requestLifecycleOutboxDrain("recovery")
                         end
@@ -943,7 +1165,7 @@ function BookOrbit:maybeAutoOpenCatalog(mode)
     if mode == "filemanager" and not (self.ui and self.ui.file_chooser ~= nil) then
         return
     end
-    self:browseCatalog(true)
+    self:browseCatalog()
 end
 
 local function promptLogin()
@@ -1196,7 +1418,7 @@ end
 
 -- Catalog browser
 
-function BookOrbit:openCatalogBrowser(prefer_cached_dashboard)
+function BookOrbit:openCatalogBrowser()
     if self.catalog_browser ~= nil then return end
     self.catalog_browser = BookOrbitCatalog:new{
         title = _("BookOrbit"),
@@ -1206,7 +1428,6 @@ function BookOrbit:openCatalogBrowser(prefer_cached_dashboard)
         api = self:apiOpts(true),
         settings = self.settings,
         path = self.path,
-        prefer_cached_dashboard = prefer_cached_dashboard,
         save_settings = function()
             G_reader_settings:flush()
         end,
@@ -1223,16 +1444,15 @@ function BookOrbit:openCatalogBrowser(prefer_cached_dashboard)
     UIManager:show(self.catalog_browser)
 end
 
--- Opening never waits for a connection: the catalog shows the cached dashboard
--- at once and asks for one itself when it refreshes. An offline-tolerant open
--- (the auto-open) does not ask at all.
-function BookOrbit:browseCatalog(prefer_cached_dashboard)
+-- Opening never waits for a connection and never asks for one: the catalog shows
+-- the cached dashboard at once and refreshes it when there is a connection.
+function BookOrbit:browseCatalog()
     if not self:isLoggedIn() then
         self:promptLogin()
         return
     end
 
-    self:openCatalogBrowser(prefer_cached_dashboard == true)
+    self:openCatalogBrowser()
 end
 
 -- Manual sync triggers
@@ -1274,6 +1494,7 @@ function BookOrbit:onBookOrbitSyncBook(opts)
     local snap = BookOrbitBookSync.capture(self)
     if not snap then
         Toast.error(_("Could not read this book's data"))
+        if opts and opts.on_done then opts.on_done("capture") end
         return
     end
 
@@ -1392,7 +1613,7 @@ function BookOrbit:onBookOrbitOpenDashboard()
         if UIManager:getTopmostVisibleWidget() == self.catalog_browser then self:openMenuSheet(self.catalog_browser) end
         return true
     end
-    self:browseCatalog(false)
+    self:browseCatalog()
     return true
 end
 
@@ -1416,7 +1637,7 @@ function BookOrbit:onShow()
     PluginShare.bookorbit_return_home = nil
     if os.time() - closed_at > RETURN_HOME_WINDOW then return end
     if self.settings.catalog_auto_open ~= "home" or not self:isLoggedIn() or self.catalog_browser then return end
-    self:openCatalogBrowser(true)
+    self:openCatalogBrowser()
 end
 
 -- quiet: toggled from a BookOrbit page, which shows the result itself, so the

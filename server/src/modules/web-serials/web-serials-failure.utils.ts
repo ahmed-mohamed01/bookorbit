@@ -1,4 +1,5 @@
 import { HttpException } from '@nestjs/common';
+import { LibraryAccessLostError } from './web-serials-import.errors';
 import { EngineCredentialsRejectedException, engineFailureOf, type EngineFailure } from './engines/engine-http.utils';
 
 export type FailureReason =
@@ -9,9 +10,13 @@ export type FailureReason =
   | 'engine_unreachable'
   | 'engine_job_lost'
   | 'engine_credentials'
+  | 'library_access'
   | 'unknown';
 
 const RETRYABLE: ReadonlySet<FailureReason> = new Set(['source_unavailable', 'source_images_failed', 'engine_unreachable', 'engine_job_lost']);
+
+/** Reasons every unit of the job would fail for, so the job ends at once and keeps its units for a retry. */
+const ENDS_JOB: ReadonlySet<FailureReason> = new Set(['engine_credentials', 'library_access']);
 
 const BLOCKED = /(?:http(?: error)?|status)\s*(?:403|429)\b|forbidden|captcha|blocked|access denied|too many requests/i;
 const NOT_FOUND = /(?:http(?: error)?|status)\s*(?:404|410)\b|not found|no longer (?:exists|available)|does not exist/i;
@@ -31,9 +36,14 @@ export function isRetryableFailure(reason: FailureReason): boolean {
   return RETRYABLE.has(reason);
 }
 
+export function endsJob(reason: FailureReason): boolean {
+  return ENDS_JOB.has(reason);
+}
+
 /** Maps an engine error or failure text to a reason code. HTTP exceptions from the engine client are classified by status and message. */
 export function classifyFailure(input: unknown): FailureReason {
   if (input instanceof EngineCredentialsRejectedException) return 'engine_credentials';
+  if (input instanceof LibraryAccessLostError) return 'library_access';
   const failure = engineFailureOf(input);
   const structured = failure ? classifyEngineFailure(failure) : null;
   if (structured) return structured;
@@ -88,6 +98,8 @@ export function failureText(reason: FailureReason, sourceName: string, noun = 'c
       return 'The download service is not reachable.';
     case 'engine_credentials':
       return 'The download service rejected its credentials. Ask an admin to check the connection settings.';
+    case 'library_access':
+      return 'The owner of this download can no longer add books to this library. Ask an admin for editor access, then retry.';
     case 'engine_job_lost':
       return 'The download service lost track of this download.';
     case 'unknown':

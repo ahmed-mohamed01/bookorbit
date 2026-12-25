@@ -10,7 +10,7 @@ import { buildWebSerialOutcomeNotification, type WebSerialOutcome } from './web-
 import { isNovelSourceAllowed, isSeriesSourceAllowed, WebSerialsEngineRegistry } from './web-serials-engine-registry.service';
 import { DuplicateBookError } from './web-serials-import.errors';
 import { closeDownload, WEB_SERIAL_CHAPTER_SIZE_CAP, WebSerialsImportService } from './web-serials-import.service';
-import { classifyFailure, failedUnitsMessage, failureText, isEngineJobGone, type FailureReason } from './web-serials-failure.utils';
+import { classifyFailure, endsJob, failedUnitsMessage, failureText, isEngineJobGone, type FailureReason } from './web-serials-failure.utils';
 import { GroupedMangaFetcher } from './web-serials-grouped-manga.fetcher';
 import { isGroupedMangaUnit, memberSequence, memberUnitKey, parseGroupedChapters, seriesRangeNumber } from './web-serials-grouped-chapters.utils';
 import { failureReasonOf, WebSerialItemRetryPolicy } from './web-serials-item-retry-policy';
@@ -185,10 +185,8 @@ export class WebSerialsJobRunnerService implements OnModuleDestroy {
       if (err instanceof JobStopped) return;
       this.logJobFailure(job, startedAt, err, 'job failed');
       await this.repo.refreshCounters(job.id).catch(() => undefined);
-      const failureMessage =
-        failureReasonOf(err) === 'engine_credentials'
-          ? failureText('engine_credentials', job.sourceName)!
-          : `The download from ${job.sourceName} could not be completed.`;
+      const reason = failureReasonOf(err);
+      const failureMessage = endsJob(reason) ? failureText(reason, job.sourceName)! : `The download from ${job.sourceName} could not be completed.`;
       const failed = await this.repo
         .transitionJob(job.id, ['running', 'importing'], {
           status: 'failed',
@@ -471,6 +469,7 @@ export class WebSerialsJobRunnerService implements OnModuleDestroy {
     const ref = item.remoteRef as ItemRemoteRef;
     if (!ref.unit) throw new ItemFailure('The unit description is missing');
     await this.importer.assertDestinationWritable(job.targetLibraryId);
+    await this.importer.assertOwnerMayFile(job.userId, job.targetLibraryId);
 
     if (isGroupedMangaUnit(job.kind, ref.unit)) {
       const bookId = await this.groupedManga.fetchAndImport(context, item, { ...ref, unit: ref.unit });

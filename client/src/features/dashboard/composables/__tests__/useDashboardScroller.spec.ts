@@ -21,6 +21,7 @@ vi.mock('@/features/book/composables/useBookEvents', () => ({
 }))
 
 import { api } from '@/lib/api'
+import { useCollections } from '@/features/collection/composables/useCollections'
 import { useDashboardScroller } from '../useDashboardScroller'
 import { PROGRESS_REFRESH_MIN_INTERVAL_MS } from '@/features/book/composables/useBookProgressRefresh'
 
@@ -42,17 +43,17 @@ function mockSuccessfulBatch(books: unknown[], failed = false): void {
   })
 }
 
-function batchBody(): { items: Array<{ id: string; type: string; limit: number; smartScopeId?: number }> } {
+function batchBody(): { items: Array<{ id: string; type: string; limit: number; smartScopeId?: number; collectionId?: number }> } {
   const init = mockApi.mock.calls.at(-1)?.[1]
   return JSON.parse(String(init?.body))
 }
 
-function mountComposable(type: ScrollerType, limit = 20, smartScopeId?: number) {
+function mountComposable(type: ScrollerType, limit = 20, listId?: number) {
   let result!: ReturnType<typeof useDashboardScroller>
   mount(
     defineComponent({
       setup() {
-        result = useDashboardScroller(type, limit, smartScopeId)
+        result = useDashboardScroller(type, limit, listId)
         return () => null
       },
     }),
@@ -88,13 +89,36 @@ describe('useDashboardScroller', () => {
     expect(state.loading.value).toBe(false)
   })
 
-  it('includes smartScopeId only for smart-scope requests', async () => {
+  it('names the list only for a shelf that shows one, under the name of its type', async () => {
     mockSuccessfulBatch([])
     mountComposable('smart-scope', 30, 99)
+    mountComposable('collection', 30, 99)
+    mountComposable('want-to-read', 30, 99)
 
     await flushPromises()
 
-    expect(batchBody().items).toEqual([{ id: expect.any(String), type: 'smart-scope', limit: 30, smartScopeId: 99 }])
+    expect(batchBody().items).toEqual([
+      { id: expect.any(String), type: 'smart-scope', limit: 30, smartScopeId: 99 },
+      { id: expect.any(String), type: 'collection', limit: 30, collectionId: 99 },
+      { id: expect.any(String), type: 'want-to-read', limit: 30 },
+    ])
+  })
+
+  it('takes in a book added to its collection without going back to a skeleton', async () => {
+    mockSuccessfulBatch([{ id: 1 }])
+    const shelf = mountComposable('collection', 20, 6)
+    const other = mountComposable('collection', 20, 8)
+    await flushPromises()
+
+    mockSuccessfulBatch([{ id: 1 }, { id: 2 }])
+    mockApi.mockResolvedValueOnce(mockResponse({ id: 6 }))
+    await useCollections().addBooksToCollection(6, { bookIds: [2] })
+    expect(shelf.loading.value).toBe(false)
+    await flushPromises()
+
+    expect(batchBody().items).toEqual([{ id: expect.any(String), type: 'collection', limit: 20, collectionId: 6 }])
+    expect(shelf.books.value).toEqual([{ id: 1 }, { id: 2 }])
+    expect(other.books.value).toEqual([{ id: 1 }])
   })
 
   it.each([
@@ -151,10 +175,10 @@ describe('useDashboardScroller', () => {
     expect(state.books.value).toEqual([{ id: 42 }])
   })
 
-  it('debounces progress events and refreshes dashboard membership', async () => {
+  it.each(['continue-reading', 'collection'] as const)('debounces progress events and refreshes a %s shelf', async (type) => {
     vi.useFakeTimers()
     mockSuccessfulBatch([{ id: 42 }])
-    mountComposable('continue-reading', 5)
+    mountComposable(type, 5, type === 'collection' ? 6 : undefined)
     await flushPromises()
     mockApi.mockClear()
 
@@ -166,7 +190,7 @@ describe('useDashboardScroller', () => {
     await vi.advanceTimersByTimeAsync(1)
     await flushPromises()
     expect(mockApi).toHaveBeenCalledOnce()
-    expect(batchBody().items[0]).toMatchObject({ type: 'continue-reading', limit: 5 })
+    expect(batchBody().items[0]).toMatchObject({ type, limit: 5 })
   })
 
   it('refreshes in the background without showing the skeleton or dropping books', async () => {

@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, NotFoundExc
 import { describe, expect, it, vi } from 'vitest';
 
 import { ADMIN, jobRow, mangaSeries, setupServices, USER } from '../../../test/support/web-serials/web-serials-test-fixtures';
+import { LibraryAccessLostError } from './web-serials-import.errors';
 
 vi.mock('./web-serials-engine-registry.service', () => ({ WebSerialsEngineRegistry: class {} }));
 vi.mock('./web-serials-cover.service', () => ({ WebSerialsCoverService: class {} }));
@@ -34,7 +35,7 @@ describe('WebSerialJobsService createJob', () => {
 
     const job = await service.createJob(input, USER);
 
-    expect(libraryService.verifyAccess).toHaveBeenCalledWith(USER, 3);
+    expect(libraryService.verifyAccessLevel).toHaveBeenCalledWith(USER, 3, 'editor');
     expect(repo.createJob).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: 7,
@@ -66,7 +67,7 @@ describe('WebSerialJobsService createJob', () => {
 
   it('rejects a library the user cannot reach before any engine call', async () => {
     const { service, libraryService, client } = setup();
-    libraryService.verifyAccess.mockRejectedValue(new ForbiddenException('No access to this library'));
+    libraryService.verifyAccessLevel.mockRejectedValue(new ForbiddenException('No access to this library'));
 
     await expect(service.createJob(input, USER)).rejects.toBeInstanceOf(ForbiddenException);
     expect(client.getSeries).not.toHaveBeenCalled();
@@ -362,6 +363,37 @@ describe('WebSerialJobsService job management', () => {
 
     await expect(service.retryItem(11, 5, USER)).rejects.toThrow('This download was cancelled');
     expect(repo.retryItem).not.toHaveBeenCalled();
+  });
+
+  it('refuses to retry or resume a download into a library its owner can no longer edit, whoever asks', async () => {
+    const { service, repo, importer } = setup();
+    importer.assertOwnerMayFile.mockRejectedValue(new LibraryAccessLostError());
+
+    for (const [status, start] of [
+      ['failed', () => service.retryJob(11, USER)],
+      ['failed', () => service.retryItem(11, 5, USER)],
+      ['paused', () => service.resumeJob(11, USER)],
+    ] as const) {
+      repo.findJobById.mockResolvedValue(jobRow({ status, userId: 7 }));
+      await expect(start()).rejects.toMatchObject({ status: 403, response: { errorCode: 'WEB_SERIAL_LIBRARY_ACCESS_LOST' } });
+    }
+
+    expect(importer.assertOwnerMayFile).toHaveBeenCalledWith(7, 3);
+    expect(repo.requeueForRetry).not.toHaveBeenCalled();
+    expect(repo.retryItem).not.toHaveBeenCalled();
+    expect(repo.resumeJob).not.toHaveBeenCalled();
+  });
+
+  it('still lets that owner see, pause and cancel the download', async () => {
+    const { service, repo, importer } = setup();
+    importer.assertOwnerMayFile.mockRejectedValue(new LibraryAccessLostError());
+
+    await service.getJobDetail(11, USER);
+    await service.pauseJob(11, USER);
+    await service.cancelJob(11, USER);
+
+    expect(repo.pauseJob).toHaveBeenCalledWith(11);
+    expect(repo.cancelJob).toHaveBeenCalledWith(11);
   });
 
   it('refuses to retry a job that is not failed or gapped', async () => {

@@ -228,6 +228,29 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
 
 ### Merge log
 
+- **2026-12-25, upstream `d977950a2..692ebcd06`, 25 commits.** 12 conflicts. Migrations 0191 and 0192 (session
+  edits and inferred starts, request narrator) came in unchanged and recreate no constraint the fork widens. Fable
+  ruled on the verdicts and the owner approved them. Opus and Codex each resolved one half and reviewed the other's.
+
+  | Commit      | Overlap                           | Verdict     | Reason                                                                                                                                                                                                                   |
+  | ----------- | --------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | `c51df0f0d` | Audiobookshelf session ingest     | Adopt       | Ingest follows upstream's edit and delete rules, and the bootstrap widens `reading_session_deletions.source`. See "Session edits and Audiobookshelf". Per-library daily recompute stays, as in upstream's KOReader path. |
+  | `c51df0f0d` | `recordActivity`                  | Keep + take | The 24-hour reopen stays; reads the server creates take `startInferred: true`. Fork reads of attempts lock with `for no key update`, as upstream's do.                                                                   |
+  | `7d44bbc57` | 24-hour reopen                    | Keep both   | Upstream merges reads by hand and declined to do it by itself.                                                                                                                                                           |
+  | `fb663cf7e` | Release inspection sweep          | Wrap        | Upstream's narrator filter. Only releases that name the requested narrator are inspected, because the sweep stops at the first one that reaches the top tier.                                                            |
+  | `80ed50460` | Shared search deadline, Shelfmark | Wrap        | Upstream's `searchUntilFound` under the fork's one deadline per search. `skipsTitleOnlyRetry` drops the author-less attempts for both spellings.                                                                         |
+  | `1d5efb12f` | Web Serials                       | Adopt       | Owner decision: downloading into a library needs editor access. See the Web Serials overlay.                                                                                                                             |
+  | `4ecb849ee` | `useDashboardScroller.ts`         | Keep + take | Upstream's collection shelves. Background refresh still keeps the last good books when it fails.                                                                                                                         |
+  | `3b70236b7` | `hardcover.client.ts`             | Keep both   | `queueDelayMs` beside the pinned edition argument.                                                                                                                                                                       |
+  | `bea51b409` | Novel source service              | Take        | Lockfile taken from upstream and regenerated; its cheerio runs on the fixed parsers.                                                                                                                                     |
+  | `1e09d3eec` | Story Guide Plus, guide tab       | Take + hook | The narrator step stores no answer when the allowed hours end, and the tab says when builds go on.                                                                                                                       |
+
+  The other commits are plain takes. `holdForNarrator` is off by default. Turned on, it also holds Watchlist
+  audiobook requests whose releases differ in narrator, because the Watchlist names none. Follow-ups: editing the first
+  session of a read moves its inferred start and with it `updated_at`, so the 24-hour reopen can last longer (see the
+  finish timestamp in the entry below); Audiobookshelf ingest still recomputes the gain of the session after each new one
+  whatever recorded it, while upstream does so only for sessions entered by hand.
+
 - **2026-12-23, upstream `c79c0a583..d977950a2`, 47 commits.** 28 conflicts. Migrations 0185 to 0190 (audiobook
   Up Next, Discover, xpointer failures, first published year range, title and series sort keys, AI job stalls)
   came in unchanged and recreate no constraint the fork widens. Fable ruled on the verdicts and the owner approved
@@ -1076,6 +1099,8 @@ migration SQL", which exists for upstream contributions - fork schema never goes
     NULL passes a CHECK, and NULL buckets as BookOrbit). The ABS bootstrap re-extends the
     constraint and then restores the labels and drains the table. If the database moves to the
     upstream image instead, the rows simply stay NULL until the fork returns.
+  - `reading_session_deletions.source` is widened to `varchar(20)` by the same bootstrap. Upstream made it
+    `varchar(10)`, and deleting an `audiobookshelf` session copies its source there.
   - When upstream adds a session source, add it to the bootstrap's constraint list **and** to its
     `LIKE` guard in `audiobookshelf-schema.ts`, or the bootstrap would re-extend with a stale list.
   - `reading_attempts.origin` is `NOT NULL`, so it cannot be parked this way. If upstream ever
@@ -1105,6 +1130,31 @@ migration SQL", which exists for upstream contributions - fork schema never goes
   image loses nothing; fork features simply disappear from the UI until you return.
 - Before returning to the fork, merge it forward to at least the upstream version that
   last ran against the database. Never run older code against a newer schema.
+
+### Session edits and Audiobookshelf
+
+Audiobookshelf sends the same sessions again on every sync, so ingest follows the rules upstream set for its own
+writers in `server/src/db/reading-session-edits.ts`:
+
+- A session its reader edited is never overwritten. The upsert only updates rows where `edited_at` is null.
+- A session its reader deleted never comes back. The check runs after the upsert, not before: the upsert waits for a
+  delete still in flight, and only then is its record visible. Deleted ids are not reported, so they reach neither
+  achievements nor live refreshes.
+- An edited row's gain is recomputed only when it was entered by hand, as in upstream's `settleFollowingGains`.
+- A session's gain is worked out once, from the session before it. After that a session that plays on gains just that
+  much, and the session after it is corrected only when it is new or ends elsewhere. An unchanged session keeps its gain
+  when its reader moved or deleted the one before it. Working it out again would count the same progress twice. A session
+  without a position has no gain, and an unedited one with a position but no gain is filled in on the next sync. One case still counts
+  deleted progress: when a session before the deleted one changes or arrives late, the one after it is measured afresh.
+- Sessions are stored as `listen`. The bootstrap corrects those stored as `read` before.
+- When an item is linked to another book, its stored sessions keep their own book, file and read.
+- Daily totals are rebuilt for the days of the stored row before and after, with the per-library locks taken in
+  ascending library id, as upstream does.
+- Ingest first takes the reading-attempt lock of every book its batch names or its sessions are stored under, in book
+  order. Every change from the reading log or the Timeline holds that lock, so the two never wait for each other and a
+  gain is never worked out from a session that is being edited. `PATCH user-statistics/session-timeline/:sessionId` does
+  not hold it; the web app no longer calls that route.
+  `server/test/audiobookshelf-session-edits.e2e-spec.ts` shows each case on real locks.
 
 ## Landed seams - the pattern to copy
 
@@ -1179,6 +1229,22 @@ Measured with `git diff -w --numstat upstream/main`.
 | `SettingsSidebar.spec.ts`         |   2/2 | The same.                                                                         |
 | `uncovered-routes.fork.json`      |   8/0 | Fork-only inventory entries for the sync, version and admin routes.               |
 | `architecture-boundaries.test.ts` |   1/0 | Allowlist entry for the schema bootstrap service, which injects `DB` directly.    |
+
+### 2026-12-25 upstream merge hooks
+
+Measured with `git diff -w --numstat 692ebcd06`. Before is HEAD against its merge base.
+
+| File                                                                        | Before |  After | Hook                                                                                                                                                                                                                                                                   |
+| --------------------------------------------------------------------------- | -----: | -----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/book-request/fulfillment/request-automation.service.ts` |  86/11 |  90/15 | Releases that do not name the requested narrator stay out of the inspection sweep. Releases the sweep never reached still count as recordings, and decide between "narrator not found" and "profile excluded all". The decisions are in `release-inspection-sweep.ts`. |
+| `server/src/modules/book-request/indexers/indexer-search.service.ts`        | 218/47 | 219/47 | `skipsTitleOnlyRetry` on upstream's spelling attempts.                                                                                                                                                                                                                 |
+| `server/src/modules/user-book-status/user-book-status.module.ts`            |    1/1 |    8/1 | The same one export; the list no longer fits on a line.                                                                                                                                                                                                                |
+| `server/src/modules/ai-jobs/ai-job-runner.service.ts`                       |   16/7 |   17/8 | `AiOutsideHours` is exported, so the Plus narrator step passes it on instead of storing "no answer".                                                                                                                                                                   |
+| `client/src/features/dashboard/composables/useDashboardScroller.ts`         |   30/2 |   31/2 | Collection shelves refresh on reading progress too.                                                                                                                                                                                                                    |
+| `client/src/features/reading-timeline/__tests__/TimelineToolbar.spec.ts`    |    0/0 |    1/0 | Audiobookshelf is one of the devices.                                                                                                                                                                                                                                  |
+| `server/package.json`                                                       |    6/2 |    6/2 | Server lint heap 12 GB: it ran out at 8 GB.                                                                                                                                                                                                                            |
+| `client/src/features/book/components/detail/tabs/ReadingLogTab.vue`         |    9/0 |   10/0 | Progress refreshes use upstream's `refreshLoaded`, so the loaded rows stay.                                                                                                                                                                                            |
+| `client/src/features/book/composables/useBookReadingLog.ts`                 |    0/0 |    1/0 | `refreshLoaded` is returned.                                                                                                                                                                                                                                           |
 
 ### 2026-12-23 upstream merge hooks
 
@@ -2076,6 +2142,12 @@ and import them as CBZ or EPUB volumes. **Owned (fork-only) code - never conflic
 the module registration in `app.module.ts`, the notification group-key upsert and the notification
 enum members (see the conflict table).
 
+- **Editor access.** Creating a download needs editor access to its library, as upstream's uploads do. Its books are
+  filed for its owner, so retry, resume and move check the owner's access, whoever asks. A job outlives the request
+  that started it, so `assertOwnerMayFile` asks again before each unit is fetched and before it is filed. When access
+  is gone the job fails at once with a clear message and its units stay pending for a retry. Choosing the default library
+  in settings needs view access only, because print requests use it too. Print requests go through
+  book requests and need only to see the library.
 - **Per-user quota lock.** `WebSerialsRepository.withUserJobQuota` takes a transaction-scoped advisory
   lock per user, runs the write, then recounts and rolls back when the user is over the limit, so two
   concurrent creates or resumes cannot both pass the check. Resume passes `countActiveJobs` as the

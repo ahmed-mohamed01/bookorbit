@@ -21,6 +21,9 @@ vi.mock('vue-router', async (importOriginal) => ({
   useRoute: () => ({ query: {} }),
   useRouter: () => ({ replace: vi.fn<() => Promise<void>>() }),
 }))
+vi.mock('@/features/auth/composables/usePermissions', () => ({
+  usePermissions: () => ({ hasPermission: () => true, isSuperuser: { value: false } }),
+}))
 vi.mock('@/features/library/composables/useLibraries', async () => {
   const { ref } = await import('vue')
   const libraries = ref([

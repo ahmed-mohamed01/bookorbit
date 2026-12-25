@@ -22,6 +22,7 @@ import {
   Put,
   Query,
   Res,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ZipArchive } from 'archiver';
 import { createReadStream } from 'fs';
@@ -30,6 +31,7 @@ import type { FastifyReply } from 'fastify';
 import { RouteConfig } from '@nestjs/platform-fastify';
 import { KeyReadSafe } from '../../common/decorators/api-key-policy.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { RequestAbortInterceptor } from '../../common/interceptors/request-abort.interceptor';
 import { SaveCawpileDto } from '../../common/dto/save-cawpile.dto';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { contentDispositionHeader } from '../../common/utils/content-disposition.utils';
@@ -166,6 +168,7 @@ export class BookController {
   }
 
   @Post('query')
+  @UseInterceptors(RequestAbortInterceptor)
   @KeyReadSafe()
   globalQuery(
     @Body(BookQueryPipe) query: BookQuery,

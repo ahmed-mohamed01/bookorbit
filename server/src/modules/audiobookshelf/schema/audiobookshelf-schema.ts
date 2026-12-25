@@ -160,6 +160,19 @@ DO $$ BEGIN
 END $$;
 --> statement-breakpoint
 DO $$ BEGIN
+	IF EXISTS (
+		SELECT 1
+		FROM information_schema.columns
+		WHERE table_schema = 'public'
+			AND table_name = 'reading_session_deletions'
+			AND column_name = 'source'
+			AND character_maximum_length < 20
+	) THEN
+		ALTER TABLE "reading_session_deletions" ALTER COLUMN "source" SET DATA TYPE varchar(20);
+	END IF;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
 	IF NOT EXISTS (
 		SELECT 1 FROM pg_constraint
 		WHERE conname = 'reading_sessions_source_chk'
@@ -179,4 +192,6 @@ DO $$ BEGIN
 		DELETE FROM "fork_parked_check_rows" WHERE "table_name" = 'reading_sessions' AND "column_name" = 'source';
 	END IF;
 END $$;
+--> statement-breakpoint
+UPDATE "reading_sessions" SET "session_type" = 'listen' WHERE "source" = 'audiobookshelf' AND "session_type" = 'read';
 `;
