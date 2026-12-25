@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   resetWidgets: vi.fn<(...args: unknown[]) => Promise<void>>(),
   saveLibraryScope: vi.fn<(...args: unknown[]) => Promise<void>>(),
   saveShelfSettings: vi.fn<(...args: unknown[]) => Promise<void>>(),
+  shelfCovers: null as unknown as { value: string },
+  saveShelfCovers: vi.fn<(...args: unknown[]) => Promise<void>>(),
 }))
 
 vi.mock('@/features/auth/composables/usePermissions', () => ({ usePermissions: () => ({ hasPermission: () => mocks.mayRequest }) }))
@@ -36,6 +38,11 @@ vi.mock('../useDashboardConfig', async (importOriginal) => ({
     saveShelfSettings: mocks.saveShelfSettings,
     MAX_SCROLLERS: 3,
   }),
+}))
+
+vi.mock('../useShelfCovers', () => ({
+  DEFAULT_SHELF_COVERS: 'library',
+  useShelfCovers: () => ({ shelfCovers: mocks.shelfCovers, saveShelfCovers: mocks.saveShelfCovers }),
 }))
 
 import { cardItem, shelfItem } from '../../lib/board-order'
@@ -71,6 +78,8 @@ describe('useDashboardDraft', () => {
     mocks.shelvesChosen = ref(true)
     mocks.sync = ref(false)
     mocks.mayRequest = true
+    mocks.shelfCovers = ref('library')
+    mocks.saveShelfCovers.mockReset().mockResolvedValue()
     for (const save of [mocks.saveWidgets, mocks.resetWidgets, mocks.saveLibraryScope, mocks.saveShelfSettings]) save.mockReset().mockResolvedValue()
   })
 
@@ -221,7 +230,7 @@ describe('useDashboardDraft', () => {
   it('saves options without fixing the arrangement', async () => {
     mocks.shelvesChosen.value = false
     const draft = draftOf(cardItem('reading-goal'), shelfItem(added))
-    draft.options.value = { libraryIds: [3], shelfLayout: 'two-columns', syncShelves: false }
+    draft.options.value = { libraryIds: [3], shelfLayout: 'two-columns', shelfCovers: 'library', syncShelves: false }
     expect(draft.librariesChanged.value).toBe(true)
 
     await draft.save()
@@ -229,5 +238,36 @@ describe('useDashboardDraft', () => {
     expect(mocks.saveLibraryScope).toHaveBeenCalledWith([3])
     expect(mocks.saveShelfSettings).toHaveBeenCalledWith(null, 'two-columns', false)
     expect(mocks.saveWidgets).not.toHaveBeenCalled()
+  })
+
+  it('saves a change of covers alone, leaving the shelves as they are', async () => {
+    const draft = draftOf(shelfItem(added))
+    draft.options.value = { ...draft.options.value, shelfCovers: 'audiobook' }
+    expect(draft.isDirty.value).toBe(true)
+
+    await draft.save()
+
+    expect(mocks.saveShelfCovers).toHaveBeenCalledExactlyOnceWith('audiobook', false)
+    expect(mocks.saveShelfSettings).not.toHaveBeenCalled()
+  })
+
+  it('takes the covers along when the sync is switched', async () => {
+    mocks.shelfCovers.value = 'audiobook'
+    const draft = draftOf(shelfItem(added))
+    draft.options.value = { ...draft.options.value, syncShelves: true }
+
+    await draft.save()
+
+    expect(mocks.saveShelfCovers).toHaveBeenCalledExactlyOnceWith('audiobook', true)
+  })
+
+  it('goes back to the library covers with the default page', async () => {
+    mocks.shelfCovers.value = 'ebook'
+    const draft = draftOf(shelfItem(added))
+    draft.reset()
+
+    await draft.save()
+
+    expect(mocks.saveShelfCovers).toHaveBeenCalledExactlyOnceWith('library', false)
   })
 })

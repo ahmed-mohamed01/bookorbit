@@ -90,6 +90,8 @@ const props = defineProps<{
   allowMoveToLibrary?: boolean
   /** The medium the surrounding grid shows, such as a series' Audiobooks group. */
   mediaKind?: ConcreteBookMediaKind | null
+  /** The medium whose cover to show where the grid shows none of its own; what the card opens stays. */
+  coverKind?: ConcreteBookMediaKind | null
   /** The grid names the book itself in the `caption` slot, as a magazine does with its issues, so the series position stays off the cover. */
   ownCaption?: boolean
   /** Leaves the cover bare at rest but for its progress: the badges a person turned on wait for the hover panel. */
@@ -121,6 +123,7 @@ const formatEntries = computed(() => bookFormatEntries(props.book.files))
 const downloadableFiles = computed(() => formatEntries.value.map((entry) => entry.files[0]!))
 const openableFiles = computed(() => downloadableFiles.value.filter((file) => READER_OPENABLE_FORMATS.has(file.format!.toLowerCase())))
 const mediaView = computed(() => cardMediaView(props.book, props.mediaKind))
+const coverView = computed(() => mediaView.value ?? cardMediaView(props.book, props.coverKind))
 const primaryFile = computed(() => {
   const kind = mediaView.value?.kind
   const fileOfKind = kind ? openableFiles.value.find((f) => getBookMediaKind(f.format) === kind) : undefined
@@ -144,11 +147,12 @@ const hasFormatBadges = computed(() => ownFormatKeys.value.length > 0 || (props.
 const displayMediaKind = computed(() => mediaView.value?.kind ?? mediaProfile.value.primaryMediaKind)
 const isAudiobook = computed(() => displayMediaKind.value === 'audiobook')
 const isComic = computed(() => displayMediaKind.value === 'comic')
+const showsAudioCover = computed(() => (coverView.value?.kind ?? displayMediaKind.value) === 'audiobook')
 
 const isMultiTrackAudio = computed(() => formatEntries.value.some((entry) => entry.audio && entry.files.length > 1))
 
 const { coverUrl, bumpVersion } = useCoverVersions()
-const coverSrc = computed(() => coverUrl(props.book.id, 'thumbnail', props.book.coverVersion, mediaView.value?.coverMedium))
+const coverSrc = computed(() => coverUrl(props.book.id, 'thumbnail', props.book.coverVersion, coverView.value?.coverMedium))
 
 const { refreshing, refreshWithFeedback } = useRefreshMetadata()
 const { isRefreshing } = useRefreshingBooks()
@@ -158,7 +162,7 @@ const reExtractingCover = ref(false)
 async function reExtractCover() {
   if (reExtractingCover.value) return
   const bookId = props.book.id
-  const kind = mediaView.value?.kind
+  const kind = coverView.value?.kind
   const medium = kind === 'audiobook' ? 'audio' : kind ? 'ebook' : undefined
   reExtractingCover.value = true
   try {
@@ -217,7 +221,7 @@ const {
 const cardOverlays = computed(() => (props.quiet ? chosenOverlays.value.filter((overlay) => overlay === 'progress-bar') : chosenOverlays.value))
 const injectedCoverAspectRatio = inject(COVER_ASPECT_RATIO_KEY, ref(DEFAULT_COVER_ASPECT_RATIO))
 const effectiveCoverAspectRatio = computed<CoverAspectRatio>(
-  () => props.coverAspectRatio ?? mediaView.value?.coverAspectRatio ?? props.book.coverAspectRatio ?? injectedCoverAspectRatio.value,
+  () => props.coverAspectRatio ?? coverView.value?.coverAspectRatio ?? props.book.coverAspectRatio ?? injectedCoverAspectRatio.value,
 )
 const showSendDialog = ref(false)
 
@@ -648,7 +652,7 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
         class="book-cover-surface--spine-fitted relative w-full rounded-sm overflow-hidden transition-[box-shadow,transform,ring] duration-150"
         :class="coverLiftClass"
         :interactive="!isMissing && !selectionMode"
-        :disable-spine="isAudiobook"
+        :disable-spine="showsAudioCover"
         :is-comic="isComic"
         :style="{ aspectRatio: effectiveCoverAspectRatio }"
       >
@@ -660,13 +664,13 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
           :has-cover="book.hasCover"
           :title="book.title"
           :author-line="authorLine"
-          :is-audio="isAudiobook"
+          :is-audio="showsAudioCover"
           :seed="book.title ?? String(book.id)"
           :alt="book.title ?? ''"
           :frame-aspect-ratio="effectiveCoverAspectRatio"
           :image-class="isMissing ? 'brightness-50' : ''"
           :hover-blur="showHoverBlur"
-          :spine="!isAudiobook"
+          :spine="!showsAudioCover"
           :is-comic="isComic"
           :authors="book.authors"
           :subtitle="book.subtitle"

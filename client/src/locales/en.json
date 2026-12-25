@@ -14490,6 +14490,16 @@
         "twoColumns": "Two columns",
         "twoColumnsDescription": "Show two shelves per row."
       },
+      "shelfCovers": {
+        "title": "Shelf covers",
+        "description": "Choose which cover shows when a book has both an ebook and an audiobook. Continue Listening always shows audiobook covers.",
+        "library": "Library default",
+        "libraryDescription": "Follow each library's format priority.",
+        "audiobook": "Audiobook",
+        "audiobookDescription": "Show square audiobook covers.",
+        "ebook": "Ebook",
+        "ebookDescription": "Show tall ebook covers."
+      },
       "shelfSync": {
         "label": "Sync shelves across sessions",
         "description": "Save shelf order, visibility, row counts, and layout to your account. When off, shelf settings stay in this browser."

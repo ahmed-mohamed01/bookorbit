@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import { nextTick, ref, type Ref } from 'vue'
-import type { BookCard, DashboardIssueStack, ScrollerType } from '@bookorbit/types'
+import type { BookCard, DashboardIssueStack, DashboardShelfCovers, ScrollerType } from '@bookorbit/types'
 
 type DashboardScrollerState = {
   books: Ref<BookCard[]>
@@ -45,10 +45,10 @@ const deleteMocks = vi.hoisted(() => ({
 vi.mock('@/features/book/components/BookCoverCard.vue', () => ({
   default: {
     name: 'BookCoverCard',
-    props: ['book', 'coverAspectRatio', 'mediaKind', 'quiet'],
+    props: ['book', 'coverAspectRatio', 'mediaKind', 'coverKind', 'quiet'],
     emits: ['action'],
     template: `
-      <div class="book-card" :data-aspect="coverAspectRatio" :data-media-kind="mediaKind || ''" :data-quiet="String(quiet !== undefined)">
+      <div class="book-card" :data-aspect="coverAspectRatio" :data-media-kind="mediaKind || ''" :data-cover-kind="coverKind || ''" :data-quiet="String(quiet !== undefined)">
         <span>{{ book.title }}</span>
         <button class="quick-action" @click="$emit('action', 'quick-view')" />
         <button class="collection-action" @click="$emit('action', 'add-to-collection')" />
@@ -91,6 +91,17 @@ vi.mock('@/features/book/composables/useDeleteBook', () => ({
     confirmDelete: deleteMocks.confirmDelete,
   })),
 }))
+
+const account = vi.hoisted(() => ({ user: null as unknown as Ref<{ settings: Record<string, unknown> }> }))
+vi.mock('@/features/auth/composables/useAuth', async () => {
+  const { ref: createRef } = await import('vue')
+  account.user = createRef({ settings: {} })
+  return { useAuth: () => ({ user: account.user }) }
+})
+
+function chooseCovers(dashboardShelfCovers: DashboardShelfCovers) {
+  account.user.value = { settings: { dashboardShelfConfig: { syncAcrossSessions: true }, dashboardShelfCovers } }
+}
 
 vi.mock('../composables/useDashboardScroller', () => ({
   useDashboardScroller: vi.fn<UseDashboardScrollerMock>(),
@@ -185,6 +196,7 @@ describe('DashboardScroller', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     setCompactViewport(false)
+    chooseCovers('library')
   })
 
   it.each([
@@ -267,6 +279,49 @@ describe('DashboardScroller', () => {
     const wrapper = mountScroller({ type: 'want-to-read', books: [mixedBook] })
 
     expect(wrapper.get('.book-card').attributes()).toMatchObject({ 'data-aspect': '2/3', 'data-media-kind': '' })
+  })
+
+  describe('with covers of one medium chosen', () => {
+    function mixed(id: number, primary: 'epub' | 'm4b') {
+      const book = makeBook(id, primary, primary === 'epub' ? '2/3' : '1/1')
+      book.files.push({ id: id + 100, format: primary === 'epub' ? 'm4b' : 'epub', role: 'content', sizeBytes: 456 })
+      return book
+    }
+    const frames = (wrapper: ReturnType<typeof mountScroller>) => wrapper.findAll('.book-card').map((card) => card.attributes('data-aspect'))
+
+    it('frames books with both formats by the choice, and the others as before', async () => {
+      const wrapper = mountScroller({
+        type: 'random',
+        books: [mixed(1, 'epub'), mixed(2, 'm4b'), makeBook(3, 'epub', '2/3'), makeBook(4, 'm4b', '1/1')],
+      })
+      expect(frames(wrapper)).toEqual(['2/3', '1/1', '2/3', '1/1'])
+
+      chooseCovers('audiobook')
+      await nextTick()
+      expect(frames(wrapper)).toEqual(['1/1', '1/1', '2/3', '1/1'])
+      expect(wrapper.get('.book-card').attributes()).toMatchObject({ 'data-cover-kind': 'audiobook', 'data-media-kind': '' })
+      expect(wrapper.get('.book-card').element.parentElement!.className).toContain(shelfCover('square').tile)
+
+      chooseCovers('ebook')
+      await nextTick()
+      expect(frames(wrapper)).toEqual(['2/3', '2/3', '2/3', '1/1'])
+    })
+
+    it('leaves a lone read-along book the square cover its library gave it', () => {
+      chooseCovers('ebook')
+      const book = makeBook(1, 'epub', '1/1')
+      book.files[0]!.mediaOverlay = { available: true, durationSeconds: 3600 }
+      const card = mountScroller({ type: 'random', books: [book] }).get('.book-card')
+
+      expect(card.attributes()).toMatchObject({ 'data-aspect': '1/1', 'data-cover-kind': '' })
+    })
+
+    it('leaves the listening shelf to audiobook covers', () => {
+      chooseCovers('ebook')
+      const card = mountScroller({ type: 'continue-listening', books: [mixed(1, 'epub')] }).get('.book-card')
+
+      expect(card.attributes()).toMatchObject({ 'data-aspect': '1/1', 'data-media-kind': 'audiobook' })
+    })
   })
 
   it('renders a single band when no row count is configured', () => {

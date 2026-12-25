@@ -1,5 +1,12 @@
 import { computed, ref, type Ref } from 'vue'
-import { SCROLLER_TYPES, WIDGET_TYPE, type DashboardShelfLayout, type ScrollerConfig, type DashboardShelfType } from '@bookorbit/types'
+import {
+  SCROLLER_TYPES,
+  WIDGET_TYPE,
+  type DashboardShelfCovers,
+  type DashboardShelfLayout,
+  type ScrollerConfig,
+  type DashboardShelfType,
+} from '@bookorbit/types'
 
 import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { cardItem, orderBoard, shelfItem, splitOrder, type BoardItem } from '../lib/board-order'
@@ -7,10 +14,12 @@ import { DASHBOARD_WIDGET_TYPES, DEFAULT_WIDGETS, type DashboardWidgetType } fro
 import { isListShelfType, listIdField, shelfListId, type ListShelfType, type ShelfList } from '../lib/list-shelf'
 import { dashboardShelves, DEFAULT_SCROLLERS, DEFAULT_SHELF_LAYOUT, SCROLLER_LABELS, useDashboardConfig } from './useDashboardConfig'
 import { useDashboardWidgets } from './useDashboardWidgets'
+import { DEFAULT_SHELF_COVERS, useShelfCovers } from './useShelfCovers'
 
 export interface DashboardOptions {
   libraryIds: number[] | null
   shelfLayout: DashboardShelfLayout
+  shelfCovers: DashboardShelfCovers
   syncShelves: boolean
 }
 
@@ -20,12 +29,18 @@ const DEFAULT_COLUMNS = 3
 export function useDashboardDraft(discoveryEnabled: Ref<boolean> = ref(false)) {
   const { widgets, libraryIds, saveWidgets, resetWidgets, saveLibraryScope } = useDashboardWidgets()
   const { scrollers, shelfLayout, shelvesChosen, syncAcrossSessions, saveShelfSettings, MAX_SCROLLERS } = useDashboardConfig()
+  const { shelfCovers, saveShelfCovers } = useShelfCovers()
   const { hasPermission } = usePermissions()
 
   const items = ref<BoardItem[]>([])
   /** Shelves off the page that keep the name and size they had. */
   const spareShelves = ref<ScrollerConfig[]>([])
-  const options = ref<DashboardOptions>({ libraryIds: null, shelfLayout: DEFAULT_SHELF_LAYOUT, syncShelves: false })
+  const options = ref<DashboardOptions>({
+    libraryIds: null,
+    shelfLayout: DEFAULT_SHELF_LAYOUT,
+    shelfCovers: DEFAULT_SHELF_COVERS,
+    syncShelves: false,
+  })
   const isArranged = ref(false)
   const isReset = ref(false)
 
@@ -35,6 +50,7 @@ export function useDashboardDraft(discoveryEnabled: Ref<boolean> = ref(false)) {
     options.value = {
       libraryIds: libraryIds.value ? [...libraryIds.value] : null,
       shelfLayout: shelfLayout.value,
+      shelfCovers: shelfCovers.value,
       syncShelves: syncAcrossSessions.value,
     }
     isArranged.value = false
@@ -124,7 +140,7 @@ export function useDashboardDraft(discoveryEnabled: Ref<boolean> = ref(false)) {
 
   /** The default page, laid out for `perRow` shelves a row, which is what the default layout gives on this page. */
   function reset(perRow: (layout: DashboardShelfLayout) => number = () => 1) {
-    options.value = { ...options.value, shelfLayout: DEFAULT_SHELF_LAYOUT }
+    options.value = { ...options.value, shelfLayout: DEFAULT_SHELF_LAYOUT, shelfCovers: DEFAULT_SHELF_COVERS }
     items.value = orderBoard(
       DEFAULT_WIDGETS.filter((widget) => widget.enabled).map((widget) => widget.type),
       dashboardShelves(DEFAULT_SCROLLERS, discoveryEnabled.value).filter((shelf) => shelf.enabled),
@@ -136,11 +152,13 @@ export function useDashboardDraft(discoveryEnabled: Ref<boolean> = ref(false)) {
   }
 
   const optionsChanged = computed(() => options.value.shelfLayout !== shelfLayout.value || options.value.syncShelves !== syncAcrossSessions.value)
-  const isDirty = computed(() => isArranged.value || librariesChanged.value || optionsChanged.value)
+  const coversChanged = computed(() => options.value.shelfCovers !== shelfCovers.value || options.value.syncShelves !== syncAcrossSessions.value)
+  const isDirty = computed(() => isArranged.value || librariesChanged.value || optionsChanged.value || coversChanged.value)
   const librariesChanged = computed(() => JSON.stringify(options.value.libraryIds) !== JSON.stringify(libraryIds.value))
 
   async function save() {
-    const { libraryIds: libraries, shelfLayout: layout, syncShelves } = options.value
+    const { libraryIds: libraries, shelfLayout: layout, shelfCovers: covers, syncShelves } = options.value
+    if (coversChanged.value) await saveShelfCovers(covers, syncShelves)
     if (isReset.value) {
       await resetWidgets(libraries)
       await saveShelfSettings(null, layout, syncShelves)

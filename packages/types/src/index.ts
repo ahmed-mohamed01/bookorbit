@@ -17,6 +17,7 @@ export * from "./metadata-lock";
 export * from "./identifier-input";
 export * from "./book-isbn-candidates";
 export * from "./dashboard";
+export * from "./dashboard-shelf-covers";
 export * from "./book";
 export * from "./reading-alignment";
 export * from "./book-duplicates";

@@ -10,7 +10,9 @@ import BookCoverCard from '@/features/book/components/BookCoverCard.vue'
 import BookQuickView from '@/features/book/components/BookQuickView.vue'
 import AddToCollectionSheet from '@/features/collection/components/AddToCollectionSheet.vue'
 import DeleteBookDialog from '@/features/book/components/DeleteBookDialog.vue'
+import { cardMediaView } from '@/features/book/lib/card-media'
 import { useDashboardScroller } from '../composables/useDashboardScroller'
+import { useShelfCovers } from '../composables/useShelfCovers'
 import DashboardIssueStack from './DashboardIssueStack.vue'
 import { useDeleteBook } from '@/features/book/composables/useDeleteBook'
 import { coverShapeOf } from '../lib/board-order'
@@ -87,6 +89,7 @@ function handleToggleExpanded() {
 const SKELETONS_PER_BAND = 8
 const skeletonBands = computed(() => Array.from({ length: shelfRows.value }, () => Array.from({ length: SKELETONS_PER_BAND })))
 const shelfMediaKind = computed<ConcreteBookMediaKind | null>(() => (props.type === 'continue-listening' ? 'audiobook' : null))
+const { coverKindOf } = useShelfCovers()
 
 // 'move-to-library' is part of the shared card contract; this view does not
 // opt in, so it never fires here.
@@ -135,7 +138,8 @@ const placeholder = computed(() => shelfCover(coverShapeOf(props.type)))
  */
 function frameOf(book: BookCard): CoverAspectRatio {
   if (stacks.value.has(book.id)) return '2/3'
-  return shelfMediaKind.value === 'audiobook' ? '1/1' : book.coverAspectRatio
+  if (shelfMediaKind.value === 'audiobook') return '1/1'
+  return cardMediaView(book, coverKindOf(book))?.coverAspectRatio ?? book.coverAspectRatio
 }
 
 function tileOf(book: BookCard) {
@@ -257,6 +261,7 @@ function tileOf(book: BookCard) {
                 :book="book"
                 :cover-aspect-ratio="frameOf(book)"
                 :media-kind="shelfMediaKind"
+                :cover-kind="coverKindOf(book)"
                 @action="handleBookAction(book, $event)"
               />
             </div>

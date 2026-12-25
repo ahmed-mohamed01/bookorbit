@@ -1292,6 +1292,20 @@ Measured with `git diff -w --numstat upstream/main`.
 | `uncovered-routes.fork.json`      |   8/0 | Fork-only inventory entries for the sync, version and admin routes.               |
 | `architecture-boundaries.test.ts` |   1/0 | Allowlist entry for the schema bootstrap service, which injects `DB` directly.    |
 
+### Dashboard shelf covers hooks
+
+Measured with `git diff -w --numstat 692ebcd06`.
+
+| File                                                                  |   Before |    After | Hook                                                                                                         |
+| --------------------------------------------------------------------- | -------: | -------: | ------------------------------------------------------------------------------------------------------------ |
+| `client/src/features/dashboard/components/DashboardScroller.vue`      |      0/0 |      6/1 | Frames each book by `coverKindOf` and passes that to the card.                                               |
+| `client/src/features/dashboard/components/arrange/ArrangeOptions.vue` |      0/0 |      8/1 | `ShelfCoversPicker` under the shelf layout.                                                                  |
+| `client/src/features/dashboard/composables/useDashboardDraft.ts`      |      0/0 |     23/5 | `shelfCovers` is one of the options; saved through `saveShelfCovers`.                                        |
+| `client/src/features/book/components/BookCoverCard.vue`               |    29/17 |    39/23 | `coverKind` prop: the cover, its frame effects and Regenerate Cover follow it, the action and badges do not. |
+| `packages/types/src/auth.ts`                                          |      0/0 |      1/0 | `dashboardShelfCovers` in `UserSettings`.                                                                    |
+| `packages/types/src/index.ts`                                         |     15/0 |     16/0 | Exports the fork-owned `dashboard-shelf-covers.ts`.                                                          |
+| `client/src/locales/en.json`                                          | 3130/134 | 3137/131 | `dashboard.settings.shelfCovers`.                                                                            |
+
 ### False finish hooks
 
 Measured with `git diff -w --numstat 692ebcd06`.
@@ -2872,6 +2886,18 @@ pass-through to `resolveSlotArtifact`), `metadata/lib/cover.ts` (`THUMBNAIL_JPEG
 `app.module.ts` (module registration), `packages/types/src/index.ts` (one export). Fork-owned files
 touched: `ForkSettings.vue` (the section), `fork-settings-nav.ts` (search keywords), `en.json`
 (`coverThumbnails.*`). The first two hooks are generic and good candidates to propose upstream.
+
+## Dashboard shelf covers overlay
+
+Dashboard options let a reader choose the cover shelves show for a book with both an ebook and an audiobook: the
+library's own choice (default), the audiobook's or the ebook's. Books with one format, magazine stacks and Continue
+Listening are not affected, and what a card opens never changes.
+
+- `useShelfCovers.ts` owns the choice. It follows upstream's shelf sync: with the account under the settings key
+  `dashboardShelfCovers` while shelves are synced, in this browser's local storage otherwise. The key is separate because
+  upstream replaces `dashboardShelfConfig` as a whole. There is no server code and no schema.
+- `ShelfCoversPicker.vue` is the control. The choice reaches a card as `coverKind`, through upstream's `cardMediaView`.
+- When the chosen cover has no art, the server serves the other one, drawn in the chosen frame.
 
 ## Absorb settings sync overlay
 

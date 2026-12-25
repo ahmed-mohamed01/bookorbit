@@ -64,6 +64,7 @@ export interface UserSettings {
   dashboardConfig?: import("./dashboard").DashboardConfig;
   /** Separate from dashboardConfig so legacy clients replacing it preserve shelf preferences. */
   dashboardShelfConfig?: import("./dashboard").DashboardShelfConfig;
+  dashboardShelfCovers?: import("./dashboard-shelf-covers").DashboardShelfCovers;
   sidebarConfig?: import("./sidebar").SidebarConfig;
   /** Separate from sidebarConfig so an older client rewriting that key cannot wipe the layout. */
   sidebarLayout?: import("./sidebar").SidebarLayout | null;

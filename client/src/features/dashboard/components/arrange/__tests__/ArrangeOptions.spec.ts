@@ -21,7 +21,7 @@ enableAutoUnmount(afterEach)
 
 const slot = { template: '<div><slot /></div>' }
 function show(overrides: Partial<DashboardOptions> = {}) {
-  const options: DashboardOptions = { libraryIds: null, shelfLayout: 'wide', syncShelves: false, ...overrides }
+  const options: DashboardOptions = { libraryIds: null, shelfLayout: 'wide', shelfCovers: 'library', syncShelves: false, ...overrides }
   const wrapper = mount(ArrangeOptions, {
     props: {
       open: true,
@@ -55,6 +55,17 @@ describe('ArrangeOptions', () => {
 
     expect(novels!.element.disabled).toBe(true)
     expect(comics!.element.disabled).toBe(false)
+  })
+
+  it('chooses the covers shelves show', async () => {
+    const wrapper = show()
+    const choice = (name: string) => wrapper.findAll('button[aria-pressed]').find((button) => button.text().startsWith(name))!
+    expect(choice('Library default').attributes('aria-pressed')).toBe('true')
+
+    await choice('Audiobook').trigger('click')
+
+    expect(wrapper.props('options')).toMatchObject({ shelfCovers: 'audiobook', shelfLayout: 'wide' })
+    expect(choice('Audiobook').attributes('aria-pressed')).toBe('true')
   })
 
   it('switches the shelf layout and the sync', async () => {
