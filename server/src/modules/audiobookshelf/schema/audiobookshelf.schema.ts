@@ -67,6 +67,8 @@ export const audiobookshelfBookState = pgTable(
     lastSyncedPositionAbsUpdate: bigint('last_synced_position_abs_update', { mode: 'number' }),
     lastSyncedProgressAt: timestamp('last_synced_progress_at', { withTimezone: true }),
     pushPendingAt: timestamp('push_pending_at', { withTimezone: true }),
+    // Audiobookshelf activity up to this time (epoch ms) belongs to a finish or read its reader took back.
+    readUndoneAt: bigint('read_undone_at', { mode: 'number' }),
     syncError: text('sync_error'),
     syncExcluded: boolean('sync_excluded').notNull().default(false),
     manualUnlinked: boolean('manual_unlinked').notNull().default(false),

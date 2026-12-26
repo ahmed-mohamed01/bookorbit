@@ -474,6 +474,8 @@ describe('Story guides (e2e)', { timeout: SCENARIO_TIMEOUT_MS }, () => {
       timing('lines', 'fast-e2e', 200_000),
       timing('profiles', 'fast-e2e', 150_000),
       timing('summaries', 'fast-e2e', 50_000),
+      timing('strands', 'fast-e2e', 50_000),
+      timing('guises', 'fast-e2e', 50_000),
       timing('review', 'careful-e2e', 300_000),
     ]);
     const kept = await ctx.db

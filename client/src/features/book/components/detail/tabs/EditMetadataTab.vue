@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Check,
@@ -27,6 +27,7 @@ import type {
 } from '@bookorbit/types'
 import {
   BOOK_FILE_WRITE_FIELD_LABELS,
+  BOOK_SORT_TITLE_MAX_LENGTH,
   IDENTIFIER_INPUT_KIND_BY_FIELD,
   getPrimaryBookFile,
   isKnownMetadataProviderKey,
@@ -69,7 +70,7 @@ import { diagnosticsFallbackProviders } from '@/features/metadata-cache/lib/meta
 import { filterProviderIdFields, isProviderIdFieldAvailable, isProviderIdFormField } from '@/features/book/lib/provider-id-fields'
 import { formatCommunityRatingLine } from '@/features/book/lib/community-rating'
 import { coverFieldMedium, coverLockField } from '@/features/book/lib/cover-slots'
-import { formatList, formatNumber } from '@/i18n/formatters'
+import { formatLanguageName, formatList, formatNumber } from '@/i18n/formatters'
 import { useMetadataReminders } from '@/features/metadata-reminders/composables/useMetadataReminders'
 import { missingMetadataFields } from '@/features/metadata-reminders/lib/missing-metadata'
 import MetadataReminderSheet from '@/features/metadata-reminders/components/MetadataReminderSheet.vue'
@@ -169,6 +170,7 @@ const fileWriteManualTooltip = computed(() => {
   return t('book.detail.editMetadata.writeManualTooltip', { fields: fileWriteFieldCountLabel.value, target: fileWriteTargetSummary.value })
 })
 const comicSectionOpen = ref(true)
+const comicFieldsId = useId()
 
 // One source for every text control in this form. Touch targets are 40px on phones and
 // tighten to 32px from `sm` up, where the column layout starts and vertical space is scarce.
@@ -179,7 +181,39 @@ const FIELD_CONTROL_MONO_CLASS = `${FIELD_CONTROL_CLASS} font-mono`
 // spinner would cover the digits of a year.
 const NUMBER_CONTROL_CLASS = '[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none'
 
-const { form, saving, error, isDirty, includeAudioMetadata, includeNarrators, isIssue, syncFromBook, reset, save } = useMetadataEditor()
+const {
+  form,
+  sortTitle,
+  supportsSortTitle,
+  editSortTitle,
+  resetSortTitle,
+  saving,
+  error,
+  isDirty,
+  includeAudioMetadata,
+  includeNarrators,
+  isIssue,
+  syncFromBook,
+  reset,
+  save,
+} = useMetadataEditor()
+const showComicDetails = computed(
+  () =>
+    isPrimaryComic.value ||
+    hasComicValues(Object.values(props.book.comicMetadata ?? {})) ||
+    hasComicValues(Object.values(COMIC_FIELD_MAP).map((field) => form[field])),
+)
+
+function hasComicValues(values: readonly unknown[]): boolean {
+  return values.some((value) => (Array.isArray(value) ? value.length > 0 : typeof value === 'string' && value.trim() !== ''))
+}
+
+const sortTitleId = useId()
+const sortTitleSourceLabel = computed(() =>
+  sortTitle.value.language
+    ? t('titleSorting.generatedWithLanguage', { language: formatLanguageName(sortTitle.value.language) })
+    : t(`titleSorting.source.${sortTitle.value.source}`),
+)
 const {
   lockedFields,
   updating: updatingLocks,
@@ -1249,6 +1283,31 @@ function handleCoverChanged(medium: CoverMedium | null) {
                 <input v-model="form.title" :class="FIELD_CONTROL_CLASS" :disabled="isLocked('title')" />
               </MetadataFieldLabel>
 
+              <div v-if="supportsSortTitle" class="space-y-1">
+                <div class="flex flex-wrap items-center justify-between gap-1">
+                  <label :for="sortTitleId" class="text-xs font-medium text-foreground">{{ t('titleSorting.bookLabel') }}</label>
+                  <button
+                    v-if="sortTitle.source !== 'auto' || typeof form.sortTitleOverride === 'string'"
+                    type="button"
+                    class="rounded px-1.5 py-0.5 text-xs text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                    :disabled="saving"
+                    @click="resetSortTitle"
+                  >
+                    {{ t('titleSorting.reset') }}
+                  </button>
+                </div>
+                <input
+                  :id="sortTitleId"
+                  :value="sortTitle.text ?? ''"
+                  :maxlength="BOOK_SORT_TITLE_MAX_LENGTH"
+                  :aria-describedby="`${sortTitleId}-source`"
+                  :class="FIELD_CONTROL_CLASS"
+                  :disabled="saving"
+                  @input="editSortTitle"
+                />
+                <p :id="`${sortTitleId}-source`" class="text-xs text-muted-foreground">{{ sortTitleSourceLabel }}</p>
+              </div>
+
               <MetadataFieldLabel
                 :label="t('book.detail.editMetadata.subtitleLabel')"
                 field="subtitle"
@@ -1478,7 +1537,7 @@ function handleCoverChanged(medium: CoverMedium | null) {
                   <input
                     :value="form.originalPublishedYear ?? ''"
                     type="number"
-                    min="1000"
+                    min="1"
                     max="2200"
                     :class="[controlClass(form.originalPublishedYear == null), NUMBER_CONTROL_CLASS]"
                     :disabled="isLocked('originalPublishedYear')"
@@ -1705,7 +1764,6 @@ function handleCoverChanged(medium: CoverMedium | null) {
             </div>
           </section>
 
-          <!-- Description, plus the comic sheet when the primary file is a comic -->
           <div class="flex flex-col gap-2.5 @xl/edit:col-span-2 @3xl/edit:col-span-3 @min-[60rem]/edit:col-span-1 @min-[60rem]/edit:self-stretch">
             <section class="flex flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
               <header class="flex h-7 flex-none items-center gap-2 border-b border-border px-2.5">
@@ -1738,10 +1796,7 @@ function handleCoverChanged(medium: CoverMedium | null) {
               </div>
             </section>
 
-            <!-- Identifiers. Compact label-over-value rows: the whole provider list fits open,
-                 so there is no accordion hiding ids that a lookup has already filled in. -->
-
-            <section v-if="isPrimaryComic" class="flex flex-col overflow-hidden rounded-xl border border-border bg-card">
+            <section v-if="showComicDetails" class="flex flex-col overflow-hidden rounded-xl border border-border bg-card">
               <button
                 type="button"
                 class="flex h-7 flex-none items-center justify-between gap-2 border-b border-border bg-muted/30 px-2.5 transition-colors hover:bg-muted/60"
@@ -1758,26 +1813,39 @@ function handleCoverChanged(medium: CoverMedium | null) {
                   <MetadataFieldLabel
                     :label="t('book.detail.editMetadata.comicIssueNumberLabel')"
                     field="comicIssueNumber"
+                    :input-id="`${comicFieldsId}-comicIssueNumber`"
                     :locked="isLocked('comicIssueNumber')"
                     :is-updating="isUpdatingLock"
                     @toggle="handleLockToggle"
                   >
-                    <input v-model="form.comicIssueNumber" :class="FIELD_CONTROL_CLASS" :disabled="isLocked('comicIssueNumber')" />
+                    <input
+                      :id="`${comicFieldsId}-comicIssueNumber`"
+                      v-model="form.comicIssueNumber"
+                      :class="FIELD_CONTROL_CLASS"
+                      :disabled="isLocked('comicIssueNumber')"
+                    />
                   </MetadataFieldLabel>
                   <MetadataFieldLabel
                     :label="t('book.detail.editMetadata.comicVolumeLabel')"
                     field="comicVolumeName"
+                    :input-id="`${comicFieldsId}-comicVolumeName`"
                     :locked="isLocked('comicVolumeName')"
                     :is-updating="isUpdatingLock"
                     @toggle="handleLockToggle"
                   >
-                    <input v-model="form.comicVolumeName" :class="FIELD_CONTROL_CLASS" :disabled="isLocked('comicVolumeName')" />
+                    <input
+                      :id="`${comicFieldsId}-comicVolumeName`"
+                      v-model="form.comicVolumeName"
+                      :class="FIELD_CONTROL_CLASS"
+                      :disabled="isLocked('comicVolumeName')"
+                    />
                   </MetadataFieldLabel>
                 </div>
 
                 <MetadataFieldLabel
                   :label="t('book.detail.editMetadata.comicStoryArcsLabel')"
                   field="comicStoryArcs"
+                  :input-id="`${comicFieldsId}-comicStoryArcs`"
                   :locked="isLocked('comicStoryArcs')"
                   :is-updating="isUpdatingLock"
                   multiline
@@ -1785,6 +1853,7 @@ function handleCoverChanged(medium: CoverMedium | null) {
                 >
                   <ChipInput
                     v-model="form.comicStoryArcs"
+                    :input-id="`${comicFieldsId}-comicStoryArcs`"
                     :search-fn="searchComicMetadata"
                     :disabled="isLocked('comicStoryArcs')"
                     control-class="pr-11"
@@ -1797,6 +1866,7 @@ function handleCoverChanged(medium: CoverMedium | null) {
                     :key="creditField.field"
                     :label="creditField.label"
                     :field="creditField.field"
+                    :input-id="`${comicFieldsId}-${creditField.field}`"
                     :locked="isLocked(creditField.field)"
                     :is-updating="isUpdatingLock"
                     multiline
@@ -1804,6 +1874,7 @@ function handleCoverChanged(medium: CoverMedium | null) {
                   >
                     <ChipInput
                       v-model="form[creditField.field]"
+                      :input-id="`${comicFieldsId}-${creditField.field}`"
                       :search-fn="searchComicMetadata"
                       :disabled="isLocked(creditField.field)"
                       control-class="pr-11"
@@ -1816,6 +1887,7 @@ function handleCoverChanged(medium: CoverMedium | null) {
                   :key="wideField.field"
                   :label="wideField.label"
                   :field="wideField.field"
+                  :input-id="`${comicFieldsId}-${wideField.field}`"
                   :locked="isLocked(wideField.field)"
                   :is-updating="isUpdatingLock"
                   multiline
@@ -1823,6 +1895,7 @@ function handleCoverChanged(medium: CoverMedium | null) {
                 >
                   <ChipInput
                     v-model="form[wideField.field]"
+                    :input-id="`${comicFieldsId}-${wideField.field}`"
                     :search-fn="searchComicMetadata"
                     :disabled="isLocked(wideField.field)"
                     control-class="pr-11"

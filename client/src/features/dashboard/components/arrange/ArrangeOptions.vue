@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Columns2, Rows3 } from '@lucide/vue'
-import type { DashboardShelfLayout } from '@bookorbit/types'
+import type { DashboardShelfCovers, DashboardShelfLayout } from '@bookorbit/types'
 
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -10,6 +10,7 @@ import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { useLibraries } from '@/features/library/composables/useLibraries'
 import { SHELF_LAYOUT } from '../../composables/useDashboardConfig'
 import type { DashboardOptions } from '../../composables/useDashboardDraft'
+import ShelfCoversPicker from './ShelfCoversPicker.vue'
 
 /** What holds for the whole dashboard rather than for one card or shelf. */
 const open = defineModel<boolean>('open', { required: true })
@@ -51,6 +52,10 @@ function isLastChosen(id: number): boolean {
 
 function setLayout(shelfLayout: DashboardShelfLayout) {
   change({ shelfLayout })
+}
+
+function handleCovers(shelfCovers: DashboardShelfCovers) {
+  change({ shelfCovers })
 }
 
 function handleSync(syncShelves: boolean) {
@@ -121,6 +126,8 @@ function handleSync(syncShelves: boolean) {
             </button>
           </div>
         </fieldset>
+
+        <ShelfCoversPicker :model-value="options.shelfCovers" @update:model-value="handleCovers" />
 
         <div v-if="!isDemoRestrictedAccount" class="flex items-start justify-between gap-4">
           <div class="min-w-0">

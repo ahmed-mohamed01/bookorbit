@@ -18,6 +18,7 @@ import {
   type NarratorNames,
   type NarratorVerdict,
 } from './narrator-ledger';
+import { AiOutsideHours } from '../../ai-jobs/ai-job-runner.service';
 import { narratedView, narratorStep } from './narrator-step';
 import { placePassageTies } from './passage-read';
 import { mergePlusNames, splitMisreadNarrator } from './plus-merge';
@@ -109,6 +110,14 @@ function voices(names: string[], groups: StoryReviewGroup[] = []) {
 }
 
 const splitNarrator = () => voices(['Rook', 'Rook', 'Tavin', 'Tavin', 'Rook', 'Tavin', 'Tavin']);
+
+it('leaves the narrator undecided for the next allowed hours instead of storing no answer', async () => {
+  const fixture = splitNarrator();
+  const ctx = fixture.context(() => {
+    throw new AiOutsideHours();
+  });
+  await expect(fixture.step('pov-naming').run(ctx, { id: 'book' })).rejects.toBeInstanceOf(AiOutsideHours);
+});
 
 it('asks once which split narrator names are one person and joins them at the opening', async () => {
   const fixture = splitNarrator();

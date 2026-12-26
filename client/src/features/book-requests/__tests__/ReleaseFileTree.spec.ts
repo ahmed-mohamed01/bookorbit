@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import ReleaseFileTree from '../components/ReleaseFileTree.vue'
 import { buildFileTree } from '../composables/useReleaseFileSelection'
 
@@ -20,6 +20,11 @@ function mountTree(
   })
   return { tree, wrapper }
 }
+
+// jsdom refuses to capture a pointer that has no trusted event behind it.
+beforeAll(() => {
+  Element.prototype.setPointerCapture = vi.fn<(pointerId: number) => void>()
+})
 
 describe('ReleaseFileTree', () => {
   it('renders no checkbox inputs and puts the tree in a dashed container', () => {

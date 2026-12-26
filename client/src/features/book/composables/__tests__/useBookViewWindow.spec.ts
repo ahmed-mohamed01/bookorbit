@@ -8,6 +8,7 @@ import { COLLECTION_DEFAULT_SORT } from '../../lib/sort-defaults'
 const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>()
 const bookEventsMock = vi.hoisted(() => ({
   progressChangedCallback: null as ((event: BookProgressChangedEvent) => void) | null,
+  booksChangedCallback: null as (() => void) | null,
 }))
 
 vi.mock('@/lib/api', () => ({
@@ -16,8 +17,20 @@ vi.mock('@/lib/api', () => ({
 
 vi.mock('../useBookEvents', () => ({
   useBookEvents: () => ({
+    onBooksChanged: (callback: () => void) => {
+      const earlier = bookEventsMock.booksChangedCallback
+      bookEventsMock.booksChangedCallback = () => {
+        earlier?.()
+        callback()
+      }
+      return () => undefined
+    },
     onBookProgressChanged: (callback: (event: BookProgressChangedEvent) => void) => {
-      bookEventsMock.progressChangedCallback = callback
+      const earlier = bookEventsMock.progressChangedCallback
+      bookEventsMock.progressChangedCallback = (event) => {
+        earlier?.(event)
+        callback(event)
+      }
       return () => undefined
     },
   }),
@@ -32,7 +45,7 @@ vi.mock('@vueuse/core', async (importOriginal) => {
 })
 
 import { SHARED_VIEW_SCOPE } from '@/lib/view-scope'
-import { BOOK_WINDOW_BLOCK_SIZE } from '../useBookWindow'
+import { BLOCK_SETTLE_MS, BOOK_WINDOW_BLOCK_SIZE } from '../useBookWindow'
 import { useBookViewWindow } from '../useBookViewWindow'
 import { useEffectiveSeriesCollapse } from '../useEffectiveSeriesCollapse'
 
@@ -163,6 +176,7 @@ describe('useBookViewWindow', () => {
   beforeEach(() => {
     fetchMock.mockReset()
     bookEventsMock.progressChangedCallback = null
+    bookEventsMock.booksChangedCallback = null
     // Each test's views stay alive, so each gets its own height to move.
     elementSizeMock.height = ref(0)
   })
@@ -310,13 +324,17 @@ describe('useBookViewWindow', () => {
     expect(win.hasMorePrefix.value).toBe(true)
   })
 
-  it('handleRange loads far blocks and handleFirstVisibleIndex tracks the viewport', async () => {
+  it('handleRange loads far blocks once they settle and handleFirstVisibleIndex tracks the viewport', async () => {
+    vi.useFakeTimers()
     mockApi(500)
     const { win } = setup()
     await flush()
     fetchMock.mockClear()
 
     win.handleRange(300, 320)
+    await flush()
+    expect(listRequests()).toEqual([])
+    vi.advanceTimersByTime(BLOCK_SETTLE_MS)
     await flush()
     expect(listRequests()).toEqual([3])
 
@@ -599,7 +617,7 @@ describe('useBookViewWindow', () => {
     expect(listRequestBodies().at(-1)?.randomSeed).not.toBe(first)
     wrapper.unmount()
   })
-  it('defers progress refresh while deactivated and refreshes once on activation', async () => {
+  it('defers progress and book-change refreshes while deactivated and refreshes once on activation', async () => {
     vi.useFakeTimers()
     Object.defineProperty(document, 'hidden', { configurable: true, value: false })
     mockApi(250, [bucket('A', 0), bucket('B', 120)])
@@ -629,6 +647,7 @@ describe('useBookViewWindow', () => {
       await nextTick()
       fetchMock.mockClear()
       bookEventsMock.progressChangedCallback?.({ bookId: 12, progress: 40, source: 'koreader' })
+      bookEventsMock.booksChangedCallback?.()
       await vi.advanceTimersByTimeAsync(250)
       expect(fetchMock).not.toHaveBeenCalled()
       visible.value = true

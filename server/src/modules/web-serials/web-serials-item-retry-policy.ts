@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { TooManyMissingChaptersError } from './engines/web-serial-engine';
 import type { WebSerialJobItemRow } from './schema/web-serials.schema';
-import { classifyFailure, failureText, isRetryableFailure, type FailureReason } from './web-serials-failure.utils';
+import { classifyFailure, endsJob, failureText, isRetryableFailure, type FailureReason } from './web-serials-failure.utils';
 import { isGroupedMangaUnit } from './web-serials-grouped-chapters.utils';
 import { ImportStageError } from './web-serials-import.errors';
 import { WebSerialsImportService } from './web-serials-import.service';
@@ -46,14 +46,14 @@ export class WebSerialItemRetryPolicy {
 
   /** A job's setup: like a unit, except that a job with items already made waits out the delays whatever the failure. */
   nextSetupDelay(attempts: number, reason: FailureReason, hasItems: boolean): number | null {
-    if (!hasItems || reason === 'engine_credentials') return this.nextDelay(attempts, reason);
+    if (!hasItems || endsJob(reason)) return this.nextDelay(attempts, reason);
     return RETRY_DELAYS_MS[attempts] ?? null;
   }
 
   async handleFailure(context: JobContext, item: WebSerialJobItemRow, err: unknown, startedAt: number): Promise<void> {
     const { job } = context;
     const reason = failureReasonOf(err);
-    if (reason === 'engine_credentials') {
+    if (endsJob(reason)) {
       await this.repo.releaseItem(item.id);
       throw err;
     }

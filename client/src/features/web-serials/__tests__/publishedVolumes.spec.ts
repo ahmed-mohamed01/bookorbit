@@ -67,6 +67,7 @@ function request(overrides: Partial<BookRequestItem> = {}): BookRequestItem {
     authors: [],
     seriesName: 'Spice and Wolf',
     seriesIndex: 1,
+    narrator: null,
     isbn10: null,
     isbn13: null,
     publishedYear: null,

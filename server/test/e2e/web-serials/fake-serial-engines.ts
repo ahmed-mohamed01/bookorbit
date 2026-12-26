@@ -666,7 +666,7 @@ export class FakeSuwayomi extends FakeHttpServer {
       case 'BookOrbitSources':
         return { sources: { nodes: this.sources.map((s) => this.sourceNode(s)) } };
       case 'BookOrbitExtensionRepos':
-        return { settings: { extensionRepos: [...this.repos] } };
+        return { extensionStores: { nodes: this.repos.map((indexUrl) => ({ indexUrl })) } };
       case 'BookOrbitAddExtensionRepo': {
         const url = quoted(/indexUrl: ("(?:[^"\\]|\\.)*")/)!;
         if (!this.repos.includes(url)) this.repos.push(url);

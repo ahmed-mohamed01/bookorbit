@@ -24,6 +24,7 @@ import { AudiobookshelfSyncSchedulerService } from './audiobookshelf-sync-schedu
 import { AudiobookshelfSyncService } from './audiobookshelf-sync.service';
 import { AudiobookshelfSyncJobSource } from './audiobookshelf-sync-job-source';
 import { AudiobookshelfBookConsolidationParticipant } from './audiobookshelf-book-consolidation.participant';
+import { AudiobookshelfReadUndoParticipant } from './audiobookshelf-read-undo.participant';
 import { AudiobookshelfProgressPushService } from './audiobookshelf-progress-push.service';
 import { AudiobookshelfSyncCoordinatorService } from './audiobookshelf-sync-coordinator.service';
 
@@ -43,6 +44,7 @@ import { AudiobookshelfSyncCoordinatorService } from './audiobookshelf-sync-coor
   providers: [
     AudiobookshelfAudioPositionService,
     AudiobookshelfBookConsolidationParticipant,
+    AudiobookshelfReadUndoParticipant,
     AudiobookshelfClientService,
     AudiobookshelfSchemaBootstrapService,
     AudiobookshelfSettingsService,

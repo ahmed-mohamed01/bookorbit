@@ -9,6 +9,9 @@ import ServerReconnectScreen from '@/features/auth/components/ServerReconnectScr
 import TtsMiniPlayer from '@/features/tts/components/TtsMiniPlayer.vue'
 import MediaOverlayDock from '@/features/reader/media-overlay/components/MediaOverlayDock.vue'
 import { useMediaOverlay } from '@/features/reader/media-overlay/composables/useMediaOverlay'
+import PlayerDock from '@/features/audio-player/components/PlayerDock.vue'
+import { useNowPlayingOwner } from '@/features/audio-player/composables/useNowPlayingOwner'
+import { useNowPlayingSlot } from '@/features/audio-player/composables/useNowPlayingSlot'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { isPdfReader, resolveRouteViewKey } from '@/router/view-key'
@@ -21,16 +24,9 @@ const ChangePasswordDialog = defineAsyncComponent(() => import('@/features/auth/
 const WhatsNewDialog = defineAsyncComponent(() => import('@/features/whats-new/WhatsNewDialog.vue'))
 const ReadAloudMenuDialog = defineAsyncComponent(() => import('@/features/read-aloud/components/ReadAloudMenuDialog.vue'))
 
-// The bottom-edge TTS player publishes its measured height, so the toaster clears it.
-const TOASTER_OFFSET = {
-  right: '16px',
-  bottom: 'max(16px, var(--tts-mini-player-clearance, 0px), var(--chapter-save-bar-clearance, 0px), var(--narration-dock-right-clearance, 0px))',
-}
-const TOASTER_MOBILE_OFFSET = {
-  left: '16px',
-  right: '16px',
-  bottom: 'max(16px, var(--tts-mini-player-clearance, 0px), var(--chapter-save-bar-clearance, 0px), var(--narration-dock-clearance, 0px))',
-}
+const TOASTER_BOTTOM = 'max(16px, var(--tts-mini-player-clearance, 0px), var(--now-playing-clearance, 0px), var(--chapter-save-bar-clearance, 0px))'
+const TOASTER_OFFSET = { right: '16px', bottom: TOASTER_BOTTOM }
+const TOASTER_MOBILE_OFFSET = { ...TOASTER_OFFSET, left: '16px' }
 
 const { isOpen } = useChangePasswordDialog()
 const { request: storyGuideBuildRequest, closeStoryGuideBuild } = useStoryGuideBuildRequest()
@@ -42,6 +38,9 @@ const { user } = useAuth()
 const { unreachable: serverUnreachable } = useSessionBootstrap()
 const { popupOpen, evaluate, syncPopup } = useWhatsNew()
 const narration = useMediaOverlay()
+// The app shell hosts the players in its now-playing slot; pages without the shell get floating bars.
+const { slotMounted, fullPlayerOpen } = useNowPlayingSlot()
+const { owner } = useNowPlayingOwner()
 
 watch(
   () => user.value,
@@ -85,7 +84,10 @@ watch(
     />
     <ReadAloudMenuDialog v-if="readAloudMenuRequest" :key="readAloudMenuRequest.bookId" :request="readAloudMenuRequest" @close="closeReadAloudMenu" />
     <LegalNotices />
-    <TtsMiniPlayer />
+    <template v-if="!slotMounted && !fullPlayerOpen">
+      <PlayerDock floating />
+      <TtsMiniPlayer v-if="owner === 'tts'" />
+    </template>
     <MediaOverlayDock />
     <Toaster rich-colors position="bottom-right" :visible-toasts="5" :gap="8" :offset="TOASTER_OFFSET" :mobile-offset="TOASTER_MOBILE_OFFSET" />
   </TooltipProvider>

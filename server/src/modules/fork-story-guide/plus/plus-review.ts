@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { AiJobFailure, AiUnitSkipped, type AiStepContext, type AiStepRequest } from '../../ai-jobs/ai-feature';
 import { hashOf } from '../../ai-jobs/ai-fingerprint';
-import { aiErrorCode } from '../../ai-jobs/ai-jobs.ports';
+import { aiErrorCode, aiErrorSpent } from '../../ai-jobs/ai-jobs.ports';
 import { askForJson } from '../../story-guides/pipeline/json-reply';
 import { entityKind } from '../../story-guides/pipeline/merge-step';
 import { mostCommon, nameKey, namesConflict, splitWords } from '../../story-guides/pipeline/name-text';
@@ -30,6 +30,8 @@ import { plusTextResult } from './plus-mode';
 import { pairReveal } from './reveal-dates';
 
 const PLUS_REVIEW_ANSWER_TOKENS = 8000;
+/** A cut-short reply whose reasoning reached this share of its output never got to the answer. */
+const THINKING_SHARE = 0.9;
 /** Past any chapter, so `applyReview` treats every group as a reveal and leaves out its stricter checks; this step dates its own joins. */
 const AFTER_LAST_CHAPTER = Number.MAX_SAFE_INTEGER;
 const logger = new Logger('StoryGuidePlusReview');
@@ -487,11 +489,28 @@ async function askForReview(ctx: AiStepContext<StoryGuideSubject>, request: AiSt
       return groups && { groups, groupIds: ids('groupIds'), characterIds: ids('characterIds') };
     });
   } catch (error) {
-    if (error instanceof AiUnitSkipped && error.reason === 'invalid-json') {
-      throw new AiJobFailure('error', 'Story Guide Plus review returned invalid JSON twice');
+    // Smaller batches leave a model thinking just as long, so this ends the job with what to change.
+    if (cutShortThinking(error)) {
+      throw new AiJobFailure(
+        'thinking-limit',
+        'The Careful model spent its whole reply thinking and never answered the cast review. Lower the Careful slot effort or choose another model, then dismiss the job and build again.',
+      );
     }
     throw error;
   }
+}
+
+function cutShortThinking(error: unknown) {
+  const spent = aiErrorSpent(error);
+  return aiErrorCode(error) === 'too-long' && spent !== null && spent.output > 0 && (spent.reasoning ?? 0) >= spent.output * THINKING_SHARE;
+}
+
+function invalidJson(error: unknown) {
+  return error instanceof AiUnitSkipped && error.reason === 'invalid-json';
+}
+
+function asReviewFailure(error: unknown) {
+  return invalidJson(error) ? new AiJobFailure('error', 'Story Guide Plus review returned invalid JSON twice') : error;
 }
 
 export function plusReviewStep() {
@@ -520,7 +539,9 @@ export function plusReviewStep() {
         try {
           for (const request of requests) answers.push(await askForReview(ctx, request));
         } catch (error) {
-          if (aiErrorCode(error) !== 'too-long' || ctx.signal.aborted || requests.length !== 1) throw error;
+          // A long cast can also come back as unreadable JSON twice; smaller batches are the same fix.
+          const splittable = aiErrorCode(error) === 'too-long' || invalidJson(error);
+          if (!splittable || ctx.signal.aborted || requests.length !== 1) throw error;
           const contextTokens = REVIEW_MAX_OUTPUT_TOKENS + Math.ceil((0.6 * requests[0].user.length + REVIEW_SYSTEM.length) / 3);
           const batches = plusReviewRequests(merge, text, lexicon, contextTokens);
           if (batches.length < 2) throw error;
@@ -552,7 +573,8 @@ export function plusReviewStep() {
           `[story_guide.plus_review] [end] ${ids} batches=${requests.length} fallback=${fallback} durationMs=${Date.now() - started} - cast reviewed`,
         );
         return review;
-      } catch (error) {
+      } catch (cause) {
+        const error = asReviewFailure(cause);
         const errorClass = error instanceof Error ? error.name : 'UnknownError';
         const message = sanitizeLogValue(error instanceof Error ? error.message : String(error));
         logger.warn(

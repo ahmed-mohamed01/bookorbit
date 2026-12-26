@@ -291,7 +291,6 @@ describe('AudiobookshelfReadingAttemptService', () => {
         readingThreshold: 5,
         finishThreshold: 98,
         strongRereadEvidence,
-        meaningfulActivity: false,
       });
     const absInProgress = (occurredOn = '2026-07-12') =>
       service.importUnlinkedRead(1, 10, { origin: 'audiobookshelf', startedOn: '2025-05-29', endedOn: null, occurredOn });

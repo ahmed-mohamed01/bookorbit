@@ -18,6 +18,7 @@ const mockRepo = {
   updateSettings: vi.fn(),
   findSyncableBookStatesByAbsItemIds: vi.fn(),
   updateBookState: vi.fn(),
+  findReadUndoneAt: vi.fn(),
   findAudioFilesInPlayOrderForBooks: vi.fn(),
   findAudioProgressForBooks: vi.fn(),
   upsertAudioProgressGuarded: vi.fn(),
@@ -263,6 +264,29 @@ describe('AudiobookshelfSyncService.sync', () => {
 
       // The stamp happens only after matchLibrary returns, so a throw must leave it unwritten.
       expect(updateSettingsPatchedKey('initialReconcileCompletedAt')).toBe(false);
+    });
+  });
+
+  describe('after its reader took a finish back', () => {
+    const files = new Map([[10, [{ id: 1, format: 'mp3', durationSeconds: 1000 }]]]);
+
+    it.each([
+      ['leaves out an old finish and its position', { isFinished: true, finishedAt: 4000, progress: 1, currentTime: 1000 }, 0, 0],
+      ['takes a later finish', { isFinished: true, finishedAt: 5000, progress: 1, currentTime: 1000 }, 1, 1],
+      ['leaves out old progress but not its position', { lastUpdate: 4400 }, 0, 1],
+    ])('%s', async (_name, mp, imports, positions) => {
+      mockClient.getMe.mockResolvedValue({ mediaProgress: [makeMp(mp)] });
+      mockRepo.findSyncableBookStatesByAbsItemIds.mockResolvedValue([makeState()]);
+      mockRepo.findAudioFilesInPlayOrderForBooks.mockResolvedValue(files);
+      mockRepo.findReadUndoneAt.mockResolvedValueOnce(4500);
+
+      const result = await makeService().sync(user, { force: true });
+
+      expect(result.failed).toBe(0);
+      expect(mockAttempts.importUnlinkedRead).toHaveBeenCalledTimes(imports);
+      expect(mockStatusService.updateManual).toHaveBeenCalledTimes(imports);
+      expect(mockRepo.upsertAudioProgressGuarded).toHaveBeenCalledTimes(positions);
+      if (imports) expect(mockAttempts.importUnlinkedRead).toHaveBeenCalledWith(1, 10, expect.objectContaining({ undoneAt: 4500 }));
     });
   });
 

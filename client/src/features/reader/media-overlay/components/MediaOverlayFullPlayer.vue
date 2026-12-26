@@ -35,7 +35,6 @@ import { copyToClipboard } from '@/lib/clipboard'
 import { useMediaOverlay } from '../composables/useMediaOverlay'
 import { useNarrationChapters } from '../composables/useNarrationChapters'
 import { useNarrationDockPosition } from '../composables/useNarrationDockPosition'
-import { useNarrationDockLayout } from '../composables/useNarrationDockLayout'
 import { useNarrationReaderLayer } from '../composables/useNarrationReaderLayer'
 import { useNarrationSleep } from '../composables/useNarrationSleep'
 import { narrationTraceText } from '../lib/narration-trace'
@@ -69,8 +68,7 @@ const sleep = useNarrationSleep()
 const { mode: sleepMode, badge: sleepBadge, isActive: isSleepActive, options: sleepOptions } = sleep
 
 const positionClass = useNarrationDockPosition()
-const { anchorClass } = useNarrationDockLayout()
-const readerLayer = useNarrationReaderLayer()
+const { readerLayer } = useNarrationReaderLayer()
 
 const speedLabel = computed(() => t('reader.narration.speedValue', { speed: rate.value }))
 const toggleLabel = computed(() => {
@@ -148,8 +146,8 @@ function handleSleepSelect(value: unknown) {
 
 <template>
   <div
-    class="z-50 w-[min(380px,calc(100vw-16px))] transition-[bottom] duration-300"
-    :class="[readerLayer ? 'absolute' : 'fixed', anchorClass, positionClass]"
+    class="left-1/2 z-50 -translate-x-1/2 w-[min(380px,calc(100vw-16px))] transition-[bottom] duration-300"
+    :class="[readerLayer ? 'absolute' : 'fixed', positionClass]"
   >
     <div v-if="isDetached" class="mb-2 flex justify-center gap-2">
       <MediaOverlayDetachedChips side="back" />

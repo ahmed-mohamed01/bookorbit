@@ -1,4 +1,25 @@
 {
+  "titleSorting": {
+    "bookLabel": "Sortiertitel",
+    "seriesLabel": "Sortiername",
+    "editSeries": "Sortiername bearbeiten",
+    "reset": "Auf automatisch zurücksetzen",
+    "generatedWithLanguage": "Automatisch erzeugt · {language}",
+    "source": {
+      "auto": "Automatisch erzeugt",
+      "embedded": "Importiert",
+      "manual": "Manuell festgelegt"
+    },
+    "seriesSaved": "Sortiername gespeichert",
+    "seriesSaveFailed": "Der Sortiername konnte nicht gespeichert werden",
+    "bulk": {
+      "action": "Sortiertitel zurücksetzen",
+      "confirmSelected": "{count, plural, one {Den manuellen Sortiertitel des ausgewählten Buchs auf automatisch zurücksetzen.} other {Die manuellen Sortiertitel der # ausgewählten Bücher auf automatisch zurücksetzen.}}",
+      "confirmMatching": "{count, plural, one {Den manuellen Sortiertitel des passenden Buchs auf automatisch zurücksetzen.} other {Die manuellen Sortiertitel aller # Bücher, die zu dieser Auswahl passen, auf automatisch zurücksetzen.}}",
+      "completed": "{reset} zurückgesetzt, {unchanged} unverändert, {failed} fehlgeschlagen",
+      "failed": "Die Sortiertitel konnten nicht zurückgesetzt werden"
+    }
+  },
   "common": {
     "resetSortAria": "Sortierung auf Standard zurücksetzen",
     "save": "Speichern",
@@ -19,12 +40,192 @@
     "show": "Anzeigen",
     "hide": "Ausblenden",
     "undo": "Rückgängig",
+    "uploadErrors": {
+      "unreadable": "Der Browser konnte diese Datei nicht lesen. Prüfen Sie, ob sie sich auf diesem Gerät öffnen lässt, und ziehen Sie sie dann hierher.",
+      "incompleteEpub": "Dieser Ordner bzw. diese .zip-Datei ist kein vollständiges EPUB. Wenn sich darin ein Buch befindet, laden Sie stattdessen dieses hoch."
+    },
+    "appStores": {
+      "appStore": "Laden im App Store",
+      "googlePlay": "Jetzt bei Google Play"
+    },
     "pagination": {
       "label": "Seitennummerierung",
       "pageOf": "Seite {page} von {totalPages}",
       "previousPage": "Vorherige Seite",
       "nextPage": "Nächste Seite",
       "goToPage": "Zu Seite {page} wechseln"
+    }
+  },
+  "discover": {
+    "title": "Über Ihre Bibliothek hinaus",
+    "admin": "Leser benötigen die Berechtigung „Bücher außerhalb der Bibliothek entdecken“ und dürfen keine aktiven Inhaltsfilter haben. BookOrbit kontaktiert die unten aktivierten Quellen nur, wenn ein Leser Vorschläge anfordert.",
+    "settings": {
+      "title": "Entdecken",
+      "description": "Legen Sie fest, wo „Über Ihre Bibliothek hinaus“ erscheint. Das Entdecken funktioniert unabhängig vom Metadatenabruf.",
+      "enable": "Entdecken aktivieren",
+      "sources": "Quellen",
+      "audible": "Audible",
+      "audibleHint": "Ähnliche Hörbücher aus dem Audible-Katalog.",
+      "marketplace": "Audible-Marktplatz",
+      "goodreads": "Goodreads",
+      "goodreadsHint": "Bücher, die Goodreads-Lesern ebenfalls gefallen haben. Goodreads hat keine öffentliche API, daher liest BookOrbit die öffentlichen Seiten aus: Abfragen sind langsamer und können ohne Vorwarnung nicht mehr funktionieren.",
+      "noSource": "Aktivieren Sie mindestens eine Quelle oder deaktivieren Sie das Entdecken.",
+      "locations": "Wo Empfehlungen angezeigt werden",
+      "book": "Buchdetails",
+      "dashboard": "Dashboard",
+      "dashboardHint": "Das Regal wird standardmäßig angezeigt. Leser können es unter „Dashboard anpassen“ verschieben oder entfernen.",
+      "saved": "Einstellungen zum Entdecken gespeichert",
+      "loadFailed": "Die Einstellungen zum Entdecken konnten nicht geladen werden.",
+      "saveFailed": "Die Einstellungen zum Entdecken konnten nicht gespeichert werden. Versuchen Sie es erneut."
+    },
+    "clear": "Vorschläge zurücksetzen",
+    "clearHint": "Entfernt die zwischengespeicherten Listen ähnlicher Bücher aus allen Quellen. Bei der nächsten Abfrage werden neue Vorschläge abgerufen.",
+    "clearTitle": "Vorschläge zurücksetzen?",
+    "privacy": "Wenn Sie Vorschläge anfordern, sendet BookOrbit an {sources} die ID oder Titel und Autor jedes Buchs, das für die Abfrage verwendet wird. Vorschläge im Dashboard können auf mehreren Büchern beruhen. Ihre Bewertungen und Ihr Leseverlauf bleiben auf diesem Server. Dieser Hinweis wird nur einmal angezeigt.",
+    "dashboard": "Ähnliche Bücher außerhalb Ihrer Bibliothek, basierend auf Ihren Favoriten, zuletzt gelesenen Büchern und Ihrer Bibliothek.",
+    "show": "Vorschläge anzeigen",
+    "more": "Weitere Vorschläge",
+    "moreShort": "Mehr",
+    "intro": "Finden Sie Bücher auf Basis Ihrer Favoriten, zuletzt gelesenen Bücher und Ihrer Bibliothek.",
+    "why": "Warum dieses Buch?",
+    "seriesBook": "{series}, Band {index}",
+    "notForYou": "Nichts für Sie?",
+    "alreadyRead": "Bereits gelesen",
+    "muteAuthor": "Bücher von {name} ausblenden",
+    "muteSeries": "Diese Reihe ausblenden",
+    "markedRead": "Als gelesen markiert. Es wird nicht mehr vorgeschlagen.",
+    "mutedAuthor": "Bücher von {name} werden nicht mehr vorgeschlagen.",
+    "mutedSeries": "{name} wird nicht mehr vorgeschlagen.",
+    "muteFailed": "Diese Auswahl konnte nicht gespeichert werden.",
+    "save": "Für später merken",
+    "saved": "Gemerkt",
+    "savedToast": "Für später gemerkt.",
+    "unsavedToast": "Aus „Gemerkt“ entfernt.",
+    "saveFailed": "„Gemerkt“ konnte nicht aktualisiert werden.",
+    "moreLikeThis": "Mehr davon",
+    "setAside": "Nicht verwenden",
+    "setAsideLabel": "Keine Vorschläge mehr auf Basis von {title}",
+    "setAsideToast": "{title} wird nicht mehr als Grundlage für Vorschläge verwendet.",
+    "loading": "Ähnliche Bücher werden gesucht …",
+    "requested": "Angefragt",
+    "notInterested": "Kein Interesse",
+    "hideBook": "Kein Interesse an {title}",
+    "hidden": "Vorschlag ausgeblendet",
+    "allHidden": "Keine weiteren Vorschläge vorhanden.",
+    "hideFailed": "Dieser Vorschlag konnte nicht ausgeblendet werden.",
+    "undoFailed": "Dieser Vorschlag konnte nicht wiederhergestellt werden.",
+    "cooldown": "Abfragen sind kurz pausiert. Versuchen Sie es in Kürze erneut.",
+    "partial": "Einige Vorschläge konnten nicht geladen werden.",
+    "noMatch": "Auf {sources} wurden keine passenden Ausgangsbücher gefunden.",
+    "empty": "Zu diesen Titeln wurden keine ähnlichen Bücher gefunden.",
+    "allOwned": "Alle vorgeschlagenen Bücher sind bereits in Ihren Bibliotheken.",
+    "unavailable": "Vorschläge sind vorübergehend nicht verfügbar.",
+    "rating": "{score} von 5",
+    "ratingOn": "{score} von 5 auf {source}",
+    "viewOn": "Auf {source} ansehen",
+    "source": "Vorgeschlagen von {sources}",
+    "hours": "{hours} Std. {minutes} Min",
+    "narrators": "Gesprochen von {names}",
+    "duration": "{minutes, plural, one {# Minute} other {# Minuten}}",
+    "favorite": "Weil Sie {title} hoch bewertet haben",
+    "finished": "Weil Sie {title} beendet haben",
+    "owned": "Weil Sie {title} besitzen",
+    "seeAll": "Alle anzeigen",
+    "page": {
+      "title": "Entdecken",
+      "tagline": "Bücher, die Sie noch nicht haben, aus den Quellen, die ein Administrator aktiviert hat",
+      "off": "Entdecken ist deaktiviert. Ein Administrator kann es unter Einstellungen aktivieren.",
+      "tabs": {
+        "for-you": "Für Sie",
+        "saved": "Gemerkt",
+        "soon": "Demnächst",
+        "hidden": "Ausgeblendet"
+      },
+      "basedOn": "Basierend auf",
+      "yourReading": "Ihrem Leseverhalten",
+      "yourReadingHint": "Favoriten und beendete Bücher",
+      "aCollection": "Einer Sammlung",
+      "aScope": "Einem Smart-Scope",
+      "pickedBooks": "{count, plural, one {# ausgewählten Buch} other {# ausgewählten Büchern}}",
+      "likeTitle": "Ähnlich wie {title}",
+      "collections": "Sammlungen",
+      "scopes": "Smart-Scopes",
+      "pickBooks": "Bücher auswählen",
+      "searchLibrary": "Ihre Bibliothek durchsuchen",
+      "noBooksFound": "Keine passenden Bücher in Ihrer Bibliothek.",
+      "chosenBooks": "Ausgewählte Bücher",
+      "removeBook": "{title} entfernen",
+      "usePicked": "{count, plural, one {# Buch verwenden} other {# Bücher verwenden}}",
+      "format": "Format",
+      "formats": {
+        "all": "Alle",
+        "audio": "Hörbücher",
+        "book": "Bücher"
+      },
+      "rating": "Mindestbewertung",
+      "anyRating": "Beliebige Bewertung",
+      "atLeast": "{rating}+",
+      "siteRatingCutoff": "{source} {rating}+",
+      "ratingMatch": {
+        "label": "Bewertungen abgleichen",
+        "available": {
+          "label": "Vorhandene Bewertungen prüfen",
+          "hint": "Jedes Minimum gilt nur für Titel mit einer Bewertung von dieser Quelle. Titel ohne Bewertung werden ausgeblendet, solange ein Minimum festgelegt ist."
+        },
+        "all": {
+          "label": "Alle gewählten Bewertungen verlangen",
+          "hint": "Ein Titel braucht eine ausreichende Bewertung von jeder Quelle, für die ein Minimum gilt."
+        },
+        "any": {
+          "label": "Eine ausreichende Bewertung genügt",
+          "hint": "Eine ausreichende Bewertung von einer Quelle mit Minimum reicht aus."
+        }
+      },
+      "skipSequels": "Spätere Bände einer Reihe überspringen",
+      "intro": "Vorschläge stammen von {sources} und beruhen auf den Büchern, die Sie auswählen.",
+      "filteredOut": "Bisher passt nichts Geladenes zu diesen Filtern.",
+      "clearFilters": "Filter zurücksetzen",
+      "filtering": "{shown} von {total} geladenen Vorschlägen werden angezeigt.",
+      "loadingList": "Wird geladen …",
+      "listFailed": "Diese Liste konnte nicht geladen werden.",
+      "loadMore": "Mehr laden",
+      "savedEmpty": "Gemerkte Vorschläge bleiben hier, bis Sie sie anfragen, lesen oder nicht mehr merken.",
+      "hiddenBooks": "Ausgeblendete Bücher",
+      "hiddenEmpty": "Keine ausgeblendeten Bücher.",
+      "notInterested": "Kein Interesse",
+      "readElsewhere": "Bereits gelesen",
+      "restore": "Wiederherstellen",
+      "restoreBook": "{title} wieder anzeigen",
+      "restoreAll": "Alle wiederherstellen",
+      "restoreAllTitle": "Alle ausgeblendeten Bücher wiederherstellen?",
+      "restoreAllBody": "Alle Bücher, die Sie ausgeblendet oder als bereits gelesen markiert haben, können wieder vorgeschlagen werden. Ausgeblendete Autoren und Reihen bleiben ausgeblendet.",
+      "hiddenNames": "Ausgeblendete Autoren und Reihen",
+      "hiddenNamesEmpty": "Keine ausgeblendeten Autoren oder Reihen.",
+      "kindAuthor": "Autor",
+      "kindSeries": "Reihe",
+      "restoreName": "{name} wieder anzeigen",
+      "setAside": "Nicht für Vorschläge verwendete Bücher",
+      "setAsideHint": "Auf Ihrem Dashboard und auf Buchseiten dienen diese Bücher nicht mehr als Grundlage für Vorschläge.",
+      "setAsideEmpty": "Jedes Buch, das Ihnen gefallen hat, kann zu Vorschlägen führen.",
+      "useAgain": "Wieder verwenden",
+      "useAgainLabel": "{title} wieder für Vorschläge verwenden",
+      "soonIntro": "Neue und kommende Hörbücher von Autoren, deren Bücher Sie hoch bewertet oder beendet haben, gesucht auf Audible.",
+      "soonShow": "Nach neuen Büchern suchen",
+      "soonNoAuthors": "Bewerten Sie ein Buch hoch oder beenden Sie eines, um neue Bücher seines Autors zu sehen.",
+      "comingSoon": "Demnächst",
+      "justOut": "Neu erschienen",
+      "moreAuthors": "Weitere Autoren prüfen"
+    },
+    "sheet": {
+      "ratingCount": "{n, plural, one {{count} Bewertung} other {{count} Bewertungen}}",
+      "listeningTime": "Hördauer",
+      "hoursMinutes": "{hours} Std. {minutes} Min",
+      "minutes": "{minutes} Min",
+      "book": "Buch",
+      "format": "Format",
+      "readMoreOn": "Mehr auf {source} lesen",
+      "released": "Erschienen am {date}",
+      "comingOut": "Erscheint am {date}"
     }
   },
   "settings": {
@@ -531,6 +732,26 @@
       },
       "behavior": {
         "title": "Bibliotheksverhalten",
+        "bookCardPrimaryAction": {
+          "label": "Aktion beim Überfahren der Buchkarte",
+          "hint": "Die Vorschau öffnet ein Buch, ohne den Lesefortschritt zu speichern."
+        },
+        "titleOrder": {
+          "title": "Titelreihenfolge",
+          "hint": "Legen Sie fest, wie Bücher und Reihen eingeordnet werden. Beide Optionen sortieren Zahlen natürlich.",
+          "library": {
+            "label": "Bibliotheksreihenfolge",
+            "hint": "Sortiertitel und Sortiername verwenden, etwa „Hobbit, Der“."
+          },
+          "original": {
+            "label": "Originaltitel-Reihenfolge",
+            "hint": "Angezeigte Titel und Reihennamen verwenden, etwa „Der Hobbit“."
+          },
+          "saved": "Titelreihenfolge gespeichert",
+          "saveFailed": "Die Titelreihenfolge konnte nicht gespeichert werden",
+          "loadFailed": "Die Titelreihenfolge konnte nicht geladen werden",
+          "retry": "Erneut versuchen"
+        },
         "highlightPeek": {
           "label": "Markierungen im Vorschau-Modus öffnen",
           "hint": "Beim Springen zu einer Markierung bleibt Ihr Lesefortschritt und Lesestatus unverändert"
@@ -699,6 +920,11 @@
         "title": "Leseeinstellungen",
         "timezoneHint": "Die Zeitzone wird für zeitabhängige Erfolge wie Frühaufsteher und Nachteule verwendet.",
         "timezone": "Zeitzone",
+        "clock": "Uhrzeitformat",
+        "clockHint": "Legt fest, wie Uhrzeiten in der Web-App angezeigt werden. Bei Automatisch gilt die Sprache der Oberfläche.",
+        "clockAutomatic": "Automatisch",
+        "clock12Hour": "12-Stunden-Format",
+        "clock24Hour": "24-Stunden-Format",
         "save": "Einstellungen speichern",
         "enableAchievements": "Erfolge aktivieren",
         "enableAchievementsHint": "Fortschritt bei Erfolgen erfassen und die zugehörigen Bereiche anzeigen. Benachrichtigungen zu Erfolgen verwalten Sie separat unter „Benachrichtigungen“.",
@@ -1928,6 +2154,22 @@
           "maxWordsBrief": "Längere Bücher werden nicht erstellt.",
           "concurrentBuilds": "Gleichzeitige Erstellungen",
           "concurrentBuildsBrief": "Weitere Erstellungen warten, bis sie an der Reihe sind.",
+          "hours": {
+            "label": "Wann Erstellungen laufen dürfen",
+            "brief": "Außerhalb dieser Zeiten warten Erstellungen in der Warteschlange. Eine laufende Erstellung wird angehalten und später fortgesetzt.",
+            "any": "Jederzeit",
+            "limited": "Nur zu festgelegten Zeiten",
+            "between": "Zwischen",
+            "and": "und",
+            "from": "Erstellungen starten ab",
+            "to": "Erstellungen enden um",
+            "serverTime": "In der Zeit des Servers ({zone}). Der Zeitraum darf über Mitternacht hinausgehen.",
+            "line": "Erstellungen laufen von {from} bis {to}",
+            "errors": {
+              "missing": "Geben Sie beide Uhrzeiten ein.",
+              "same": "Geben Sie zwei unterschiedliche Uhrzeiten ein."
+            }
+          },
           "readerMonthlyBudget": "Pro Leser und Monat (Dollar)",
           "readerMonthlyBudgetBrief": "Gilt, wenn das Modell Preise hat. Leer lassen für kein Limit.",
           "readerRequestsPerMonth": "Pro Leser, Antworten pro Monat",
@@ -2689,12 +2931,14 @@
           "region": "Region",
           "cookie": "Cookie",
           "coverResolution": "Cover-Auflösung",
+          "coverSearchEnabled": "In die Online-Coversuche einbeziehen",
           "country": "Land",
           "language": "Sprache",
           "ttbKey": "TTB-Schlüssel"
         },
         "helpers": {
-          "googleApiKey": "Google-Books-API-Schlüssel aus Google Cloud."
+          "googleApiKey": "Google-Books-API-Schlüssel aus Google Cloud.",
+          "googleCoverSearch": "Google Books unter „Cover online suchen“ anzeigen, wenn diese Quelle aktiviert ist."
         },
         "hints": {
           "google": "Breite Abdeckung durch Googles Buchindex. Google Books erfordert nun einen API-Schlüssel, bevor dieser Anbieter aktiviert werden kann.",
@@ -2851,7 +3095,8 @@
             "overwriteBody": "Ersetzen, sobald ein Anbieter Daten liefert."
           },
           "summary": "Anbieter werden von oben nach unten abgefragt, und der erste, der einen Wert liefert, wird verwendet. Die Zusammenführungsstrategie entscheidet, ob dieser Wert ersetzen darf, was das Buch bereits hat; bei Genres können auch neue, eindeutige Werte angehängt werden. Legen Sie hier die Standardwerte fest und überschreiben Sie dann einzelne Felder pro Bibliothek.",
-          "summaryByMedium": "Anbieter werden von oben nach unten abgefragt, und der erste mit einem Wert wird verwendet; Genres im Zusammenführungsmodus und Community-Bewertungen kombinieren dagegen alle Anbieter. Die Zusammenführungsstrategie entscheidet, ob ein Wert ersetzen darf, was das Buch bereits hat. Audible, AudNexus und Libro.fm antworten nur für Bücher mit Audio, einschließlich Mitlese-EPUBs. Stehen sie an erster Stelle, werden daher Hörbuch-Metadaten bevorzugt, ohne reine E-Books zu verändern. Cover im falschen Format füllen eine Stelle nur, wenn nichts anderes verfügbar ist. Eine Bibliotheksüberschreibung ersetzt die gesamte Regel dieses Felds."
+          "summaryByMedium": "Anbieter werden von oben nach unten abgefragt, und der erste mit einem Wert wird verwendet; Genres im Zusammenführungsmodus und Community-Bewertungen kombinieren dagegen alle Anbieter. Die Zusammenführungsstrategie entscheidet, ob ein Wert ersetzen darf, was das Buch bereits hat. Audible, AudNexus und Libro.fm antworten nur für Bücher mit Audio, einschließlich Mitlese-EPUBs. Stehen sie an erster Stelle, werden daher Hörbuch-Metadaten bevorzugt, ohne reine E-Books zu verändern. Cover im falschen Format füllen eine Stelle nur, wenn nichts anderes verfügbar ist. Eine Bibliotheksüberschreibung ersetzt die gesamte Regel dieses Felds.",
+          "ebookException": "Audible, AudNexus und Libro.fm können bei E-Books trotzdem Genres hinzufügen und eine leere Reihe ergänzen, wenn „{option}“ unter „Globale Standardwerte“ aktiviert ist."
         },
         "libraryOverrides": {
           "title": "Bibliotheksüberschreibungen",
@@ -2875,6 +3120,10 @@
             "hint": "Wird nach Ausschlüssen und dem Entfernen von Duplikaten angewendet. Leer lassen für unbegrenzt. Gilt für künftige Metadatenabrufe.",
             "unlimited": "Unbegrenzt",
             "error": "Geben Sie eine ganze Zahl von 1 bis {max} ein, oder lassen Sie das Feld leer."
+          },
+          "audiobookSourcesForEbooks": {
+            "label": "Hörbuchquellen auch für E-Books verwenden",
+            "hint": "Wenn Audible, AudNexus oder Libro.fm in den Regeln für Genres oder Reihe steht, darf die Quelle auch bei E-Books Genres hinzufügen und eine leere Reihe ergänzen. Vorhandene Angaben werden nie ersetzt, und andere Felder werden nicht befüllt."
           },
           "storeProviderIds": {
             "label": "Anbieter-IDs bei Büchern speichern",
@@ -5006,6 +5255,7 @@
           "minScoreShort": "Nichts darunter wird unbeaufsichtigt heruntergeladen.",
           "autoRetryShort": "Bei einem fehlgeschlagenen Download kommt das nächstbeste Release an die Reihe.",
           "maxAttemptsShort": "Dabei zählen der erste Versuch und jeder erneute Versuch.",
+          "holdForNarratorShort": "Wartet auf eine Auswahl von Hand, wenn die Anfrage keinen Sprecher nennt.",
           "verificationShort": "Darunter wartet die Datei in der Bücherablage auf Prüfung.",
           "loading": "Die Automatisierungseinstellungen werden geladen …",
           "loadFailed": "Die Automatisierungseinstellungen konnten nicht geladen werden",
@@ -5022,6 +5272,8 @@
           "minScoreHintV2": "Ein Release unter dieser Punktzahl wird nie automatisch heruntergeladen. Die Punktzahl reicht bis 100. Am meisten zählt die Relevanz von Titel und Autor, danach Format und plausible Dateigröße; Swarm-Zustand und Freeleech fließen ein, wenn eine Quelle sie liefert. Erreicht nichts genug Punkte, wartet die Anfrage darauf, dass jemand ein Release manuell auswählt, und zeigt an, warum sie angehalten hat.",
           "autoRetry": "Nach einem Fehler das nächste Release versuchen",
           "autoRetryHint": "Schlägt ein automatischer Download fehl, wird das nächstbeste Release versucht, statt aufzugeben. Das gilt, wenn eine Quelle die Datei verweigert oder ein Download mittendrin abbricht. Es betrifft nur Releases, die BookOrbit selbst gewählt hat: Ein manuell von einer genehmigenden Person gewähltes Release bleibt fehlgeschlagen und wartet auf sie.",
+          "holdForNarrator": "Hörbücher mit mehreren Sprechern zurückhalten",
+          "holdForNarratorHint": "Beliebte Hörbücher gibt es oft in mehreren Aufnahmen, und die Punktzahl kann sie nicht unterscheiden. Ist diese Option aktiv, wartet eine Hörbuch-Anfrage ohne Sprecherangabe auf ein von Hand ausgewähltes Release, wenn die für einen Download ausreichend guten Releases verschiedene Sprecher nennen. Releases mit demselben Sprecher zählen als eine Aufnahme, Releases ohne Sprecherangabe werden nicht mitgezählt. Eine Anfrage mit Sprecherangabe wartet deshalb nie: Sie nimmt nur ein Release, das diesen Sprecher nennt.",
           "maxAttempts": "Versuche pro Anfrage",
           "maxAttemptsHint": "Jedes Release, das BookOrbit für diese Anfrage an einen Download-Client sendet, zählt zu diesem Limit: der erste automatische Versuch, alles, was nach einer Ablehnung durch eine Quelle versucht wird, und alles, was nach einem fehlgeschlagenen Download versucht wird. Setzen Sie den Wert auf 1, um nach dem ersten Versuch aufzuhören.",
           "autoSearch": "Weiter suchen für Anfragen, zu denen nichts gefunden wurde",
@@ -5624,6 +5876,7 @@
         "library_delete_books": "Bücher löschen",
         "library_merge_books": "Bücher zusammenführen",
         "library_generate_read_aloud": "Mitlese-EPUBs erstellen",
+        "discover_external": "Bücher außerhalb der Bibliothek entdecken",
         "library_generate_story_guide": "Story-Guides erstellen",
         "book_dock_access": "Bücherablage",
         "book_request_access": "Bücher anfragen",
@@ -6629,6 +6882,7 @@
       "BookBulkMoveLibrary": "Bücher in eine andere Bibliothek verschieben",
       "BookBulkReadAloud": "Mitlese-EPUBs für ausgewählte Bücher einreihen",
       "BookBulkStoryGuide": "Story-Guides für ausgewählte Bücher einreihen",
+      "BookBulkResetSortTitle": "Sortiertitel von Büchern zurückgesetzt",
       "BookMerge": "Bücher zusammenführen",
       "BookLink": "Bücher verknüpfen",
       "BookUnlink": "Buchverknüpfung aufheben",
@@ -7036,10 +7290,16 @@
       }
     },
     "magicLink": {
+      "demoNotice": "Öffentliche Demo: Stöbern, lesen und hören. Downloads, Geräte und Einstellungen sind deaktiviert.",
+      "reopen": "Öffnen Sie den ursprünglichen Demo-Link, um diesen Browser zu bestätigen und eine neue Sitzung zu starten.",
       "signingIn": "Sie werden angemeldet …",
       "loginFailed": "Anmeldung fehlgeschlagen",
       "goToLogin": "Zur Anmeldung",
       "errors": {
+        "verification": "Die Bestätigung ist fehlgeschlagen. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+        "rateLimited": "Zu viele Anmeldeversuche. Warten Sie einen Moment und versuchen Sie es erneut.",
+        "invalidLink": "Dieser Anmeldelink ist ungültig oder abgelaufen.",
+        "signInFailed": "Die Anmeldung ist fehlgeschlagen. Versuchen Sie es erneut.",
         "noToken": "Kein Token angegeben"
       }
     },
@@ -7366,6 +7626,9 @@
       "startListening": "Anhören",
       "continueListening": "Weiterhören",
       "peek": "Vorschau",
+      "peekFormat": "{format} in der Vorschau öffnen",
+      "choosePeekFormat": "Format für die Vorschau wählen",
+      "peekHint": "Vorschau ohne Speichern des Fortschritts",
       "quickView": "Schnellansicht",
       "details": "Details",
       "bookDetails": "Buchdetails",
@@ -8076,7 +8339,8 @@
         "editions": "Ausgaben",
         "moreInSeries": "Mehr aus der Reihe",
         "byAuthor": "Vom Autor",
-        "similarBooks": "Ähnliche Bücher"
+        "similarBooks": "Ähnliche Bücher",
+        "moreIssues": "Weitere Ausgaben"
       },
       "recommended": {
         "moreLikeThis": "Ähnliche Bücher"
@@ -8178,6 +8442,7 @@
         "authorField": "Autor",
         "sourceField": "Quelle",
         "allSources": "Alle Quellen",
+        "googleBooks": "Google Books",
         "audiobookCovers": "Hörbuchcover",
         "squareHint": "(quadratisch)",
         "searching": "Wird gesucht …",
@@ -9913,6 +10178,11 @@
           "deleteAria": "Diesen Versuch löschen",
           "cancelDeleteAria": "Löschen dieses Versuchs abbrechen",
           "confirmDeleteAria": "Löschen dieses Versuchs bestätigen",
+          "mergeAria": "Mit dem vorherigen Versuch zusammenführen",
+          "mergePrompt": "Versuch {later} mit Versuch {earlier} zusammenführen?",
+          "mergeHint": "Danach bleibt ein Versuch mit den Sitzungen beider übrig. Er beginnt zum Zeitpunkt von Versuch {earlier} und übernimmt das Ergebnis von Versuch {later}. Dies kann nicht rückgängig gemacht werden.",
+          "mergeConfirm": "Zusammenführen",
+          "mergeFailed": "Die Versuche konnten nicht zusammengeführt werden. Prüfen Sie die Liste und versuchen Sie es erneut.",
           "empty": "Keine Versuche aufgezeichnet",
           "emptyHint": "Starten Sie ein erneutes Lesen oder fügen Sie einen Versuch hinzu, den Sie abgeschlossen haben, bevor diese Bibliothek existierte."
         },
@@ -10085,8 +10355,10 @@
           "confirmDeleteAria": "Löschen der Sitzung bestätigen",
           "deleteAria": "Sitzung löschen",
           "loadMore": "Mehr laden",
-          "showing": "{shown} von {total} Sitzungen werden angezeigt"
-        }
+          "showing": "{shown} von {total} Sitzungen werden angezeigt",
+          "editAria": "Sitzung bearbeiten"
+        },
+        "openTimeline": "Zeitleiste"
       },
       "richDescription": {
         "linkProtocolError": "Verwenden Sie http, https oder mailto.",
@@ -10136,7 +10408,8 @@
         "volumeIndexLabel": "Zugehöriger Band",
         "volumeIndexPlaceholder": "Bd.",
         "volumeIndexHint": "Der Band, zu dem dieses Kapitel oder Heft gehört. Heftnummern, die in jedem Band neu beginnen, werden Band für Band sortiert.",
-        "invalidVolumeIndex": "Geben Sie die Bandnummer als Ziffern ein, z. B. 2."
+        "invalidVolumeIndex": "Geben Sie die Bandnummer als Ziffern ein, z. B. 2.",
+        "kindMagazine": "Zeitschrift"
       },
       "storyGuide": {
         "title": "Story-Guide",
@@ -10160,6 +10433,7 @@
           "offerClose": "Text weicht leicht ab",
           "queued": "In Warteschlange",
           "queuedAhead": "{count, plural, one {In Warteschlange · # Buch davor} other {In Warteschlange · # Bücher davor}}",
+          "queuedUntil": "Wartet bis {time}",
           "updateQueued": "Bereit · Aktualisierung eingereiht",
           "rebuildQueued": "Bereit · Neuerstellung eingereiht",
           "building": "Wird erstellt · {percent}",
@@ -10230,6 +10504,7 @@
         "estimateNoTime": "Die Zeit wird nach der ersten abgeschlossenen Erstellung angezeigt.",
         "checking": "Dieses Buch wird geprüft",
         "waiting": "Story-Guide wartet auf Start",
+        "waitingForHours": "Dieser Server erstellt Story-Guides nur zu festgelegten Zeiten. Dieser wartet bis {time}.",
         "ahead": "{count, plural, one {# Buch davor} other {# Bücher davor}}",
         "minutesLeft": "{count, plural, one {Noch etwa # Minute} other {Noch etwa # Minuten}}",
         "updating": "Story-Guide wird aktualisiert",
@@ -10278,6 +10553,7 @@
             "body": "Namen, Beschreibungen und Beziehungen werden beim Lesen freigeschaltet. Nichts erscheint, bevor Sie an der Stelle angekommen sind."
           },
           "platforms": "Für iPhone und Apple Watch.",
+          "mobilePlatforms": "Für iPhone, iPad und Android.",
           "appStore": "Laden im App Store"
         },
         "builtWholeBook": "Erstellt {date} · ganzes Buch",
@@ -11816,12 +12092,18 @@
       "joinRequest": "Mich auch hinzufügen",
       "submitted": "Anfrage gesendet",
       "joinedExisting": "Sie wurden zur bestehenden Anfrage hinzugefügt",
+      "joinedOtherNarrator": "Sie wurden der bestehenden Hörbuch-Anfrage hinzugefügt, die {narrator} als Sprecher wünscht",
+      "joinedAnyNarrator": "Sie wurden der bestehenden Hörbuch-Anfrage hinzugefügt, die jeden Sprecher akzeptiert",
       "submitFailed": "Diese Anfrage konnte nicht gesendet werden",
       "alreadyInLibrary": "Bereits in Ihrer Bibliothek",
       "alreadyRequested": "Bereits von jemand anderem angefragt",
       "alreadyRequestedByYou": "Sie haben dies bereits angefragt",
       "preferredFormatsLabel": "Bevorzugte Formate",
       "preferredFormatsHint": "Releases in diesen Formaten werden höher eingestuft. Andere Formate werden weiterhin angeboten.",
+      "narratorLabel": "Sprecher",
+      "narratorAny": "Beliebiger Sprecher",
+      "narratorHint": "Wenn festgelegt, nehmen automatische Downloads nur ein Release, das diesen Sprecher nennt.",
+      "narratorSuggestions": "In den Ergebnissen genannte Sprecher",
       "noteLabel": "Hinweis für den Genehmiger",
       "notePlaceholder": "Alles Wissenswerte zu dieser Anfrage",
       "moreOptions": "Weitere Optionen",
@@ -11892,8 +12174,11 @@
       "decisionNotePlaceholder": "Erklären Sie die Entscheidung",
       "destinationLibraryLabel": "Zielbibliothek",
       "destinationLibraryPlaceholder": "Bibliothek wählen",
+      "keepDestination": "Gespeichertes Ziel beibehalten",
       "destinationFolderLabel": "Zielordner",
       "languageLabel": "Gewünschte Sprache",
+      "narrator": "Sprecher",
+      "narratorLabel": "Gewünschter Sprecher",
       "languageAny": "Beliebige Sprache",
       "destinationRequired": "Mit der Genehmigung wird das Buch in eine Bibliothek einsortiert. Wählen Sie daher eine aus, bevor Sie genehmigen.",
       "fulfilTitle": "Diese Anfrage schließen",
@@ -11914,6 +12199,7 @@
       "fulfilSearchBooks": "Bibliothek nach Titel oder Autor durchsuchen",
       "fulfilSearchDock": "Bücherablage nach Dateinamen durchsuchen",
       "fulfilSearching": "Wird gesucht …",
+      "fulfilSearchFailed": "Die Suchergebnisse konnten nicht geladen werden.",
       "fulfilNoResults": "Keine Übereinstimmung. Versuchen Sie es mit einer anderen Suche.",
       "errors": {
         "notFound": "Diese Anfrage existiert nicht mehr.",
@@ -12047,6 +12333,7 @@
       "bulkDismissFailed": "Die ausgewählten Anfragen konnten nicht ausgeblendet werden",
       "selectUnitFailed": "Dieses Buch konnte nicht importiert werden.",
       "languageChangeFailed": "Die Sprache der Anfrage konnte nicht geändert werden",
+      "narratorChangeFailed": "Der gewünschte Sprecher konnte nicht geändert werden",
       "leaveFailed": "Diese Anfrage konnte nicht verlassen werden",
       "bulkRejectFailed": "Diese Auswahl konnte nicht abgelehnt werden",
       "discardImportFailed": "Dieser Import konnte nicht verworfen werden",
@@ -12335,6 +12622,7 @@
       "alreadyGrabbed": "Bereits heruntergeladen",
       "narrator": "Sprecher",
       "narratedBy": "Gesprochen von {names}",
+      "narratorAsked": "Gewünschter Sprecher: {name}",
       "moreNarrators": "+{count}",
       "series": "Reihe",
       "seriesBook": "Band {position} von {name}",
@@ -12567,6 +12855,8 @@
       "NO_SOURCES_ENABLED": "Alle Suchquellen sind ausgeschaltet, daher wurde für diese Anfrage nichts gesucht",
       "MEDIUM_UNCOVERED": "Keine aktivierte Suchquelle führt diese Art von Buch, daher wurde für diese Anfrage nichts gesucht",
       "PROFILE_EXCLUDED_ALL": "Kein Release entsprach dem Profil für dieses Medium, daher muss eines von Hand ausgewählt werden",
+      "NARRATOR_NOT_FOUND": "Kein ausreichend gutes Release nennt {narrator} als Sprecher, daher muss ein Release von Hand ausgewählt werden",
+      "NARRATOR_UNDECIDED": "{count, plural, one {# Aufnahme} other {# Aufnahmen}} mit verschiedenen Sprechern gefunden, daher muss ein Release von Hand ausgewählt werden",
       "ALL_TRIED": "Alle ausreichend guten Releases wurden bereits versucht, daher muss eines von Hand ausgewählt werden",
       "BELOW_SCORE_FLOOR": "Kein Release erreichte eine Punktzahl von {floor} oder mehr, daher muss eines von Hand ausgewählt werden",
       "ALL_BLOCKED": "Alle ausreichend guten Releases wurden durch einen früheren Fehler ausgeschlossen, daher muss eines von Hand ausgewählt werden",
@@ -13008,6 +13298,7 @@
       },
       "fileErrors": {
         "connection": "Verbindung bei {sent} von {total} abgebrochen",
+        "unreadable": "Der Browser konnte diese Datei nicht lesen",
         "notABook": "Die Datei ist nicht das, was ihr Name angibt",
         "tooLarge": "Größer, als dieser Server annimmt",
         "storageFull": "Auf dem Server ist kein Speicherplatz mehr frei",
@@ -13016,6 +13307,7 @@
         "other": "Diese Datei konnte nicht gesendet werden"
       },
       "startFailed": "Der Upload konnte nicht gestartet werden",
+      "unreadable": "Der Browser konnte {names} nicht lesen",
       "noneMatched": "Keine dieser Dateien wird von diesem Upload erwartet",
       "progressLabel": "Upload-Fortschritt für {title}",
       "card": {
@@ -13048,6 +13340,79 @@
       "uploadedBy": "Hochgeladen von {name}",
       "uploaded": "Hochgeladen",
       "attemptStopped": "Upload gestoppt"
+    },
+    "setup": {
+      "libraryLabel": "Bibliothek: {library}. {caption}",
+      "yours": "Ihre Vorgabe",
+      "changed": "Abweichend von Ihrer Vorgabe",
+      "none": "Noch keine Vorgabe",
+      "default": "Standardbibliothek",
+      "onlyEbook": "Nimmt nur E-Books auf",
+      "onlyAudiobook": "Nimmt nur Hörbücher auf",
+      "needed": "Vor dem Senden erforderlich",
+      "menuOnlyEbook": "Nur E-Books",
+      "menuOnlyAudiobook": "Nur Hörbücher",
+      "unavailable": "{library} nimmt dieses Format nicht auf",
+      "remember": "Für {library} merken",
+      "remembered": "Für {library} gemerkt",
+      "forget": "Vorgabe für {library} vergessen",
+      "saveFailed": "Diese Vorgabe konnte nicht gespeichert werden"
+    },
+    "quick": {
+      "label": "{title} anfragen",
+      "requestOther": "Anderes Format anfragen",
+      "looking": "Das passende Buch wird gesucht",
+      "answered": "{count, plural, =0 {Buchquellen werden abgefragt} one {# Quelle hat geantwortet} other {# Quellen haben geantwortet}}",
+      "sitesAgree": "{count, plural, one {# Quelle stimmt überein} other {# Quellen stimmen überein}}",
+      "oneSite": "Nur {site}",
+      "change": "Ändern",
+      "changeLabel": "Anderes Buch wählen",
+      "sameTitle": "{count, plural, one {# Buch heißt {title}} other {# Bücher heißen {title}}}",
+      "whichBook": "Welches davon meinen Sie?",
+      "closest": "Die ähnlichsten gefundenen Bücher",
+      "noneOfThese": "Nichts Passendes dabei?",
+      "searchYourself": "Selbst suchen",
+      "nothing": "Sie können es trotzdem über Titel und Autor anfragen oder {search}.",
+      "searchInline": "selbst suchen",
+      "joinsEbook": "Ergänzt Ihr vorhandenes E-Book",
+      "joinsAudiobook": "Ergänzt Ihr vorhandenes Hörbuch",
+      "tryAgain": "Erneut versuchen",
+      "moreWays": "Weitere Möglichkeiten",
+      "getAutomaticallyHint": "BookOrbit wählt das Release",
+      "chooseReleaseHint": "Öffnet die Release-Auswahl",
+      "details": {
+        "any": "{language}, beliebiger Dateityp",
+        "formats": "{language}, bevorzugt {formats}",
+        "together": "{language}, beides als ein Buch",
+        "separately": "{language}, kommt als zwei Bücher",
+        "apart": "{language}, Hörbuch kommt in {library}",
+        "sameLibrary": "Gleiche Bibliothek",
+        "noteAdded": "Notiz hinzugefügt"
+      }
+    },
+    "requested": {
+      "requested": {
+        "ebook": "E-Book angefragt",
+        "audiobook": "Hörbuch angefragt",
+        "both": "Beide angefragt"
+      },
+      "onItsWay": {
+        "ebook": "E-Book ist unterwegs",
+        "audiobook": "Hörbuch ist unterwegs",
+        "both": "Beide sind unterwegs"
+      },
+      "arrived": {
+        "ebook": "Das E-Book ist in Ihrer Bibliothek",
+        "audiobook": "Das Hörbuch ist in Ihrer Bibliothek",
+        "both": "Beide sind in Ihrer Bibliothek"
+      },
+      "stopped": {
+        "ebook": "E-Book-Anfrage gestoppt",
+        "audiobook": "Hörbuch-Anfrage gestoppt",
+        "both": "Anfrage gestoppt"
+      },
+      "progress": "Wird heruntergeladen, {percent}",
+      "openBook": "Buch öffnen"
     }
   },
   "collection": {
@@ -13105,6 +13470,10 @@
     }
   },
   "components": {
+    "databaseCollation": {
+      "warning": "PostgreSQL meldet einen Versionskonflikt bei der Sortierfolge. Suchen und Sortierungen können falsche Ergebnisse liefern.",
+      "guide": "Schritte zur Datenbankreparatur ansehen"
+    },
     "appHeader": {
       "searchAllBooks": "Alle Bücher durchsuchen …",
       "searching": "Wird gesucht …",
@@ -13150,13 +13519,15 @@
       "surfaceOpacity": "Deckkraft der Oberfläche",
       "surfaceOpacityValue": "{value}%",
       "surfaceBrightnessValue": "{value}%",
-      "readingHistory": "Leseverlauf"
+      "readingHistory": "Leseverlauf",
+      "readingTimeline": "Zeitleiste"
     },
     "sidebar": {
       "dashboard": "Übersicht",
       "authors": "Autoren",
       "series": "Reihen",
       "genres": "Genres",
+      "discover": "Entdecken",
       "tools": "Werkzeuge",
       "libraries": "Bibliotheken",
       "newLibrary": "Neue Bibliothek",
@@ -13228,6 +13599,7 @@
         "title": "Seitenleiste anpassen",
         "hint": "Zum Neuordnen ziehen. Ausgeblendete Seiten bleiben in der Suche.",
         "primaryIcons": "Oberste Seiten als Symbole",
+        "browseIcons": "Als Symbole anzeigen",
         "readingIcons": "Lesen als Symbole",
         "reset": "Auf Standard zurücksetzen",
         "done": "Fertig",
@@ -13237,7 +13609,8 @@
         "hide": "Ausblenden",
         "alwaysShown": "{name} wird immer angezeigt",
         "returnsWithWork": "Wird angezeigt, wenn Arbeit wartet"
-      }
+      },
+      "magazines": "Zeitschriften"
     },
     "selectionActionBar": {
       "setReadingStatus": "Lesestatus festlegen",
@@ -13334,7 +13707,8 @@
         "series": "{count, plural, one {# Reihe} other {# Reihen}}",
         "scanned": "{time} gescannt",
         "scanningProgress": "Scanne {processed} / {total}",
-        "syncsToKobo": "Wird mit Kobo synchronisiert"
+        "syncsToKobo": "Wird mit Kobo synchronisiert",
+        "magazines": "{count, plural, one {# Zeitschrift} other {# Zeitschriften}}"
       },
       "switcher": {
         "open": "Von {name} wechseln",
@@ -13542,9 +13916,46 @@
     "uploadFailedEntry": "Hochladen fehlgeschlagen"
   },
   "dashboard": {
+    "arrange": {
+      "title": "Dashboard bearbeiten",
+      "hint": "Ziehen Sie Karten und Regale an ihren Platz. Weitere können Sie unten hinzufügen.",
+      "add": "Zum Dashboard hinzufügen",
+      "addNamed": "{name} hinzufügen",
+      "full": "Das Dashboard ist voll. Entfernen Sie ein Regal, um ein anderes hinzuzufügen.",
+      "complete": "Alles ist bereits auf Ihrem Dashboard.",
+      "options": "Optionen",
+      "optionsDescription": "Diese gelten für das gesamte Dashboard.",
+      "reset": "Auf Standard zurücksetzen",
+      "wasReset": "Das Standardlayout ist wiederhergestellt. Wählen Sie Fertig, um es zu behalten.",
+      "done": "Fertig",
+      "move": "{name} verschieben",
+      "moveHint": "Zum Verschieben ziehen. Die Pfeiltasten funktionieren auch.",
+      "moveUp": "{name} nach oben verschieben",
+      "moveDown": "{name} nach unten verschieben",
+      "moved": "{name}: Position {position} von {total}",
+      "remove": "{name} entfernen",
+      "removed": "{name} entfernt",
+      "emptyPage": "Ihr Dashboard ist leer. Fügen Sie unten etwas hinzu.",
+      "nothingShown": "Auf Ihrem Dashboard wird nichts angezeigt. Passen Sie es an, um Karten und Regale hinzuzufügen.",
+      "waiting": {
+        "openBook": "Erscheint, sobald Sie ein Buch öffnen.",
+        "readingDay": "Erscheint nach Ihrem ersten Lesetag.",
+        "highlight": "Erscheint mit Ihrer ersten Markierung.",
+        "series": "Erscheint, sobald Sie zwei Bücher einer Reihe besitzen.",
+        "request": "Erscheint, solange ein von Ihnen angefragtes Buch unterwegs ist.",
+        "other": "Erscheint, sobald es etwas anzuzeigen gibt."
+      },
+      "leave": {
+        "title": "Ohne Speichern verlassen?",
+        "description": "Die Änderungen an Ihrem Dashboard wurden nicht gespeichert.",
+        "confirm": "Verlassen",
+        "stay": "Weiter bearbeiten"
+      }
+    },
     "common": {
       "failedToLoad": "Laden fehlgeschlagen",
       "retry": "Erneut versuchen",
+      "position": "{current} von {total}",
       "untitled": "Ohne Titel"
     },
     "libraryLoad": {
@@ -13553,6 +13964,9 @@
     },
     "scroller": {
       "failedToLoad": "Laden fehlgeschlagen.",
+      "seeAll": "Alle anzeigen",
+      "showLess": "Weniger anzeigen",
+      "newIssues": "{count, plural, one {# neue Ausgabe} other {# neue Ausgaben}}",
       "empty": {
         "continueReading": "Noch keine Bücher begonnen. Beginnen Sie eines zu lesen, damit es hier erscheint.",
         "continueListening": "Noch keine Hörbücher begonnen. Beginnen Sie eines zu hören, damit es hier erscheint.",
@@ -13560,6 +13974,7 @@
         "upNextInSeries": "Noch keine Vorschläge für den nächsten Band einer Reihe. Beenden Sie einen Band, damit der nächste erscheint.",
         "recentlyAdded": "Noch keine Bücher in Ihrer Bibliothek.",
         "smartScope": "Keine Bücher entsprechen diesem Smart-Scope.",
+        "collection": "Diese Sammlung enthält keine Bücher, die angezeigt werden können.",
         "default": "Keine Bücher gefunden."
       }
     },
@@ -13569,7 +13984,28 @@
         "currentlyReading": "Gerade am Lesen",
         "readingGoal": "Leseziel",
         "monthlyChallenge": "Monatliche Herausforderung",
-        "highlightOfTheDay": "Markierung des Tages"
+        "highlightOfTheDay": "Markierung des Tages",
+        "timeToRead": "Zeit zum Lesen",
+        "pickForMe": "Lesetipp",
+        "yourWeek": "Ihre Woche",
+        "yourSeries": "Ihre Reihen",
+        "yourAuthors": "Ihre Autoren",
+        "whereWereWe": "Zuletzt gelesen",
+        "onItsWay": "Unterwegs"
+      },
+      "widgetDescriptions": {
+        "currentlyReading": "Ihre angefangenen Bücher und wann Sie jedes voraussichtlich beenden.",
+        "readingGoal": "Ihr Jahresziel als Wand aus Covern.",
+        "timeToRead": "Wie weit Sie mit einer Stunde oder 15 Minuten kommen.",
+        "pickForMe": "Ein ungelesenes Buch und warum gerade dieses.",
+        "yourWeek": "Was Sie an jedem Tag gelesen haben, im Vergleich zur Vorwoche.",
+        "readingStreak": "Lesetage in Folge und Ihre letzten fünf Lesemonate.",
+        "yourSeries": "Wie weit Sie in einer Reihe sind und was noch fehlt.",
+        "highlightOfTheDay": "Eine von Ihnen markierte Stelle, jeden Tag eine neue.",
+        "monthlyChallenge": "Ein kleines Ziel und Bücher, mit denen Sie es erreichen.",
+        "yourAuthors": "Ihre Bücher von den Autoren, die Sie am meisten lesen.",
+        "whereWereWe": "Die Handlung bis zu Ihrer aktuellen Seite und nicht weiter. Erfordert KI.",
+        "onItsWay": "Von Ihnen angefragte Bücher, solange sie unterwegs sind."
       },
       "shelfNames": {
         "recentlyAdded": "Kürzlich hinzugefügt",
@@ -13578,7 +14014,8 @@
         "wantToRead": "Möchte ich lesen",
         "upNextInSeries": "Als Nächstes in der Reihe",
         "random": "Etwas Neues entdecken",
-        "smartScope": "Smart-Scope"
+        "smartScope": "Smart-Scope",
+        "collection": "Sammlung"
       },
       "shelfLayout": {
         "title": "Regallayout",
@@ -13602,6 +14039,16 @@
       "shelfRows": {
         "label": "Bücherregale",
         "option": "{count, plural, one {Eine Bücherreihe} other {# Bücherreihen}}"
+      },
+      "shelfDescriptions": {
+        "recentlyAdded": "Die neuesten Bücher in Ihren Bibliotheken.",
+        "continueReading": "Die Bücher, die Sie gerade lesen.",
+        "continueListening": "Die Hörbücher, die Sie gerade hören.",
+        "wantToRead": "Die Bücher, die Sie zum Lesen vorgemerkt haben.",
+        "upNextInSeries": "Das nächste Buch jeder Reihe, die Sie lesen.",
+        "random": "Eine zufällige Auswahl aus Ihren Bibliotheken.",
+        "smartScope": "Die Bücher, die einer Ihrer Smart-Scopes findet.",
+        "collection": "Die Bücher einer Sammlung in ihrer Reihenfolge."
       }
     },
     "welcome": {
@@ -13614,17 +14061,163 @@
     "widgets": {
       "currentlyReading": {
         "title": "Gerade am Lesen",
-        "empty": "Keine begonnenen Bücher. Beginnen Sie eines zu lesen, damit es hier erscheint."
+        "empty": "Keine begonnenen Bücher. Beginnen Sie eines zu lesen, damit es hier erscheint.",
+        "continue": "Weiterlesen",
+        "listen": "Weiterhören",
+        "timeLeft": "Noch {time}",
+        "percentRead": "{percent} gelesen",
+        "doneBy": "Fertig bis {day}",
+        "doneByPace": "Fertig bis {day} beim Tempo dieser Woche",
+        "aboutDays": "{count, plural, one {Etwa # Tag} other {Etwa # Tage}}",
+        "aboutDaysPace": "{count, plural, one {Etwa # Tag beim Tempo dieser Woche} other {Etwa # Tage beim Tempo dieser Woche}}",
+        "others": "Weitere angefangene Bücher",
+        "switchTo": "{title} anzeigen"
+      },
+      "getStarted": {
+        "title": "Erste Schritte",
+        "progress": "{done} von {total}",
+        "close": "Erste Schritte schließen",
+        "done": "Fertig",
+        "steps": {
+          "openBook": "Erstes Buch öffnen",
+          "setGoal": "Leseziel festlegen",
+          "connectDevice": "E-Reader verbinden",
+          "getMobileApp": "Mobile App installieren"
+        }
       },
       "highlightOfTheDay": {
         "title": "Markierung des Tages",
         "empty": "Markieren Sie beim Lesen Textstellen, damit sie hier erscheinen",
-        "readFull": "Ganze Markierung lesen"
+        "readFull": "Ganze Markierung lesen",
+        "another": "Andere Markierung"
+      },
+      "monthlyChallenge": {
+        "monthTitle": "Herausforderung im {month}",
+        "shortTitle": "Herausforderung",
+        "done": "Geschafft",
+        "progress": "{done} von {target}",
+        "goals": {
+          "shortRead": "Unter 200 Seiten",
+          "genreExplorer": "Ein neues Genre für Sie",
+          "finishOldest": "Ihr ältestes angefangenes Buch",
+          "streakBuilder": "Fünf Tage in Folge",
+          "newAuthor": "Ein neuer Autor für Sie",
+          "pageMilestone": "500 Seiten"
+        },
+        "startBook": "{title}, {time}"
+      },
+      "onItsWay": {
+        "title": "Unterwegs",
+        "count": "{count, plural, one {# Anfrage} other {# Anfragen}}",
+        "status": {
+          "ready": "Bereit zum Lesen",
+          "downloading": "Wird heruntergeladen",
+          "looking": "Exemplar wird gesucht",
+          "filing": "Wird zur Bibliothek hinzugefügt",
+          "waiting": "Wartet auf Freigabe",
+          "review": "Wartet auf Prüfung"
+        },
+        "read": "Lesen"
+      },
+      "pickForMe": {
+        "title": "Lesetipp",
+        "start": "Beginnen",
+        "again": "Anderer Vorschlag",
+        "reasons": {
+          "longestWait": "{count, plural, one {Seit # Tag in Ihrem Regal, länger als jedes andere} other {Seit # Tagen in Ihrem Regal, länger als jedes andere}}",
+          "rated": "Mit {rating} von 5 bewertet und noch ungelesen",
+          "short": "Kurz genug für einen Abend",
+          "nextInSeries": "Als Nächstes in {series}",
+          "wantToRead": "Von Ihnen zum Lesen vorgemerkt"
+        },
+        "pagesAndTime": "{count, plural, one {# Seite, etwa {time}} other {# Seiten, etwa {time}}}",
+        "pages": "{count, plural, one {# Seite} other {# Seiten}}",
+        "time": "Etwa {time}",
+        "empty": "Jedes Buch hier wurde bereits geöffnet."
       },
       "readingGoal": {
         "setGoal": "Ziel festlegen",
         "booksPerYear": "Bücher pro Jahr",
-        "editGoal": "Ziel bearbeiten"
+        "editGoal": "Ziel bearbeiten",
+        "yearTitle": "Jahresziel {year}",
+        "booksFinished": "{count, plural, one {Buch beendet} other {Bücher beendet}}",
+        "goalMet": "Ziel von {goal} erreicht",
+        "toGo": "{count, plural, one {Noch # bis {goal}} other {Noch # bis {goal}}}",
+        "byNewYear": "{count} bis Jahresende",
+        "history": "Im Jahr {year} beendete Bücher"
+      },
+      "readingStreak": {
+        "shortTitle": "Streak",
+        "daysInARow": "{count, plural, one {Tag in Folge} other {Tage in Folge}}",
+        "bestDays": "{count, plural, one {Bestwert # Tag} other {Bestwert # Tage}}",
+        "readToday": "Lesen Sie heute, um auf {count} zu kommen",
+        "startToday": "Lesen Sie heute, um einen Streak zu beginnen",
+        "doneToday": "Heute zählt bereits",
+        "calendar": "{count, plural, one {Ihre Lesetage der letzten # Woche} other {Ihre Lesetage der letzten # Wochen}}",
+        "dayRead": "{date}: {time}",
+        "dayNone": "{date}: nicht gelesen"
+      },
+      "timeToRead": {
+        "title": "Zeit zum Lesen",
+        "sitting": "Verfügbare Zeit",
+        "finish": "Zu Ende lesen",
+        "toTheEnd": "{time} bis zum Ende",
+        "leftAfter": "Danach noch {time} übrig",
+        "empty": "Öffnen Sie ein Buch, um zu sehen, wie weit Sie mit jeder Sitzung kommen."
+      },
+      "whereWereWe": {
+        "title": "Wo waren wir stehen geblieben",
+        "lastRead": "Zuletzt gelesen {when}",
+        "chapter": "Kapitel {number}",
+        "place": "{percent}, noch {time}",
+        "writing": "Die letzten Kapitel werden zusammengefasst …",
+        "off": "Die bisherige Handlung erfordert KI, die ein Administrator aktivieren kann.",
+        "unavailable": "Für diese Stelle im Buch gibt es noch keine Zusammenfassung.",
+        "empty": "Öffnen Sie ein Buch, um hier die bisherige Handlung zu sehen."
+      },
+      "yourAuthors": {
+        "title": "Ihre Autoren",
+        "unread": "{unread} von {total} ungelesen",
+        "allOpened": "{count, plural, one {# Buch, bereits geöffnet} other {Alle # bereits geöffnet}}",
+        "unreadTag": "Ungelesen",
+        "authors": "Autoren",
+        "empty": "Hier erscheinen die Autoren, die Sie am meisten lesen."
+      },
+      "yourSeries": {
+        "title": "Ihre Reihen",
+        "reading": {
+          "book": "Gerade bei Buch {index}",
+          "volume": "Gerade bei Band {index}",
+          "chapter": "Gerade bei Kapitel {index}",
+          "issue": "Gerade bei Ausgabe {index}"
+        },
+        "next": {
+          "book": "Buch {index} ist als Nächstes dran",
+          "volume": "Band {index} ist als Nächstes dran",
+          "chapter": "Kapitel {index} ist als Nächstes dran",
+          "issue": "Ausgabe {index} ist als Nächstes dran"
+        },
+        "missing": "{count, plural, one {# fehlt} other {# fehlen}}",
+        "finished": "{count, plural, one {# gelesen} other {Alle # gelesen}}",
+        "slotMissing": "Nr. {index} ist nicht in Ihrer Bibliothek",
+        "empty": "Lesen Sie ein Buch einer Reihe, um die Reihe hier zu verfolgen.",
+        "readOf": "{read} von {total} gelesen",
+        "continue": "Weiterlesen",
+        "start": "Beginnen",
+        "open": "Reihe öffnen"
+      },
+      "yourWeek": {
+        "title": "Ihre Woche",
+        "more": "{total}, {difference} mehr als letzte Woche",
+        "moreShort": "{total}, {difference} mehr",
+        "less": "{total}, {difference} weniger als letzte Woche",
+        "lessShort": "{total}, {difference} weniger",
+        "same": "{total}, genauso viel wie letzte Woche",
+        "sameShort": "{total}, wie letzte Woche",
+        "today": "Heute",
+        "day": "{day}: {time}, {titles}",
+        "dayTime": "{day}: {time}",
+        "dayNone": "{day}: nicht gelesen"
       }
     }
   },
@@ -14523,6 +15116,9 @@
           "seriesFolders": {
             "title": "Reihenordner",
             "uses": "Verwendet „Datei als Buch“"
+          },
+          "magazines": {
+            "title": "Zeitschriften"
           }
         },
         "addedAt": {
@@ -14592,7 +15188,9 @@
           "folderResult": "Ein Buch mit zwei Formaten",
           "fileResult": "Drei Bücher, eines pro Datei",
           "seriesHint": "Jede Datei ist ein eigenes Buch, und der Ordner, in dem sie liegt, ist ihre Reihe, die Struktur, die Komga und Kavita verwenden. Am besten für Comics und Manga.",
-          "seriesResult": "Zwei Reihen, ein Buch pro Datei"
+          "seriesResult": "Zwei Reihen, ein Buch pro Datei",
+          "magazinesHint": "Jede Datei ist eine Ausgabe, und der Ordner, in dem sie liegt, ist ihre Zeitschrift. Ausgaben werden nach dem Datum in ihrem Namen eingeordnet. Am besten für Zeitschriften und Zeitungen.",
+          "magazinesResult": "Zwei Zeitschriften, eine Ausgabe pro Datei"
         },
         "import": {
           "title": "Importieren",
@@ -14623,6 +15221,13 @@
           "replacesCustom": "Das Aktivieren ersetzt die unter „Metadaten“ festgelegten Pfadregeln. Wenn Sie es vor dem Speichern wieder deaktivieren, werden sie wiederhergestellt.",
           "existingBooks": "Bücher, die bereits in dieser Bibliothek sind, erhalten diese Reihen, wenn Sie die Regeln unter „Metadaten“ auf sie anwenden.",
           "previewSeries": "Reihe"
+        },
+        "magazines": {
+          "toggle": "Dateien sind Zeitschriftenausgaben",
+          "hintOn": "Jede Datei wird zu einer Ausgabe und anhand von Datum und Nummer in ihrem Namen eingeordnet. Der Ordner gibt den Namen der Zeitschrift vor. Eine Ausgabe ohne eindeutiges Datum bleibt undatiert, bis Sie auf der Seite der Zeitschrift ein Datum festlegen.",
+          "hintOff": "Aktivieren Sie diese Option für Zeitschriften und Zeitungen, damit Ausgaben nach Datum statt nach Nummer sortiert werden.",
+          "existingBooks": "Bücher, die bereits in dieser Bibliothek sind, werden zu Ausgaben, sobald Sie die Regeln unter Metadaten auf sie anwenden.",
+          "previewMagazine": "Zeitschrift"
         }
       },
       "metadata": {
@@ -14718,12 +15323,16 @@
             "seriesUnit": "Art der Reihe",
             "seriesVolumeIndex": "Bandnummer",
             "publishedYear": "Erscheinungsjahr",
-            "publishedDate": "Erscheinungsdatum"
+            "publishedDate": "Erscheinungsdatum",
+            "issue": "Ausgabe"
           },
           "preset": {
             "title": "Ordner sind Reihen",
             "hint": "Regeln für einen Ordner pro Reihe und eine Datei pro Band, Kapitel oder Ausgabe, wie Komga und Kavita es erwarten. Sie ersetzen die Regeln unten.",
-            "apply": "Diese Regeln verwenden"
+            "apply": "Diese Regeln verwenden",
+            "heading": "Vorgefertigte Regeln",
+            "magazinesTitle": "Dateien sind Zeitschriftenausgaben",
+            "magazinesHint": "Eine Regel, die Zeitschrift, Datum und Nummer aus dem gesamten Pfad ausliest. Sie ersetzt die Regeln darunter."
           },
           "reapply": {
             "action": "Regeln auf vorhandene Bücher anwenden",
@@ -15777,7 +16386,39 @@
     "description": "Überprüfen und verwalten Sie Ihre Benachrichtigungen.",
     "markAllRead": "Alle als gelesen markieren",
     "clear": "Löschen",
+    "newCount": "{count, plural, one {# neu} other {# neu}}",
+    "unread": "Ungelesen",
+    "unreadDescription": "{count, plural, one {# ungelesene Benachrichtigung} other {# ungelesene Benachrichtigungen}}",
+    "preferencesLink": "Festlegen, worüber Sie benachrichtigt werden",
+    "moreActions": "Weitere Aktionen",
+    "clearRead": "Gelesene entfernen",
+    "clearAll": "Alle entfernen",
+    "clearedRead": "Gelesene Benachrichtigungen entfernt",
+    "clearedAll": "Alle Benachrichtigungen entfernt",
+    "clearFailed": "Benachrichtigungen konnten nicht entfernt werden",
+    "needsYou": "Wartet auf Sie",
+    "showAll": "Alle {count} anzeigen",
+    "showFewer": "Weniger anzeigen",
+    "markRead": "Als gelesen markieren",
+    "days": {
+      "today": "Heute",
+      "yesterday": "Gestern",
+      "earlier": "Früher"
+    },
+    "actions": {
+      "view": "Anzeigen",
+      "review": "Prüfen",
+      "chooseRelease": "Release wählen",
+      "viewRequests": "Anfragen anzeigen",
+      "openLibrary": "Bibliothek öffnen",
+      "openBook": "Buch öffnen",
+      "emailSettings": "E-Mail-Einstellungen"
+    },
     "empty": "Noch keine Benachrichtigungen",
+    "emptyTitle": "Sie sind auf dem neuesten Stand",
+    "emptyHint": "Scans, Anfragen und fehlgeschlagene Jobs erscheinen hier.",
+    "failedTitle": "Benachrichtigungen konnten nicht geladen werden",
+    "failedHint": "Prüfen Sie die Verbindung zum Server.",
     "loadMore": "Weitere Benachrichtigungen laden",
     "dismiss": "Benachrichtigung verwerfen",
     "occurrences": "{count}-mal aufgetreten",
@@ -15797,7 +16438,12 @@
       "digestTitleUnknown": "Bücherablage",
       "digestFiled": "{filed, plural, one {# Buch einsortiert.} other {# Bücher einsortiert.}}",
       "digestHeld": "{held, plural, one {# Buch muss geprüft werden.} other {# Bücher müssen geprüft werden.}}",
-      "digestFiledAndHeld": "{filed, plural, one {# Buch einsortiert} other {# Bücher einsortiert}}, {held, plural, one {# muss geprüft werden.} other {# müssen geprüft werden.}}"
+      "digestFiledAndHeld": "{filed, plural, one {# Buch einsortiert} other {# Bücher einsortiert}}, {held, plural, one {# muss geprüft werden.} other {# müssen geprüft werden.}}",
+      "finalizedTitle": "Finalisierung in der Bücherablage abgeschlossen",
+      "finalizedWithErrorsTitle": "Finalisierung in der Bücherablage mit Fehlern abgeschlossen",
+      "finalizedMessage": "{succeeded, plural, one {# erfolgreich} other {# erfolgreich}}, {failed, plural, one {# fehlgeschlagen} other {# fehlgeschlagen}}",
+      "autoFinalizedTitle": "Buch automatisch finalisiert",
+      "autoFinalizedMessage": "„{name}“ wurde Ihrer Bibliothek hinzugefügt"
     },
     "bulkRuns": {
       "completedTitle": "Abgeschlossen: {action}",
@@ -15912,7 +16558,93 @@
       "nothingNew": "Nichts Neues.",
       "readyTitle": "Story-Guide bereit: {title}",
       "arrivedMessage": "Der importierte Guide hat seit {date} auf dieses Buch gewartet.",
-      "untitledBook": "Buch ohne Titel"
+      "untitledBook": "Buch ohne Titel",
+      "failedTitle": "Story-Guide fehlgeschlagen: {title}"
+    },
+    "scanning": {
+      "completedTitle": "Bibliotheksscan abgeschlossen",
+      "completedMessage": "{added, plural, one {# Buch hinzugefügt} other {# Bücher hinzugefügt}}, {updated, plural, one {# aktualisiert} other {# aktualisiert}}, {missing, plural, one {# fehlt} other {# fehlen}}",
+      "watcherTitle": "{library} aktualisiert",
+      "watcherTitleUnknown": "Bibliothek aktualisiert",
+      "added": "{count, plural, one {# hinzugefügt} other {# hinzugefügt}}",
+      "removed": "{count, plural, one {# entfernt} other {# entfernt}}",
+      "failedTitle": "Bibliotheksscan fehlgeschlagen",
+      "unavailableTitle": "{count, plural, one {Buch nicht verfügbar} other {Bücher nicht verfügbar}}",
+      "unavailableMessage": "{count, plural, one {# Buch ist auf dem Datenträger nicht mehr vorhanden.} other {# Bücher sind auf dem Datenträger nicht mehr vorhanden.}}",
+      "restoredTitle": "{count, plural, one {Buch wiederhergestellt} other {Bücher wiederhergestellt}}",
+      "restoredMessage": "{count, plural, one {# Buch ist wieder auf dem Datenträger vorhanden.} other {# Bücher sind wieder auf dem Datenträger vorhanden.}}"
+    },
+    "metadata": {
+      "completedTitle": "Metadatenabruf abgeschlossen",
+      "withErrorsTitle": "Metadatenabruf mit Fehlern abgeschlossen",
+      "processed": "{total, plural, one {{done} von # Buch verarbeitet} other {{done} von # Büchern verarbeitet}}",
+      "processedWithFailures": "{total, plural, one {{done} von # Buch verarbeitet, {failed} fehlgeschlagen} other {{done} von # Büchern verarbeitet, {failed} fehlgeschlagen}}"
+    },
+    "authorEnrichment": {
+      "completedTitle": "Autorenanreicherung abgeschlossen",
+      "withErrorsTitle": "Autorenanreicherung mit Fehlern abgeschlossen",
+      "processed": "{total, plural, one {{done} von # Autor verarbeitet} other {{done} von # Autoren verarbeitet}}",
+      "processedWithFailures": "{total, plural, one {{done} von # Autor verarbeitet, {failed} fehlgeschlagen} other {{done} von # Autoren verarbeitet, {failed} fehlgeschlagen}}"
+    },
+    "email": {
+      "sentTitle": "E-Mail erfolgreich gesendet",
+      "sentMessage": "An {recipient} gesendet",
+      "failedTitle": "E-Mail-Zustellung fehlgeschlagen",
+      "failedMessage": "Senden an {recipient} fehlgeschlagen"
+    },
+    "migration": {
+      "completedTitle": "Migration abgeschlossen",
+      "completedMessage": "{matched, plural, one {# Buch zugeordnet} other {# Bücher zugeordnet}}, {unresolved, plural, one {# nicht zugeordnet} other {# nicht zugeordnet}}",
+      "failedTitle": "Migration fehlgeschlagen"
+    },
+    "files": {
+      "updatedTitle": "Datei-Metadaten aktualisiert",
+      "updatedMessage": "{count, plural, one {# Feld aktualisiert} other {# Felder aktualisiert}}",
+      "writeFailedTitle": "Zurückschreiben in die Datei fehlgeschlagen",
+      "renamedTitle": "Datei umbenannt",
+      "renamedMessage": "Umbenannt in: {name}",
+      "renameFailedTitle": "Umbenennen der Datei fehlgeschlagen"
+    },
+    "bulkRename": {
+      "completedTitle": "Massenumbenennung abgeschlossen",
+      "withErrorsTitle": "Massenumbenennung mit Fehlern abgeschlossen",
+      "message": "{succeeded, plural, one {# umbenannt} other {# umbenannt}}, {failed, plural, one {# fehlgeschlagen} other {# fehlgeschlagen}}",
+      "failedTitle": "Massenumbenennung fehlgeschlagen",
+      "moveCompletedTitle": "Verschieben der Bücher abgeschlossen",
+      "moveWithErrorsTitle": "Verschieben der Bücher mit Fehlern abgeschlossen",
+      "moveMessage": "{moved, plural, one {# nach {library} verschoben} other {# nach {library} verschoben}}, {failed, plural, one {# fehlgeschlagen} other {# fehlgeschlagen}}"
+    },
+    "achievements": {
+      "unlockedTitle": "Erfolg freigeschaltet!"
+    },
+    "bookRequests": {
+      "submittedTitle": "Neue Buchanfrage",
+      "submittedMessage": "{name} hat „{title}“ angefragt",
+      "submittedBothMessage": "{name} hat „{title}“ als E-Book und als Hörbuch angefragt",
+      "approvedTitle": "Buchanfrage genehmigt",
+      "approvedMessage": "„{title}“ wurde genehmigt",
+      "approvedFetchingMessage": "„{title}“ wurde genehmigt: {name} ruft es ab",
+      "rejectedTitle": "Buchanfrage abgelehnt",
+      "rejectedMessage": "„{title}“ wurde abgelehnt",
+      "detailMessage": "„{title}“: {detail}",
+      "availableTitle": "Ihr angefragtes Buch ist verfügbar",
+      "availableMessage": "„{title}“ ist bereit",
+      "needsReleaseTitle": "Buchanfrage benötigt ein Release",
+      "needsReleaseMessage": "„{title}“ wurde ohne Entscheidung genehmigt; ein Release muss manuell ausgewählt werden",
+      "needsReviewTitle": "Buchanfrage muss geprüft werden",
+      "failedTitle": "Download der Buchanfrage fehlgeschlagen",
+      "discardedTitle": "Import der Buchanfrage verworfen",
+      "discardedMessage": "„{title}“: Die importierte Datei wurde bei der Prüfung verworfen"
+    },
+    "review": {
+      "held_on_request": "das Release wird vor dem Einsortieren geprüft",
+      "below_threshold": "die importierte Datei stimmt nicht genau genug mit der Anfrage überein",
+      "author_mismatch": "der Titel ist ähnlich, aber der Autor ist ein anderer",
+      "no_title": "die importierte Datei hat keinen lesbaren Titel zum Vergleichen",
+      "edition_mismatch": "die Datei scheint eine ältere Ausgabe als die angefragte zu sein",
+      "multiple_books": "{count, plural, one {dieses Release enthält # einzelnes Buch, daher muss eines ausgewählt werden} other {dieses Release enthält # einzelne Bücher, daher muss eines ausgewählt werden}}",
+      "release_too_large": "dieses Release ist tiefer verschachtelt oder größer, als BookOrbit einliest; beim Import könnte daher nur ein Teil des Buchs übernommen werden",
+      "no_destination_folder": "die Zielbibliothek hat keinen Ordner, in den das Buch einsortiert werden kann"
     }
   },
   "reader": {
@@ -16306,7 +17038,9 @@
         "numbered": "#{index} {title}",
         "positioned": "{position} {title}",
         "untitled": "Ohne Titel",
-        "autoAdvanceHint": "Blättern Sie noch einmal um, um fortzufahren"
+        "autoAdvanceHint": "Blättern Sie noch einmal um, um fortzufahren",
+        "dismiss": "Nächste Ausgabe ausblenden",
+        "eyebrowIssue": "Nächste Ausgabe"
       },
       "notes": {
         "title": "Notizen",
@@ -16421,7 +17155,9 @@
       "listView": "Listenansicht",
       "coversView": "Coveransicht",
       "oneBook": "Ein Buch",
-      "clearBook": "Alle Bücher anzeigen, nicht nur {title}"
+      "clearBook": "Alle Bücher anzeigen, nicht nur {title}",
+      "library": "Bibliothek",
+      "allLibraries": "Alle Bibliotheken"
     },
     "month": {
       "undated": "Kein Enddatum",
@@ -16467,7 +17203,8 @@
       "journal": "Journal",
       "thisRead": "Dieser Lesedurchgang",
       "allHighlights": "{count, plural, one {Die Markierung aus diesem Lesedurchgang} other {Alle # Markierungen aus diesem Lesedurchgang}}",
-      "readingLog": "Leseprotokoll"
+      "readingLog": "Leseprotokoll",
+      "timeline": "Zeitleiste"
     },
     "personalReview": {
       "loading": "Persönliche Rezension wird geladen",
@@ -16496,7 +17233,7 @@
       "readOf": "{n, selectordinal, other {#}} von {count} Lesedurchgängen",
       "finished": "Beendet",
       "started": "Begonnen",
-      "took": "Dauer",
+      "took": "Dauerte",
       "timeRead": "Lesezeit",
       "timeReadValue": "{time} in {count, plural, one {# Sitzung} other {# Sitzungen}}",
       "where": "Wo",
@@ -16636,6 +17373,250 @@
       "goalReads": "{count, plural, one {Den # Lesedurchgang ansehen} other {Alle # Lesedurchgänge ansehen}}",
       "bookReads": "Alle Lesedurchgänge im Verlauf ansehen",
       "chartHint": "Wählen Sie einen Monat, um seine Lesedurchgänge im Verlauf zu sehen"
+    }
+  },
+  "readingSession": {
+    "form": {
+      "addTitle": "Sitzung hinzufügen",
+      "editTitle": "Sitzung bearbeiten",
+      "add": "Hinzufügen",
+      "date": "Datum",
+      "timeSpent": "Dauer",
+      "hours": "Stunden",
+      "minutes": "Minuten",
+      "hoursShort": "Std",
+      "minutesShort": "Min",
+      "ends": "Endet",
+      "progress": "Fortschritt am Ende",
+      "progressAs": "Fortschritt als",
+      "percent": "Prozent",
+      "page": "Seite",
+      "of": "von",
+      "pages": "Seiten in diesem Exemplar",
+      "progressNote": "Markiert das Buch nicht als beendet und ändert die Leseposition nicht.",
+      "pageNote": "Gilt nur für diese Sitzung. Das Buch behält seine eigene Seitenzahl.",
+      "deviceNote": "Stammt von {device}. Diese Änderung bleibt erhalten, auch wenn das Gerät erneut synchronisiert."
+    },
+    "book": {
+      "label": "Buch",
+      "recent": "Zuletzt gelesen",
+      "change": "Buch ändern"
+    },
+    "errors": {
+      "date": "Wählen Sie ein gültiges Datum und eine gültige Uhrzeit.",
+      "future": "Eine Sitzung kann nicht in der Zukunft beginnen.",
+      "duration": "Die Dauer muss zwischen 1 Minute und {hours} Stunden liegen.",
+      "progress": "Der Fortschritt muss zwischen 0 und 100 liegen.",
+      "page": "Die Seite muss zwischen 0 und der Seitenzahl liegen."
+    },
+    "failed": {
+      "add": "Die Sitzung konnte nicht hinzugefügt werden. Versuchen Sie es erneut.",
+      "edit": "Die Sitzung konnte nicht geändert werden. Versuchen Sie es erneut.",
+      "move": "Die Sitzung konnte nicht verschoben werden. Versuchen Sie es erneut.",
+      "delete": "Die Sitzung konnte nicht gelöscht werden. Versuchen Sie es erneut."
+    }
+  },
+  "readingTimeline": {
+    "title": "Zeitleiste",
+    "listLabel": "Alle Lesetage",
+    "retry": "Erneut versuchen",
+    "toolbar": {
+      "search": "Bücher suchen",
+      "searchLabel": "Titel und Autoren durchsuchen",
+      "clearSearch": "Suche löschen",
+      "filters": "Filter",
+      "medium": "Lesen oder Hören",
+      "allMediums": "Alle",
+      "library": "Bibliothek",
+      "allLibraries": "Alle Bibliotheken",
+      "device": "Gerät",
+      "allDevices": "Alle Geräte",
+      "order": "Reihenfolge",
+      "newest": "Neueste zuerst",
+      "oldest": "Älteste zuerst",
+      "oneBook": "Ein Buch",
+      "clearBook": "Alle Bücher anzeigen, nicht nur {title}"
+    },
+    "medium": {
+      "reading": "Gelesen",
+      "listening": "Gehört"
+    },
+    "hidden": {
+      "medium": "Beendete Bücher, Erfolge, Markierungen und Journaleinträge werden ausgeblendet, solange nach Lesen oder Hören gefiltert wird.",
+      "device": "Beendete Bücher, Erfolge, Markierungen und Journaleinträge werden ausgeblendet, solange nach Gerät gefiltert wird.",
+      "both": "Beendete Bücher, Erfolge, Markierungen und Journaleinträge werden ausgeblendet, solange nach Gerät und nach Lesen oder Hören gefiltert wird."
+    },
+    "month": {
+      "daysRead": "{count, plural, one {# Lesetag} other {# Lesetage}}",
+      "finished": "{count} beendet"
+    },
+    "day": {
+      "today": "Heute, {date}",
+      "yesterday": "Gestern, {date}",
+      "noTime": "Keine Lesezeit",
+      "failed": "Dieser Tag konnte nicht geladen werden.",
+      "add": "Sitzung am {date} hinzufügen"
+    },
+    "gap": {
+      "days": "{count, plural, one {# Tag} other {# Tage}}",
+      "reading": "{days} ohne Lesen",
+      "book": "{days} ohne dieses Buch",
+      "match": "{days} ohne Treffer",
+      "range": "{from} bis {to}"
+    },
+    "row": {
+      "untitled": "Ohne Titel",
+      "clockSpan": "{start} bis {end}",
+      "devices": "{count, plural, one {# Gerät} other {# Geräte}}",
+      "onlyBook": "Nur dieses Buch",
+      "parts": "Teile dieser Sitzung",
+      "sittings": "{count, plural, one {# Sitzung} other {# Sitzungen}}",
+      "titleToday": "Heute {time} mit diesem Buch, in {sittings}",
+      "titleDay": "An diesem Tag {time} mit diesem Buch, in {sittings}",
+      "removedBook": "Lesezeit aus einem entfernten Buch",
+      "journal": "Journaleintrag",
+      "books": "{count, plural, one {# Buch} other {# Bücher}}",
+      "move": "Verschieben",
+      "editPart": "{span} bearbeiten"
+    },
+    "progress": {
+      "span": "{from} bis {to}",
+      "upTo": "Bis {percent}",
+      "at": "Bei {percent}",
+      "under": "Unter {percent}",
+      "none": "Kein Fortschritt"
+    },
+    "highlights": {
+      "count": "{count, plural, one {# Markierung} other {# Markierungen}}",
+      "inBook": "{highlights} in {title}",
+      "all": "{count, plural, one {# Markierung anzeigen} other {Alle # Markierungen anzeigen}}",
+      "fewer": "Weniger anzeigen",
+      "open": "{count, plural, one {# Markierung in Anmerkungen ansehen} other {Alle # in Anmerkungen ansehen}}",
+      "noText": "Markierung ohne Text"
+    },
+    "milestone": {
+      "started": "Begonnen",
+      "startedAgain": "Erneut begonnen",
+      "completed": "Beendet",
+      "skimmed": "Überflogen",
+      "abandoned": "Abgebrochen",
+      "completedInDays": "{count, plural, one {An einem Tag beendet} other {In # Tagen beendet}}",
+      "skimmedInDays": "{count, plural, one {An einem Tag überflogen} other {In # Tagen überflogen}}",
+      "abandonedInDays": "{count, plural, one {Nach einem Tag abgebrochen} other {Nach # Tagen abgebrochen}}",
+      "inDays": "{count, plural, one {an einem Tag} other {in # Tagen}}",
+      "stars": "Sterne",
+      "line": {
+        "started": "{title} begonnen",
+        "startedAgain": "{title} erneut begonnen",
+        "completed": "{title} beendet",
+        "skimmed": "{title} überflogen",
+        "abandoned": "{title} abgebrochen"
+      }
+    },
+    "story": {
+      "completed": "{count, plural, one {Begonnen am {start}, beendet am {end}, # Tag} other {Begonnen am {start}, beendet am {end}, # Tage}}",
+      "skimmed": "{count, plural, one {Begonnen am {start}, überflogen am {end}, # Tag} other {Begonnen am {start}, überflogen am {end}, # Tage}}",
+      "abandoned": "{count, plural, one {Begonnen am {start}, abgebrochen am {end}, # Tag} other {Begonnen am {start}, abgebrochen am {end}, # Tage}}",
+      "completedSameDay": "An diesem Tag begonnen und beendet",
+      "skimmedSameDay": "An diesem Tag begonnen und überflogen",
+      "abandonedSameDay": "An diesem Tag begonnen und abgebrochen"
+    },
+    "more": {
+      "show": "{sittings} anzeigen",
+      "showFinished": "{sittings} anzeigen, {count} beendet",
+      "sittings": "{count, plural, one {# weitere Sitzung} other {# weitere Sitzungen}}",
+      "fewer": "Weniger anzeigen"
+    },
+    "brief": {
+      "also": "Außerdem kurz geöffnet: {books}",
+      "only": "Kurz geöffnet: {books}",
+      "once": "Kurz geöffnet",
+      "again": "{times} kurz geöffnet",
+      "times": "{count, plural, one {# Mal} other {# Mal}}",
+      "delete": "Kurze Sitzung mit {title} löschen"
+    },
+    "achievements": {
+      "earned": "{name} freigeschaltet",
+      "count": "{count, plural, one {# Erfolg} other {# Erfolge}}"
+    },
+    "calendar": {
+      "label": "Lesekalender",
+      "less": "Weniger",
+      "more": "Mehr",
+      "nothing": "{date}: nichts",
+      "noTime": "{date}: keine Lesezeit",
+      "day": "{date}: {time}",
+      "olderYear": "Vorheriges Jahr",
+      "newerYear": "Nächstes Jahr",
+      "olderMonth": "Vorheriger Monat",
+      "newerMonth": "Nächster Monat",
+      "emptyMonth": "Nichts gelesen"
+    },
+    "summary": {
+      "time": "Lesezeit",
+      "daysRead": "{count, plural, one {Lesetag} other {Lesetage}}",
+      "books": "{count, plural, one {Buch} other {Bücher}}",
+      "finished": "Beendet",
+      "highlights": "{count, plural, one {Markierung} other {Markierungen}}",
+      "longest": "Längster Tag",
+      "longestOn": "Längster Tag, {date}"
+    },
+    "zone": {
+      "title": "Tage werden in UTC gezählt.",
+      "body": "Dieser Browser befindet sich in {city}. Wenn Sie diese Zeitzone verwenden, verschieben sich auch die Tage in den Statistiken und beim Lese-Streak.",
+      "use": "{city} verwenden",
+      "dismiss": "Nicht jetzt",
+      "failed": "Die Zeitzone konnte nicht gespeichert werden."
+    },
+    "empty": {
+      "title": "Noch nichts vorhanden",
+      "body": "Tage erscheinen, sobald etwas gelesen wird, im Web, in den Apps oder auf einem E-Reader.",
+      "byHand": "Frühere Lesezeiten können Sie von Hand hinzufügen."
+    },
+    "noMatch": {
+      "title": "Keine passenden Tage",
+      "body": "Versuchen Sie ein anderes Wort, oder setzen Sie die Filter zurück, um wieder alle Tage zu sehen.",
+      "clear": "Filter zurücksetzen"
+    },
+    "error": {
+      "title": "Die Zeitleiste konnte nicht geladen werden",
+      "body": "Der Server hat nicht geantwortet. Es ist nichts verloren gegangen."
+    },
+    "end": {
+      "newest": "Der erste erfasste Tag.",
+      "oldest": "Der neueste erfasste Tag."
+    },
+    "move": {
+      "title": "Sitzung verschieben",
+      "submit": "Verschieben",
+      "startsAt": "Beginnt um",
+      "facts": "{time}, {span}. Die Dauer bleibt gleich.",
+      "factsParts": "{count, plural, one {{time} in # Teil, {span}. Die Dauer bleibt gleich.} other {{time} in # Teilen, {span}. Die Dauer bleibt gleich.}}",
+      "midnight": "Diese Sitzung reicht über Mitternacht, daher ändern sich beide Tage."
+    },
+    "delete": {
+      "title": "Sitzung löschen?",
+      "facts": "{span} am {date}, {time}.",
+      "factsParts": "{count, plural, one {{span} am {date}, {time} in # Teil.} other {{span} am {date}, {time} in # Teilen.}}",
+      "effect": "Sie wird auch aus den Statistiken und dem Lese-Streak entfernt. Dies kann nicht rückgängig gemacht werden.",
+      "midnight": "Sie reicht über Mitternacht, daher ändern sich beide Tage."
+    },
+    "saved": {
+      "add": "Sitzung hinzugefügt",
+      "edit": "Sitzung geändert",
+      "move": "Sitzung verschoben",
+      "delete": "Sitzung gelöscht"
+    },
+    "export": {
+      "title": "Exportieren",
+      "format": "Format",
+      "submit": "Exportieren",
+      "facts": "{count, plural, one {# Tag, eine Zeile pro Sitzung. Höchstens {max} Zeilen.} other {# Tage, eine Zeile pro Sitzung. Höchstens {max} Zeilen.}}",
+      "factsFiltered": "{count, plural, one {# Tag mit den aktuellen Filtern, eine Zeile pro Sitzung. Höchstens {max} Zeilen.} other {# Tage mit den aktuellen Filtern, eine Zeile pro Sitzung. Höchstens {max} Zeilen.}}",
+      "preparing": "Tag {done} von {total} wird vorbereitet",
+      "saved": "{count, plural, one {# Sitzung exportiert} other {# Sitzungen exportiert}}",
+      "cut": "Die Datei enthält die ersten {max} Sitzungen. Filtern Sie die Tage, um den Rest zu exportieren.",
+      "failed": "Die Tage konnten nicht exportiert werden. Versuchen Sie es erneut."
     }
   },
   "scanner": {
@@ -17792,9 +18773,9 @@
           "extended": "Über 1 Std"
         },
         "rowValue": "{share} der Zeit · {sessions}",
-        "weekly": "Typische Lesephase, Woche für Woche",
+        "weekly": "Typische Sitzung, Woche für Woche",
         "weekOf": "Woche vom {date}",
-        "typicalTip": "Typische Lesephase {time}",
+        "typicalTip": "Typische Sitzung {time}",
         "weekTip": "{sessions}, {time}",
         "empty": {
           "title": "Noch keine Sitzungen",
@@ -17802,10 +18783,10 @@
         },
         "insight": {
           "empty": "Wie lange Sie üblicherweise am Stück lesen.",
-          "short": "Typische Lesephase {typical}; die meiste Zeit entfällt auf Lesephasen unter 15 Minuten.",
-          "medium": "Typische Lesephase {typical}; die meiste Zeit entfällt auf Lesephasen von 15 bis 30 Minuten.",
-          "long": "Typische Lesephase {typical}; die meiste Zeit entfällt auf Lesephasen von 30 bis 60 Minuten.",
-          "extended": "Typische Lesephase {typical}; die meiste Zeit entfällt auf Lesephasen über einer Stunde."
+          "short": "Typische Sitzung {typical}; die meiste Zeit entfällt auf Sitzungen unter 15 Minuten.",
+          "medium": "Typische Sitzung {typical}; die meiste Zeit entfällt auf Sitzungen von 15 bis 30 Minuten.",
+          "long": "Typische Sitzung {typical}; die meiste Zeit entfällt auf Sitzungen von 30 bis 60 Minuten.",
+          "extended": "Typische Sitzung {typical}; die meiste Zeit entfällt auf Sitzungen über einer Stunde."
         }
       },
       "how": {
@@ -17830,8 +18811,9 @@
         "bookCount": "{count, plural, one {# Buch} other {# Bücher}}",
         "gain": "+{value} %",
         "inSittings": "{sessions} in {sittings}",
-        "sittingCount": "{count, plural, one {# Lesephase} other {# Lesephasen}}",
-        "empty": "An diesem Tag wurde nichts gelesen."
+        "sittingCount": "{count, plural, one {# Sitzung} other {# Sitzungen}}",
+        "empty": "An diesem Tag wurde nichts gelesen.",
+        "timeline": "In der Zeitleiste öffnen"
       }
     }
   },
@@ -19132,6 +20114,8 @@
         "label": "Story-Guide",
         "next": "Als Nächstes bei Story-Guides",
         "position": "#{position} bei Story-Guides",
+        "nextAt": "Als Nächstes in der Story-Guide-Warteschlange, ab {time}",
+        "positionFrom": "#{position} in der Story-Guide-Warteschlange, ab {time}",
         "completed": "Story-Guide bereit."
       },
       "read-along": {
@@ -19289,7 +20273,8 @@
         "author-refresh-metadata": "Autoren-Metadaten werden aktualisiert",
         "book-move": "Bücher werden verschoben",
         "book-read-aloud": "Mitlese-EPUBs werden eingereiht",
-        "book-story-guide": "Story-Guides werden eingereiht"
+        "book-story-guide": "Story-Guides werden eingereiht",
+        "book-reset-sort-title": "Sortiertitel werden zurückgesetzt"
       },
       "count": "{processed} / {total}",
       "waiting": "Wartet auf Start",
@@ -19410,10 +20395,14 @@
     "tts": "Text-zu-Sprache",
     "chapterHealth": "Kapitelzustand",
     "readingHistory": "Leseverlauf",
+    "readingTimeline": "Zeitleiste",
     "aiActivity": "KI-Aktivität",
     "aiStoryGuides": "Story-Guides",
     "jobs": "Jobs",
-    "importedGuides": "Importierte Story-Guides"
+    "importedGuides": "Importierte Story-Guides",
+    "magazines": "Zeitschriften",
+    "magazineItem": "Zeitschrift",
+    "discover": "Entdecken"
   },
   "tts": {
     "readerControls": {
@@ -19567,7 +20556,8 @@
       "smartScope": "Smart-Scope",
       "collection": "Sammlung",
       "page": "Seite",
-      "setting": "Einstellung"
+      "setting": "Einstellung",
+      "magazine": "Zeitschrift"
     },
     "showAllBooks": "{count, plural, one {# Buch anzeigen} other {Alle # Bücher anzeigen}}",
     "showAllAuthors": "{count, plural, one {# Autor anzeigen} other {Alle # Autoren anzeigen}}",
@@ -20582,5 +21572,419 @@
       "failed": "Die Story-Guides konnten nicht exportiert werden."
     },
     "dismiss": "Ausblenden"
+  },
+  "magazines": {
+    "title": "Zeitschriften",
+    "issue": {
+      "number": "Nr. {number}",
+      "volumeNumber": "Jg. {volume}, Nr. {number}",
+      "special": "Sonderausgabe",
+      "noDate": "Ohne Datum",
+      "date": "Erscheinungsdatum",
+      "datePlaceholder": "Dezember 1930",
+      "dateUnreadable": "Geben Sie ein Datum ein, etwa Dezember 1930 oder 12. März 1927."
+    },
+    "issueCount": "{count, plural, one {# Ausgabe} other {# Ausgaben}}",
+    "issuesInYears": "{issues, plural, one {# Ausgabe} other {# Ausgaben}} · {years}",
+    "status": {
+      "read": "Gelesen",
+      "unread": "Ungelesen",
+      "progress": "{percent} gelesen"
+    },
+    "list": {
+      "searchPlaceholder": "Zeitschriften durchsuchen",
+      "statusLabel": "Zeitschriften nach Lesestatus filtern",
+      "columnMagazine": "Zeitschrift",
+      "columnIssues": "Ausgaben",
+      "columnLatest": "Neueste Ausgabe",
+      "sortIssueCount": "Anzahl der Ausgaben",
+      "sortLatestIssue": "Neueste Ausgabe",
+      "legend": "Farben der Ausgaben",
+      "latest": "{count, plural, one {# Ausgabe} other {# Ausgaben}} · neueste Ausgabe {issue}",
+      "rowLabel": "{name}, {read} von {total} Ausgaben gelesen",
+      "rowLabelLatest": "{name}, {read} von {total} Ausgaben gelesen, neueste Ausgabe {issue}",
+      "noMatch": "Keine Zeitschriften entsprechen Ihren Filtern.",
+      "empty": "Noch keine Zeitschriften.",
+      "emptyHint": "Zeitschriften stammen aus einer Bibliothek, die dafür eingerichtet ist.",
+      "loadFailed": "Die Zeitschriften konnten nicht geladen werden."
+    },
+    "card": {
+      "label": "Zeitschrift",
+      "row": "Zeitschriftenzeile",
+      "open": "Zeitschrift öffnen"
+    },
+    "detail": {
+      "pageTitle": "Zeitschrift",
+      "pageTitleNamed": "Zeitschrift · {name}",
+      "entityName": "Zeitschrift",
+      "loading": "Zeitschrift wird geladen …",
+      "loadFailed": "Diese Zeitschrift konnte nicht geladen werden.",
+      "issues": "Ausgaben",
+      "issuesOf": "Ausgaben von {year}",
+      "issuesWithoutDate": "Ausgaben ohne Datum",
+      "issueDates": "Erscheinungsdaten",
+      "undatedCount": "{count, plural, one {# Ausgabe ohne Datum} other {# Ausgaben ohne Datum}}",
+      "latestIssue": "Neueste Ausgabe",
+      "reading": "Lesen",
+      "openAll": "Alle aufklappen",
+      "closeAll": "Alle zuklappen",
+      "groupByYear": "Nach Jahr gruppieren",
+      "sortIssueDate": "Erscheinungsdatum",
+      "span": "{first} bis {last}",
+      "specials": "{count, plural, one {# Sonderausgabe} other {# Sonderausgaben}}",
+      "needAnswer": "{count, plural, one {# braucht eine Antwort} other {# brauchen eine Antwort}}",
+      "giveNoDate": "{count, plural, one {# enthält kein Datum} other {# enthalten kein Datum}}",
+      "noClearDate": "Kein eindeutiges Datum in den Dateinamen",
+      "allRead": "Alle gelesen",
+      "total": "{issues, plural, one {# Ausgabe} other {# Ausgaben}} in {years, plural, one {# Jahr} other {# Jahren}}",
+      "issuesFailed": "Diese Ausgaben konnten nicht geladen werden.",
+      "empty": "Keine Ausgaben in dieser Bibliothek",
+      "nothingToEdit": "Hier gibt es keine Ausgaben, die Sie bearbeiten können.",
+      "readOf": "{read} von {total} gelesen",
+      "sortIssueNumber": "Ausgabennummer"
+    },
+    "dates": {
+      "title": "Erscheinungsdaten",
+      "summary": "{name} · {count, plural, one {# Ausgabe} other {# Ausgaben}} · {undated, plural, =0 {alle mit Datum} one {# ohne Datum} other {# ohne Datum}}",
+      "empty": "Diese Zeitschrift hat keine Ausgaben, die bearbeitet werden können.",
+      "saved": "{count, plural, one {# Ausgabe aktualisiert} other {# Ausgaben aktualisiert}}",
+      "savedAnswer": "Antwort gespeichert",
+      "skipped": "{count, plural, one {# Ausgabe ist gesperrt und blieb unverändert.} other {# Ausgaben sind gesperrt und blieben unverändert.}}",
+      "question": {
+        "label": "Auswertung von {example}",
+        "endLike": "{count, plural, one {# Name endet so: {example}} other {# Namen enden so: {example}}}",
+        "lookLike": "{count, plural, one {# Name sieht so aus: {example}} other {# Namen sehen so aus: {example}}}",
+        "storedLike": "Namen, die so aussehen: {example}",
+        "meaning": "Was bedeutet die {number}?",
+        "whichMonth": "Welche Zahl ist der Monat?",
+        "change": "Ändern",
+        "filled": "{count, plural, one {# Datum ergänzt.} other {# Datumsangaben ergänzt.}}",
+        "future": "Neue Dateien dieser Zeitschrift werden auf dieselbe Weise ausgewertet.",
+        "reread": "Datumsangaben, die aus diesen Namen ermittelt wurden, ändern sich beim Speichern.",
+        "either": "{first} oder {second}",
+        "numberOfYear": "{number} im Jahr {year}",
+        "answers": {
+          "month": "Ein Monat",
+          "issue": "Eine Ausgabennummer",
+          "months": "Ein zweiter Monat",
+          "day": "Ein Tag",
+          "monthFirst": "Die erste",
+          "dayFirst": "Die zweite"
+        },
+        "readAs": {
+          "month": "Als Monate auswerten.",
+          "issue": "Als Ausgabennummern auswerten.",
+          "months": "Als Doppelausgaben auswerten.",
+          "day": "Als Tage auswerten.",
+          "monthFirst": "Mit dem Monat zuerst auswerten.",
+          "dayFirst": "Mit dem Tag zuerst auswerten."
+        },
+        "lookLikeMinimum": "{count, plural, one {Mindestens # Name sieht so aus: {example}} other {Mindestens # Namen sehen so aus: {example}}}",
+        "filledMinimum": "{count, plural, one {Mindestens # Datum ergänzt.} other {Mindestens # Datumsangaben ergänzt.}}"
+      },
+      "offer": {
+        "some": "{count, plural, one {# Name enthält ein Datum, das noch nicht verwendet wird.} other {# Namen enthalten ein Datum, das noch nicht verwendet wird.}}",
+        "unknown": "Einige Namen enthalten ein Datum, das noch nicht verwendet wird.",
+        "use": "Diese Datumsangaben verwenden",
+        "useDate": "{date} verwenden",
+        "useOf": "{date} für {file} verwenden",
+        "inName": "{date}, aus dem Namen"
+      },
+      "tabs": {
+        "label": "Anzeigen",
+        "undated": "Ohne Datum",
+        "all": "Alle",
+        "select": "Auswählen"
+      },
+      "fill": {
+        "label": "Datumsangaben der ausgewählten Ausgaben der Reihe nach ergänzen",
+        "hint": "Wählen Sie Ausgaben aus, um ihre Datumsangaben der Reihe nach zu ergänzen",
+        "selected": "{count, plural, one {# ausgewählt} other {# ausgewählt}}",
+        "from": "ab",
+        "every": "im Abstand von",
+        "to": "bis",
+        "start": "Erstes Datum",
+        "startLabel": "Datum der ersten ausgewählten Ausgabe",
+        "intervalLabel": "Zeitraum zwischen zwei Ausgaben",
+        "fill": "{range} ergänzen",
+        "fillDates": "Datumsangaben ergänzen",
+        "loading": "{done} von {total} werden geladen",
+        "tooFar": "Das letzte Datum läge zu weit in der Zukunft.",
+        "interval": {
+          "day": "einem Tag",
+          "week": "einer Woche",
+          "twoWeeks": "zwei Wochen",
+          "month": "einem Monat",
+          "twoMonths": "zwei Monaten",
+          "quarter": "einem Quartal",
+          "year": "einem Jahr"
+        }
+      },
+      "table": {
+        "file": "Datei",
+        "date": "Datum",
+        "number": "Nummer",
+        "label": "Name auf dem Cover",
+        "special": "Sonderausgabe",
+        "volume": "Jg. {volume} Nr",
+        "addDate": "Datum hinzufügen",
+        "noDateYet": "Noch kein Datum",
+        "select": "{file} auswählen",
+        "selectAll": "Alle {count} auswählen",
+        "clear": "Auswahl aufheben",
+        "dateOf": "Datum von {file}",
+        "numberOf": "Nummer von {file}",
+        "labelOf": "Name auf dem Cover von {file}",
+        "isSpecial": "{file} ist eine Sonderausgabe"
+      },
+      "locked": {
+        "date": "Das Datum ist gesperrt. Entsperren Sie es auf der Seite der Ausgabe, um es hier zu ändern.",
+        "number": "Die Nummer ist gesperrt. Entsperren Sie sie auf der Seite der Ausgabe, um sie hier zu ändern.",
+        "short": "Gesperrt"
+      },
+      "errors": {
+        "date": "Dieses Datum wird nicht erkannt. Geben Sie es etwa als {month} oder {day} ein.",
+        "between": "Das könnte {first} oder {second} sein. Schreiben Sie den Monat als Wort aus.",
+        "number": "Diese Nummer wird nicht erkannt. Geben Sie sie etwa als 57 oder 7-8 ein.",
+        "dateShort": "Dieses Datum wird nicht erkannt.",
+        "numberShort": "Diese Nummer wird nicht erkannt."
+      },
+      "editor": {
+        "back": "Zurück zur Liste",
+        "done": "Fertig"
+      },
+      "foot": {
+        "waiting": "{count, plural, one {# Ausgabe bleibt unter „Ohne Datum“, bis sie ein Datum erhält.} other {# Ausgaben bleiben unter „Ohne Datum“, bis sie ein Datum erhalten.}}",
+        "complete": "Jede Ausgabe hat ein Datum.",
+        "ready": "{count, plural, one {# Datum bereit zum Speichern.} other {# Datumsangaben bereit zum Speichern.}}",
+        "readyOthers": "{count, plural, one {# Änderung bereit zum Speichern.} other {# Änderungen bereit zum Speichern.}}",
+        "readyBoth": "{dates, plural, one {# Datum} other {# Datumsangaben}} und {others, plural, one {# weitere Änderung} other {# weitere Änderungen}} bereit zum Speichern.",
+        "readyAnswer": "Die neue Antwort ist bereit zum Speichern.",
+        "left": "{count, plural, one {# noch ohne Datum; sie bleibt unter „Ohne Datum“.} other {# noch ohne Datum; sie bleiben unter „Ohne Datum“.}}",
+        "unreadable": "{count, plural, one {# Eintrag wird nicht erkannt.} other {# Einträge werden nicht erkannt.}}",
+        "unreadableHint": "Geben Sie Datumsangaben etwa als {month} oder {day} ein.",
+        "show": "Anzeigen",
+        "saveDates": "{count, plural, one {# Datum speichern} other {# Datumsangaben speichern}}",
+        "saveChanges": "{count, plural, one {# Änderung speichern} other {# Änderungen speichern}}",
+        "saving": "{done} von {total} werden gespeichert",
+        "stop": "Anhalten",
+        "readyMinimum": "{count, plural, one {Mindestens # Datum bereit zum Speichern.} other {Mindestens # Datumsangaben bereit zum Speichern.}}"
+      },
+      "failure": {
+        "open": "Die Ausgaben konnten nicht geladen werden.",
+        "load": "Einige Ausgaben konnten nicht geladen werden.",
+        "save": "Die Datumsangaben konnten nicht gespeichert werden. Alle Eingaben sind noch vorhanden.",
+        "gone": "Einige dieser Ausgaben gehören nicht mehr zu dieser Zeitschrift.",
+        "reload": "Liste neu laden",
+        "lost": "{count, plural, one {# Änderung wurde verworfen, weil die Ausgabe nicht mehr vorhanden ist.} other {# Änderungen wurden verworfen, weil die Ausgaben nicht mehr vorhanden sind.}}"
+      },
+      "discard": {
+        "title": "Diese Datumsangaben verwerfen?",
+        "description": "Die hier eingegebenen Datumsangaben und Antworten wurden nicht gespeichert.",
+        "confirm": "Verwerfen",
+        "keep": "Weiter bearbeiten"
+      }
+    }
+  },
+  "audioPlayer": {
+    "untitled": "Ohne Titel",
+    "loading": "Hörbuch wird geladen",
+    "nowPlaying": "Läuft gerade",
+    "minimize": "In die Playerleiste minimieren",
+    "coverOf": "Cover von {title}",
+    "byline": {
+      "authorsNarrators": "{authors} · Gesprochen von {narrators}",
+      "narrators": "Gesprochen von {narrators}",
+      "series": "Reihe {series}"
+    },
+    "peek": {
+      "start": "Anhören"
+    },
+    "controls": {
+      "play": "Abspielen",
+      "pause": "Pause",
+      "skipBack": "{seconds, plural, one {# Sekunde zurück} other {# Sekunden zurück}}",
+      "skipForward": "{seconds, plural, one {# Sekunde vor} other {# Sekunden vor}}",
+      "previousChapter": "Vorheriges Kapitel",
+      "nextChapter": "Nächstes Kapitel",
+      "previousTrack": "Vorheriger Titel",
+      "nextTrack": "Nächster Titel"
+    },
+    "progress": {
+      "label": "Fortschritt",
+      "chapterPosition": "Position in {chapter}",
+      "bookPosition": "Position im Buch",
+      "of": "{position} von {total}",
+      "remaining": "-{time}",
+      "bookWhere": "{position} von {total} · {percent}",
+      "left": "Noch {time}",
+      "leftWithFinish": "Noch {time} · fertig etwa am {date}",
+      "leftAtSpeed": "Noch {time} bei {speed}",
+      "hoverChapter": "{time} · {chapter}"
+    },
+    "time": {
+      "hoursMinutes": "{hours} Std. {minutes} Min",
+      "minutes": "{minutes} Min"
+    },
+    "speed": {
+      "value": "{speed}x",
+      "title": "Wiedergabegeschwindigkeit",
+      "label": "Tempo",
+      "trigger": "Wiedergabegeschwindigkeit {speed}",
+      "thisBook": "Für dieses Buch",
+      "slower": "Langsamer",
+      "faster": "Schneller",
+      "useForAll": "Für alle Bücher verwenden"
+    },
+    "sleep": {
+      "title": "Sleep-Timer",
+      "label": "Timer",
+      "triggerOff": "Sleep-Timer",
+      "triggerOn": "Sleep-Timer: {status}",
+      "stopsIn": "Stoppt in {time}",
+      "stopsAfterChapters": "{count, plural, one {Stoppt am Ende dieses Kapitels, in {time}} other {Stoppt nach # Kapiteln, in {time}}}",
+      "shortChapters": "{count, plural, one {Kapitelende} other {# Kapitel}}",
+      "extend": "+{minutes} Min",
+      "off": "Ausschalten",
+      "after": "Stoppen nach",
+      "minutesShort": "{minutes} Min",
+      "customLabel": "Minuten",
+      "customPlaceholder": "Andere Dauer in Minuten",
+      "set": "Festlegen",
+      "atEnd": "Stoppen am Ende von",
+      "chapters": "{count, plural, one {diesem Kapitel} other {# Kapiteln}}",
+      "hint": "Am Ende wird der Ton ausgeblendet. Pausen werden nicht mitgezählt."
+    },
+    "volume": {
+      "label": "Lautstärke",
+      "mute": "Stummschalten",
+      "unmute": "Stummschaltung aufheben"
+    },
+    "remote": {
+      "cast": "Auf ein Gerät streamen",
+      "casting": "Streamen: Gerät auswählen",
+      "airplay": "AirPlay"
+    },
+    "settings": {
+      "title": "Player-Einstellungen",
+      "more": "Mehr",
+      "seconds": "{seconds} s",
+      "skipBack": "Zurückspringen",
+      "skipForward": "Vorspringen",
+      "bookDetails": "Buchdetails",
+      "allSettings": "Alle Audioeinstellungen",
+      "closePlayer": "Player schließen"
+    },
+    "panel": {
+      "label": "Kapitel, Lesezeichen und Als Nächstes",
+      "chapters": "Kapitel",
+      "bookmarks": "Lesezeichen",
+      "upNext": "Als Nächstes"
+    },
+    "chapters": {
+      "search": "Kapitel durchsuchen",
+      "summary": "{count, plural, one {# Kapitel} other {# Kapitel}} · {length}",
+      "summaryWithFinish": "{count, plural, one {# Kapitel} other {# Kapitel}} · {length} · bei Ihrem Tempo fertig etwa am {date}",
+      "starts": "Beginnt bei {time}",
+      "played": "Gehört",
+      "none": "Dieses Buch hat keine Kapitel.",
+      "noMatch": "Keine passenden Kapitel."
+    },
+    "bookmarks": {
+      "add": "Lesezeichen hinzufügen",
+      "added": "Lesezeichen bei {time} hinzugefügt",
+      "addNote": "Notiz hinzufügen",
+      "addFailed": "Das Lesezeichen konnte nicht hinzugefügt werden.",
+      "defaultTitle": "{chapter} bei {time}",
+      "empty": "Noch keine Lesezeichen",
+      "emptyHint": "Drücken Sie B oder die Lesezeichen-Schaltfläche, um eine Stelle zu markieren.",
+      "jump": "Zu {title}, {time} springen",
+      "actions": "Aktionen für {title}",
+      "edit": "Bearbeiten",
+      "editTitle": "Lesezeichen bearbeiten",
+      "at": "Bei {time}",
+      "name": "Name",
+      "note": "Notiz",
+      "deleted": "Lesezeichen gelöscht",
+      "deleteFailed": "Das Lesezeichen konnte nicht gelöscht werden.",
+      "saveFailed": "Das Lesezeichen konnte nicht gespeichert werden."
+    },
+    "upNext": {
+      "empty": "Als Nächstes ist nichts geplant",
+      "emptyHint": "Fügen Sie Hörbücher über ihr Menü hinzu, um sie nach diesem zu hören.",
+      "emptySeries": "Wenn dieses Buch endet, wird das nächste Buch aus {series} abgespielt.",
+      "thenSeries": "Wird in dieser Reihenfolge abgespielt, danach das nächste Buch aus {series}.",
+      "order": "Wird in dieser Reihenfolge abgespielt.",
+      "playsNext": "Wird als Nächstes abgespielt",
+      "actions": "Aktionen für {title}",
+      "playNow": "Jetzt abspielen",
+      "moveToTop": "An den Anfang verschieben",
+      "moveUp": "Nach oben",
+      "moveDown": "Nach unten",
+      "remove": "{title} aus „Als Nächstes“ entfernen",
+      "detail": "{author} · {length}",
+      "failed": "„Als Nächstes“ konnte nicht aktualisiert werden.",
+      "add": "Zu „Als Nächstes“ hinzufügen",
+      "addNext": "Als Nächstes abspielen",
+      "added": "Zu „Als Nächstes“ hinzugefügt",
+      "addedNext": "Wird als Nächstes abgespielt",
+      "inQueue": "Aus „Als Nächstes“ entfernen",
+      "removed": "Aus „Als Nächstes“ entfernt"
+    },
+    "dock": {
+      "label": "Hörbuch-Player",
+      "subtitle": "{chapter} · noch {time}",
+      "error": "Wiedergabe angehalten",
+      "open": "Player für {title} öffnen",
+      "openShort": "Player öffnen",
+      "upNext": "{count, plural, =0 {Als Nächstes, leer} one {Als Nächstes, # Buch} other {Als Nächstes, # Bücher}}"
+    },
+    "end": {
+      "label": "Ende des Buchs",
+      "finished": "Beendet",
+      "countdown": "{seconds, plural, one {Nächstes Buch in # Sekunde} other {Nächstes Buch in # Sekunden}}",
+      "upNext": "Als Nächstes",
+      "nextInSeries": "Als Nächstes in der Reihe",
+      "nothingNext": "Das war das Ende des Buchs.",
+      "playNow": "Jetzt abspielen"
+    },
+    "handoff": {
+      "label": "Wiedergabe auf einem anderen Gerät",
+      "question": "Ab {time} weiterhören, wo Sie {where} aufgehört haben?",
+      "inApp": "in der BookOrbit-App",
+      "inBrowser": "in einem anderen Browser",
+      "elsewhere": "auf einem anderen Gerät",
+      "jump": "Dorthin springen",
+      "stay": "Hier bleiben"
+    },
+    "jump": {
+      "moved": "Von {from} zu {to} gesprungen"
+    },
+    "errors": {
+      "load": "Das Hörbuch konnte nicht geladen werden.",
+      "noAudio": "Dieses Buch hat keine Audiodateien.",
+      "unsupported": "Dieser Browser kann {format}-Audio nicht abspielen. Ein anderer Browser kann es möglicherweise.",
+      "playback": "Die Wiedergabe wurde angehalten, weil das Audio nicht geladen werden konnte.",
+      "retry": "Erneut versuchen"
+    },
+    "shortcuts": {
+      "title": "Tastenkürzel",
+      "description": "Diese Tasten funktionieren, solange der Player geöffnet ist.",
+      "hint": "Leertaste Wiedergabe · J und L springen · [ ] Kapitel · ? alle Tastenkürzel",
+      "keySpace": "Leertaste",
+      "keyEsc": "Esc",
+      "playPause": "Abspielen oder pausieren",
+      "back": "Zurückspringen",
+      "forward": "Vorspringen",
+      "previousChapter": "Vorheriges Kapitel",
+      "nextChapter": "Nächstes Kapitel",
+      "volume": "Lauter oder leiser",
+      "mute": "Stummschalten",
+      "bookmark": "Lesezeichen hinzufügen",
+      "speed": "Langsamer oder schneller",
+      "jump": "Im Kapitel springen, 0 % bis 90 %",
+      "minimize": "Player minimieren",
+      "help": "Tastenkürzel anzeigen"
+    }
   }
 }

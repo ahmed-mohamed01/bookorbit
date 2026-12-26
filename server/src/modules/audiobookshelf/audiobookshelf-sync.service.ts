@@ -13,6 +13,7 @@ import { AudiobookshelfReadingAttemptService } from '../user-book-status/audiobo
 import { UserBookStatusService } from '../user-book-status/user-book-status.service';
 import { AudiobookshelfApiError, AudiobookshelfClientService, type AbsMediaProgress } from './audiobookshelf-client.service';
 import { AudiobookshelfMatchService } from './audiobookshelf-match.service';
+import { precedesUndoneRead } from './audiobookshelf-read-undo.participant';
 import { AudiobookshelfRepository, type AbsFirstReadGate } from './audiobookshelf.repository';
 import { AudiobookshelfProgressPushService, isWithinAbsDurationTolerance } from './audiobookshelf-progress-push.service';
 import { AudiobookshelfSessionsService } from './audiobookshelf-sessions.service';
@@ -262,12 +263,14 @@ export class AudiobookshelfSyncService {
 
       for (const { mp, state, bookId, statusDue, positionDue } of dueBooks) {
         try {
+          const undoneAt = await this.repo.findReadUndoneAt(user.id, state.absLibraryItemId);
+          const undone = precedesUndoneRead(mp, undoneAt);
           const outcome = await this.applyProgressToBook(
             user,
             bookId,
             mp,
             timeZone,
-            { status: statusDue, position: positionDue },
+            { status: statusDue && !undone, position: positionDue && !(undone && mp.isFinished), undoneAt: undoneAt ?? undefined },
             state.lastSyncedProgressAt,
             settings.pushPosition,
             preload,
@@ -403,7 +406,7 @@ export class AudiobookshelfSyncService {
     bookId: number,
     mp: AbsMediaProgress,
     timeZone: string,
-    due: { status: boolean; position: boolean },
+    due: { status: boolean; position: boolean; undoneAt?: number },
     positionSyncedProgressAt: Date | null,
     pushPosition: boolean,
     preload: AbsSyncPreload,
@@ -450,6 +453,7 @@ export class AudiobookshelfSyncService {
         endedOn,
         occurredOn: msToDateKey(mp.lastUpdate, timeZone) ?? undefined,
         timeZone,
+        undoneAt: due.undoneAt,
       });
 
       // A finish only heard again leaves the book read; making it a reread would open the empty read

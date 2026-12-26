@@ -2,6 +2,7 @@ import type { StoryGuideEstimate, StoryGuideStatus } from '@bookorbit/types'
 
 import { i18n } from '@/i18n'
 import { formatDate, formatLanguageName, formatNumber, formatPercent } from '@/i18n/formatters'
+import { buildsStartTime } from '@/features/ai/lib/ai-hours'
 import { storyGuideDollars, storyGuideEstimateLine, storyGuideNoticeSentence, storyGuidePhaseText, storyGuideReadyLine } from './story-guide-copy'
 import {
   storyGuideFraction,
@@ -157,6 +158,8 @@ export function storyGuideNoticeShort(notice: StoryGuideNotice): string | null {
       return t('book.detail.storyGuide.card.reasons.pausedUser')
     case 'lowCoverage':
       return t('book.detail.storyGuide.card.reasons.lowCoverage')
+    case 'thinkingLimit':
+      return t('book.detail.storyGuide.card.reasons.thinkingLimit')
     case 'requester':
       return t('book.detail.storyGuide.card.reasons.requester')
     case 'sourceChanged':
@@ -310,13 +313,19 @@ export function storyGuideCardView({ presentation, status, reader, now = new Dat
     : undefined
   if (job && jobRow) {
     if (jobRow.kind === 'waiting') {
+      const startTime = buildsStartTime(jobRow.startsAt, now)
+      const held = startTime ? t('book.detail.storyGuide.waitingForHours', { time: startTime }) : null
       if (jobRow.title === 'storyGuide') {
         return view({
           state: 'waiting',
           tone: 'primary',
           icon: 'clock',
-          line:
-            jobRow.ahead !== null ? t('book.detail.storyGuide.card.queuedAhead', { count: jobRow.ahead }) : t('book.detail.storyGuide.card.queued'),
+          line: startTime
+            ? t('book.detail.storyGuide.card.queuedUntil', { time: startTime })
+            : jobRow.ahead !== null
+              ? t('book.detail.storyGuide.card.queuedAhead', { count: jobRow.ahead })
+              : t('book.detail.storyGuide.card.queued'),
+          detail: held,
         })
       }
       return view({
@@ -326,7 +335,7 @@ export function storyGuideCardView({ presentation, status, reader, now = new Dat
         pip,
         dot: 'ready',
         line: t(jobRow.title === 'updating' ? 'book.detail.storyGuide.card.updateQueued' : 'book.detail.storyGuide.card.rebuildQueued'),
-        detail: jobRow.ahead !== null ? t('book.detail.storyGuide.ahead', { count: jobRow.ahead }) : null,
+        detail: held ?? (jobRow.ahead !== null ? t('book.detail.storyGuide.ahead', { count: jobRow.ahead }) : null),
         strip: counts,
       })
     }

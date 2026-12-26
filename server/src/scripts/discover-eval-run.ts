@@ -1,16 +1,16 @@
-import { indexAwardMentions } from '../modules/discover/awards/award-mentions.service';
-import type { AwardCatalogYear } from '../modules/discover/awards/award-year';
-import { AWARDS } from '../modules/discover/awards/award.config';
-import { DiscoverBuilderService } from '../modules/discover/discover-builder.service';
-import type { DiscoverTitlesService } from '../modules/discover/discover-titles.service';
-import type { StoredList } from '../modules/discover/lists/list-store.repository';
-import { bookLane, FICTION_CATEGORIES, NONFICTION_CATEGORIES } from '../modules/discover/pipeline/genre-lane';
-import { comparePicks, type BuiltSection } from '../modules/discover/pipeline/pick-scoring';
-import { knownBooks, type ReadingRow } from '../modules/discover/pipeline/seed-selection';
-import { sameWork, seriesToken, type WorkRef } from '../modules/discover/pipeline/work-identity';
-import { normalizeDiscoverAsin, type AudibleSimilarClient, type DiscoverTitle } from '../modules/discover/providers/audible-similar.client';
-import type { GoodreadsSimilarService } from '../modules/discover/providers/goodreads-similar.client';
-import { DiscoverSourceError } from '../modules/discover/providers/discover-source';
+import { indexAwardMentions } from '../modules/recommendations/awards/award-mentions.service';
+import type { AwardCatalogYear } from '../modules/recommendations/awards/award-year';
+import { AWARDS } from '../modules/recommendations/awards/award.config';
+import { DiscoverBuilderService } from '../modules/recommendations/discover-builder.service';
+import type { DiscoverTitlesService } from '../modules/recommendations/discover-titles.service';
+import type { StoredList } from '../modules/recommendations/lists/list-store.repository';
+import { bookLane, FICTION_CATEGORIES, NONFICTION_CATEGORIES } from '../modules/recommendations/pipeline/genre-lane';
+import { comparePicks, type BuiltSection } from '../modules/recommendations/pipeline/pick-scoring';
+import { knownBooks, type ReadingRow } from '../modules/recommendations/pipeline/seed-selection';
+import { sameWork, seriesToken, type WorkRef } from '../modules/recommendations/pipeline/work-identity';
+import { normalizeDiscoverAsin, type AudibleSimilarClient, type DiscoverTitle } from '../modules/recommendations/providers/audible-similar.client';
+import type { GoodreadsSimilarService } from '../modules/recommendations/providers/goodreads-similar.client';
+import { DiscoverSourceError } from '../modules/recommendations/providers/discover-source';
 import {
   FOLD_DAYS,
   foldCut,

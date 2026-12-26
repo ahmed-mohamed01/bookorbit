@@ -1,8 +1,8 @@
 import type { DiscoverLane } from '@bookorbit/types';
 
-import { readingGroups, type ReadingRow } from '../modules/discover/pipeline/seed-selection';
-import { authorToken, sameWork, seriesToken, type WorkRef } from '../modules/discover/pipeline/work-identity';
-import { normalizeDiscoverAsin, type DiscoverTitle } from '../modules/discover/providers/audible-similar.client';
+import { readingGroups, type ReadingRow } from '../modules/recommendations/pipeline/seed-selection';
+import { authorToken, sameWork, seriesToken, type WorkRef } from '../modules/recommendations/pipeline/work-identity';
+import { normalizeDiscoverAsin, type DiscoverTitle } from '../modules/recommendations/providers/audible-similar.client';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const FOLD_DAYS = 90;

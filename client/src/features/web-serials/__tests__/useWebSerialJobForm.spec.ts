@@ -8,9 +8,13 @@ import { job, mangaDetail, novelDetail, unit } from './fixtures'
 const state = vi.hoisted(() => ({
   createSerialJob: vi.fn<(input: unknown) => Promise<unknown>>(),
   fetchCapabilities: vi.fn<() => Promise<unknown>>(),
+  isSuperuser: { value: false },
 }))
 
 vi.mock('../api/webSerials', () => ({ createSerialJob: state.createSerialJob, fetchCapabilities: state.fetchCapabilities }))
+vi.mock('@/features/auth/composables/usePermissions', () => ({
+  usePermissions: () => ({ hasPermission: () => true, isSuperuser: state.isSuperuser }),
+}))
 vi.mock('@/features/library/composables/useLibraries', async () => {
   const { ref: makeRef } = await import('vue')
   const libraries = makeRef([
@@ -31,7 +35,7 @@ vi.mock('@/features/library/composables/useLibraries', async () => {
 })
 
 import { WebSerialApiError } from '../api/http'
-import { acceptsKind, canAddToLibrary, useWebSerialJobForm } from '../composables/useWebSerialJobForm'
+import { acceptsKind, useWebSerialJobForm } from '../composables/useWebSerialJobForm'
 
 function setup(detail: WebSerialSeriesDetail | null, userId: number | null = 7) {
   const detailRef = ref<WebSerialSeriesDetail | null>(detail)
@@ -40,6 +44,7 @@ function setup(detail: WebSerialSeriesDetail | null, userId: number | null = 7) 
 
 beforeEach(() => {
   vi.clearAllMocks()
+  state.isSuperuser.value = false
   state.fetchCapabilities.mockResolvedValue(null)
   window.localStorage.clear()
 })
@@ -48,8 +53,12 @@ describe('useWebSerialJobForm', () => {
   it('offers only libraries the user can add to', () => {
     const { form } = setup(mangaDetail())
     expect(form.libraries.value.map((library) => library.id)).toEqual([1, 3])
-    expect(canAddToLibrary({ accessLevel: 'viewer' })).toBe(false)
-    expect(canAddToLibrary({ accessLevel: null })).toBe(true)
+  })
+
+  it('offers a superuser every library that takes the format', () => {
+    state.isSuperuser.value = true
+    const { form } = setup(mangaDetail())
+    expect(form.libraries.value.map((library) => library.id)).toEqual([1, 2, 3])
   })
 
   it('preselects the first library and its first folder', () => {

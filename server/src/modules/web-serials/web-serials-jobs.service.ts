@@ -91,7 +91,7 @@ export class WebSerialJobsService {
       );
     }
 
-    await this.libraryService.verifyAccess(user, input.libraryId);
+    await this.libraryService.verifyAccessLevel(user, input.libraryId, 'editor');
     await this.assertLibraryAcceptsKind(kind, input.libraryId);
     await this.importer.assertDestinationWritable(input.libraryId);
     const config = await this.engines.requireConfig(kind);
@@ -197,7 +197,7 @@ export class WebSerialJobsService {
   }
 
   async retryJob(id: number, user: RequestUser): Promise<WebSerialJob> {
-    const job = await this.getAccessibleJob(id, user);
+    const job = await this.getStartableJob(id, user);
     await this.assertRoomToRequeue(job);
     const requeued = await this.repo.withUserJobQuota(job.userId, MAX_ACTIVE_JOBS_PER_USER, tooManyJobs, (repo) => repo.requeueForRetry(id));
     if (!requeued)
@@ -227,7 +227,7 @@ export class WebSerialJobsService {
   /** Jobs paused before paused ones counted towards the cap can exceed it; such a job waits until others finish. */
   async resumeJob(id: number, user: RequestUser): Promise<WebSerialJob> {
     const startedAt = Date.now();
-    const job = await this.getAccessibleJob(id, user);
+    const job = await this.getStartableJob(id, user);
     if (job.status === 'paused' && (await this.repo.countActiveJobs(job.userId)) >= MAX_ACTIVE_JOBS_PER_USER) throw tooManyJobs();
     const resumed = await this.repo.withUserJobQuota(
       job.userId,
@@ -294,7 +294,7 @@ export class WebSerialJobsService {
 
   async retryItem(jobId: number, itemId: number, user: RequestUser): Promise<WebSerialJobDetail> {
     const startedAt = Date.now();
-    const job = await this.getAccessibleJob(jobId, user);
+    const job = await this.getStartableJob(jobId, user);
     if (job.status === 'cancelled')
       throw new ConflictException(
         codedError('This download was cancelled. Start it again to download the chapters.', WebSerialErrorCode.JobCancelled),
@@ -380,6 +380,13 @@ export class WebSerialJobsService {
     if (!job) throw new NotFoundException(codedError('Download not found', WebSerialErrorCode.JobNotFound));
     if (job.userId !== user.id && !isWebSerialsAdmin(user))
       throw new ForbiddenException(codedError('This download belongs to another user', WebSerialErrorCode.JobForbidden));
+    return job;
+  }
+
+  /** A job this user may set going again. Its books are filed for its owner, so it is the owner's access that counts. */
+  async getStartableJob(id: number, user: RequestUser): Promise<WebSerialJobWithLibrary> {
+    const job = await this.getAccessibleJob(id, user);
+    await this.importer.assertOwnerMayFile(job.userId, job.targetLibraryId);
     return job;
   }
 

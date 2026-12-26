@@ -1,467 +1,433 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import {
-  Permission,
-  type DiscoverAwardsResponse,
-  type DiscoverAwardYearsResponse,
-  type DiscoverPersonalState,
+  isContentFilterEmpty,
   type DiscoverResponse,
-  type DiscoverSection,
-  type DiscoverSource,
-  type DiscoverSectionKind,
+  type DiscoverSuggestion,
+  type DiscoveryConfig,
+  type DiscoveryDismissal,
+  type DiscoveryExcludedSeed,
+  type DiscoveryHiddenPage,
+  type DiscoveryMute,
+  type DiscoveryMuteChange,
+  type DiscoverySave,
+  type DiscoverySavedCount,
+  type DiscoverySavedPage,
+  type DiscoverySeedExclusion,
+  type DiscoverySource,
+  type DiscoveryStatus,
 } from '@bookorbit/types';
-
 import type { RequestUser } from '../../common/types/request-user';
-import { PermissionService } from '../../common/services/permission.service';
-import { chunk } from '../../common/utils/batch.utils';
-import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
-import { ProviderConfigService } from '../metadata-preferences/provider-config.service';
-import { AwardCatalogService } from './awards/award-catalog.service';
-import { AwardMentionsService, type MentionLookup } from './awards/award-mentions.service';
-import { AwardStoreRepository } from './awards/award-store.repository';
-import { AWARDS, type AwardId } from './awards/award.config';
-import type { BrowseHeaderDraft } from './browse/browse-header';
-import { DiscoverLearningRepository, type LearnedEvent } from './discover-learning.repository';
-import { ListStoreRepository } from './lists/list-store.repository';
-import { listDismissed, listRows, listTitle, rawItem } from './lists/list-ranking';
-import { dismissalFilter, type DismissedWork } from './pipeline/dismissed-work';
-import { likedFilter } from './pipeline/liked-work';
-import { isShowable, primarySeries } from './pipeline/pick-filter';
-import { DiscoverOwnershipService } from './discover-ownership.service';
-import { DiscoverStoreRepository } from './discover-store.repository';
+import { discoveryWorkKey } from '../../common/text-match/discovery-work';
+import { normalizeTitleText } from '../../common/text-match/title-match';
+import { mapWithConcurrency } from '../../common/utils/batch.utils';
+import { BookService } from '../book/book.service';
+import { CollectionService } from '../collection/collection.service';
+import { DashboardService } from '../dashboard/dashboard.service';
+import { LibraryService } from '../library/library.service';
+import { AudibleDiscoveryService } from '../metadata-fetch/audible-discovery.service';
+import type { DiscoveryLookup, DiscoverySourceService } from '../metadata-fetch/discovery-source';
+import { GoodreadsDiscoveryService } from '../metadata-fetch/goodreads-discovery.service';
+import { AppSettingsService } from '../app-settings/app-settings.service';
+import { SmartScopeService } from '../smart-scope/smart-scope.service';
+import { coverSourceUrl } from './discover-covers';
+import { DiscoverRepository } from './discover.repository';
+import { restoreWork, storeWork } from './discover-works';
+import type { StoredDiscoveryWork } from '../../db/schema';
 import {
-  DISCOVER_LIKE_BUILD_DELAY_MS,
-  DISCOVER_MAX_BUILD_AGE_MS,
-  FIRST_SERIES_INDEX,
-  MAX_PICKS_PER_SECTION,
-  MIN_BECAUSE_PICKS,
-  MIN_FOR_YOU_PICKS,
-  MIN_LANE_PICKS,
-  MIN_LIST_PICKS,
-} from './discover.constants';
-import { normalizeDiscoverAsin } from './providers/audible-similar.client';
-import { toBuiltItem, type BuiltItem, type BuiltSection } from './pipeline/pick-scoring';
-import { sameWork, workKey } from './pipeline/work-identity';
+  authorSeeds,
+  byRelease,
+  dashboardSeeds,
+  isRelease,
+  marketplaceLanguage,
+  rankSuggestions,
+  selectSeeds,
+  type Answer,
+  type Seed,
+} from './discover-ranking';
+import { ownedKey, type DiscoveryBook } from './discover.repository';
 
-type DiscoverApiStore = Pick<
-  DiscoverStoreRepository,
-  'getState' | 'markViewed' | 'markDue' | 'requestBuild' | 'dismissals' | 'addDismissal' | 'removeDismissal' | 'likes' | 'addLike' | 'removeLike'
->;
-type AudibleConfigReader = { getConfig(): Promise<{ audible: { enabled: boolean } }> };
+function workHash(key: string) {
+  return createHash('sha256').update(key).digest('hex');
+}
 
-/** How long a restricted reader's checked works are reused, so paging and searching do not check every shelf again. */
-export const VISIBILITY_TTL_MS = 5 * 60_000;
-const VISIBILITY_READERS = 200;
+const PAGE = 50;
+/** Saved books checked against the library at a time when only their number is wanted. */
+const COUNT_BATCH = 500;
+/** Books read from a collection or smart scope before the most varied dozen are kept as seeds. */
+const SEED_POOL = 48;
+/** How far back Coming soon still shows a release. */
+const RECENT_DAYS = 60;
 
-const MIN_ITEMS: Record<DiscoverSectionKind, number> = {
-  for_you: MIN_FOR_YOU_PICKS,
-  because_you_read: MIN_BECAUSE_PICKS,
-  genre: MIN_LANE_PICKS,
-  list: MIN_LIST_PICKS,
-  award: 1,
+function dateKey(date: Date) {
+  return date.toISOString().slice(0, 10);
+}
+
+/** One spelling for a muted name, so "Brandon Sanderson" and "brandon sanderson." are one mute. */
+function muteKey(name: string) {
+  return normalizeTitleText(name).slice(0, 500);
+}
+
+function isMuted(item: DiscoverSuggestion, mutes: Array<DiscoveryMute & { key: string }>) {
+  if (!mutes.length) return false;
+  const authors = new Set(item.authors.map(muteKey));
+  const series = item.seriesName ? muteKey(item.seriesName) : '';
+  return mutes.some((mute) => (mute.kind === 'author' ? authors.has(mute.key) : !!series && mute.key === series));
+}
+
+/** One seed asked of one site. `bit` is its place in the continuation cursor. */
+type Task = {
+  seed: Seed;
+  source: DiscoverySourceService;
+  bit: number;
+  lookup: (cacheOnly: boolean, signal: AbortSignal) => Promise<DiscoveryLookup>;
 };
 
-function annotationKey(item: Pick<BuiltItem, 'workKey' | 'audibleId'>): string {
-  return `${item.workKey}:${item.audibleId ?? ''}`;
-}
-
-function asBuiltSection({ id, kind, title, subtitle, sourceUrl, items }: BrowseHeaderDraft): BuiltSection {
-  return { id, kind: kind === 'highly_recommended' ? 'award' : kind, title, subtitle, sourceUrl, items };
-}
+/** What one request gathered: the answers, and what is left for "More". */
+type Gathered = { answers: Answer[]; failed: boolean; nextCursor?: string; retryAfterSeconds?: number };
 
 @Injectable()
 export class DiscoverService {
-  private readonly logger = new Logger(DiscoverService.name);
-  private readonly visibility = new Map<string, { at: number; checked: Map<string, boolean> }>();
-
   constructor(
-    @Inject(DiscoverStoreRepository) private readonly store: DiscoverApiStore,
-    @Inject(ProviderConfigService) private readonly providerConfig: AudibleConfigReader,
-    @Inject(DiscoverOwnershipService) private readonly ownership: Pick<DiscoverOwnershipService, 'annotate' | 'isRestricted' | 'visibleWorks'>,
-    @Inject(AwardStoreRepository) private readonly awards: Pick<AwardStoreRepository, 'current'>,
-    @Inject(AwardCatalogService) private readonly catalog: Pick<AwardCatalogService, 'list' | 'years'>,
-    @Inject(AwardMentionsService) private readonly mentions: Pick<AwardMentionsService, 'lookup'>,
-    @Optional()
-    @Inject(DiscoverLearningRepository)
-    private readonly learning?: Pick<
-      DiscoverLearningRepository,
-      'exposures' | 'recordServed' | 'rateNext' | 'skipRate' | 'clearExposure' | 'visibleBookIds' | 'knownWorks'
-    >,
-    @Optional() @Inject(ListStoreRepository) private readonly lists?: Pick<ListStoreRepository, 'current' | 'goodreadsEnabled'>,
-    @Optional() private readonly permissions?: PermissionService,
+    private readonly repo: DiscoverRepository,
+    private readonly settings: AppSettingsService,
+    private readonly audible: AudibleDiscoveryService,
+    private readonly goodreads: GoodreadsDiscoveryService,
+    private readonly libraries: LibraryService,
+    private readonly books: BookService,
+    private readonly dashboard: DashboardService,
+    private readonly collections: CollectionService,
+    private readonly scopes: SmartScopeService,
   ) {}
 
-  async get(user: RequestUser): Promise<DiscoverResponse> {
-    const now = new Date();
-    const [build, awards, lists] = await Promise.all([this.personalBuild(user, now), this.awardRows(now), this.lists?.current(now, 'page')]);
-    const { generatedAt, personal, picks, dismissal, dismissals, hideGoodreads, rateNext, events } = build;
-    const curated = listRows(lists ?? [], (list, book, index) => {
-      const item = rawItem(list, book, index);
-      const title = listTitle(item);
-      const series = primarySeries(title);
-      if (
-        listDismissed(item, dismissal, series?.name) ||
-        !isShowable(title, new Set(['en'])) ||
-        (title.series.length && series?.index !== FIRST_SERIES_INDEX && !series?.opens)
-      )
-        return undefined;
-      return toBuiltItem(title, item.reason, item);
-    });
+  /** Enabled sites in `DISCOVERY_SOURCES` order. */
+  private sources(config: DiscoveryConfig): DiscoverySourceService[] {
+    return [this.audible, this.goodreads].filter((source) => source.enabledIn(config));
+  }
 
-    const sections = await this.annotated([...picks, ...curated, ...awards.map(({ section }) => section)], user, hideGoodreads);
-    const learned = await this.learned(events, user, dismissals);
-    await this.recordServed(user, sections, now);
+  private async available(user: RequestUser) {
+    if (user.contentFilters && !isContentFilterEmpty(user.contentFilters)) return null;
+    const config = await this.settings.getDiscoveryConfig();
+    return config.enabled && (config.book || config.dashboard) && this.sources(config).length ? config : null;
+  }
+
+  async status(user: RequestUser): Promise<DiscoveryStatus> {
+    const config = await this.available(user);
+    const sources = config ? this.sources(config).map((source) => source.source) : [];
+    return { enabled: !!config, book: !!config?.book, dashboard: !!config?.dashboard, sources };
+  }
+
+  async requireAccess(user: RequestUser, surface?: 'book' | 'dashboard') {
+    const config = await this.available(user);
+    if (!config || (surface && !config[surface]) || user.settings?.discoveryAcknowledged !== true) throw new ForbiddenException();
+    return config;
+  }
+
+  /** A cover is fetched only from a site discovery may contact now, never one an admin turned off. */
+  async coverUrl(user: RequestUser, source: DiscoverySource, image: string) {
+    const config = await this.requireAccess(user);
+    if (!this.sources(config).some((service) => service.source === source)) throw new NotFoundException();
+    const url = coverSourceUrl(source, image);
+    if (!url) throw new BadRequestException();
+    return url;
+  }
+
+  async setDismissal(user: RequestUser, { workKey, dismissed, reason = 'hidden', work }: DiscoveryDismissal) {
+    await this.requireAccess(user);
+    if (work && work.workKey !== workKey) throw new BadRequestException();
+    const stored = work ? storeWork(work) : null;
+    await this.repo.setDismissal(user.id, workHash(workKey), dismissed ? { reason, work: stored } : null);
+  }
+
+  async hidden(user: RequestUser, offset = 0): Promise<DiscoveryHiddenPage> {
+    const config = await this.requireAccess(user);
+    const rows = await this.repo.hiddenWorks(user.id, offset, PAGE + 1);
     return {
-      generatedAt,
-      personal,
-      restricted: this.ownership.isRestricted(user),
-      sections,
-      ...(rateNext ? { rateNext } : {}),
-      ...(learned.length ? { learned } : {}),
+      works: rows.slice(0, PAGE).map((row) => ({ ...restoreWork(row.work!, config), reason: row.reason, hiddenAt: row.createdAt.toISOString() })),
+      nextOffset: rows.length > PAGE ? offset + PAGE : undefined,
     };
   }
 
-  async personalBuild(user: RequestUser, now: Date) {
-    const [state, { audible }, rateNext] = await Promise.all([
-      this.store.getState(user.id),
-      this.providerConfig.getConfig(),
-      this.learning?.rateNext(user, now),
+  async clearHidden(user: RequestUser) {
+    await this.requireAccess(user);
+    await this.repo.clearDismissals(user.id);
+  }
+
+  async mutes(user: RequestUser): Promise<DiscoveryMute[]> {
+    await this.requireAccess(user);
+    return (await this.repo.mutes(user.id)).map(({ kind, name }) => ({ kind, name }));
+  }
+
+  async setMute(user: RequestUser, { kind, name, muted }: DiscoveryMuteChange) {
+    await this.requireAccess(user);
+    const key = muteKey(name);
+    if (!key) throw new BadRequestException();
+    await this.repo.setMute(user.id, kind, key, name.trim(), muted);
+  }
+
+  async forBook(id: number, user: RequestUser) {
+    const config = await this.requireAccess(user, 'book');
+    await this.books.verifyBookAccess(id, user);
+    const libraryIds = await this.libraries.findAccessibleLibraryIds(user);
+    const source = await this.repo.book(id, { libraryIds });
+    if (!source) throw new NotFoundException();
+    return this.suggest(user.id, [{ ...source, kind: 'book' }], libraryIds, config);
+  }
+
+  async forDashboard(user: RequestUser, cursor?: string, cachedOnly = false) {
+    const config = await this.requireAccess(user, 'dashboard');
+    const libraryIds = await this.libraries.findAccessibleLibraryIds(user);
+    const access = { libraryIds: this.dashboard.discoveryLibraryIds(user, libraryIds) };
+    const [favorites, finished, recent] = await Promise.all([
+      this.repo.dashboard(user.id, access, 'favorite'),
+      this.repo.dashboard(user.id, access, 'finished'),
+      this.repo.dashboard(user.id, access, 'library'),
     ]);
-    await this.store.markViewed(user.id, now, audible.enabled);
-    const dismissals = this.learning || this.lists || state?.sections?.length ? await this.store.dismissals(user.id) : [];
-    const dismissal = dismissalFilter(dismissals);
-    const usedGoodreads = state?.sections?.some(({ items }) =>
-      items.some(({ goodreads, voteSources }) => goodreads || voteSources?.includes('goodreads')),
-    );
-    const hideGoodreads = !!(usedGoodreads && this.lists && !(await this.lists.goodreadsEnabled(now)));
-    const generatedAt = state?.generatedAt?.toISOString() ?? null;
+    return this.suggest(user.id, dashboardSeeds(favorites, finished, recent), libraryIds, config, cursor, cachedOnly);
+  }
 
-    let personal: DiscoverPersonalState = 'source_off';
-    if (audible.enabled) {
-      const expired = !state?.generatedAt || now.getTime() - state.generatedAt.getTime() > DISCOVER_MAX_BUILD_AGE_MS;
-      if (expired || state.state === 'source_off' || hideGoodreads) await this.store.requestBuild(user.id, now);
-      personal =
-        expired || (state.state === 'source_off' && !state.sections?.length) ? 'building' : state.state === 'needs_seeds' ? 'needs_seeds' : 'ready';
+  async forCollection(id: number, user: RequestUser, cursor?: string, cachedOnly = false) {
+    const config = await this.requireAccess(user);
+    await this.collections.assertReadable(id, user);
+    const libraryIds = await this.libraries.findAccessibleLibraryIds(user);
+    const books = await this.repo.collection(id, { libraryIds }, user.id);
+    return this.fromBooks(user, config, books, libraryIds, cursor, cachedOnly);
+  }
+
+  async forScope(id: number, user: RequestUser, cursor?: string, cachedOnly = false) {
+    const config = await this.requireAccess(user);
+    const ids = await this.scopes.executeSmartScopeBookIds(id, user, SEED_POOL);
+    const libraryIds = await this.libraries.findAccessibleLibraryIds(user);
+    const books = await this.repo.byIds(ids, { libraryIds }, user.id);
+    return this.fromBooks(user, config, books, libraryIds, cursor, cachedOnly);
+  }
+
+  /** Books the reader chose by hand, so a book they asked Discover not to start from still counts. */
+  async forPicked(ids: number[], user: RequestUser, cursor?: string, cachedOnly = false) {
+    const config = await this.requireAccess(user);
+    const libraryIds = await this.libraries.findAccessibleLibraryIds(user);
+    const books = await this.repo.byIds([...new Set(ids)], { libraryIds });
+    return this.fromBooks(user, config, books, libraryIds, cursor, cachedOnly);
+  }
+
+  async setSaved(user: RequestUser, { workKey, saved, work }: DiscoverySave) {
+    await this.requireAccess(user);
+    if (!saved) {
+      await this.repo.setSaved(user.id, workHash(workKey), null);
+      return;
     }
+    const stored = work && work.workKey === workKey ? storeWork(work) : null;
+    if (!stored) throw new BadRequestException();
+    await this.repo.setSaved(user.id, workHash(workKey), stored);
+  }
 
-    const saved = personal === 'ready' ? (state?.sections ?? []) : [];
-    const keys = [...new Set(saved.flatMap(({ items }) => items.map(({ workKey: key }) => key)))];
-    const exposure = await this.learning?.exposures(user.id, now, keys);
-    const picks = saved.map((section) => ({
-      ...section,
-      items: section.items.filter(
-        (item) =>
-          !dismissal(item) &&
-          (!hideGoodreads || (!item.goodreads && (item.voteSources?.[0] !== 'goodreads' || item.reason.kind === 'list'))) &&
-          (!exposure || exposure(item.workKey) > 0),
-      ),
+  /** A saved book leaves the list once the reader can open it in a library, and comes back if it goes. */
+  async saved(user: RequestUser, offset = 0): Promise<DiscoverySavedPage> {
+    const config = await this.requireAccess(user);
+    const libraryIds = await this.libraries.findAccessibleLibraryIds(user);
+    const rows = await this.repo.savedWorks(user.id, offset, PAGE + 1);
+    const listed = await this.withoutOwned(rows.slice(0, PAGE), libraryIds);
+    return {
+      works: listed.map(({ work, createdAt }) => ({ ...restoreWork(work, config), savedAt: createdAt.toISOString() })),
+      nextOffset: rows.length > PAGE ? offset + PAGE : undefined,
+    };
+  }
+
+  /** Counts what `saved` lists, so a book that has arrived since is in neither. */
+  async savedCount(user: RequestUser): Promise<DiscoverySavedCount> {
+    await this.requireAccess(user);
+    const libraryIds = await this.libraries.findAccessibleLibraryIds(user);
+    let total = 0;
+    for (let offset = 0; ; offset += COUNT_BATCH) {
+      const rows = await this.repo.savedWorks(user.id, offset, COUNT_BATCH);
+      total += (await this.withoutOwned(rows, libraryIds)).length;
+      if (rows.length < COUNT_BATCH) return { total };
+    }
+  }
+
+  private async withoutOwned<T extends { work: StoredDiscoveryWork }>(rows: T[], libraryIds: number[]): Promise<T[]> {
+    const candidates = rows.flatMap(({ work }) =>
+      work.links.map((link) => ({ provider: link.source, providerId: link.id, title: work.title, authors: work.authors })),
+    );
+    const owned = await this.repo.owned({ libraryIds }, candidates);
+    return rows.filter(({ work }) => !work.links.some((link) => owned.has(ownedKey({ provider: link.source, providerId: link.id }))));
+  }
+
+  /** "More like this" for a book outside the library: the site's own id, with the title and author to find it elsewhere. */
+  async forSuggestion(user: RequestUser, source: DiscoverySource, id: string, title: string, author?: string) {
+    const config = await this.requireAccess(user);
+    if (!this.sources(config).some((service) => service.source === source)) throw new NotFoundException();
+    const libraryIds = await this.libraries.findAccessibleLibraryIds(user);
+    const seed: Seed = {
+      bookId: 0,
+      libraryId: null,
+      title,
+      author: author ?? null,
+      asin: source === 'audible' ? id : null,
+      goodreadsId: source === 'goodreads' ? id : null,
+      series: null,
+      language: null,
+      groupId: null,
+      kind: 'book',
+    };
+    const response = await this.suggest(user.id, [seed], libraryIds, config);
+    const self = discoveryWorkKey(title, author ?? '');
+    return { ...response, suggestions: response.suggestions.filter((item) => item.workKey !== self).map((item) => ({ ...item, reasons: [] })) };
+  }
+
+  /** New and upcoming audiobooks by the authors the reader rated highly or finished, Audible only. */
+  async releases(user: RequestUser, cursor?: string, cachedOnly = false): Promise<DiscoverResponse> {
+    const config = await this.requireAccess(user);
+    if (!this.audible.enabledIn(config)) return { suggestions: [], outcome: 'noMatch', partial: false };
+    const libraryIds = await this.libraries.findAccessibleLibraryIds(user);
+    const [favorites, finished] = await Promise.all([
+      this.repo.dashboard(user.id, { libraryIds }, 'favorite'),
+      this.repo.dashboard(user.id, { libraryIds }, 'finished'),
+    ]);
+    const seeds = authorSeeds(favorites, finished);
+    if (!seeds.length) return { suggestions: [], outcome: 'noMatch', partial: false };
+    const tasks: Task[] = seeds.map((seed, bit) => ({
+      seed,
+      source: this.audible,
+      bit,
+      lookup: (cacheOnly: boolean, signal: AbortSignal) => this.audible.releases(seed.author!, config, cacheOnly, signal),
     }));
-    return { generatedAt, personal, picks, hideGoodreads, dismissal, dismissals, rateNext, events: state?.summary?.events ?? [] };
-  }
-
-  recordServed(user: RequestUser, sections: DiscoverSection[], now: Date) {
-    return this.learning?.recordServed(user.id, sections, now);
-  }
-
-  isRestricted(user: RequestUser): boolean {
-    return this.ownership.isRestricted(user);
-  }
-
-  async browseVisible(rows: BrowseHeaderDraft[], user: RequestUser): Promise<BrowseHeaderDraft[]> {
-    let visible: Set<string> | undefined;
-    if (this.isRestricted(user)) {
-      const checked = this.checkedWorks(user);
-      const unique = [...new Map(rows.flatMap(({ items }) => items.map((item) => [annotationKey(item), item]))).values()];
-      const unchecked = unique.filter((item) => !checked.has(annotationKey(item)));
-      visible = new Set(unique.flatMap((item) => (checked.get(annotationKey(item)) ? [annotationKey(item)] : [])));
-      if (unchecked.length) {
-        const startedAt = Date.now();
-        this.logger.debug(`[discover.browse_visibility] [start] userId=${user.id} works=${unchecked.length} - Checking browse visibility`);
-        try {
-          for (const batch of chunk(unchecked, 500)) {
-            const works = new Set((await this.ownership.visibleWorks(batch, user)).map(annotationKey));
-            for (const item of batch) checked.set(annotationKey(item), works.has(annotationKey(item)));
-            for (const key of works) visible.add(key);
-          }
-          this.logger.debug(
-            `[discover.browse_visibility] [end] userId=${user.id} durationMs=${Date.now() - startedAt} visible=${visible.size} - Checked browse visibility`,
-          );
-        } catch (error) {
-          const errorClass = error instanceof Error ? error.name : 'UnknownError';
-          this.logger.warn(
-            `[discover.browse_visibility] [fail] userId=${user.id} durationMs=${Date.now() - startedAt} errorClass="${sanitizeLogValue(errorClass)}" error="Could not check browse visibility"`,
-          );
-          throw error;
-        }
-      }
-    }
-
-    const personal = rows.filter(({ source }) => source === 'for_you').map(asBuiltSection);
-    const mayNameSeed = personal.length ? await this.seedVisibility(personal, user) : () => true;
-    return rows.flatMap((row) => {
-      const items = visible ? row.items.filter((item) => visible.has(annotationKey(item))) : row.items;
-      if (row.kind === 'because_you_read' && !row.items.every(({ reason, seed }) => reason.kind !== 'seeds' || mayNameSeed(seed))) return [];
-      if (row.source === 'for_you' && row.kind !== 'highly_recommended' && items.length < MIN_ITEMS[row.kind]) return [];
-      return [{ ...row, items }];
-    });
-  }
-
-  /** The works already checked for a restricted reader in the last few minutes, keeping a bounded number of readers. */
-  private checkedWorks(user: RequestUser): Map<string, boolean> {
-    const now = Date.now();
-    // Keyed by the filters too, so changing them takes effect at once rather than after the five minutes.
-    const key = `${user.id}:${JSON.stringify(user.contentFilters)}`;
-    const saved = this.visibility.get(key);
-    if (saved && now - saved.at < VISIBILITY_TTL_MS) return saved.checked;
-    for (const [id, entry] of this.visibility) if (now - entry.at >= VISIBILITY_TTL_MS) this.visibility.delete(id);
-    if (this.visibility.size >= VISIBILITY_READERS) this.visibility.delete(this.visibility.keys().next().value!);
-    const fresh = { at: now, checked: new Map<string, boolean>() };
-    this.visibility.set(key, fresh);
-    return fresh.checked;
-  }
-
-  annotateBrowse(
-    rows: BrowseHeaderDraft[],
-    user: RequestUser,
-    hideGoodreads: boolean,
-    libraryId: number | null,
-    mentions: MentionLookup,
-  ): Promise<DiscoverSection[]> {
-    return this.annotated(rows.map(asBuiltSection), user, hideGoodreads, { libraryId, mentions });
-  }
-
-  async getAwards(user: RequestUser): Promise<DiscoverAwardsResponse> {
-    const [awards] = await Promise.all([this.catalog.list(user), this.recordAwardView(user.id)]);
-    return awards;
-  }
-
-  async getAwardYears(id: AwardId, from: number | undefined, limit: number, user: RequestUser): Promise<DiscoverAwardYearsResponse> {
-    const [years] = await Promise.all([this.catalog.years(id, from, limit, user), this.recordAwardView(user.id)]);
-    return years;
-  }
-
-  async dismiss(user: RequestUser, work: DismissedWork): Promise<{ workKey: string }> {
-    const key = workKey(work);
-    // A book is liked or turned down, never both.
-    await this.store.removeLike(user.id, key);
-    await this.store.addDismissal(user.id, { ...work, workKey: key });
-    await this.learning?.clearExposure(user.id, key);
-    return { workKey: key };
-  }
-
-  async like(user: RequestUser, work: DismissedWork & { audibleId?: string | null }): Promise<{ workKey: string }> {
-    const key = workKey(work);
-    await this.store.removeDismissal(user.id, key);
-    await this.store.addLike(user.id, {
-      workKey: key,
-      title: work.title,
-      authors: work.authors,
-      seriesName: work.seriesName ?? null,
-      audibleId: normalizeDiscoverAsin(work.audibleId ?? null),
-    });
-    await this.store.requestBuild(user.id, new Date(Date.now() + DISCOVER_LIKE_BUILD_DELAY_MS));
-    return { workKey: key };
-  }
-
-  async undoLike(user: RequestUser, key: string): Promise<void> {
-    await this.store.removeLike(user.id, key);
-    await this.store.requestBuild(user.id, new Date(Date.now() + DISCOVER_LIKE_BUILD_DELAY_MS));
-  }
-
-  async skipRate(user: RequestUser, bookId: number): Promise<void> {
-    await this.learning?.skipRate(user, bookId);
-  }
-
-  async undoDismissal(user: RequestUser, key: string): Promise<void> {
-    await this.store.removeDismissal(user.id, key);
-    await this.store.requestBuild(user.id, new Date());
-  }
-
-  private async recordAwardView(userId: number): Promise<void> {
+    const key = ['releases', config.audible.domain, seeds.map((seed) => [seed.bookId, seed.author]), [...libraryIds].sort()];
+    const gathered = await this.gather(tasks, key, { single: false, cursor, cachedOnly });
     const now = new Date();
-    try {
-      await this.store.markViewed(userId, now, false);
-    } catch (error) {
-      const errorClass = error instanceof Error ? error.name : 'UnknownError';
-      this.logger.warn(
-        `[discover.award_view] [fail] userId=${userId} durationMs=${Date.now() - now.getTime()} errorClass=${sanitizeLogValue(errorClass)} error="Could not record award catalog view"`,
-      );
-    }
+    const since = dateKey(new Date(now.getTime() - RECENT_DAYS * 86_400_000));
+    const language = marketplaceLanguage(config.audible.domain);
+    const answers = gathered.answers.map((answer) => ({
+      ...answer,
+      candidates: answer.candidates.filter((item) => isRelease(item, answer.seed, since, language)),
+    }));
+    const candidates = answers.flatMap((answer) => answer.candidates);
+    const owned = await this.repo.owned({ libraryIds }, candidates);
+    return this.finish(user.id, byRelease(rankSuggestions(answers, owned, config), dateKey(now)), gathered, candidates.length);
   }
 
-  async awardRows(now: Date): Promise<{ awardId: AwardId; year: number; section: BuiltSection }[]> {
-    const startedAt = Date.now();
-    try {
-      const rows = new Map((await this.awards.current(new Date(now.getTime() - DISCOVER_MAX_BUILD_AGE_MS))).map((row) => [row.awardId, row]));
-      return AWARDS.flatMap((award) => {
-        const row = rows.get(award.id);
-        return row && !award.ended ? [{ award, row }] : [];
-      })
-        .sort((a, b) => b.row.year - a.row.year || b.award.month - a.award.month)
-        .map(({ award, row }) => ({
-          awardId: award.id,
-          year: row.year,
-          section: {
-            id: `award:${award.id}`,
-            kind: 'award',
-            sources: ['wikipedia'],
-            title: `${award.title} ${row.year}`,
-            ...(award.category ? { subtitle: award.category } : {}),
-            items: row.items.map(({ item }) => item),
-          },
-        }));
-    } catch (error) {
-      const errorClass = error instanceof Error ? error.name : 'UnknownError';
-      this.logger.warn(
-        `[discover.award_rows] [fail] durationMs=${Date.now() - startedAt} errorClass="${sanitizeLogValue(errorClass)}" error="Could not read award rows" - returning personal rows only`,
-      );
-      return [];
-    }
+  async setSeedExclusion(user: RequestUser, { bookId, excluded }: DiscoverySeedExclusion) {
+    await this.requireAccess(user);
+    if (excluded) await this.books.verifyBookAccess(bookId, user);
+    await this.repo.setSeedExclusion(user.id, bookId, excluded);
   }
 
-  async learned(events: LearnedEvent[], user: RequestUser, dismissals: DismissedWork[]) {
-    if (!events.length || !this.learning) return [];
-    const byId = await this.learning.visibleBookIds(
-      user,
-      events.flatMap(({ bookId }) => bookId ?? []),
+  async excludedSeeds(user: RequestUser): Promise<DiscoveryExcludedSeed[]> {
+    await this.requireAccess(user);
+    const libraryIds = await this.libraries.findAccessibleLibraryIds(user);
+    const rows = await this.repo.excludedSeeds(user.id, { libraryIds });
+    return rows.map(({ bookId, title, author }) => ({ bookId, title, author }));
+  }
+
+  private fromBooks(user: RequestUser, config: DiscoveryConfig, books: DiscoveryBook[], libraryIds: number[], cursor?: string, cachedOnly = false) {
+    const seeds = selectSeeds([{ kind: 'library', books }]);
+    if (!seeds.length) return Promise.resolve<DiscoverResponse>({ suggestions: [], outcome: 'noMatch', partial: false });
+    return this.suggest(user.id, seeds, libraryIds, config, cursor, cachedOnly);
+  }
+
+  private async suggest(
+    userId: number,
+    seeds: Seed[],
+    libraryIds: number[],
+    config: DiscoveryConfig,
+    cursor?: string,
+    cachedOnly = false,
+  ): Promise<DiscoverResponse> {
+    const sources = this.sources(config);
+    const tasks: Task[] = seeds.flatMap((seed, index) =>
+      sources.map((source, offset) => ({
+        seed,
+        source,
+        bit: index * sources.length + offset,
+        lookup: (cacheOnly: boolean, signal: AbortSignal) => source.related(seed, config, cacheOnly, signal),
+      })),
     );
-    const unlinked = events.filter(({ bookId }) => bookId === undefined);
-    // Dismissed and requested picks are not in the library, so only content filters may hide them.
-    const other = this.ownership.isRestricted(user) ? await this.ownership.visibleWorks(unlinked, user) : unlinked;
-    return events
-      .filter(
-        (event) =>
-          (event.bookId === undefined ? other.includes(event) : byId.has(event.bookId)) &&
-          (event.kind !== 'dismissed' || dismissals.some((dismissal) => workKey(dismissal) === workKey(event))),
-      )
-      .map(({ kind, title, rating }) => ({ kind, title, ...(rating !== undefined ? { rating } : {}) }));
+    const key = [config.audible.domain, sources.map((source) => source.source), seeds, [...libraryIds].sort()];
+    const gathered = await this.gather(tasks, key, { single: seeds[0]?.kind === 'book', cursor, cachedOnly });
+    const candidates = gathered.answers.flatMap((answer) => answer.candidates);
+    const owned = await this.repo.owned({ libraryIds }, candidates);
+    return this.finish(userId, rankSuggestions(gathered.answers, owned, config), gathered, candidates.length);
   }
 
-  private async annotated(
-    sections: BuiltSection[],
-    user: RequestUser,
-    hideGoodreads: boolean,
-    browse?: { libraryId: number | null; mentions: MentionLookup },
-  ): Promise<DiscoverSection[]> {
-    const unique = new Map<string, BuiltItem>(sections.flatMap(({ items }) => items.map((item) => [annotationKey(item), item])));
-    if (unique.size === 0) return [];
-
-    const lists = sections.filter(({ kind }) => kind === 'list');
-    // List and award rows keep a book the reader finished, marked read, so a short list is not lost.
-    const curated = sections.filter(({ kind }) => kind === 'list' || kind === 'award');
-    const listKeys = new Map<string, Set<string>>();
-    const readKeys = new Set<string>();
-    const selectLists = curated.length
-      ? async (visible: Awaited<ReturnType<DiscoverOwnershipService['annotate']>>) => {
-          const byKey = new Map(visible.map((item) => [annotationKey(item), item]));
-          const canRequest = this.permissions?.userHas(user, Permission.BookRequestAccess) ?? false;
-          const owned = (item: (typeof visible)[number]) =>
-            [item.ebook.ownedBookId, item.audiobook.ownedBookId].filter((id): id is number => id !== null);
-          const curatedItems = curated.flatMap(({ items }) => items.flatMap((item) => byKey.get(annotationKey(item)) ?? []));
-          const known = await this.learning?.knownWorks(
-            user.id,
-            [...new Set(curatedItems.flatMap(owned))],
-            curatedItems.map(({ title }) => title),
-          );
-          const finished = (item: Pick<BuiltItem, 'title' | 'authors'>, ids: number[]): boolean | undefined => {
-            const matches = [
-              ...ids.flatMap((id) => known?.ids.get(id) ?? []),
-              ...(known?.titles.get(item.title.toLowerCase()) ?? []).filter((work) => sameWork(work, item)).map((work) => work.finished),
-            ];
-            return matches.length ? matches.some(Boolean) : undefined;
-          };
-          for (const item of curatedItems) if (finished(item, owned(item))) readKeys.add(annotationKey(item));
-          if (browse) return visible;
-          const selected = new Set(sections.filter(({ kind }) => kind !== 'list').flatMap(({ items }) => items.map(annotationKey)));
-
-          for (const section of lists) {
-            const keys = new Set<string>();
-            for (const item of section.items) {
-              const key = annotationKey(item);
-              const state = byKey.get(key);
-              if (!state) continue;
-              const ids = owned(state);
-              if ((!ids.length && !canRequest) || finished(item, ids) === false) continue;
-              keys.add(key);
-              selected.add(key);
-              if (keys.size >= MAX_PICKS_PER_SECTION) break;
-            }
-            listKeys.set(section.id, keys);
+  /**
+   * Asks each task's site, saved answers first. A site with nothing saved to show asks about a few
+   * seeds live; the rest wait in the cursor for "More". One seed (a book page) is always asked live.
+   */
+  private async gather(
+    tasks: Task[],
+    key: unknown,
+    { single, cursor, cachedOnly }: { single: boolean; cursor?: string; cachedOnly: boolean },
+  ): Promise<Gathered> {
+    const fingerprint = createHash('sha256').update(JSON.stringify(key)).digest('hex').slice(0, 16);
+    const [previous, bits] = cursor?.split('.') ?? [];
+    if (cursor && previous !== fingerprint) throw new ConflictException('Discovery sources changed');
+    const pending = bits ? Number.parseInt(bits, 16) : (1 << tasks.length) - 1;
+    const remaining = tasks.filter((task) => pending & (1 << task.bit));
+    const sources = [...new Set(tasks.map((task) => task.source))];
+    const signal = AbortSignal.timeout(12_000);
+    const found: Array<{ task: Task; candidates: Answer['candidates'] }> = [];
+    const failures: Task[] = [];
+    const collect = async (batch: Task[], cacheOnly: boolean) => {
+      const missing: Task[] = [];
+      await Promise.all(
+        sources.map(async (source) => {
+          const own = batch.filter((task) => task.source === source);
+          const results = await mapWithConcurrency(own, source.concurrency, (task) => task.lookup(cacheOnly, signal));
+          for (const [index, result] of results.entries()) {
+            const task = own[index];
+            if (result === 'miss') missing.push(task);
+            else if (result === 'unavailable') failures.push(task);
+            else if (Array.isArray(result)) found.push({ task, candidates: result });
           }
-          return visible.filter((item) => selected.has(annotationKey(item)));
-        }
-      : undefined;
-    const works = [...unique.values()];
-    const [items, mayNameSeed, mentions, likes] = await Promise.all([
-      browse
-        ? this.ownership.annotate(works, user, selectLists, browse.libraryId)
-        : selectLists
-          ? this.ownership.annotate(works, user, selectLists)
-          : this.ownership.annotate(works, user),
-      this.seedVisibility(sections, user),
-      browse?.mentions ?? this.mentions.lookup(),
-      this.store.likes(user.id),
-    ]);
-    const liked = likedFilter(likes);
-    const annotated = new Map(items.map((item) => [annotationKey(item), item]));
-    const mayName = ({ reason, seed }: BuiltItem) => reason.kind !== 'seeds' || mayNameSeed(seed);
-    return sections.flatMap((section) => {
-      const sources = new Set<string>();
-      const listSources = new Map<DiscoverSource, number>();
-      if (section.kind === 'because_you_read' && !section.items.every(mayName)) return [];
-      const items = section.items.flatMap((item) => {
-        const state = annotated.get(annotationKey(item));
-        if (!state) return [];
-        if (!browse && section.kind === 'list' && !listKeys.get(section.id)?.has(annotationKey(item))) return [];
-        const named = mayName(item);
-        for (const source of item.voteSources ?? (item.reason.kind === 'seeds' ? ['audible'] : [])) sources.add(source);
-        for (const source of item.listSources ?? []) listSources.set(source, (listSources.get(source) ?? 0) + 1);
-        const shown = {
-          ...item,
-          reason: named ? item.reason : null,
-          ...(item.signals
-            ? {
-                signals: item.signals.filter((signal) =>
-                  'source' in signal && signal.source === 'goodreads'
-                    ? !hideGoodreads && mayNameSeed(item.goodreadsSeed)
-                    : signal.kind !== 'seeds' || named,
-                ),
-              }
-            : {}),
-          ebook: state.ebook,
-          audiobook: state.audiobook,
-          ...((section.kind === 'list' || section.kind === 'award') && readKeys.has(annotationKey(item)) ? { read: true } : {}),
-          ...(liked(item) ? { liked: true } : {}),
-        };
-        delete shown.seed;
-        delete shown.goodreads;
-        delete shown.goodreadsSeed;
-        delete shown.voteSources;
-        delete shown.listSources;
-        return [shown];
-      });
-      if (!browse && items.length < MIN_ITEMS[section.kind]) return [];
-      const voteSources = (['audible', 'goodreads'] as const).filter((source) => sources.has(source) && (!hideGoodreads || source !== 'goodreads'));
-      // A row no reader votes filled, such as nonfiction from the lists, names its lists instead, most used first.
-      const fromLists = [...listSources].sort(([, a], [, b]) => b - a).map(([source]) => source);
-      return [
-        {
-          ...section,
-          sources: section.sources ?? (voteSources.length ? voteSources : fromLists),
-          items: items.map((item) => ({ ...item, awards: mentions(item) })),
-        },
-      ];
-    });
+        }),
+      );
+      return missing.sort((a, b) => a.bit - b.bit);
+    };
+    let missing = cachedOnly || !(single || cursor) ? await collect(remaining, true) : remaining;
+    const live = (cachedOnly ? [] : sources).flatMap((source) =>
+      found.some(({ task, candidates }) => task.source === source && candidates.length)
+        ? []
+        : missing.filter((task) => task.source === source).slice(0, 3),
+    );
+    if (live.length) {
+      await collect(live, false);
+      missing = missing.filter((task) => !live.includes(task));
+    }
+    if (!single) missing.push(...failures);
+    const mask = missing.reduce((value, task) => value | (1 << task.bit), 0);
+    const waits = [...new Set(failures.map((task) => task.source))].flatMap((source) => source.retryAfterSeconds ?? []);
+    return {
+      answers: found
+        .sort((a, b) => a.task.bit - b.task.bit)
+        .map(({ task, candidates }) => ({ seed: task.seed, source: task.source.source, candidates })),
+      failed: failures.length > 0,
+      nextCursor: mask ? fingerprint + '.' + mask.toString(16) : undefined,
+      retryAfterSeconds: waits.length ? Math.min(...waits) : undefined,
+    };
   }
 
-  /** Content filters can hide a book its reader finished earlier, and then no pick may name it. */
-  private async seedVisibility(sections: BuiltSection[], user: RequestUser): Promise<(seed: BuiltItem['seed']) => boolean> {
-    if (!this.learning && !this.ownership.isRestricted(user)) return () => true;
-    const seeds = new Map(
-      sections.flatMap(({ items }) =>
-        items.flatMap(({ seed, goodreadsSeed }) => [seed, goodreadsSeed].flatMap((work) => (work ? [[JSON.stringify(work), work] as const] : []))),
-      ),
-    );
-    const visible = new Set((await this.ownership.visibleWorks([...seeds.values()], user)).map((seed) => JSON.stringify(seed)));
-    return (seed) => !!seed && visible.has(JSON.stringify(seed));
+  /** Applies the reader's mutes, hidden and saved books to ranked suggestions and names the outcome. */
+  private async finish(userId: number, ranked: DiscoverSuggestion[], gathered: Gathered, candidateCount: number): Promise<DiscoverResponse> {
+    const mutes = await this.repo.mutes(userId);
+    const kept = ranked.filter((item) => !isMuted(item, mutes));
+    const hashes = kept.map((item) => workHash(item.workKey));
+    const [hidden, saved] = await Promise.all([this.repo.dismissedHashes(userId, hashes), this.repo.savedHashes(userId, hashes)]);
+    const suggestions = kept
+      .flatMap((item, index) => (hidden.has(hashes[index]) ? [] : [saved.has(hashes[index]) ? { ...item, saved: true } : item]))
+      .slice(0, 20);
+    let outcome: DiscoverResponse['outcome'] = 'ok';
+    if (!suggestions.length) {
+      if (gathered.failed) outcome = 'unavailable';
+      else if (ranked.length) outcome = 'allHidden';
+      else if (candidateCount) outcome = 'allOwned';
+      else outcome = gathered.answers.length ? 'empty' : 'noMatch';
+    }
+    return {
+      suggestions,
+      outcome,
+      partial: gathered.failed,
+      nextCursor: gathered.nextCursor,
+      retryAfterSeconds: gathered.retryAfterSeconds,
+    };
   }
 }

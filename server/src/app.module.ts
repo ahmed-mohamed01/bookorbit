@@ -59,6 +59,7 @@ import { MetadataHttpProviderModule } from './modules/metadata-http-provider/met
 import { MetadataModule } from './modules/metadata/metadata.module';
 import { NarratorModule } from './modules/narrator/narrator.module';
 import { ReaderPreferencesModule } from './modules/reader-preferences/reader-preferences.module';
+import { DiscoverModule } from './modules/discover/discover.module';
 import { RecommendationModule } from './modules/recommendation/recommendation.module';
 import { UserPreferencesModule } from './modules/user-preferences/user-preferences.module';
 import { ScannerModule } from './modules/scanner/scanner.module';
@@ -76,6 +77,7 @@ import { MetadataScoreModule } from './modules/metadata-score/metadata-score.mod
 import { StatisticsModule } from './modules/statistics/statistics.module';
 import { UserStatisticsModule } from './modules/user-statistics/user-statistics.module';
 import { ReadingHistoryModule } from './modules/reading-history/reading-history.module';
+import { ReadingTimelineModule } from './modules/reading-timeline/reading-timeline.module';
 import { ReadingSessionModule } from './modules/reading-session/reading-session.module';
 import { ReadingStateModule } from './modules/reading-state/reading-state.module';
 import { UserBookStatusModule } from './modules/user-book-status/user-book-status.module';
@@ -125,7 +127,7 @@ import { AudioConvertModule } from './modules/audio-convert/audio-convert.module
 import { ForkJobReorderModule } from './modules/fork-job-reorder/fork-job-reorder.module';
 import { CoverThumbnailsModule } from './modules/cover-thumbnails/cover-thumbnails.module';
 import { AbsorbSettingsSyncModule } from './modules/absorb-settings-sync/absorb-settings-sync.module'; // Fork
-import { DiscoverModule } from './modules/discover/discover.module'; // Fork
+import { RecommendationsModule } from './modules/recommendations/discover.module'; // Fork
 import { PageLocatorModule } from './modules/page-locator/page-locator.module';
 import { YearReviewModule } from './modules/year-review/year-review.module';
 import { VisualMatchModule } from './modules/visual-match/visual-match.module';
@@ -205,6 +207,7 @@ import { BulkRunsModule } from './modules/bulk-runs/bulk-runs.module';
     CustomMetadataModule,
     CustomIconModule,
     RecommendationModule,
+    DiscoverModule,
     KoboModule,
     OpdsModule,
     BookmarkModule,
@@ -225,6 +228,7 @@ import { BulkRunsModule } from './modules/bulk-runs/bulk-runs.module';
     StatisticsModule,
     UserStatisticsModule,
     ReadingHistoryModule,
+    ReadingTimelineModule,
     ReadingSessionModule,
     ReadingStateModule,
     UserBookStatusModule,
@@ -269,7 +273,7 @@ import { BulkRunsModule } from './modules/bulk-runs/bulk-runs.module';
     ForkJobReorderModule,
     CoverThumbnailsModule,
     AbsorbSettingsSyncModule, // Fork
-    DiscoverModule, // Fork
+    RecommendationsModule, // Fork
     PageLocatorModule,
     YearReviewModule,
     VisualMatchModule,

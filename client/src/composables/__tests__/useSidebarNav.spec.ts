@@ -52,6 +52,8 @@ function makeContext(
     browseCounts: BrowseCounts | null
     hasMagazines: boolean
     storyGuidesBuilding: boolean
+    discoverEnabled: boolean
+    publicDemo: boolean
   }> = {},
 ) {
   const permissions = overrides.permissions ?? []
@@ -67,6 +69,8 @@ function makeContext(
     browseCounts: overrides.browseCounts ?? null,
     hasMagazines: overrides.hasMagazines,
     storyGuidesBuilding: overrides.storyGuidesBuilding,
+    discoverEnabled: overrides.discoverEnabled,
+    publicDemo: overrides.publicDemo,
   }
 }
 
@@ -95,6 +99,7 @@ describe('sidebar nav registry', () => {
       'dashboard',
       'statistics',
       'reading-history',
+      'reading-timeline',
       'achievements',
       'discover',
       'authors',
@@ -117,7 +122,7 @@ describe('sidebar nav registry', () => {
     expect(arrangeIds(defaults, saved)).toEqual(['discover', ...saved])
   })
 
-  it.each(['discover-award', 'discover-header'])('keeps Discover active on its %s child page', (name) => {
+  it.each(['recommendations', 'recommendations-award', 'recommendations-header'])('keeps Discover active on its %s page', (name) => {
     const discover = SIDEBAR_NAV_REGISTRY.find(({ id }) => id === 'discover')!
     expect(discover.isActive({ name } as RouteLocationNormalizedLoaded)).toBe(true)
   })
@@ -149,10 +154,36 @@ describe('sidebar nav registry', () => {
     expect(entry('jobs').to).toEqual({ name: 'jobs-activity' })
   })
 
-  it('groups Statistics, History, Achievements and Annotations in the Reading zone', () => {
+  it('groups Statistics, History, Timeline, Achievements and Annotations in the Reading zone', () => {
     const reading = SIDEBAR_NAV_REGISTRY.filter((candidate) => candidate.zone === 'reading').map((candidate) => candidate.id)
 
-    expect(reading).toEqual(['statistics', 'reading-history', 'achievements', 'annotations'])
+    expect(reading).toEqual(['statistics', 'reading-history', 'reading-timeline', 'achievements', 'annotations'])
+  })
+
+  it('shows a public demo visitor only the browsing and reading entries, whatever the account holds', () => {
+    const everything = makeContext({
+      permissions: ['*', 'book_dock_access', 'book_request_access', 'manage_libraries'],
+      discoverEnabled: true,
+      hasMagazines: true,
+    })
+    expect(allowedIds({ ...everything, publicDemo: true }).sort()).toEqual([
+      'achievements',
+      'annotations',
+      'authors',
+      'dashboard',
+      'genres',
+      'magazines',
+      'reading-history',
+      'reading-timeline',
+      'series',
+      'statistics',
+    ])
+  })
+
+  it('opens the Timeline and keeps it lit there, not on History', () => {
+    expect(entry('reading-timeline').to).toEqual({ name: 'reading-timeline' })
+    expect(entry('reading-timeline').isActive(makeRoute('reading-timeline'))).toBe(true)
+    expect(entry('reading-timeline').isActive(makeRoute('reading-history'))).toBe(false)
   })
 
   it('hides Achievements when the user has turned achievements off', () => {
@@ -348,6 +379,15 @@ describe('sidebar nav registry', () => {
       expect(resolveNavEntry(entry(id), makeContext(), makeRoute('dashboard'), id).badge).toBeNull()
       expect(resolveNavEntry(entry(id), zeroed, makeRoute('dashboard'), id).badge).toBeNull()
     }
+  })
+
+  // Fork: one Discover entry, the fork's page, which needs no permission or admin switch; upstream's page has no entry.
+  it('shows one Discover entry under Browse that opens the fork page for every reader', () => {
+    expect(SIDEBAR_NAV_REGISTRY.filter(({ id }) => id === 'discover')).toHaveLength(1)
+    expect(entry('discover').zone).toBe('browse')
+    expect(entry('discover').to).toEqual({ name: 'recommendations' })
+    expect(allowedIds(makeContext())).toContain('discover')
+    expect(resolveNavEntry(entry('discover'), makeContext(), makeRoute('recommendations'), 'Discover').isActive).toBe(true)
   })
 
   it('shows Magazines right after Series, and only to someone who has them', () => {

@@ -5,8 +5,11 @@ import { MetadataService } from './metadata.service';
 function build() {
   const where = Object.assign(Promise.resolve([]), { limit: vi.fn().mockResolvedValue([]) });
   const from = { where: () => where, leftJoin: () => from, innerJoin: () => from };
-  const set = vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue(undefined) });
+  const updateWhere = vi.fn().mockResolvedValue(undefined);
+  const set = vi.fn().mockReturnValue({ where: updateWhere });
+  const execute = vi.fn().mockResolvedValue({ rowCount: 0, rows: [] });
   const db: Record<string, unknown> = {
+    execute,
     select: () => ({ from: () => from }),
     update: () => ({ set }),
     delete: () => ({ where: vi.fn().mockResolvedValue(undefined) }),
@@ -49,7 +52,7 @@ function build() {
     undefined,
     [{ kind: 'sidecar', resolve: () => Promise.resolve(bytes) }],
   );
-  return { service, extraction, locks, coverStore, seriesMemberships, set, bytes };
+  return { service, extraction, locks, coverStore, seriesMemberships, set, updateWhere, execute, bytes };
 }
 
 describe('an Audiobookshelf sidecar in a library of magazines', () => {
@@ -75,12 +78,23 @@ describe('an Audiobookshelf sidecar in a library of magazines', () => {
   });
 
   it('still takes every series the sidecar names for a book', async () => {
-    const { service, extraction, seriesMemberships } = build();
+    const { service, extraction, seriesMemberships, set, updateWhere, execute } = build();
     extraction.extract.mockResolvedValue(sidecar);
+    const previous = { book_id: 9, title: 'Old title', language: null, sort_title: 'Old sort title', source: 'embedded', version: null };
+    execute
+      .mockResolvedValueOnce({ rowCount: 1, rows: [previous] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ ...previous, title: sidecar.title }] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [] });
 
     await service.extractAndSaveWithRegex(9, sources, { title: 'A title' }, ['sidecar']);
 
     expect(seriesMemberships.replaceForBook).toHaveBeenCalled();
+    expect(set).toHaveBeenNthCalledWith(1, expect.objectContaining({ title: sidecar.title }));
+    expect(execute).toHaveBeenCalledTimes(3);
+    const [captureOrder, refreshOrder] = execute.mock.invocationCallOrder;
+    const [writeOrder] = updateWhere.mock.invocationCallOrder;
+    expect(captureOrder).toBeLessThan(writeOrder!);
+    expect(refreshOrder).toBeGreaterThan(writeOrder!);
   });
 });
 

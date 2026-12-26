@@ -1,4 +1,4 @@
-import { sweepUnknownReleases } from './release-inspection-sweep';
+import { judgeNarrator, releasesToInspect, sweepUnknownReleases } from './release-inspection-sweep';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { CronExpression } from '@nestjs/schedule';
 import {
@@ -8,6 +8,7 @@ import {
   isGrabbableBookRequestStatus,
   MAX_AUTO_SEARCH_BACKOFF_FACTOR,
   NotificationType,
+  releaseNamesNarrator,
   releaseProfileIsActive,
   isBookRequestMediaKind,
 } from '@bookorbit/types';
@@ -24,6 +25,7 @@ import type {
 
 import { SystemCron } from '../../../common/decorators/system-cron.decorator';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
+import type { BookRequestRow } from '../../../db/schema';
 import { BOOK_REQUEST_DOWNLOAD_FAILED, BookRequestEventsService } from '../book-request-events.service';
 import { BookRequestNotifier } from '../book-request-notifier.service';
 import { BookRequestRepository, type BookRequestWithAutoGrab } from '../book-request.repository';
@@ -296,29 +298,10 @@ export class RequestAutomationService implements OnModuleInit {
       return;
     }
 
-    if (pick.candidates.length === 0) {
-      // "Nothing scored well enough" and "everything that did has already been tried" are
-      // different problems, and only one of them is fixed by adding an indexer. A search that
-      // never ran is a third: reporting a score floor for it points the operator at a number that
-      // had no bearing on anything, and reads as a judgement about a book nothing ever looked for.
-      const scoredNothing: Handback = pick.profileExcludedAll
-        ? {
-            code: 'PROFILE_EXCLUDED_ALL',
-            reason: 'No release matched the profile for this medium, so this one needs a release picked by hand',
-          }
-        : pick.allTried
-          ? {
-              code: 'ALL_TRIED',
-              reason: 'Every release good enough to grab has already been tried for this request, so it needs a release picked by hand',
-            }
-          : {
-              code: 'BELOW_SCORE_FLOOR',
-              reason: `No release scored ${settings.autoGrabMinScore} or better, so this one needs a release picked by hand`,
-              meta: { floor: settings.autoGrabMinScore },
-            };
-      const handback = this.nothingSearched(pick) ?? scoredNothing;
+    const handback = pick.candidates.length === 0 ? this.nothingToGrab(request, settings, pick) : this.narratorUndecided(request, settings, pick);
+    if (handback) {
       this.logger.log(
-        `[book_request.auto_grab] [end] requestId=${requestId} trigger=${trigger} attempt=${spent + 1} sources=${pick.sourceCount} picked=none code=${handback.code} enabled=${pick.enabledIndexerCount} allTried=${pick.allTried} floor=${settings.autoGrabMinScore} - nothing left to grab`,
+        `[book_request.auto_grab] [end] requestId=${requestId} trigger=${trigger} attempt=${spent + 1} sources=${pick.sourceCount} picked=none code=${handback.code} enabled=${pick.enabledIndexerCount} candidates=${pick.candidates.length} recordings=${pick.recordings} allTried=${pick.allTried} floor=${settings.autoGrabMinScore} - left for a person to pick`,
       );
       await this.decline(requestId, trigger, CLAIMED_BY_THIS_PASS, handback);
       return;
@@ -421,6 +404,57 @@ export class RequestAutomationService implements OnModuleInit {
   }
 
   /**
+   * Why a pass came back with nothing to grab.
+   *
+   * "Nothing scored well enough" and "everything that did has already been tried" are different
+   * problems, and only one of them is fixed by adding an indexer. A search that never ran is a
+   * third: reporting a score floor for it points the operator at a number that had no bearing on
+   * anything, and reads as a judgement about a book nothing ever looked for.
+   */
+  private nothingToGrab(request: BookRequestRow, settings: BookRequestAutomationSettings, pick: ReleasePicks): Handback {
+    const nothingSearched = this.nothingSearched(pick);
+    if (nothingSearched) return nothingSearched;
+
+    if (pick.profileExcludedAll) {
+      return {
+        code: 'PROFILE_EXCLUDED_ALL',
+        reason: 'No release matched the profile for this medium, so this one needs a release picked by hand',
+      };
+    }
+    if (request.narrator !== null && pick.narratorMissing) {
+      return {
+        code: 'NARRATOR_NOT_FOUND',
+        reason: `No release good enough to grab names ${request.narrator} as the narrator, so this one needs a release picked by hand`,
+        meta: { narrator: request.narrator },
+      };
+    }
+    if (pick.allTried) {
+      return {
+        code: 'ALL_TRIED',
+        reason: 'Every release good enough to grab has already been tried for this request, so it needs a release picked by hand',
+      };
+    }
+    return {
+      code: 'BELOW_SCORE_FLOOR',
+      reason: `No release scored ${settings.autoGrabMinScore} or better, so this one needs a release picked by hand`,
+      meta: { floor: settings.autoGrabMinScore },
+    };
+  }
+
+  /**
+   * Whether several recordings are on offer and nobody has said which. The score cannot tell them
+   * apart, so which one arrives comes down to seeders and freeleech unless a person chooses.
+   */
+  private narratorUndecided(request: BookRequestRow, settings: BookRequestAutomationSettings, pick: ReleasePicks): Handback | null {
+    if (!settings.holdForNarrator || request.mediaKind !== 'audiobook' || request.narrator !== null || pick.recordings < 2) return null;
+    return {
+      code: 'NARRATOR_UNDECIDED',
+      reason: `Found ${pick.recordings} recordings with different narrators, so this one needs a release picked by hand`,
+      meta: { count: pick.recordings },
+    };
+  }
+
+  /**
    * Why no source was asked anything, where that is what happened. Null when a search really ran
    * and the empty list is a fact about the book rather than about the instance.
    */
@@ -438,14 +472,16 @@ export class RequestAutomationService implements OnModuleInit {
 
   /**
    * Searches the recommended ISBN, one alternate ISBN, then title and author, stopping as soon as
-   * an untried release clears the profile and score floor. Indexers without ISBN search support
-   * participate in the first pass by title and author and are not called again.
+   * an untried release clears the profile, the score floor and the narrator asked for. Indexers
+   * without ISBN search support participate in the first pass by title and author and are not
+   * called again.
    *
    * `allTried` separates the two ways of coming back empty, because they read very differently to
    * whoever picks up the request: nothing was good enough, or nothing new is left.
    */
   private async pickReleases(request: BookRequestWithAutoGrab, settings: BookRequestAutomationSettings): Promise<ReleasePicks> {
     const profiled = releaseProfileIsActive(settings.profiles[request.mediaKind]);
+    const { narrator, authors } = request;
     const tried = await this.downloads.findTriedReleaseKeys(request.id);
     const releases = new Map<string, ReleaseCandidateItem>();
     const indexers = new Map<number, IndexerSearchStatus>();
@@ -462,7 +498,9 @@ export class RequestAutomationService implements OnModuleInit {
     let picks: ReleasePicks = {
       candidates: [],
       indexers: [],
+      recordings: 0,
       allTried: false,
+      narratorMissing: false,
       profileExcludedAll: false,
       enabledIndexerCount: 0,
       configuredIndexerCount: 0,
@@ -472,7 +510,7 @@ export class RequestAutomationService implements OnModuleInit {
 
     const inspection = {
       startedAt: 0,
-      candidates: 0,
+      candidates: new Set<string>(),
       cached: 0,
       inspected: 0,
       promoted: 0,
@@ -491,9 +529,6 @@ export class RequestAutomationService implements OnModuleInit {
           ...(variant.isbn !== undefined ? { overrides: { isbn: variant.isbn } } : {}),
         });
         if (profiled) {
-          inspection.candidates += result.releases.filter(
-            (release) => release.inspectionWanted && release.score >= settings.autoGrabMinScore && !tried.has(`${release.indexerId}:${release.guid}`),
-          ).length;
           inspection.cached += result.releases.filter((release) => release.bookCount !== undefined).length;
         }
         for (const status of result.indexers) indexers.set(status.indexerId, status);
@@ -508,11 +543,13 @@ export class RequestAutomationService implements OnModuleInit {
         );
 
         if (profiled && !inspection.refused && inspection.inspected < 20) {
+          const { wanted, alreadyInspected } = releasesToInspect(ranked, settings.autoGrabMinScore, request, [...inspection.keys, ...tried]);
+          for (const key of wanted) inspection.candidates.add(key);
           const startedAt = Date.now();
           if (!inspection.startedAt) {
             inspection.startedAt = startedAt;
             this.logger.log(
-              `[book_request.release_inspect_auto] [start] requestId=${request.id} candidates=${ranked.filter((r) => r.inspectionWanted && r.score >= settings.autoGrabMinScore && !tried.has(`${r.indexerId}:${r.guid}`)).length} - automatic inspection started`,
+              `[book_request.release_inspect_auto] [start] requestId=${request.id} candidates=${inspection.candidates.size} - automatic inspection started`,
             );
           }
           try {
@@ -521,7 +558,7 @@ export class RequestAutomationService implements OnModuleInit {
               ranked,
               minScore: settings.autoGrabMinScore,
               limit: 20 - inspection.inspected,
-              alreadyInspected: new Set([...inspection.keys, ...tried]),
+              alreadyInspected,
               consecutiveTimeouts: inspection.timeouts,
               inspect: async (release) => {
                 const fetchStartedAt = Date.now();
@@ -556,15 +593,20 @@ export class RequestAutomationService implements OnModuleInit {
         // and anything else is a decision they have not delegated.
         const inProfile = profiled ? ranked.filter((release) => release.tier !== null) : ranked;
         const cleared = inProfile.filter((release) => release.score >= settings.autoGrabMinScore);
-        const candidates = cleared.filter((release) => !tried.has(`${release.indexerId}:${release.guid}`));
+        const narrated = narrator === null ? cleared : cleared.filter((release) => releaseNamesNarrator(release, narrator, authors));
+        const candidates = narrated.filter((release) => !tried.has(`${release.indexerId}:${release.guid}`));
+        const { recordings, narratorMissing } = judgeNarrator({ ranked, cleared, narrated }, profiled, settings.autoGrabMinScore, request);
 
         picks = {
           candidates,
           indexers: [...indexers.values()],
-          allTried: candidates.length === 0 && cleared.length > 0,
+          // Tried releases count too, so a retry cannot quietly settle on the other narrator.
+          recordings,
+          allTried: candidates.length === 0 && narrated.length > 0,
+          narratorMissing,
           // Only when the profile is what emptied the list. Without this the operator is told nothing
           // scored well enough, while the picker in front of them is full of releases that did.
-          profileExcludedAll: profiled && inProfile.length === 0 && ranked.length > 0,
+          profileExcludedAll: profiled && !narratorMissing && inProfile.length === 0 && ranked.length > 0,
           enabledIndexerCount: result.enabledIndexerCount,
           configuredIndexerCount: result.configuredIndexerCount,
           // From whichever variant ran last. The medium filter runs before the ISBN-capable
@@ -579,7 +621,7 @@ export class RequestAutomationService implements OnModuleInit {
     } finally {
       if (inspection.startedAt)
         this.logger.log(
-          `[book_request.release_inspect_auto] [end] requestId=${request.id} durationMs=${Date.now() - inspection.startedAt} candidates=${inspection.candidates} cached=${inspection.cached} inspected=${inspection.inspected} promoted=${inspection.promoted} stoppedBy=${inspection.stoppedBy} - automatic inspection completed`,
+          `[book_request.release_inspect_auto] [end] requestId=${request.id} durationMs=${Date.now() - inspection.startedAt} candidates=${inspection.candidates.size} cached=${inspection.cached} inspected=${inspection.inspected} promoted=${inspection.promoted} stoppedBy=${inspection.stoppedBy} - automatic inspection completed`,
         );
     }
   }
@@ -643,7 +685,11 @@ export class RequestAutomationService implements OnModuleInit {
 interface ReleasePicks {
   candidates: ReleaseCandidateItem[];
   indexers: IndexerSearchStatus[];
+  /** Different recordings among the releases good enough to grab, as far as their sources say. */
+  recordings: number;
   allTried: boolean;
+  /** Releases were good enough, and not one of them names the narrator asked for. */
+  narratorMissing: boolean;
   /** The medium has a profile and nothing the search returned fell into any of its tiers. */
   profileExcludedAll: boolean;
   /**

@@ -220,6 +220,7 @@ describe('AI admin routes (e2e)', { timeout: SCENARIO_TIMEOUT_MS }, () => {
       expect.objectContaining({ id: 'story-guides', missingSlots: ['careful'], privacy: null }),
       expect.objectContaining({ id: 'vision-scan', missingSlots: ['vision'], privacy: null }),
       expect.objectContaining({ id: 'reading-help', missingSlots: [], privacy: null }),
+      expect.objectContaining({ id: 'book-knowledge', missingSlots: [], privacy: null }),
     ]);
 
     const unchanged = await call(admin, 'PUT', '/admin/ai/settings/slots', { fast: { connectionId, model: 'stub-model-a' } });
@@ -245,6 +246,29 @@ describe('AI admin routes (e2e)', { timeout: SCENARIO_TIMEOUT_MS }, () => {
     expect(outOfRange.statusCode).toBe(400);
     const unknown = await call(admin, 'PUT', '/admin/ai/settings/features/future-feature', { enabled: true });
     expect(unknown.statusCode).toBe(404);
+  });
+
+  it('saves the hours builds may run, and refuses ones that are no stretch of time', async () => {
+    const put = (body: unknown, feature = 'story-guides') => call(admin, 'PUT', `/admin/ai/settings/features/${feature}`, body);
+    const saved = await put({ allowedHours: { from: '22:00', to: '06:00' } });
+    expect(saved.statusCode).toBe(200);
+    const settings = saved.json() as AiSettings;
+    expect(settings.features[0].settings).toMatchObject({ enabled: true, allowedHours: { from: '22:00', to: '06:00' } });
+    expect(settings.timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+
+    for (const allowedHours of [
+      { from: '22:00', to: '22:00' },
+      { from: '22:00', to: '24:00' },
+      { from: '9:00', to: '10:00' },
+      { from: '22:00' },
+      'nights',
+    ]) {
+      expect((await put({ allowedHours })).statusCode).toBe(400);
+    }
+    expect((await put({ allowedHours: null }, 'reading-help')).statusCode).toBe(400);
+
+    const cleared = await put({ allowedHours: null });
+    expect((cleared.json() as AiSettings).features[0].settings.allowedHours).toBeNull();
   });
 
   it('saves the budget', async () => {

@@ -31,6 +31,7 @@ export async function hasSessionsSince(tx: AttemptTransaction, userId: number, b
   return row?.value === true;
 }
 
+// Held without the key, as `ReadingAttemptRepository.findActive` is: a session being stored takes a share of its read's key.
 export async function findByOriginAndEndedOn(
   tx: AttemptTransaction,
   userId: number,
@@ -49,11 +50,18 @@ export async function findByOriginAndEndedOn(
         eq(readingAttempts.endedOn, endedOn),
       ),
     )
+    // The one that stands, else the one deleted last.
+    .orderBy(sql`${readingAttempts.deletedAt} desc nulls first`)
     .limit(1)
-    .for('update');
+    .for('no key update');
   return row ?? null;
 }
 
+/**
+ * An open read its reader deleted. One folded into the read after it is left behind the same way, but that
+ * read still stands and its dates run past where this one began. A read that only ended on that day proves
+ * nothing: it may be the finish this one followed.
+ */
 export async function findDeletedActiveByOrigin(
   tx: AttemptTransaction,
   userId: number,
@@ -70,9 +78,15 @@ export async function findDeletedActiveByOrigin(
         eq(readingAttempts.origin, origin),
         isNull(readingAttempts.outcome),
         isNotNull(readingAttempts.deletedAt),
+        sql`not exists (
+          select 1 from reading_attempts kept
+          where kept.user_id = ${userId} and kept.book_id = ${bookId} and kept.deleted_at is null
+            and kept.started_on <= ${readingAttempts}."started_on" and kept.ended_on > ${readingAttempts}."started_on"
+        )`,
       ),
     )
+    .orderBy(desc(readingAttempts.deletedAt))
     .limit(1)
-    .for('update');
+    .for('no key update');
   return row ?? null;
 }

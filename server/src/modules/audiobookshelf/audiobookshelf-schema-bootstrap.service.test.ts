@@ -86,6 +86,30 @@ END $$;`,
     ]);
   });
 
+  it.each(['reading_sessions', 'reading_session_deletions'])('widens the source of %s to hold audiobookshelf, once', async (table) => {
+    const { service, repo } = createService();
+
+    await service.onApplicationBootstrap();
+
+    const statements = repo.applySchemaStatements.mock.calls[0]![0] as string[];
+    const widening = statements.filter((statement) => statement.includes(`ALTER TABLE "${table}" ALTER COLUMN "source"`));
+    expect(widening).toHaveLength(1);
+    expect(widening[0]).toContain(`table_name = '${table}'`);
+    expect(widening[0]).toContain('character_maximum_length < 20');
+    expect(widening[0]).toContain('SET DATA TYPE varchar(20)');
+  });
+
+  it('files sessions stored before as listening, and touches none that already are', async () => {
+    const { service, repo } = createService();
+
+    await service.onApplicationBootstrap();
+
+    const statements = repo.applySchemaStatements.mock.calls[0]![0] as string[];
+    expect(statements.at(-1)).toContain(
+      `UPDATE "reading_sessions" SET "session_type" = 'listen' WHERE "source" = 'audiobookshelf' AND "session_type" = 'read'`,
+    );
+  });
+
   it('logs the number of tables created when tables were missing', async () => {
     const { service, repo } = createService();
     repo.findMissingTables.mockResolvedValue(['audiobookshelf_user_settings', 'audiobookshelf_book_state']);

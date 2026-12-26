@@ -6,6 +6,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
 import { postgresTimeZone } from '../../db/postgres-timezone';
+import { findDeletedSessionIds } from '../../db/reading-session-edits';
 import * as schema from '../../db/schema';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import {
@@ -1045,9 +1046,21 @@ export class AudiobookshelfRepository {
           when ${this.progressUnchangedClause(userId, bookId, expectedProgressUpdatedAt)} then null
           else coalesce(${audiobookshelfBookState.pushPendingAt}, now())
         end`,
+        // This push moves the item's update time, which must not read as new listening after an undone read.
+        readUndoneAt: sql`case when ${audiobookshelfBookState.readUndoneAt} < ${lastSyncedPositionAbsUpdate}::bigint
+          then ${lastSyncedPositionAbsUpdate}::bigint else ${audiobookshelfBookState.readUndoneAt} end`,
         updatedAt: new Date(),
       })
       .where(and(eq(audiobookshelfBookState.userId, userId), eq(audiobookshelfBookState.absLibraryItemId, absLibraryItemId)));
+  }
+
+  /** Read at the moment a book is applied: its reader may have taken a finish back while the run was going. */
+  async findReadUndoneAt(userId: number, absLibraryItemId: string): Promise<number | null> {
+    const [row] = await this.db
+      .select({ readUndoneAt: audiobookshelfBookState.readUndoneAt })
+      .from(audiobookshelfBookState)
+      .where(and(eq(audiobookshelfBookState.userId, userId), eq(audiobookshelfBookState.absLibraryItemId, absLibraryItemId)));
+    return row?.readUndoneAt ?? null;
   }
 
   async updateBookState(
@@ -1261,6 +1274,7 @@ export class AudiobookshelfRepository {
         positionSeconds,
         percentage,
         capturedAt,
+        clientKind: null,
         revision: sql`${schema.audiobookProgress.revision} + 1`,
         updatedAt: now,
       })
@@ -1281,22 +1295,47 @@ export class AudiobookshelfRepository {
    * re-fetched session with grown `timeListening` updates the existing row (and its stats) rather
    * than duplicating. Daily stats are recomputed per affected `libraryId` (the recompute + advisory
    * lock are `(userId, libraryId)`-scoped), mirroring the KOReader ingest path.
+   *
+   * A session its reader edited is left as they made it, and one they deleted never comes back:
+   * neither is reported, so neither reaches achievements or live refreshes.
    */
   async ingestSessions(userId: number, timeZone: string, sessions: AbsMappedSession[]): Promise<AbsIngestSessionsResult> {
     if (sessions.length === 0) return { insertedSessionIds: [], updated: 0, affectedSessionIds: [], progressDeltaBySessionId: new Map() };
 
     return this.db.transaction(async (tx) => {
       const sessionIds = sessions.map((session) => session.sessionId);
-      const existing = await tx
-        .select({ sessionId: schema.readingSessions.sessionId })
+      // A session keeps the book it was stored under when its Audiobookshelf item is linked to another one.
+      const storedBooks = await tx
+        .select({ bookId: schema.readingSessions.bookId })
         .from(schema.readingSessions)
         .where(and(eq(schema.readingSessions.userId, userId), inArray(schema.readingSessions.sessionId, sessionIds)));
-      const existingIds = new Set(existing.map((row) => row.sessionId));
+      await this.lockReadingAttempts(
+        tx,
+        userId,
+        [...sessions, ...storedBooks].map(({ bookId }) => bookId),
+      );
+      const existing = await tx
+        .select({
+          sessionId: schema.readingSessions.sessionId,
+          libraryId: schema.books.libraryId,
+          startedAt: schema.readingSessions.startedAt,
+          endedAt: schema.readingSessions.endedAt,
+          durationSeconds: schema.readingSessions.durationSeconds,
+          endProgress: schema.readingSessions.endProgress,
+          progressDelta: schema.readingSessions.progressDelta,
+        })
+        .from(schema.readingSessions)
+        .innerJoin(schema.books, eq(schema.books.id, schema.readingSessions.bookId))
+        .where(and(eq(schema.readingSessions.userId, userId), inArray(schema.readingSessions.sessionId, sessionIds)));
+      const existingById = new Map(existing.map((row) => [row.sessionId, row]));
 
-      const affected = await tx
+      const sameBook = sql`${schema.readingSessions.bookId} = excluded.book_id`;
+      // Oldest first, the order a reader's bulk change locks sessions in; ABS sends them newest first.
+      const ordered = [...sessions].sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime());
+      const upserted = await tx
         .insert(schema.readingSessions)
         .values(
-          sessions.map((session) => ({
+          ordered.map((session) => ({
             userId,
             bookFileId: session.bookFileId,
             bookId: session.bookId,
@@ -1316,13 +1355,13 @@ export class AudiobookshelfRepository {
             )`,
             sessionId: session.sessionId,
             source: 'audiobookshelf' as const,
+            sessionType: 'listen' as const,
             startedAt: session.startedAt,
             endedAt: session.endedAt,
             durationSeconds: session.durationSeconds,
             // Owned by `recomputeProgressDeltas` below, never by the ABS payload: it is derived from
-            // the stored per-book history, so it is deliberately absent from the on-conflict set and
-            // from the change guard. Writing it here would clobber a computed value with null on every
-            // re-fetch and make the guard fire forever.
+            // the stored per-book history, so it is deliberately absent from the change guard. Comparing
+            // it there would make the guard fire forever.
             progressDelta: null,
             endProgress: session.endProgress,
           })),
@@ -1330,29 +1369,68 @@ export class AudiobookshelfRepository {
         .onConflictDoUpdate({
           target: [schema.readingSessions.userId, schema.readingSessions.sessionId],
           set: {
-            bookFileId: sql`excluded.book_file_id`,
+            // The file and the read belong to the payload's book, so they stay off a session stored under another.
+            bookFileId: sql`case when ${sameBook} then excluded.book_file_id else ${schema.readingSessions.bookFileId} end`,
             endedAt: sql`excluded.ended_at`,
             durationSeconds: sql`excluded.duration_seconds`,
             endProgress: sql`excluded.end_progress`,
-            attemptId: sql`coalesce(excluded.attempt_id, ${schema.readingSessions.attemptId})`,
+            // A session that played on gains just that much. Worked out from the session before it again, it
+            // would take in the gain of one its reader has moved or deleted. Rounded ends, so small steps add up;
+            // null when any part is missing, because `least` and `greatest` skip nulls and would answer 100.
+            progressDelta: sql`case when num_nulls(${schema.readingSessions.progressDelta}, ${schema.readingSessions.endProgress}, excluded.end_progress) = 0 then greatest(-100, least(100, ${schema.readingSessions.progressDelta}::numeric + round(excluded.end_progress::numeric, 2) - round(${schema.readingSessions.endProgress}::numeric, 2)))::real end`,
+            attemptId: sql`case when ${sameBook} then coalesce(excluded.attempt_id, ${schema.readingSessions.attemptId}) else ${schema.readingSessions.attemptId} end`,
           },
           // Change guard: a re-fetched overlap row that is byte-for-byte identical is left untouched, so
           // unchanged history is never rewritten and its days are not recomputed. `is distinct from`
           // treats nulls correctly. A grown open session (extended endedAt/duration) still updates.
+          // Postgres tests this against the row as it is once locked, so an edit that commits meanwhile counts.
           setWhere: sql`
-            ${schema.readingSessions.bookFileId} is distinct from excluded.book_file_id
-            or ${schema.readingSessions.endedAt} is distinct from excluded.ended_at
-            or ${schema.readingSessions.durationSeconds} is distinct from excluded.duration_seconds
-            or ${schema.readingSessions.endProgress} is distinct from excluded.end_progress
+            ${schema.readingSessions.editedAt} is null
+            and (
+              (${sameBook} and ${schema.readingSessions.bookFileId} is distinct from excluded.book_file_id)
+              or ${schema.readingSessions.endedAt} is distinct from excluded.ended_at
+              or ${schema.readingSessions.durationSeconds} is distinct from excluded.duration_seconds
+              or ${schema.readingSessions.endProgress} is distinct from excluded.end_progress
+            )
           `,
         })
-        .returning({ sessionId: schema.readingSessions.sessionId });
+        .returning({
+          id: schema.readingSessions.id,
+          sessionId: schema.readingSessions.sessionId,
+          startedAt: schema.readingSessions.startedAt,
+          endedAt: schema.readingSessions.endedAt,
+          durationSeconds: schema.readingSessions.durationSeconds,
+          endProgress: schema.readingSessions.endProgress,
+          progressDelta: schema.readingSessions.progressDelta,
+        });
+
+      // Checked after the upsert, which waits for a delete of the same session still in flight and then
+      // inserts it again. A check made before would not have seen that delete.
+      const deletedIds = await findDeletedSessionIds(tx, userId, sessionIds);
+      const revived = upserted.filter((row) => deletedIds.has(row.sessionId));
+      if (revived.length > 0) {
+        await tx.delete(schema.readingSessions).where(
+          inArray(
+            schema.readingSessions.id,
+            revived.map((row) => row.id),
+          ),
+        );
+      }
+      const keptIds = sessionIds.filter((id) => !deletedIds.has(id));
+      const affected = upserted.filter((row) => !deletedIds.has(row.sessionId));
 
       // RETURNING yields only rows that were inserted or actually updated; rows skipped by the change
       // guard are absent. Recompute daily stats for just those days, not every submitted overlap day.
       const affectedIds = new Set(affected.map((row) => row.sessionId));
 
-      const deltaRows = await this.recomputeProgressDeltas(tx, userId, sessionIds);
+      // A session that has its gain keeps it: its reader may have moved or deleted the one it was measured from.
+      const unmeasured = [...existing.filter((row) => !affectedIds.has(row.sessionId) && !deletedIds.has(row.sessionId)), ...affected]
+        .filter((row) => row.progressDelta === null && row.endProgress !== null)
+        .map((row) => row.sessionId);
+      const repositioned = affected
+        .filter((row) => (existingById.get(row.sessionId)?.endProgress ?? null) !== row.endProgress)
+        .map((row) => row.sessionId);
+      const deltaRows = await this.recomputeProgressDeltas(tx, userId, unmeasured, repositioned);
 
       const daysByLibrary = new Map<number, Set<string>>();
       const addDays = (libraryId: number, keys: string[]) => {
@@ -1360,21 +1438,28 @@ export class AudiobookshelfRepository {
         for (const day of keys) days.add(day);
         daysByLibrary.set(libraryId, days);
       };
-      for (const session of sessions) {
-        if (!affectedIds.has(session.sessionId)) continue;
-        addDays(session.libraryId, getReadingSessionDayKeys({ ...session, progressDelta: null }, timeZone));
+      // Taken from the stored row before and after, not from the payload: an update keeps the stored start
+      // and book, and an end that moved leaves a day behind.
+      const payloadLibraryIds = new Map(sessions.map((session) => [session.sessionId, session.libraryId]));
+      for (const row of affected) {
+        const before = existingById.get(row.sessionId);
+        const libraryId = before?.libraryId ?? payloadLibraryIds.get(row.sessionId)!;
+        for (const stored of before ? [before, row] : [row]) {
+          addDays(libraryId, getReadingSessionDayKeys({ ...stored, progressDelta: null }, timeZone));
+        }
       }
       // A delta change also invalidates a day, and it can land on a row outside this batch (the
       // corrected successor of a late-arriving session), so those days are folded in here.
       for (const row of deltaRows) {
         addDays(row.libraryId, getReadingSessionDayKeys(row, timeZone));
       }
-      for (const [libraryId, days] of daysByLibrary) {
+      // Every writer takes these locks in ascending library id, so two of them cannot wait for each other.
+      for (const [libraryId, days] of [...daysByLibrary].sort(([a], [b]) => a - b)) {
         await this.recomputeDailyStats(tx, userId, libraryId, [...days], timeZone);
       }
 
-      const insertedSessionIds = sessionIds.filter((id) => !existingIds.has(id));
-      const updated = [...affectedIds].filter((id) => existingIds.has(id)).length;
+      const insertedSessionIds = keptIds.filter((id) => !existingById.has(id));
+      const updated = [...affectedIds].filter((id) => existingById.has(id)).length;
       return {
         insertedSessionIds,
         updated,
@@ -1385,7 +1470,8 @@ export class AudiobookshelfRepository {
   }
 
   /**
-   * Derives `progress_delta` for the rows this batch just upserted, in ONE statement.
+   * Derives `progress_delta` for the sessions that have none yet and for the session after each one that
+   * is new or ends elsewhere now, in ONE statement.
    *
    * ABS reports absolute position only, so the delta is `end_progress` minus the `end_progress` of
    * the immediately preceding session for the same `(user, book)` - the same definition the manual
@@ -1398,20 +1484,20 @@ export class AudiobookshelfRepository {
    *
    * Out-of-order arrival is CORRECTED, not tolerated: backfill pages arrive newest-first and offline
    * sessions can land behind the watermark, so an inserted row often becomes the predecessor of a row
-   * already stored. Each batch row's earliest following session with a non-null `end_progress` is
+   * already stored. The earliest session with a non-null `end_progress` after each `repositioned` row is
    * therefore recomputed alongside it. That successor is the only row whose predecessor can have
    * changed, so there is no cascade beyond it.
    *
-   * Idempotent: the result is a pure function of stored state, and the `is distinct from` guard means
-   * a re-ingest of unchanged history updates nothing and returns nothing, so no day is recomputed.
+   * An edited row keeps the delta its reader's change gave it, unless it was entered by hand. That is
+   * the rule upstream's `settleFollowingGains` follows: only a hand-entered gain depends on the session
+   * before it.
+   *
+   * A re-ingest of unchanged history names no session here, so no day is recomputed, unless one of them
+   * has a position and still no gain: that one is filled in and its day rebuilt.
    */
-  private async recomputeProgressDeltas(tx: Tx, userId: number, sessionIds: string[]): Promise<AbsProgressDeltaRow[]> {
+  private async recomputeProgressDeltas(tx: Tx, userId: number, unmeasured: string[], repositioned: string[]): Promise<AbsProgressDeltaRow[]> {
+    const sessionIds = [...new Set([...unmeasured, ...repositioned])];
     if (sessionIds.length === 0) return [];
-
-    const idList = sql.join(
-      sessionIds.map((id) => sql`${id}`),
-      sql`, `,
-    );
 
     // Both lateral lookups are single-row index seeks on `rs_user_book_started_at_idx`, so the whole
     // statement is bounded at ~3x the batch size regardless of how long each book's history is.
@@ -1419,10 +1505,10 @@ export class AudiobookshelfRepository {
       with batch as (
         select id, book_id, started_at, session_id
         from reading_sessions
-        where user_id = ${userId} and session_id in (${idList})
+        where user_id = ${userId} and session_id = any(${sql.param(sessionIds)}::text[])
       ),
       targets as (
-        select id from batch
+        select id from batch where session_id = any(${sql.param(unmeasured)}::text[])
         union
         select succ.id
         from batch b
@@ -1436,6 +1522,7 @@ export class AudiobookshelfRepository {
           order by rs.started_at asc, rs.session_id asc
           limit 1
         ) succ
+        where b.session_id = any(${sql.param(repositioned)}::text[])
       ),
       computed as (
         select
@@ -1461,6 +1548,7 @@ export class AudiobookshelfRepository {
       set progress_delta = c.delta
       from computed c, books bk
       where rs.id = c.id and bk.id = rs.book_id and rs.progress_delta is distinct from c.delta
+        and (rs.edited_at is null or rs.source = 'manual')
       returning
         rs.session_id as "sessionId",
         bk.library_id as "libraryId",
@@ -1478,6 +1566,19 @@ export class AudiobookshelfRepository {
       durationSeconds: Number(row.durationSeconds),
       progressDelta: row.progressDelta == null ? null : Number(row.progressDelta),
     }));
+  }
+
+  /**
+   * The lock `ReadingAttemptRepository.bookTransaction` takes, which every reader's change to a session
+   * holds. Taken before any row, in book order, so an ingest and a bulk change never wait for each other.
+   */
+  private async lockReadingAttempts(tx: Tx, userId: number, bookIds: number[]): Promise<void> {
+    const keys = [...new Set(bookIds)].sort((a, b) => a - b).map((bookId) => `reading-attempt:${userId}:${bookId}`);
+    await tx.execute(sql`
+      select pg_advisory_xact_lock(hashtextextended(key, 0))
+      from unnest(${sql.param(keys)}::text[]) with ordinality as keys(key, position)
+      order by position
+    `);
   }
 
   private async recomputeDailyStats(tx: Tx, userId: number, libraryId: number, days: string[], timeZone: string): Promise<void> {

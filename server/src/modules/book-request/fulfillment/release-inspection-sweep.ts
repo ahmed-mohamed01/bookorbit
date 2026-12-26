@@ -1,6 +1,42 @@
 import { IndexerSearchException } from '../indexers/indexer-adapter';
 import { HttpException } from '@nestjs/common';
+import { countRecordings, releaseNamesNarrator } from '@bookorbit/types';
 import type { ReleaseCandidateItem, ReleaseInspectionRanking } from '@bookorbit/types';
+
+interface NarratorAsk {
+  narrator: string | null;
+  authors: string[];
+}
+
+const namesOther = (release: ReleaseCandidateItem, { narrator, authors }: NarratorAsk) =>
+  narrator !== null && !releaseNamesNarrator(release, narrator, authors);
+
+/** The sweep stops at its first top-tier release, so it may only open releases that name the narrator asked for. */
+export function releasesToInspect(ranked: ReleaseCandidateItem[], minScore: number, ask: NarratorAsk, inspected: Iterable<string>) {
+  const alreadyInspected = new Set(inspected);
+  const wanted: string[] = [];
+  for (const release of ranked) {
+    const key = `${release.indexerId}:${release.guid}`;
+    if (!release.inspectionWanted || release.score < minScore || alreadyInspected.has(key)) continue;
+    if (namesOther(release, ask)) alreadyInspected.add(key);
+    else wanted.push(key);
+  }
+  return { wanted, alreadyInspected };
+}
+
+/** Releases the sweep never opened can still be in profile, so they count as recordings too. */
+export function judgeNarrator(
+  { ranked, cleared, narrated }: Record<'ranked' | 'cleared' | 'narrated', ReleaseCandidateItem[]>,
+  profiled: boolean,
+  minScore: number,
+  ask: NarratorAsk,
+) {
+  const uninspected = profiled ? ranked.filter((release) => release.tier === null && release.inspectionWanted && release.score >= minScore) : [];
+  return {
+    recordings: countRecordings([...narrated, ...uninspected]),
+    narratorMissing: narrated.length === 0 && (cleared.length > 0 || (uninspected.length > 0 && ranked.every((release) => namesOther(release, ask)))),
+  };
+}
 
 export class InspectionRefusal extends HttpException {
   constructor(readonly reason: 'timeout' | 'challenge' | 'http') {

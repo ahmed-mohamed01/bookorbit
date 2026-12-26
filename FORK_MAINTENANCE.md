@@ -228,6 +228,83 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
 
 ### Merge log
 
+- **2026-12-26, local `monitored` `8bb028f10` into the Discover branch, 80 commits.** Monitored carries upstream's own
+  Discover (`fe556d8ee`, `8142ae303`, `7b7582a3c`), which takes the paths the fork's Discover used. The owner chose one
+  Discover page built on the fork's. The fork's Discover moved out of upstream's paths, sub-paths unchanged:
+  `server/src/modules/discover` to `server/src/modules/recommendations` (`RecommendationsModule`, `RecommendationsController`,
+  `RecommendationsService`, API prefix `/recommendations`), `client/src/features/discover` to
+  `client/src/features/recommendations` (routes `recommendations`, `recommendations-award`, `recommendations-header`,
+  still at `/discover`, `/discover/awards/:awardId` and `/discover/list/:id`), `packages/types/src/discover.ts` to
+  `recommendations.ts` (`RecommendationsResponse`, `RecommendationReason` and `RecommendationLink` where names clashed),
+  en.json `discover.*` to `recommendations.*`, the e2e suite to `recommendations` in `fork-suites.mjs`, and
+  `SERVER_FEATURES` `"recommendations"` beside upstream's `"discover"`. Upstream's Discover files are taken as monitored
+  has them. Its page moves to `/beyond-your-library` (one line in `router/index.ts`) and loses its menu entry (one block in
+  `useSidebarNav.ts`, with its spec case replaced); its API, book-page shelf and dashboard shelf stay. Tables do not
+  clash (`discovery_*` upstream, `discover_*` fork), so none were renamed. Migrations 0185 to 0192 came in unchanged; the
+  fork side adds none. Conflicts: FORK_MAINTENANCE.md (kepubify: monitored's text, since both sides' binaries are
+  byte-identical, plus the fork's Dockerfile `sqlite-libs` pin), `useSidebarNav.ts`, `app-info.ts`, `suite-registry.mjs`
+  (monitored's, as fork suites now live in `fork-suites.mjs`) and the add/add Discover files above. en.json was rebuilt
+  with a key-level three-way merge.
+
+- **2026-12-25, upstream `d977950a2..692ebcd06`, 25 commits.** 12 conflicts. Migrations 0191 and 0192 (session
+  edits and inferred starts, request narrator) came in unchanged and recreate no constraint the fork widens. Fable
+  ruled on the verdicts and the owner approved them. Opus and Codex each resolved one half and reviewed the other's.
+
+  | Commit      | Overlap                           | Verdict     | Reason                                                                                                                                                                                                                   |
+  | ----------- | --------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | `c51df0f0d` | Audiobookshelf session ingest     | Adopt       | Ingest follows upstream's edit and delete rules, and the bootstrap widens `reading_session_deletions.source`. See "Session edits and Audiobookshelf". Per-library daily recompute stays, as in upstream's KOReader path. |
+  | `c51df0f0d` | `recordActivity`                  | Keep + take | The 24-hour reopen stays; reads the server creates take `startInferred: true`. Fork reads of attempts lock with `for no key update`, as upstream's do.                                                                   |
+  | `7d44bbc57` | 24-hour reopen                    | Keep both   | Upstream merges reads by hand and declined to do it by itself.                                                                                                                                                           |
+  | `fb663cf7e` | Release inspection sweep          | Wrap        | Upstream's narrator filter. Only releases that name the requested narrator are inspected, because the sweep stops at the first one that reaches the top tier.                                                            |
+  | `80ed50460` | Shared search deadline, Shelfmark | Wrap        | Upstream's `searchUntilFound` under the fork's one deadline per search. `skipsTitleOnlyRetry` drops the author-less attempts for both spellings.                                                                         |
+  | `1d5efb12f` | Web Serials                       | Adopt       | Owner decision: downloading into a library needs editor access. See the Web Serials overlay.                                                                                                                             |
+  | `4ecb849ee` | `useDashboardScroller.ts`         | Keep + take | Upstream's collection shelves. Background refresh still keeps the last good books when it fails.                                                                                                                         |
+  | `3b70236b7` | `hardcover.client.ts`             | Keep both   | `queueDelayMs` beside the pinned edition argument.                                                                                                                                                                       |
+  | `bea51b409` | Novel source service              | Take        | Lockfile taken from upstream and regenerated; its cheerio runs on the fixed parsers.                                                                                                                                     |
+  | `1e09d3eec` | Story Guide Plus, guide tab       | Take + hook | The narrator step stores no answer when the allowed hours end, and the tab says when builds go on.                                                                                                                       |
+
+  The other commits are plain takes. `holdForNarrator` is off by default. Turned on, it also holds Watchlist
+  audiobook requests whose releases differ in narrator, because the Watchlist names none. Follow-ups: editing the first
+  session of a read moves its inferred start and with it `updated_at`, so the 24-hour reopen can last longer (see the
+  finish timestamp in the entry below); Audiobookshelf ingest still recomputes the gain of the session after each new one
+  whatever recorded it, while upstream does so only for sessions entered by hand.
+
+- **2026-12-23, upstream `c79c0a583..d977950a2`, 47 commits.** 28 conflicts. Migrations 0185 to 0190 (audiobook
+  Up Next, Discover, xpointer failures, first published year range, title and series sort keys, AI job stalls)
+  came in unchanged and recreate no constraint the fork widens. Fable ruled on the verdicts and the owner approved
+  them. Opus and Codex each resolved one half and reviewed the other's.
+
+  | Commit                                | Overlap                                  | Verdict     | Reason                                                                                                                                                                                                                        |
+  | ------------------------------------- | ---------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `f60904b1a`, `b3fc81b4a`, `5342863bc` | `recordActivity`, recent-finish catch-up | Combine     | Upstream's on-hold guard, opening-session rule and session adoption. The fork keeps the 24-hour reopen, the clock-skew clause and the late-session attach. `meaningfulActivity` is gone; `activityStartedAt` marks a session. |
+  | `ab055a951`                           | Narration dock                           | Wrap        | The app shell shows upstream's bars, read-along included. `MediaOverlayDock` is the control on reader pages only. `useNowPlayingOwner` allows one bar at a time: the player that played last, then upstream's order.          |
+  | `96aad2e0c`                           | Sort keys, grid refresh, ABS sidecars    | Take + wrap | Sidecar titles go through upstream's refresh. `audio-convert.repository.ts` is listed as a writer that leaves sort inputs alone. Grids use `fork-grid-refresh.ts` (see the hooks table).                                      |
+  | `c2b62e40f`, `0e98b1f7b`, `18c765317` | EPUB file routes                         | Wrap        | Upstream's passive-fetch check, inert headers, `%40` paths and filters on the fork's Range, validator, HEAD and 304 contract. `narrationContentType` applies to the media-overlay route only.                                 |
+  | `b1f7ab70d`                           | `otherSeries`                            | Wrap        | Upstream's supplements run first, then `resolveOtherSeries` over providers and supplements. Upstream's `resolveSeriesMemberships` stays removed.                                                                              |
+  | `fe556d8ee`, `8142ae303`, `652e5ce6f` | Watchlist, Web Serials                   | Keep both   | Discover recommends and saves; the Watchlist subscribes, tracks and grabs.                                                                                                                                                    |
+  | `7b7582a3c`                           | `RequestSearchPanel.vue`                 | Wrap        | Upstream's form and sender. The fork keeps the monitor action and the reactive URL prefill; its language default is gone.                                                                                                     |
+  | `2d4ee8d2b`                           | Peek                                     | Wrap        | Upstream's file picker. `story-guide-peek.ts` builds on upstream's `peekLocation`.                                                                                                                                            |
+  | `d7f94aa8f`                           | Plus jobs                                | Wrap        | `forPipeline`, step groups and `thinking-limit` stay beside upstream's stalled-run limit.                                                                                                                                     |
+  | `eef2a219f`, `e4016c7f6`, `f2646ec96` | Covers, Goodreads                        | Wrap        | Upstream's registry, co-authors and preferred medium with the fork's placeholders and bibliography access.                                                                                                                    |
+  | `9e0ce834b`                           | Fork routes and nav                      | Take        | Off by default, and its guard denies every route it does not list. The guide tab is hidden for demo visitors.                                                                                                                 |
+  | `397c5152a`, `03cecc428`              | Align patch, ONNX                        | Keep        | The fork's align patch and its `onnxruntime-node` 1.31.1 pin stay beside upstream's patches. Lockfile taken from upstream and regenerated.                                                                                    |
+  | `fe556d8ee`                           | kepubify                                 | Replace     | Upstream ships Go 1.27.5 builds, so the fork's `.trivyignore` entries are gone.                                                                                                                                               |
+
+  The other commits are plain takes. Owner decisions: more than 24 hours after a finish only an opening session or
+  strong evidence opens a reread; upstream may infer a start for an Audiobookshelf read, which later Audiobookshelf
+  dates then do not replace.
+  The key `book.detail.details.peek` is upstream's and stays in place unused; do not delete it. The floating
+  narration pill outside the reader is gone by owner decision, with its dragging, side and mini states. On the first boot upstream links stored sessions to reads and
+  touches those reads, so Hardcover sync may push the affected books again once.
+  The fork reads `reading_attempts.updated_at` as the time of a finish, and upstream's `inferStarts` now writes it too.
+  A read that gets its missing start that way can be reopened for up to 48 hours instead of 24. The fix is a finish
+  timestamp of the fork's own.
+  Follow-ups: live Audiobookshelf sessions stored as `read` and counted twice beside imported history;
+  `linkSessionsToRead` (never `inferStarts`) from `importUnlinkedRead`; `fetchUntrusted` over upstream's
+  `safeFetchFollowingRedirects`; the permission on the Watchlist settings route and duplicate monitor clicks;
+  other series for a Book Dock file whose series is embedded; narration preload on upstream's standby element; upstream's `findActingUser` for the
+  Audiobookshelf, Watchlist and Web Serials jobs; the lazy dialogs in `App.vue`; an end-of-chapter sleep that upstream's read-along bar neither shows nor cancels; natural sorting and paged matching in the Watchlist.
+
 - **2026-12-17, upstream `8ce8bae54..c79c0a583`, 61 commits.** 55 conflicts. Migrations 0181 to 0184 (CAWPILE
   ratings, PDF page bookmarks, KOReader chapter extractor version, magazines) came in unchanged and touch no
   constraint the fork widens. Fable ruled on the verdicts and the owner approved them.
@@ -1044,6 +1121,8 @@ migration SQL", which exists for upstream contributions - fork schema never goes
     NULL passes a CHECK, and NULL buckets as BookOrbit). The ABS bootstrap re-extends the
     constraint and then restores the labels and drains the table. If the database moves to the
     upstream image instead, the rows simply stay NULL until the fork returns.
+  - `reading_session_deletions.source` is widened to `varchar(20)` by the same bootstrap. Upstream made it
+    `varchar(10)`, and deleting an `audiobookshelf` session copies its source there.
   - When upstream adds a session source, add it to the bootstrap's constraint list **and** to its
     `LIKE` guard in `audiobookshelf-schema.ts`, or the bootstrap would re-extend with a stale list.
   - `reading_attempts.origin` is `NOT NULL`, so it cannot be parked this way. If upstream ever
@@ -1073,6 +1152,93 @@ migration SQL", which exists for upstream contributions - fork schema never goes
   image loses nothing; fork features simply disappear from the UI until you return.
 - Before returning to the fork, merge it forward to at least the upstream version that
   last ran against the database. Never run older code against a newer schema.
+
+### Session edits and Audiobookshelf
+
+Audiobookshelf sends the same sessions again on every sync, so ingest follows the rules upstream set for its own
+writers in `server/src/db/reading-session-edits.ts`:
+
+- A session its reader edited is never overwritten. The upsert only updates rows where `edited_at` is null.
+- A session its reader deleted never comes back. The check runs after the upsert, not before: the upsert waits for a
+  delete still in flight, and only then is its record visible. Deleted ids are not reported, so they reach neither
+  achievements nor live refreshes.
+- An edited row's gain is recomputed only when it was entered by hand, as in upstream's `settleFollowingGains`.
+- A session's gain is worked out once, from the session before it. After that a session that plays on gains just that
+  much, and the session after it is corrected only when it is new or ends elsewhere. An unchanged session keeps its gain
+  when its reader moved or deleted the one before it. Working it out again would count the same progress twice. A session
+  without a position has no gain, and an unedited one with a position but no gain is filled in on the next sync. One case still counts
+  deleted progress: when a session before the deleted one changes or arrives late, the one after it is measured afresh.
+- Sessions are stored as `listen`. The bootstrap corrects those stored as `read` before.
+- When an item is linked to another book, its stored sessions keep their own book, file and read.
+- Daily totals are rebuilt for the days of the stored row before and after, with the per-library locks taken in
+  ascending library id, as upstream does.
+- Ingest first takes the reading-attempt lock of every book its batch names or its sessions are stored under, in book
+  order. Every change from the reading log or the Timeline holds that lock, so the two never wait for each other and a
+  gain is never worked out from a session that is being edited. `PATCH user-statistics/session-timeline/:sessionId` does
+  not hold it; the web app no longer calls that route.
+  `server/test/audiobookshelf-session-edits.e2e-spec.ts` shows each case on real locks.
+
+### Finishes taken back with their sessions
+
+A player left running overnight finishes the book, and restarting it in the morning opens a second read. Deleting
+those sessions, or changing where they ended, takes the finish back. `ReadingFalseFinishService`
+(`user-book-status/reading-false-finish.service.ts`, SQL in `reading-false-finish.queries.ts`) runs from upstream's
+`ReadingSessionRelinkService.recordChange`, on its transaction and under the book's read lock, for single and bulk
+changes from the reading log and the Timeline.
+
+- **Evidence.** `user_book_status.source` cannot tell a finish made by hand, so the sessions have to. A finish is
+  taken back only when a changed session of that read (or one with no read) had reached the library's finish threshold,
+  covers the day the read ended give or take one, and the read was not closed before that session began; and when no
+  session left in the read reaches the threshold. A session entered by hand never takes a finish back, but one that
+  reached the end keeps it, on purpose: the reader said so. A session that only moves, or
+  only gets shorter while it still ends at the end, changes nothing.
+- **Same-day restart.** A book finished at 01:00 and restarted at 08:00 has two reads on one day, and ingest files the
+  finishing session under the later one. Such a session still counts for the finished read when it began before the restart
+  was opened (`created_at`). A read's own session never takes back the finish before it as well, nor
+  does one that undid a read with other sessions left. Only empty reads, which a player bouncing off the end leaves behind, share one.
+- **Never touched:** reads with origin `manual`, `hardcover` or `migration`, reads with an external id, and books whose
+  status is anything but Read (no open read) or Reading/Rereading (open read). An open read that does not qualify
+  protects the finished one before it too. Two reads that both carry a rating are not joined.
+- **Result.** The read is reopened, or folded into the open read after it with upstream's `mergeEarlierRead` and
+  `absorb`, once per finish the night made. A read with no sessions left is removed, unless it is rated. An open read whose
+  last session is deleted is removed too; it stays while a session of the shared day has no read, since that could be its
+  own. The book then shows the open read, else the finish that ended last, else Unread, whatever was abandoned or skimmed since.
+- **Position.** An audio position still at the end, put there since the deleted session began, goes to where the
+  last session left in the read ended; `revision` moves on, so an open player is refused and reads it again. An ebook gets
+  the percentage only: its CFI, page, Kobo, KOReader and narration places are cleared, and every reader opens at the
+  percentage. Where the reading alignment wrote the percentage after the last read
+  (`alignment_projected_at` not before `last_read_at`), the reader's own place and times stay and only the percentage moves. With no session left
+  that knows its place, nothing moves.
+- **Position, one delete at a time.** A position the undo wrote moves on with later deletes until something saves. The
+  audio row's `operation_id` is a fixed UUID that ends in the row's own `revision`, so every save ends the mark; it has no
+  UUID version, so playback validation refuses it from a player. An ebook row
+  is recognised by its shape: no place at all, `text_updated_at` equal to `updated_at`, and `last_read_at` before both. Every
+  save brings a place or moves one of those times. A percentage the alignment projected follows the audio.
+- **Locks.** Reads first, then status, as upstream's `rebuildProjection` does without the book's lock.
+- **Known limits,** accepted:
+  - A sync or a player save that is halfway through while the finish is undone can bring it back.
+  - An undo made while a sync is paused can hide a real finish that sync had not brought yet.
+  - Two separate false finishes undone one by one, oldest first, leave the older one.
+  - With push off and no position pulled before, a forced sync can bring back an old unfinished Audiobookshelf position.
+  - When only the ebook moves and the status does not change, Hardcover and open pages hear of it at the next change.
+  - A sync reads the stamp once per book it applies.
+  - Reading chosen by hand on a read activity had opened leaves no trace, so that read can still be removed.
+  - Read chosen by hand while a session was playing is undone if that session went on to the end and is deleted.
+  - A restart whose only session is the misfiled one is removed with it, until its own sessions arrive.
+  - Two real finishes on one day, where the first survives an undo, are stored as one Audiobookshelf finish.
+  - A same-day restart first synced after its own sessions looks as if they came before it. Deleting one that reached the
+    end then takes back the finish before it, unless a session of that finish still reaches the threshold.
+  - Audiobookshelf can finish an item below the library's threshold; that finish stays, because no session reached it.
+- **Audiobookshelf.** The service tells registered `ReadUndoParticipant`s on its transaction; the Audiobookshelf one
+  stamps `audiobookshelf_book_state.read_undone_at` (bootstrap SQL). A finish dated up to then, or progress updated up to
+  then, is ignored, forced syncs included. Our own position push raises the stamp, so it is not taken for listening.
+  A finish deleted before the stamp does not block a later one on the same day.
+- **Announcing.** After the commit, as `notifyAutoStatusChanged` does. A book that falls back to an earlier finish only
+  reaches Kobo: a `read` status event would count towards achievements as a finish made now.
+
+`findDeletedActiveByOrigin` no longer takes an open read that upstream's "merge with previous read" absorbed for one its
+reader deleted: a live read that starts no later and ends after it began shows it was merged. Before, the next
+listen opened a `manual` read dated today. `server/test/reading-false-finish.e2e-spec.ts` covers all of this.
 
 ## Landed seams - the pattern to copy
 
@@ -1152,6 +1318,27 @@ Measured with `git diff -w --numstat upstream/main`.
 | -------------------------------------------------------- | -----: | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `server/src/modules/book-request/book-request.module.ts` |   56/5 |  61/5 | `LateCompletionSweepService` import and provider beside the watchdog; `BookRequestCompanionLinkService` import, provider and export for the Watchlist. |
 
+### TTS speed applied in the browser
+
+The web TTS player asks the provider for normal-speed audio and applies the listener's speed to each
+decoded block with a pitch-preserving time-stretch (WSOLA) in the fork-owned
+`client/src/features/tts/lib/tts-time-stretch.ts`. Models told to talk faster drop syllables (Kokoro
+at 1.5x), and Web Audio's `playbackRate` would raise the pitch. Every speed now shares one server
+cache entry per block. A block starts and ends on the provider's own samples, so it joins the next
+without a tick. Decoded audio is at the AudioContext's rate (usually 48 kHz): a 30-second block takes
+about 39 ms at 1.5x and 215 ms at 0.25x on an M4 Pro, slower speeds costing more; a phone is a few
+times slower. It runs on the main thread; a Worker is the next step if slow speeds stall phones. Lectern makes the same change on its side (`ForkServerTts`), so both clients ask for
+1.0; the server still honours `speed` for older app builds. A speed change still re-requests the
+queued blocks, as upstream's resync does; the server cache answers them. Merge hazard: if upstream
+replaces the Web Audio scheduler or `decodeAudioBlob`, move the stretch onto the new decode point.
+
+Measured with `git diff -w --numstat upstream/main`.
+
+| File                                                       | Lines | Hook                                                                                |
+| ---------------------------------------------------------- | ----: | ----------------------------------------------------------------------------------- |
+| `client/src/features/tts/composables/useTtsPlayer.ts`      |   3/2 | Import, `stretchSpeech` around `decodeAudioData`, `speed: 1` in the synthesis call. |
+| `client/src/features/tts/composables/useTtsPlayer.test.ts` |  12/5 | Identity mock of the stretch; requests expect `speed: 1`; stretch gets the speed.   |
+
 ### Absorb settings sync hooks
 
 Measured with `git diff -w --numstat upstream/main`.
@@ -1166,6 +1353,83 @@ Measured with `git diff -w --numstat upstream/main`.
 | `SettingsSidebar.spec.ts`         |   2/2 | The same.                                                                         |
 | `uncovered-routes.fork.json`      |   8/0 | Fork-only inventory entries for the sync, version and admin routes.               |
 | `architecture-boundaries.test.ts` |   1/0 | Allowlist entry for the schema bootstrap service, which injects `DB` directly.    |
+
+### Dashboard shelf covers hooks
+
+Measured with `git diff -w --numstat 692ebcd06`.
+
+| File                                                                  |   Before |    After | Hook                                                                                                         |
+| --------------------------------------------------------------------- | -------: | -------: | ------------------------------------------------------------------------------------------------------------ |
+| `client/src/features/dashboard/components/DashboardScroller.vue`      |      0/0 |      6/1 | Frames each book by `coverKindOf` and passes that to the card.                                               |
+| `client/src/features/dashboard/components/arrange/ArrangeOptions.vue` |      0/0 |      8/1 | `ShelfCoversPicker` under the shelf layout.                                                                  |
+| `client/src/features/dashboard/composables/useDashboardDraft.ts`      |      0/0 |     23/5 | `shelfCovers` is one of the options; saved through `saveShelfCovers`.                                        |
+| `client/src/features/book/components/BookCoverCard.vue`               |    29/17 |    39/23 | `coverKind` prop: the cover, its frame effects and Regenerate Cover follow it, the action and badges do not. |
+| `packages/types/src/auth.ts`                                          |      0/0 |      1/0 | `dashboardShelfCovers` in `UserSettings`.                                                                    |
+| `packages/types/src/index.ts`                                         |     15/0 |     16/0 | Exports the fork-owned `dashboard-shelf-covers.ts`.                                                          |
+| `client/src/locales/en.json`                                          | 3130/134 | 3137/131 | `dashboard.settings.shelfCovers`.                                                                            |
+
+### False finish hooks
+
+Measured with `git diff -w --numstat 692ebcd06`.
+
+| File                                                                    | Before | After | Hook                                                                                                                                                                   |
+| ----------------------------------------------------------------------- | -----: | ----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/user-book-status/reading-session-relink.service.ts` |    0/0 |   8/5 | `ReadingFalseFinishService` as an `@Optional()` argument, called at the end of the transaction and after the commit; `endProgress` on both sides of a changed session. |
+| `server/src/modules/user-book-status/user-book-status.module.ts`        |    8/1 |  11/1 | Provides and exports `ReadingFalseFinishService`.                                                                                                                      |
+| `server/src/modules/reading-session/reading-session.repository.ts`      |    0/0 |   4/4 | `toReaderChange` carries `endProgress`.                                                                                                                                |
+| `server/src/modules/reading-session/reading-session.repository.test.ts` |    0/0 |  10/4 | Three expectations carry `endProgress`.                                                                                                                                |
+| `scripts/e2e/suite-registry.mjs`                                        |   27/0 |  30/0 | Spreads `FORK_E2E_SUITES` from the fork-owned `fork-suites.mjs`. New fork suites go there.                                                                             |
+
+### 2026-12-25 upstream merge hooks
+
+Measured with `git diff -w --numstat 692ebcd06`. Before is HEAD against its merge base.
+
+| File                                                                        | Before |  After | Hook                                                                                                                                                                                                                                                                   |
+| --------------------------------------------------------------------------- | -----: | -----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/book-request/fulfillment/request-automation.service.ts` |  86/11 |  90/15 | Releases that do not name the requested narrator stay out of the inspection sweep. Releases the sweep never reached still count as recordings, and decide between "narrator not found" and "profile excluded all". The decisions are in `release-inspection-sweep.ts`. |
+| `server/src/modules/book-request/indexers/indexer-search.service.ts`        | 218/47 | 219/47 | `skipsTitleOnlyRetry` on upstream's spelling attempts.                                                                                                                                                                                                                 |
+| `server/src/modules/user-book-status/user-book-status.module.ts`            |    1/1 |    8/1 | The same one export; the list no longer fits on a line.                                                                                                                                                                                                                |
+| `server/src/modules/ai-jobs/ai-job-runner.service.ts`                       |   16/7 |   17/8 | `AiOutsideHours` is exported, so the Plus narrator step passes it on instead of storing "no answer".                                                                                                                                                                   |
+| `client/src/features/dashboard/composables/useDashboardScroller.ts`         |   30/2 |   31/2 | Collection shelves refresh on reading progress too.                                                                                                                                                                                                                    |
+| `client/src/features/reading-timeline/__tests__/TimelineToolbar.spec.ts`    |    0/0 |    1/0 | Audiobookshelf is one of the devices.                                                                                                                                                                                                                                  |
+| `server/package.json`                                                       |    6/2 |    6/2 | Server lint heap 12 GB: it ran out at 8 GB.                                                                                                                                                                                                                            |
+| `client/src/features/book/components/detail/tabs/ReadingLogTab.vue`         |    9/0 |   10/0 | Progress refreshes use upstream's `refreshLoaded`, so the loaded rows stay.                                                                                                                                                                                            |
+| `client/src/features/book/composables/useBookReadingLog.ts`                 |    0/0 |    1/0 | `refreshLoaded` is returned.                                                                                                                                                                                                                                           |
+
+### 2026-12-23 upstream merge hooks
+
+Measured with `git diff -w --numstat d977950a2`. Before is HEAD against its merge base.
+
+| File                                                                | Before | After | Hook                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------- | -----: | ----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client/src/App.vue`                                                |   20/8 |  13/6 | `MediaOverlayDock` once outside upstream's player block; the floating TTS bar only when it owns the bar.                                                                                                                                                                                                               |
+| `client/src/features/audio-player/components/NowPlayingSlot.vue`    |    0/0 | 10/12 | `useNowPlayingOwner` picks the single bar; a bar that hands over leaves at once.                                                                                                                                                                                                                                       |
+| `client/src/features/audio-player/components/PlayerDock.vue`        |    0/0 |   3/1 | Visible only while the audiobook owns the bar.                                                                                                                                                                                                                                                                         |
+| `client/src/features/audio-player/composables/useNowPlayingSlot.ts` |    0/0 |   4/2 | Measures the slot, not the bar, which is still sliding in when it is measured after a reload.                                                                                                                                                                                                                          |
+| `client/src/features/book/composables/useBookViewWindow.ts`         |   19/2 |   5/7 | `useForkGridRefresh`. The server announces each progress change again as `books:changed`, which names no cause; an echo within 2 seconds waits out the 30-second progress interval. A real edit in that window shows up to 30 seconds late.                                                                            |
+| `client/src/components/SelectionActionBar.vue`                      |    6/1 |   6/1 | Clears the docked player and TTS bar too.                                                                                                                                                                                                                                                                              |
+| `client/src/features/auth/composables/useAuth.ts`                   |    6/5 |   7/5 | Parallel hydration inside upstream's demo check.                                                                                                                                                                                                                                                                       |
+| `server/src/modules/user-book-status/reading-attempt.service.ts`    |   47/7 |  58/8 | One reread gate; see the merge log.                                                                                                                                                                                                                                                                                    |
+| `server/src/modules/reader/epub/epub.controller.ts`                 |  36/11 | 36/12 | Range contract with upstream's resource policy.                                                                                                                                                                                                                                                                        |
+| `server/src/modules/metadata-fetch/metadata-fetch-pipeline.ts`      |  67/18 | 68/19 | `otherSeries` counts as a rule that lets an audiobook source answer for an ebook.                                                                                                                                                                                                                                      |
+| `server/src/modules/metadata-fetch/metadata-fetch.module.ts`        |    9/1 |   2/0 | Exports `HardcoverClient` and `GoodreadsProvider`.                                                                                                                                                                                                                                                                     |
+| `server/src/db/book-sort-title-writers.test.ts`                     |    0/0 |   1/0 | Lists the audio-convert repository as a writer that leaves sort inputs alone.                                                                                                                                                                                                                                          |
+| `server/src/scripts/migrate.ts`                                     |    4/0 |  11/0 | Migration connections run with `max_parallel_maintenance_workers=0`. Migration 0189 rebuilds the `book_metadata` indexes in parallel, which failed at 52,287 books on Docker's default 64 MB `/dev/shm`; with the hook all pending migrations take 9 seconds. The setting needs a direct or session-pooled connection. |
+
+Resolved by hand with the same size as before: `ai-job-runner.service.ts`,
+`epub.service.ts`, `DetailsTab.vue`, `BookDetailTabs.vue`, `useSidebarNav.ts` and `RequestSearchPanel.vue`.
+
+### End-to-end tests that follow fork behaviour
+
+Measured with `git diff -w --numstat d977950a2`. Before is HEAD against its merge base.
+
+| File                                       | Before | After | Hook                                                                                                                                                                           |
+| ------------------------------------------ | -----: | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server/test/e2e/app-harness.ts`           |    0/0 |   4/0 | The metadata stand-in gains `getCoverSource` and `applyCoverSource`, which the fork scanner calls.                                                                             |
+| `server/test/jobs.e2e-spec.ts`             |    0/0 |   9/4 | Editors also see `whisper-alignment`, so they may ask for everyone's jobs and still see only their own of the other types; request users also see their own `watchlist-fetch`. |
+| `server/test/reading-attempts.e2e-spec.ts` |    0/0 |   2/2 | The first read ends in the past, because the fork ignores reading dated no later than the last finish.                                                                         |
+| `server/test/story-guides.e2e-spec.ts`     |    0/0 |   2/0 | Speeds for the Plus steps `strands` and `guises`, without which a build has no time estimate.                                                                                  |
+| `server/test/ai-admin.e2e-spec.ts`         |    0/0 |   1/0 | `book-knowledge` in the feature list.                                                                                                                                          |
 
 ### 2026-12-17 upstream merge hooks
 
@@ -2018,8 +2282,9 @@ request names the book.
 ## Discover personal picks overlay
 
 Discover recommends catalog and curated titles based on each reader's finished and rated books. The
-fork owns `server/src/modules/discover/` (API, catalog pipeline, storage and scheduling) and
-`packages/types/src/discover.ts` (the response contract). The pure pipeline matches works with the shared title helpers and selects seeds from one user's reading rows, folding
+fork owns `server/src/modules/recommendations/` (API under `/recommendations`, catalog pipeline, storage and
+scheduling), `client/src/features/recommendations/` and `packages/types/src/recommendations.ts` (the response
+contract). Upstream's own Discover owns `discover` paths; see the 2026-12-26 merge log entry. The pure pipeline matches works with the shared title helpers and selects seeds from one user's reading rows, folding
 editions by database group key or by title and author, preferring the proper edition's title and
 Audible ID. Work matching ignores leading English articles and trailing edition phrases. Two titles
 whose brackets hold different volume, book or part numbers are different works, and that number is part
@@ -2559,6 +2824,12 @@ and import them as CBZ or EPUB volumes. **Owned (fork-only) code - never conflic
 the module registration in `app.module.ts`, the notification group-key upsert and the notification
 enum members (see the conflict table).
 
+- **Editor access.** Creating a download needs editor access to its library, as upstream's uploads do. Its books are
+  filed for its owner, so retry, resume and move check the owner's access, whoever asks. A job outlives the request
+  that started it, so `assertOwnerMayFile` asks again before each unit is fetched and before it is filed. When access
+  is gone the job fails at once with a clear message and its units stay pending for a retry. Choosing the default library
+  in settings needs view access only, because print requests use it too. Print requests go through
+  book requests and need only to see the library.
 - **Per-user quota lock.** `WebSerialsRepository.withUserJobQuota` takes a transaction-scoped advisory
   lock per user, runs the write, then recounts and rolls back when the user is over the limit, so two
   concurrent creates or resumes cannot both pass the check. Resume passes `countActiveJobs` as the
@@ -2897,7 +3168,7 @@ with Range/ETag through `epub-media-stream.service.ts` / `epub-zip-range.ts`, un
 
 The fork carries a **fifth** overlay: the player for EPUB3 media-overlay narration (read-along books:
 upstream's read-aloud output or Storyteller-built EPUBs). Upstream shows `MediaOverlayMiniPlayer`, a 480px bar at the bottom of the
-reader that covers the text. The fork replaces it with a small floating **pill** (play/pause and an
+reader that covers the text. On reader pages the fork shows a small **pill** instead (play/pause and an
 "open controls" button) that expands into a **full player** (cover, title, chapter dropdown, speed,
 previous/next sentence, sleep timer with an end-of-chapter option). When the reader has moved away from
 the narrated sentence, "Back to narration" and "Narrate from here" chips sit beside the pill. A
@@ -2905,10 +3176,10 @@ the narrated sentence, "Back to narration" and "Narrate from here" chips sit bes
 through upstream's `useMediaOverlay.ts`; the sleep-timer carry-over across restarts is done with
 watchers. Since the 2026-10-13 background-playback work the fork does edit that composable (one
 playlist timeline, a resume snapshot, background playback: 435 semantic lines on 2026-10-30), so it is
-now this overlay's largest upstream hunk and the first file to check on an upstream narration change. Upstream's `MediaOverlayMiniPlayer.vue` is left in place,
-unused, so upstream changes to it merge cleanly.
+now this overlay's largest upstream hunk and the first file to check on an upstream narration change. Outside the reader, narration uses
+upstream's `MediaOverlayMiniPlayer.vue` unchanged, docked in the app shell. `useNowPlayingOwner.ts` keeps it to one bar at a time.
 
-Since the v3.10.0 follow-ups, the start button and in-reader dock sit inside upstream's reader
+Since the v3.10.0 follow-ups, the start button and dock sit inside upstream's reader
 content wrapper with `absolute` positioning. The start button registers the dock target, and
 `MediaOverlayDock` teleports into it, so the controls centre on the text with a pinned sidebar.
 
@@ -2917,13 +3188,15 @@ content wrapper with `absolute` positioning. The start button registers the dock
 `components/MediaOverlayDock.vue` (+ `.test.ts`), `components/MediaOverlayFullPlayer.vue`
 (+ `.test.ts`), `components/MediaOverlayDetachedChips.vue`, `components/MediaOverlayStartButton.vue`
 (+ `.test.ts`), `composables/useNarrationChapters.ts` (+ `.test.ts`),
-`composables/useNarrationSleep.ts` (+ `.test.ts`) and `composables/useNarrationDockPosition.ts`.
+`composables/useNarrationSleep.ts` (+ `.test.ts`), `composables/useNarrationReaderLayer.ts` and
+`composables/useNarrationDockPosition.ts`; plus `useNowPlayingOwner.ts` and the slot clearance composable in
+`client/src/features/audio-player/composables/`.
 
 **Seams / hooks in shared files (keep minimal + generic):**
 
 | Shared file      | Hook                                                                                                                                                                                                                       | Conflict cost     |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `App.vue`        | import and render `MediaOverlayDock` in place of `MediaOverlayMiniPlayer`                                                                                                                                                  | 2 lines, trivial  |
+| `App.vue`        | import and render `MediaOverlayDock` in place of the floating `MediaOverlayMiniPlayer`                                                                                                                                     | 2 lines, trivial  |
 | `ReaderView.vue` | `MediaOverlayStartButton` import and render, the `showNarrationStart` computed, `registerNarrationChapters` import and its registration wrapped in `onUnmounted`, `sectionHasMediaOverlay` in the `useFoliate` destructure | additive          |
 | `useFoliate.ts`  | `sectionHasMediaOverlay` on the returned API + the `sections` field on the view's `book` type                                                                                                                              | 2 lines, additive |
 | `en.json`        | `reader.narration.*` additions                                                                                                                                                                                             | additive, en-only |
@@ -3207,6 +3480,18 @@ pass-through to `resolveSlotArtifact`), `metadata/lib/cover.ts` (`THUMBNAIL_JPEG
 `app.module.ts` (module registration), `packages/types/src/index.ts` (one export). Fork-owned files
 touched: `ForkSettings.vue` (the section), `fork-settings-nav.ts` (search keywords), `en.json`
 (`coverThumbnails.*`). The first two hooks are generic and good candidates to propose upstream.
+
+## Dashboard shelf covers overlay
+
+Dashboard options let a reader choose the cover shelves show for a book with both an ebook and an audiobook: the
+library's own choice (default), the audiobook's or the ebook's. Books with one format, magazine stacks and Continue
+Listening are not affected, and what a card opens never changes.
+
+- `useShelfCovers.ts` owns the choice. It follows upstream's shelf sync: with the account under the settings key
+  `dashboardShelfCovers` while shelves are synced, in this browser's local storage otherwise. The key is separate because
+  upstream replaces `dashboardShelfConfig` as a whole. There is no server code and no schema.
+- `ShelfCoversPicker.vue` is the control. The choice reaches a card as `coverKind`, through upstream's `cardMediaView`.
+- When the chosen cover has no art, the server serves the other one, drawn in the chosen frame.
 
 ## Absorb settings sync overlay
 
@@ -3632,7 +3917,7 @@ known from the start. Private self-names still follow their own visibility dates
 carries an optional stand-in flag on the entry and card.
 
 **Beta fixes.** A provider outage during guise classification pauses the job. A bad request
-still skips that optional unit. Cast review fails after two invalid JSON replies, so Try again
+still skips that optional unit. Cast review fails after two invalid JSON replies on any batch, so Try again
 can rerun it. The names pass uses upstream's reply-length splitter, combines names and relations
 in passage order, and grounds them once against the full passage. Nonfiction names keep the term
 checklist and omit the fiction tie rules. Nonfiction retention decides up to 60 IDs per request
@@ -3883,9 +4168,28 @@ using that model. The variable replaces the defaults entirely and `{}` disables 
 Selection logs the configured model IDs at startup. An unregistered Selection module leaves the hook inert.
 
 Plus fiction passage reads budget 6000 answer tokens and review budgets 8000, each with the
-existing 4096-token reasoning allowance. A whole-cast review that exceeds its token allowance
-retries in parallel with upstream's name-aware batches and waits for all batches to settle before
-propagating a failure. Both steps keep their existing fingerprints.
+existing 4096-token reasoning allowance. A whole-cast review that exceeds its token allowance,
+or answers with invalid JSON twice, retries in parallel with upstream's name-aware batches and waits
+for all batches to settle before propagating a failure. A review reply cut short with at least 90%
+of its output spent on reasoning ends the job with the fork failure reason `thinking-limit`, without
+splitting: smaller batches do not stop a model thinking past its allowance (seen with GLM Flash on
+effort low, 2026-12-11 and 2026-12-19). The Story Guide card and Jobs area tell the admin to lower the
+Careful model's effort or choose another model, then dismiss the job and build again. Try again keeps
+the models and effort recorded on the job's first claim, so it would fail the same way; a new build
+records the slots afresh and reuses every cached step, since the failed review left no cached result. Anthropic reports no separate reasoning count, so
+there the reply still splits. Both steps keep their existing fingerprints.
+
+`thinking-limit` hooks these upstream files. Measured with `git diff -w --numstat` on 2026-12-19:
+the feature column against `HEAD`, the total against `upstream/main`.
+
+| Upstream file                                                     | Feature added / removed | Total added / removed | Hook                                                          |
+| ----------------------------------------------------------------- | ----------------------: | --------------------: | ------------------------------------------------------------- |
+| `packages/types/src/ai-jobs.ts`                                   |                   1 / 1 |                 1 / 1 | `thinking-limit` in `AI_JOB_FAILURE_REASONS`                  |
+| `client/src/features/story-guide/lib/story-guide-presentation.ts` |                   3 / 0 |                 3 / 0 | `thinkingLimit` notice kind, failed-reason map, settings hint |
+| `client/src/features/story-guide/lib/story-guide-card-view.ts`    |                   2 / 0 |                 2 / 0 | Card short reason                                             |
+| `client/src/features/story-guide/lib/story-guide-copy.ts`         |                   2 / 0 |                 2 / 0 | Card sentence                                                 |
+| `client/src/features/jobs/lib/job-copy.ts`                        |                   1 / 0 |                 9 / 7 | Jobs area reason                                              |
+| `client/src/locales/en.json`                                      |                   3 / 0 |            3158 / 161 | Three `thinkingLimit` / `thinking-limit` strings              |
 
 ## Remote read-aloud worker: local work folders
 
@@ -4098,11 +4402,14 @@ shrinks the footprint.
 
 ### Propose upstream (each deletes fork lines for good)
 
-- Kepubify rebuild recipe. The six binaries in `server/bin/kepubify/` were rebuilt with Go 1.27.5 on
-  2026-12-16 for five Go CVEs that fail Trivy, so they differ from upstream's Go 1.27.4 ones; take upstream's
-  once it rebuilds with 1.27.5 or later. Recipe: kepubify commit `9546034bc023891af5ce30709de6ae2dcf264628`,
-  `go get golang.org/x/sync@v0.24.0 golang.org/x/text@v0.43.0`, then
-  `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" ./cmd/kepubify` per target (`GOARM=7` for linux-arm).
+- Kepubify rebuild recipe (the fork's 2026-11-19 Go 1.27.4 binaries were taken upstream byte for byte
+  on 2026-11-24, so there is no divergence): kepubify commit
+  `9546034bc023891af5ce30709de6ae2dcf264628`, `go get golang.org/x/sync@v0.24.0
+golang.org/x/text@v0.43.0`, then `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"
+./cmd/kepubify` per target (`GOARM=7` for linux-arm). Reuse it if a Go CVE fails Trivy before
+  upstream rebuilds. On 2026-12-19 six Go 1.27.4 net/http, multipart and proxy CVEs went into the
+  fork's `.trivyignore` instead, expiring 2027-01-19. Upstream added its own `.trivyignore` in
+  `f8d0e9c41`, so the next merge keeps both files' entries.
 - `Dockerfile`: `'sqlite-libs>=3.54.1-r1'` in the runtime `apk add` (2026-12-16, CVE-2026-119586). The build
   fails instead of reusing a layer with the old package. Drop it when the base image moves past that version.
 - `client/src/features/book/components/BookListRow.vue`: one line, `:frame-aspect-ratio="coverAspectRatio"`

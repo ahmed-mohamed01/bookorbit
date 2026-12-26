@@ -137,6 +137,21 @@ describe('CollapsedSeriesCard', () => {
     expect(imgs[1]!.attributes('src')).toBe(expectedCoverUrl(20))
   })
 
+  it.each(['stack', 'mosaic', 'first-volume'] as const)('requests the preferred media for every %s cover', (mode) => {
+    seriesCardCoverMode.value = mode
+    const wrapper = mount(CollapsedSeriesCard, {
+      props: {
+        mediaKind: 'audiobook',
+        book: makeBook({
+          collapsedSeries: { bookCount: 2, readCount: 0, coverBookIds: [10, 20], seriesLatestAddedAt: null, firstVolumeBookId: 20 },
+        }),
+      },
+    })
+
+    const sources = wrapper.findAll('img').map((img) => img.attributes('src'))
+    expect(sources).toEqual((mode === 'first-volume' ? [20] : [10, 20]).map((id) => `${expectedCoverUrl(id)}&preferredMediaKind=audiobook`))
+  })
+
   it('uses the child cover timestamp instead of the collapsed representative timestamp', () => {
     const wrapper = mount(CollapsedSeriesCard, {
       props: {
@@ -411,6 +426,22 @@ describe('CollapsedSeriesCard', () => {
       const badge = wrapper.find('[data-testid="series-count-badge"]')
       expect(badge.exists()).toBe(true)
       expect(badge.text()).toBe('2')
+    })
+
+    it('retries failed covers when the preferred medium changes', async () => {
+      const wrapper = mount(CollapsedSeriesCard, {
+        props: {
+          mediaKind: 'audiobook',
+          book: makeBook({ collapsedSeries: { bookCount: 2, readCount: 0, coverBookIds: [10, 20], seriesLatestAddedAt: null } }),
+        },
+      })
+
+      await wrapper.get('[data-testid="series-stack-cover"] img').trigger('error')
+      expect(wrapper.findAll('[data-testid="series-stack-cover"]').length).toBe(1)
+
+      await wrapper.setProps({ mediaKind: null })
+      expect(wrapper.findAll('[data-testid="series-stack-cover"]').length).toBe(2)
+      expect(wrapper.get('[data-testid="series-stack-cover"] img').attributes('src')).toBe(expectedCoverUrl(10))
     })
 
     it('shows a stack fallback when coverBookIds is empty', () => {

@@ -3,15 +3,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { MemoryDiscoverCache } from '../modules/discover/discover-cache';
-import { DISCOVER_CACHE_VERSION } from '../modules/discover/discover.constants';
-import { DiscoverTitlesService } from '../modules/discover/discover-titles.service';
-import type { StoredList } from '../modules/discover/lists/list-store.repository';
-import { workHash } from '../modules/discover/pipeline/work-identity';
-import type { ReadingRow } from '../modules/discover/pipeline/seed-selection';
-import type { DiscoverTitle } from '../modules/discover/providers/audible-similar.client';
-import { GoodreadsSimilarService } from '../modules/discover/providers/goodreads-similar.client';
-import { DiscoverSourceError } from '../modules/discover/providers/discover-source';
+import { MemoryDiscoverCache } from '../modules/recommendations/discover-cache';
+import { DISCOVER_CACHE_VERSION } from '../modules/recommendations/discover.constants';
+import { DiscoverTitlesService } from '../modules/recommendations/discover-titles.service';
+import type { StoredList } from '../modules/recommendations/lists/list-store.repository';
+import { workHash } from '../modules/recommendations/pipeline/work-identity';
+import type { ReadingRow } from '../modules/recommendations/pipeline/seed-selection';
+import type { DiscoverTitle } from '../modules/recommendations/providers/audible-similar.client';
+import { GoodreadsSimilarService } from '../modules/recommendations/providers/goodreads-similar.client';
+import { DiscoverSourceError } from '../modules/recommendations/providers/discover-source';
 import {
   foldCut,
   historyAt,

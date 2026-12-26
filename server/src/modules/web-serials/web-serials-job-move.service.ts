@@ -94,7 +94,7 @@ export class WebSerialJobMoveService {
     let missing = 0;
     let pausedByMove = false;
     try {
-      const job = await this.jobs.getAccessibleJob(id, user);
+      const job = await this.jobs.getStartableJob(id, user);
       this.assertMangaMove(job);
       const targetKey = parseSeriesKey(input.seriesKey);
       if (targetKey.kind !== 'manga')

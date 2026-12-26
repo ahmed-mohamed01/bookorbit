@@ -21,7 +21,9 @@ vi.mock('@/features/library/composables/useLibraries', async () => {
   return { useLibraries: () => ({ libraries, loaded: ref(true), fetchLibraries: vi.fn<() => Promise<void>>() }) }
 })
 
-vi.mock('@/features/auth/composables/usePermissions', () => ({ usePermissions: () => ({ hasPermission: () => true }) }))
+vi.mock('@/features/auth/composables/usePermissions', () => ({
+  usePermissions: () => ({ hasPermission: () => true, isSuperuser: { value: false } }),
+}))
 
 import WebSerialPreviewSheet from '../components/WebSerialPreviewSheet.vue'
 

@@ -137,6 +137,7 @@ export function setupServices(options: { settings?: Record<string, unknown>; lib
   const covers = { remember: vi.fn() };
   const libraryService = {
     verifyAccess: vi.fn().mockResolvedValue(undefined),
+    verifyAccessLevel: vi.fn().mockResolvedValue(undefined),
     findOne: vi.fn().mockResolvedValue(options.library ?? { allowedFormats: [] }),
   };
   const lookupService = {
@@ -147,7 +148,11 @@ export function setupServices(options: { settings?: Record<string, unknown>; lib
     searchTitles: vi.fn().mockResolvedValue([]),
   };
   const runner = { waitForJobToSettle: vi.fn().mockResolvedValue(true), abortJob: vi.fn(), interruptChapterFetch: vi.fn() };
-  const importer = { assertDestinationWritable: vi.fn().mockResolvedValue(undefined), removeJobWorkDir: vi.fn().mockResolvedValue(undefined) };
+  const importer = {
+    assertDestinationWritable: vi.fn().mockResolvedValue(undefined),
+    assertOwnerMayFile: vi.fn().mockResolvedValue(undefined),
+    removeJobWorkDir: vi.fn().mockResolvedValue(undefined),
+  };
   const catalog = new WebSerialsCatalogService(
     repo as never,
     settings as never,

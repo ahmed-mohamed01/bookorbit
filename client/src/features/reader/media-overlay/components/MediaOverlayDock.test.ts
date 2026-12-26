@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Ref } from 'vue'
+import { effectScope, type EffectScope, type Ref } from 'vue'
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import MediaOverlayDock from './MediaOverlayDock.vue'
 import MediaOverlayStartButton from './MediaOverlayStartButton.vue'
 import { useMediaOverlay } from '../composables/useMediaOverlay'
-import { useNarrationDockLayout } from '../composables/useNarrationDockLayout'
+import { registerNarrationReader, registerNarrationReaderLayer } from '../composables/useNarrationReaderLayer'
+import { useAudiobookPlayer } from '@/features/audio-player/composables/useAudiobookPlayer'
+import { registerFullPlayer, registerNowPlayingSlot } from '@/features/audio-player/composables/useNowPlayingSlot'
 import { useTtsMiniPlayerUi } from '@/features/tts/composables/useTtsMiniPlayerUi'
 
 vi.mock('../composables/useMediaOverlay', async () => {
@@ -34,15 +36,23 @@ vi.mock('../composables/useMediaOverlay', async () => {
   return { useMediaOverlay: () => state }
 })
 
+vi.mock('@/features/audio-player/composables/useAudiobookPlayer', async () => {
+  const { ref } = await import('vue')
+  const player = { session: ref<object | null>(null), status: ref('idle'), isPlaying: ref(false) }
+  return { useAudiobookPlayer: () => player }
+})
+
 // The real flag is a read-only computed; the mock is a ref the tests drive.
+const audiobook = () => useAudiobookPlayer() as unknown as { session: Ref<object | null>; status: Ref<string>; isPlaying: Ref<boolean> }
 const waitingForAudio = (state: ReturnType<typeof useMediaOverlay>) => state.isWaitingForAudio as Ref<boolean>
 
-function mountDock() {
+function mountDock({ teleport = false } = {}) {
   return mount(MediaOverlayDock, {
     attachTo: document.body,
     global: {
       stubs: {
         transition: false,
+        teleport: !teleport,
         MediaOverlayFullPlayer: {
           emits: ['minimise'],
           template: '<div data-test="full-player"><button data-test="inside" /><button data-narration-minimise @click="$emit(\'minimise\')" /></div>',
@@ -55,6 +65,9 @@ function mountDock() {
 enableAutoUnmount(afterEach)
 
 describe('MediaOverlayDock', () => {
+  let reader: EffectScope
+  let unregisterLayer: () => void
+
   beforeEach(async () => {
     const state = useMediaOverlay()
     state.isActive.value = false
@@ -65,13 +78,23 @@ describe('MediaOverlayDock', () => {
     state.isAwaitingPlay.value = false
     state.error.value = null
     vi.mocked(state.toggle).mockClear()
+    vi.mocked(state.pause)
+      .mockReset()
+      .mockImplementation(() => {
+        state.isPlaying.value = false
+      })
     useTtsMiniPlayerUi().setReaderFooterVisible(true)
-    useTtsMiniPlayerUi().setReaderOpen(false)
-    localStorage.clear()
-    const layout = useNarrationDockLayout()
-    layout.side.value = 'center'
-    layout.setMini(false)
-    localStorage.clear()
+    audiobook().session.value = null
+    audiobook().status.value = 'idle'
+    audiobook().isPlaying.value = false
+    reader = effectScope()
+    reader.run(registerNarrationReader)
+    unregisterLayer = registerNarrationReaderLayer(document.createElement('div'))
+  })
+
+  afterEach(() => {
+    reader.stop()
+    unregisterLayer()
   })
 
   async function startNarration() {
@@ -81,44 +104,87 @@ describe('MediaOverlayDock', () => {
     return wrapper
   }
 
-  it('moves the same pill into the reader layer and back when the reader unmounts', async () => {
-    const wrapper = await startNarration()
-    const pill = wrapper.get('[data-dock="pill"]').element
-    const originalParent = pill.parentElement
-    const readerUi = useTtsMiniPlayerUi()
-    readerUi.setReaderOpen(true)
-    useMediaOverlay().isBackground.value = true
-    const readerLayer = mount(MediaOverlayStartButton, { attachTo: document.body, props: { visible: false } })
+  it('puts the pill and the player in the frame of the ebook reader', async () => {
+    unregisterLayer()
+    const frame = mount(MediaOverlayStartButton, { attachTo: document.body, props: { visible: false } })
+    const wrapper = mountDock({ teleport: true })
+    useMediaOverlay().isActive.value = true
     await wrapper.vm.$nextTick()
 
-    expect(pill.parentElement).toBe(readerLayer.element)
-    expect(pill.classList).toContain('absolute')
-    expect(pill.classList).toContain('left-1/2')
+    const pill = frame.get('[data-dock="pill"]')
+    expect(pill.classes()).toEqual(expect.arrayContaining(['absolute', 'left-1/2', '-translate-x-1/2']))
 
-    await new DOMWrapper(pill).get('[data-test="background-now-playing"]').trigger('click')
-    expect(readerLayer.element.querySelector('[data-dock="full"]')).toBeTruthy()
-    await new DOMWrapper(readerLayer.element).get('[data-narration-minimise]').trigger('click')
-    const restoredPill = readerLayer.get('[data-dock="pill"]').element
-
-    readerLayer.unmount()
-    readerUi.setReaderOpen(false)
-    readerUi.setReaderFooterVisible(false)
-    await wrapper.vm.$nextTick()
-
-    expect(restoredPill.parentElement).toBe(originalParent)
-    expect(restoredPill.classList).toContain('fixed')
-    expect(restoredPill.classList).toContain('bottom-6')
+    await new DOMWrapper(pill.element).get('[aria-label="Open narration controls"]').trigger('click')
+    expect(frame.element.querySelector('[data-dock="full"]')).toBeTruthy()
   })
 
-  it('keeps the background dock fixed in place while an obsolete reader layer is still registered', async () => {
-    const readerLayer = mount(MediaOverlayStartButton, { attachTo: document.body, props: { visible: false } })
-    useMediaOverlay().isBackground.value = true
+  it('stays on the page in a reader that has no frame for it', async () => {
+    unregisterLayer()
     const wrapper = await startNarration()
-    const dock = wrapper.get('[data-dock="pill"]')
+    useTtsMiniPlayerUi().setReaderFooterVisible(false)
+    await wrapper.vm.$nextTick()
 
-    expect(dock.classes()).toContain('fixed')
-    expect(readerLayer.element.contains(dock.element)).toBe(false)
-    expect(dock.element.parentElement).not.toBe(document.body)
+    expect(wrapper.get('[data-dock="pill"]').classes()).toContain('fixed')
+  })
+
+  it('is hidden in the app shell, which has its own bar, and between pages', async () => {
+    const wrapper = await startNarration()
+    expect(wrapper.find('[data-dock="pill"]').exists()).toBe(true)
+
+    const slot = mount({ setup: registerNowPlayingSlot, template: '<div />' })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-dock]').exists()).toBe(false)
+
+    slot.unmount()
+    reader.stop()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-dock]').exists()).toBe(false)
+  })
+
+  it('gives way to an audiobook that played last and comes back, collapsed, when narration plays', async () => {
+    const wrapper = await startNarration()
+    const state = useMediaOverlay()
+    await wrapper.find('[aria-label="Open narration controls"]').trigger('click')
+    expect(wrapper.find('[data-dock="full"]').exists()).toBe(true)
+
+    state.isPlaying.value = false
+    audiobook().session.value = {}
+    audiobook().status.value = 'ready'
+    audiobook().isPlaying.value = true
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-dock]').exists()).toBe(false)
+
+    audiobook().isPlaying.value = false
+    state.isPlaying.value = true
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-dock="pill"]').exists()).toBe(true)
+  })
+
+  it('fades out when narration stops, but leaves at once for another player', async () => {
+    const finished = new Promise<void>(() => undefined)
+    const animate = vi.fn<() => { finished: Promise<void> }>(() => ({ finished }))
+    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate })
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    try {
+      const wrapper = await startNarration()
+      const state = useMediaOverlay()
+      state.isPlaying.value = false
+      audiobook().session.value = {}
+      audiobook().status.value = 'ready'
+      audiobook().isPlaying.value = true
+      await wrapper.vm.$nextTick()
+      expect(wrapper.element.ownerDocument.querySelector('[data-dock]')).toBeNull()
+
+      audiobook().session.value = null
+      state.isPlaying.value = true
+      await wrapper.vm.$nextTick()
+      state.isActive.value = false
+      await wrapper.vm.$nextTick()
+      expect(document.querySelector('[data-dock="pill"]')).not.toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+      Reflect.deleteProperty(HTMLElement.prototype, 'animate')
+    }
   })
 
   it('shows a spinner on the play button while audio is loading', async () => {
@@ -166,24 +232,37 @@ describe('MediaOverlayDock', () => {
     expect(wrapper.find('[data-dock="pill"] button').attributes('aria-label')).toBe('Play narration')
   })
 
-  it('keeps the pill up after the reader closes and lifts other bottom-edge UI above it', async () => {
+  it('stays out of the full audiobook player and comes back when it closes', async () => {
+    const state = useMediaOverlay()
     const wrapper = await startNarration()
-    useTtsMiniPlayerUi().setReaderFooterVisible(false)
+    state.isAwaitingPlay.value = true
+    expect(state.pause).not.toHaveBeenCalled()
+    const fullPlayer = mount({ setup: registerFullPlayer, template: '<div />' })
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-dock]').exists()).toBe(false)
+    expect(state.pause).toHaveBeenCalledOnce()
+    expect(state.isPlaying.value).toBe(false)
 
-    useMediaOverlay().isBackground.value = true
+    fullPlayer.unmount()
     await wrapper.vm.$nextTick()
-
     expect(wrapper.find('[data-dock="pill"]').exists()).toBe(true)
-    expect(document.documentElement.style.getPropertyValue('--narration-dock-clearance')).not.toBe('')
-
-    useMediaOverlay().isBackground.value = false
-    await wrapper.vm.$nextTick()
-    expect(document.documentElement.style.getPropertyValue('--narration-dock-clearance')).toBe('')
+    expect(state.isPlaying.value).toBe(false)
+    expect(state.toggle).not.toHaveBeenCalled()
   })
 
-  it('names the narrated book on the pill once narration plays in the background', async () => {
+  it('pauses narration that starts behind the full audiobook player, and nothing without narration', async () => {
+    const state = useMediaOverlay()
+    const wrapper = mountDock()
+    mount({ setup: registerFullPlayer, template: '<div />' })
+    await wrapper.vm.$nextTick()
+    expect(state.pause).not.toHaveBeenCalled()
+
+    state.isActive.value = true
+    await wrapper.vm.$nextTick()
+    expect(state.pause).toHaveBeenCalledOnce()
+  })
+
+  it("names the narrated book on the pill in another book's reader", async () => {
     const wrapper = await startNarration()
     const state = useMediaOverlay()
     state.currentBook.value = { title: 'The Way of Kings', author: 'Brandon Sanderson', coverUrl: null } as never
@@ -345,215 +424,5 @@ describe('MediaOverlayDock', () => {
     await wrapper.find('[aria-label="Play narration"]').trigger('click')
     expect(state.toggle).toHaveBeenCalledOnce()
     state.currentBook.value = null
-  })
-
-  describe('on a narrow screen', () => {
-    async function backgroundPill() {
-      const wrapper = await startNarration()
-      useMediaOverlay().isBackground.value = true
-      await wrapper.vm.$nextTick()
-      return wrapper
-    }
-
-    it('collapses to a mini player and expands back, remembering the choice', async () => {
-      const wrapper = await backgroundPill()
-      expect(wrapper.find('[data-dock="mini"]').exists()).toBe(false)
-
-      await wrapper.find('[data-test="collapse-to-mini"]').trigger('click')
-      expect(wrapper.find('[data-dock="pill"]').exists()).toBe(false)
-      expect(wrapper.get('[data-dock="mini"]').classes()).toContain('fixed')
-      expect(localStorage.getItem('bookorbit.narration.miniCollapsed')).toBe('1')
-
-      await wrapper.find('[data-test="mini-toggle"]').trigger('click')
-      expect(useMediaOverlay().toggle).toHaveBeenCalledOnce()
-
-      await wrapper.find('[aria-label="Show narration player"]').trigger('click')
-      expect(wrapper.find('[data-dock="mini"]').exists()).toBe(false)
-      expect(wrapper.find('[data-dock="pill"]').exists()).toBe(true)
-      expect(localStorage.getItem('bookorbit.narration.miniCollapsed')).toBe('0')
-    })
-
-    it('starts collapsed when it was left collapsed', async () => {
-      useNarrationDockLayout().setMini(true)
-      const wrapper = await backgroundPill()
-
-      expect(wrapper.find('[data-dock="mini"]').exists()).toBe(true)
-    })
-
-    it('does not offer the mini player inside the reader', async () => {
-      useNarrationDockLayout().setMini(true)
-      const wrapper = await startNarration()
-
-      expect(wrapper.find('[data-dock="pill"]').exists()).toBe(true)
-      expect(wrapper.find('[data-test="collapse-to-mini"]').exists()).toBe(false)
-    })
-
-    it("does not offer the mini player in another book's reader, but still names the narrated book", async () => {
-      useNarrationDockLayout().setMini(true)
-      useTtsMiniPlayerUi().setReaderOpen(true)
-      const wrapper = await backgroundPill()
-      useMediaOverlay().currentBook.value = { title: 'Other Book', author: 'Someone', coverUrl: null } as never
-      await wrapper.vm.$nextTick()
-
-      expect(wrapper.find('[data-dock="mini"]').exists()).toBe(false)
-      expect(wrapper.find('[data-dock="pill"]').exists()).toBe(true)
-      expect(wrapper.find('[data-test="collapse-to-mini"]').exists()).toBe(false)
-      expect(wrapper.find('[data-test="background-now-playing"]').text()).toContain('Other Book')
-      useMediaOverlay().currentBook.value = null
-    })
-  })
-
-  describe('on a wide screen', () => {
-    beforeEach(() => {
-      vi.spyOn(window, 'matchMedia').mockImplementation(
-        (query: string) =>
-          ({
-            matches: query.includes('min-width'),
-            media: query,
-            addEventListener: vi.fn<() => void>(),
-            removeEventListener: vi.fn<() => void>(),
-          }) as unknown as MediaQueryList,
-      )
-    })
-
-    afterEach(() => {
-      vi.restoreAllMocks()
-    })
-
-    async function backgroundPill() {
-      const wrapper = await startNarration()
-      useMediaOverlay().isBackground.value = true
-      await wrapper.vm.$nextTick()
-      const dock = wrapper.find('[data-dock="pill"]').element
-      vi.spyOn(dock, 'getBoundingClientRect').mockReturnValue({
-        left: 400,
-        width: 300,
-        right: 700,
-        top: 0,
-        bottom: 0,
-        height: 0,
-        x: 400,
-        y: 0,
-      } as DOMRect)
-      return wrapper
-    }
-
-    function firePointer(target: { element: Element }, type: string, x: number) {
-      target.element.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x }))
-    }
-
-    it('offers no mini player and keeps the pill centred by default', async () => {
-      const wrapper = await backgroundPill()
-
-      expect(wrapper.find('[data-test="collapse-to-mini"]').exists()).toBe(false)
-      expect(wrapper.find('[data-dock="pill"]').classes()).toContain('left-1/2')
-    })
-
-    it('snaps to the nearest side after a drag and remembers it', async () => {
-      const wrapper = await backgroundPill()
-      const play = wrapper.find('[aria-label="Pause narration"]')
-
-      firePointer(play, 'pointerdown', 500)
-      firePointer(play, 'pointermove', 900)
-      firePointer(play, 'pointerup', 900)
-      await flushPromises()
-
-      expect(wrapper.find('[data-dock="pill"]').classes()).toContain('right-6')
-      expect(localStorage.getItem('bookorbit.narration.dockSide')).toBe('right')
-
-      firePointer(play, 'pointerdown', 900)
-      firePointer(play, 'pointermove', 100)
-      firePointer(play, 'pointerup', 100)
-      await flushPromises()
-
-      expect(wrapper.find('[data-dock="pill"]').classes()).toContain('left-6')
-      expect(localStorage.getItem('bookorbit.narration.dockSide')).toBe('left')
-    })
-
-    it('follows a drag whose pointer leaves the pill before the threshold', async () => {
-      const wrapper = await backgroundPill()
-      const play = wrapper.find('[aria-label="Pause narration"]')
-      const outside = { element: document.body }
-
-      firePointer(play, 'pointerdown', 500)
-      firePointer(outside, 'pointermove', 900)
-      firePointer(outside, 'pointerup', 900)
-      await flushPromises()
-
-      expect(wrapper.find('[data-dock="pill"]').classes()).toContain('right-6')
-    })
-
-    it('does not treat a drag as a click on the button it started on', async () => {
-      const wrapper = await backgroundPill()
-      const play = wrapper.find('[aria-label="Pause narration"]')
-
-      firePointer(play, 'pointerdown', 500)
-      firePointer(play, 'pointermove', 900)
-      firePointer(play, 'pointerup', 900)
-      await play.trigger('click')
-
-      expect(useMediaOverlay().toggle).not.toHaveBeenCalled()
-    })
-
-    it('still treats a press without movement as a click', async () => {
-      const wrapper = await backgroundPill()
-      const play = wrapper.find('[aria-label="Pause narration"]')
-
-      firePointer(play, 'pointerdown', 500)
-      firePointer(play, 'pointermove', 503)
-      firePointer(play, 'pointerup', 503)
-      await play.trigger('click')
-
-      expect(useMediaOverlay().toggle).toHaveBeenCalledOnce()
-      expect(localStorage.getItem('bookorbit.narration.dockSide')).toBeNull()
-    })
-
-    it('opens the player on the same side as the pill', async () => {
-      useNarrationDockLayout().side.value = 'right'
-      const wrapper = await backgroundPill()
-
-      expect(wrapper.find('[data-dock="pill"]').classes()).toContain('right-6')
-      await wrapper.find('[data-test="background-now-playing"]').trigger('click')
-      expect(wrapper.find('[data-test="full-player"]').exists()).toBe(true)
-    })
-
-    it('never moves the pill inside the reader', async () => {
-      useNarrationDockLayout().side.value = 'right'
-      const wrapper = await startNarration()
-
-      expect(wrapper.find('[data-dock="pill"]').classes()).toContain('left-1/2')
-    })
-
-    it("keeps the pill fixed, in the reader frame and without page clearance in another book's reader", async () => {
-      useNarrationDockLayout().side.value = 'right'
-      useTtsMiniPlayerUi().setReaderOpen(true)
-      const wrapper = await backgroundPill()
-      const dock = wrapper.find('[data-dock="pill"]')
-
-      expect(dock.classes()).toContain('left-1/2')
-      expect(dock.classes()).not.toContain('right-6')
-      expect(dock.find('.cursor-grab').exists()).toBe(false)
-      expect(dock.find('.bg-card').exists()).toBe(true)
-      expect(document.documentElement.style.getPropertyValue('--narration-dock-clearance')).toBe('')
-      expect(document.documentElement.style.getPropertyValue('--narration-dock-right-clearance')).toBe('')
-    })
-
-    it('does not swallow a later keyboard activation after a drag that produced no click', async () => {
-      vi.useFakeTimers()
-      try {
-        const wrapper = await backgroundPill()
-        const play = wrapper.find('[aria-label="Pause narration"]')
-
-        firePointer(play, 'pointerdown', 500)
-        firePointer(play, 'pointermove', 900)
-        firePointer(play, 'pointerup', 900)
-        await vi.advanceTimersByTimeAsync(10)
-        await play.trigger('click')
-
-        expect(useMediaOverlay().toggle).toHaveBeenCalledOnce()
-      } finally {
-        vi.useRealTimers()
-      }
-    })
   })
 })

@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   resetWidgets: vi.fn<(...args: unknown[]) => Promise<void>>(),
   saveLibraryScope: vi.fn<(...args: unknown[]) => Promise<void>>(),
   saveShelfSettings: vi.fn<(...args: unknown[]) => Promise<void>>(),
+  shelfCovers: null as unknown as { value: string },
+  saveShelfCovers: vi.fn<(...args: unknown[]) => Promise<void>>(),
 }))
 
 vi.mock('@/features/auth/composables/usePermissions', () => ({ usePermissions: () => ({ hasPermission: () => mocks.mayRequest }) }))
@@ -36,6 +38,11 @@ vi.mock('../useDashboardConfig', async (importOriginal) => ({
     saveShelfSettings: mocks.saveShelfSettings,
     MAX_SCROLLERS: 3,
   }),
+}))
+
+vi.mock('../useShelfCovers', () => ({
+  DEFAULT_SHELF_COVERS: 'library',
+  useShelfCovers: () => ({ shelfCovers: mocks.shelfCovers, saveShelfCovers: mocks.saveShelfCovers }),
 }))
 
 import { cardItem, shelfItem } from '../../lib/board-order'
@@ -71,7 +78,31 @@ describe('useDashboardDraft', () => {
     mocks.shelvesChosen = ref(true)
     mocks.sync = ref(false)
     mocks.mayRequest = true
+    mocks.shelfCovers = ref('library')
+    mocks.saveShelfCovers.mockReset().mockResolvedValue()
     for (const save of [mocks.saveWidgets, mocks.resetWidgets, mocks.saveLibraryScope, mocks.saveShelfSettings]) save.mockReset().mockResolvedValue()
+  })
+
+  it('offers discovery only when allowed, independently of the library shelf limit', () => {
+    const unavailable = draftOf()
+    expect(unavailable.spareShelfTypes.value).not.toContain('discovery')
+    expect(unavailable.addShelf('discovery', 0)).toBeNull()
+    const draft = useDashboardDraft(ref(true))
+    draft.begin([shelfItem(added), shelfItem(shelf('3', 'random')), shelfItem(shelf('4', 'continue-reading'))])
+    expect(draft.isFull.value).toBe(true)
+    expect(draft.addShelf('discovery', 0)).toBeTruthy()
+    expect(draft.addShelf('discovery', 1)).toBeNull()
+    draft.reset()
+    expect(keys(draft)).toContain('shelf-discovery')
+  })
+
+  it('preserves the position of an unavailable shelf through other edits', async () => {
+    const saved = shelf('discovery', 'discovery', { after: 1 })
+    mocks.scrollers.value = [saved, added]
+    const draft = draftOf(cardItem('reading-goal'), shelfItem(added))
+    draft.setShelfRows('shelf-2', 2)
+    await draft.save()
+    expect(mocks.saveShelfSettings).toHaveBeenCalledWith([saved, expect.objectContaining({ rows: 2 })], 'wide', false)
   })
 
   it('offers what is not on the page, and takes back what is removed', () => {
@@ -100,7 +131,22 @@ describe('useDashboardDraft', () => {
     expect(draft.items.value[0]).toMatchObject({ shelf: { enabled: true, rows: 3 } })
     expect(draft.addShelf('smart-scope', 2, { id: 42, name: 'Unread Favorites' })).toBe('shelf-7')
     expect(draft.items.value[2]).toMatchObject({ shelf: { label: 'Unread Favorites', smartScopeId: 42 } })
-    expect([...draft.shownSmartScopes.value]).toEqual([42])
+  })
+
+  it('holds each Smart Scope and collection once, and forgets one that is taken off', () => {
+    const draft = draftOf()
+    const key = draft.addShelf('collection', 0, { id: 42, name: 'Summer 2026' })!
+    draft.addShelf('smart-scope', 1, { id: 7, name: 'Unread' })
+
+    expect(draft.items.value[0]).toMatchObject({ shelf: { type: 'collection', label: 'Summer 2026', collectionId: 42 } })
+    expect([draft.showsList('collection', 42), draft.showsList('smart-scope', 7)]).toEqual([true, true])
+    expect([draft.showsList('collection', 7), draft.showsList('smart-scope', 42)]).toEqual([false, false])
+    expect(draft.spareShelfTypes.value).not.toContain('collection')
+
+    draft.remove(key)
+    expect(draft.showsList('collection', 42)).toBe(false)
+    expect(draft.addShelf('collection', 0, { id: 43, name: 'Winter' })).not.toBeNull()
+    expect(draft.items.value[0]).toMatchObject({ shelf: { label: 'Winter', collectionId: 43 } })
   })
 
   it('adds no more shelves than the dashboard holds', () => {
@@ -184,7 +230,7 @@ describe('useDashboardDraft', () => {
   it('saves options without fixing the arrangement', async () => {
     mocks.shelvesChosen.value = false
     const draft = draftOf(cardItem('reading-goal'), shelfItem(added))
-    draft.options.value = { libraryIds: [3], shelfLayout: 'two-columns', syncShelves: false }
+    draft.options.value = { libraryIds: [3], shelfLayout: 'two-columns', shelfCovers: 'library', syncShelves: false }
     expect(draft.librariesChanged.value).toBe(true)
 
     await draft.save()
@@ -192,5 +238,36 @@ describe('useDashboardDraft', () => {
     expect(mocks.saveLibraryScope).toHaveBeenCalledWith([3])
     expect(mocks.saveShelfSettings).toHaveBeenCalledWith(null, 'two-columns', false)
     expect(mocks.saveWidgets).not.toHaveBeenCalled()
+  })
+
+  it('saves a change of covers alone, leaving the shelves as they are', async () => {
+    const draft = draftOf(shelfItem(added))
+    draft.options.value = { ...draft.options.value, shelfCovers: 'audiobook' }
+    expect(draft.isDirty.value).toBe(true)
+
+    await draft.save()
+
+    expect(mocks.saveShelfCovers).toHaveBeenCalledExactlyOnceWith('audiobook', false)
+    expect(mocks.saveShelfSettings).not.toHaveBeenCalled()
+  })
+
+  it('takes the covers along when the sync is switched', async () => {
+    mocks.shelfCovers.value = 'audiobook'
+    const draft = draftOf(shelfItem(added))
+    draft.options.value = { ...draft.options.value, syncShelves: true }
+
+    await draft.save()
+
+    expect(mocks.saveShelfCovers).toHaveBeenCalledExactlyOnceWith('audiobook', true)
+  })
+
+  it('goes back to the library covers with the default page', async () => {
+    mocks.shelfCovers.value = 'ebook'
+    const draft = draftOf(shelfItem(added))
+    draft.reset()
+
+    await draft.save()
+
+    expect(mocks.saveShelfCovers).toHaveBeenCalledExactlyOnceWith('library', false)
   })
 })

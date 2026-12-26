@@ -53,7 +53,7 @@ it('splits a too-long names request, merging names and ties before validating fu
   expect(ctx.requests).toHaveLength(3);
 });
 
-it('fails the review without producing a cached skip after both replies are invalid', async () => {
+it('fails the review without producing a cached skip after the whole cast and both batches answer invalid JSON twice', async () => {
   const text = syntheticText([['Ada Vale greets Bea Venn.']]);
   const names = syntheticNames(text, { c1p1: [['Ada Vale'], ['Bea Venn']] });
   const merge = mergePlusNames(text.passages, names);
@@ -61,7 +61,7 @@ it('fails the review without producing a cached skip after both replies are inva
   const step = plusReviewStep();
   const ctx = fakeStepContext(results, () => '{"wrong":[]}');
   await expect(step.run(ctx, { id: 'cast' })).rejects.toBeInstanceOf(AiJobFailure);
-  expect(ctx.requests).toHaveLength(2);
+  expect(ctx.requests).toHaveLength(6);
   await expect(
     step.run(
       fakeStepContext(results, () => '{"groups":[]}'),

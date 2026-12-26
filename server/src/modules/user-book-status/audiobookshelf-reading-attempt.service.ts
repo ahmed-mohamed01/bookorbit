@@ -30,7 +30,7 @@ export class AudiobookshelfReadingAttemptService {
   async importUnlinkedRead(
     userId: number,
     bookId: number,
-    input: { origin: 'audiobookshelf'; startedOn: string | null; endedOn: string | null; occurredOn?: string; timeZone?: string },
+    input: { origin: 'audiobookshelf'; startedOn: string | null; endedOn: string | null; occurredOn?: string; timeZone?: string; undoneAt?: number },
   ): Promise<'imported' | 'repeat' | 'reopened'> {
     this.attempts.validateDates(input.startedOn, input.endedOn);
     let changed = false;
@@ -39,7 +39,8 @@ export class AudiobookshelfReadingAttemptService {
         const active = await this.repo.findActive(tx, userId, bookId);
         if (active) return 'imported';
         const deletedActive = await history.findDeletedActiveByOrigin(tx, userId, bookId, input.origin);
-        if (deletedActive) return 'imported';
+        // A read taken away with its sessions does not stand in the way of listening done since.
+        if (deletedActive?.deletedAt && deletedActive.deletedAt.getTime() > (input.undoneAt ?? 0)) return 'imported';
         // Audiobookshelf un-finishes a book whenever a position short of the end reaches it, keeping the
         // original start, so a finished book that bounces off its end reads as in progress again.
         if (input.occurredOn && (await repeatsLatestFinish(history, tx, userId, bookId, input.occurredOn))) return 'repeat';
@@ -65,7 +66,8 @@ export class AudiobookshelfReadingAttemptService {
       }
 
       const existing = await history.findByOriginAndEndedOn(tx, userId, bookId, input.origin, input.endedOn);
-      if (existing) {
+      // A finish taken back does not stand in the way of a later one on the same day.
+      if (existing && (existing.deletedAt === null || existing.deletedAt.getTime() > (input.undoneAt ?? 0))) {
         if (existing.deletedAt) return 'imported';
         if (existing.startedOn === null && input.startedOn !== null) {
           changed = true;

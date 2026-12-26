@@ -2,13 +2,13 @@
  * DELETE once ranking v2 is accepted. The Discover ranking as it was on 13 December 2026, frozen with its own constants
  * so that tuning the current one cannot move it. Only the offline check uses it. The filters are shared, since v2 keeps them.
  */
-import { inStartedSeries, isShowable, primarySeries } from '../modules/discover/pipeline/pick-filter';
-import { knownBooks, readingGroups, withinSeedCaps, type ReadingRow, type Seed } from '../modules/discover/pipeline/seed-selection';
-import { seedVoices } from '../modules/discover/pipeline/seed-voices';
-import { authorToken, sameWork } from '../modules/discover/pipeline/work-identity';
-import type { DiscoverTitlesService } from '../modules/discover/discover-titles.service';
-import type { DiscoverTitle } from '../modules/discover/providers/audible-similar.client';
-import { DiscoverSourceError } from '../modules/discover/providers/discover-source';
+import { inStartedSeries, isShowable, primarySeries } from '../modules/recommendations/pipeline/pick-filter';
+import { knownBooks, readingGroups, withinSeedCaps, type ReadingRow, type Seed } from '../modules/recommendations/pipeline/seed-selection';
+import { seedVoices } from '../modules/recommendations/pipeline/seed-voices';
+import { authorToken, sameWork } from '../modules/recommendations/pipeline/work-identity';
+import type { DiscoverTitlesService } from '../modules/recommendations/discover-titles.service';
+import type { DiscoverTitle } from '../modules/recommendations/providers/audible-similar.client';
+import { DiscoverSourceError } from '../modules/recommendations/providers/discover-source';
 
 const MAX_SEEDS = 20;
 const SIMILAR_LIMIT = 20;

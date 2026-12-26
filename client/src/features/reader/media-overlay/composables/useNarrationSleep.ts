@@ -59,6 +59,11 @@ export function installNarrationSleepWatchers() {
     if (!active) sleepAtChapterEnd.value = false
   })
 
+  // The app shell's bar starts minutes on the timer directly and knows nothing of the chapter end.
+  watch(sleepTimer.activeMinutes, (minutes) => {
+    if (minutes !== null) sleepAtChapterEnd.value = false
+  })
+
   // A restart's stop cancels the sleep timer. A restart stops and starts in one synchronous run,
   // so a timer cancelled while narration is inactive is held until the end of that run and
   // handed back if narration came straight back; a real stop leaves it cancelled.

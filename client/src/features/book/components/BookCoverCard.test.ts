@@ -71,6 +71,7 @@ const mockBookCoverDisplayMode = ref('blurred-fit')
 const mockGridCardPrimaryLabel = ref('hidden')
 const mockGridCardSecondaryLabel = ref('hidden')
 const mockCardInfoMode = ref('hover-overlay')
+const mockBookCardPrimaryAction = ref('read')
 vi.mock('@/composables/useDisplaySettings', () => ({
   useDisplaySettings: () => ({
     cardOverlays: mockCardOverlays,
@@ -81,6 +82,7 @@ vi.mock('@/composables/useDisplaySettings', () => ({
     gridCardPrimaryLabel: mockGridCardPrimaryLabel,
     gridCardSecondaryLabel: mockGridCardSecondaryLabel,
     cardInfoMode: mockCardInfoMode,
+    bookCardPrimaryAction: mockBookCardPrimaryAction,
   }),
 }))
 
@@ -193,6 +195,7 @@ function mountCard(
     selected: boolean
     showLabel: boolean
     mediaKind: ConcreteBookMediaKind
+    coverKind: ConcreteBookMediaKind
     coverAspectRatio: CoverAspectRatio
     onSelect: (e: MouseEvent) => void
   }> = {},
@@ -250,6 +253,7 @@ describe('BookCoverCard', () => {
     mockGridCardPrimaryLabel.value = 'hidden'
     mockGridCardSecondaryLabel.value = 'hidden'
     mockCardInfoMode.value = 'hover-overlay'
+    mockBookCardPrimaryAction.value = 'read'
     mockFetchAuthors.mockResolvedValue({
       items: [{ id: 7, name: 'Frank Herbert', sortName: null, bookCount: 1, lastAddedAt: '2024-01-01T00:00:00Z' }],
       total: 1,
@@ -752,8 +756,8 @@ describe('BookCoverCard', () => {
       mockDownloadFile.mockClear()
 
       const epubItems = wrapper.findAll('[data-testid="dropdown-item"]').filter((item) => item.text().trim() === 'EPUB e-book')
-      expect(epubItems).toHaveLength(2)
-      await epubItems[1]!.trigger('click')
+      expect(epubItems).toHaveLength(3)
+      await epubItems[2]!.trigger('click')
 
       expect(mockDownloadFile).toHaveBeenCalledWith(22)
       expect(mockExportBooks).not.toHaveBeenCalled()
@@ -792,30 +796,33 @@ describe('BookCoverCard', () => {
       vi.unstubAllGlobals()
     })
 
-    it('reports zero updates for the displayed audiobook slot and keeps its cover', async () => {
-      const fetchMock = vi
-        .fn<() => Promise<Response>>()
-        .mockResolvedValue(new Response(JSON.stringify({ processed: 1, updated: 0 }), { status: 201 }))
-      vi.stubGlobal('fetch', fetchMock)
-      const book = makeBook({
-        id: 42,
-        files: [makeFile({ id: 10, format: 'epub', role: 'primary' }), makeFile({ id: 11, format: 'm4b', role: 'content' })],
-      })
-      const wrapper = mountCard({ book, mediaKind: 'audiobook' })
-      await wrapper.get('.touch-manipulation').trigger('pointerenter')
-      const regenerate = wrapper.findAll('[data-testid="dropdown-item"]').find((item) => item.text().trim() === 'Regenerate Cover')
+    it.each([{ mediaKind: 'audiobook' }, { coverKind: 'audiobook' }] as const)(
+      'reports zero updates for the displayed audiobook slot and keeps its cover (%o)',
+      async (shown) => {
+        const fetchMock = vi
+          .fn<() => Promise<Response>>()
+          .mockResolvedValue(new Response(JSON.stringify({ processed: 1, updated: 0 }), { status: 201 }))
+        vi.stubGlobal('fetch', fetchMock)
+        const book = makeBook({
+          id: 42,
+          files: [makeFile({ id: 10, format: 'epub', role: 'primary' }), makeFile({ id: 11, format: 'm4b', role: 'content' })],
+        })
+        const wrapper = mountCard({ book, ...shown })
+        await wrapper.get('.touch-manipulation').trigger('pointerenter')
+        const regenerate = wrapper.findAll('[data-testid="dropdown-item"]').find((item) => item.text().trim() === 'Regenerate Cover')
 
-      await regenerate!.trigger('click')
-      await flushPromises()
+        await regenerate!.trigger('click')
+        await flushPromises()
 
-      expect(fetchMock).toHaveBeenCalledWith(
-        '/api/v1/books/42/re-extract-cover?replaceCustom=true&medium=audio',
-        expect.objectContaining({ method: 'POST' }),
-      )
-      expect(mockToastError).toHaveBeenCalledWith('No usable cover could be retrieved from the file. The cover was not changed.')
-      expect(mockBumpVersion).not.toHaveBeenCalled()
-      vi.unstubAllGlobals()
-    })
+        expect(fetchMock).toHaveBeenCalledWith(
+          '/api/v1/books/42/re-extract-cover?replaceCustom=true&medium=audio',
+          expect.objectContaining({ method: 'POST' }),
+        )
+        expect(mockToastError).toHaveBeenCalledWith('No usable cover could be retrieved from the file. The cover was not changed.')
+        expect(mockBumpVersion).not.toHaveBeenCalled()
+        vi.unstubAllGlobals()
+      },
+    )
   })
 
   // ── grid media kind ───────────────────────────────────────────────────────
@@ -841,7 +848,8 @@ describe('BookCoverCard', () => {
       mockCardOverlays.value = ['format']
     })
 
-    it('draws an ebook-primary book as its audiobook in an audiobook grid', async () => {
+    it.each(['read', 'peek'])('opens the audiobook in an audiobook grid with the %s action', async (action) => {
+      mockBookCardPrimaryAction.value = action
       const book = dualFormatBook('epub')
       const wrapper = mountCard({ book, mediaKind: 'audiobook' })
       await wrapper.get('.touch-manipulation').trigger('pointerenter')
@@ -852,7 +860,39 @@ describe('BookCoverCard', () => {
       expect(wrapper.getComponent({ name: 'BookCoverArtwork' }).props('isAudio')).toBe(true)
 
       await wrapper.get('[data-testid="grid-card-primary-action"]').trigger('click')
-      expect(mockRouterPush).toHaveBeenCalledWith(expect.objectContaining({ name: 'reader', params: { bookId: 42, fileId: 11 } }))
+      expect(mockRouterPush).toHaveBeenCalledWith({
+        name: 'reader',
+        params: { bookId: 42, fileId: 11 },
+        query: action === 'peek' ? { format: 'm4b', mode: 'peek' } : { format: 'm4b' },
+      })
+    })
+
+    it('shows the cover of another medium and still opens the primary file', async () => {
+      mockBookCardPrimaryAction.value = 'read'
+      const book = dualFormatBook('epub')
+      const wrapper = mountCard({ book, coverKind: 'audiobook', coverAspectRatio: '1/1' })
+      await wrapper.get('.touch-manipulation').trigger('pointerenter')
+
+      expect(mockCoverUrl).toHaveBeenLastCalledWith(42, 'thumbnail', book.coverVersion, 'audio')
+      expect(wrapper.getComponent({ name: 'BookCoverArtwork' }).props('isAudio')).toBe(true)
+      expect(wrapper.getComponent({ name: 'BookFormatChip' }).props('formatKey')).toBe('epub')
+
+      await wrapper.get('[data-testid="grid-card-primary-action"]').trigger('click')
+      expect(mockRouterPush).toHaveBeenCalledWith(expect.objectContaining({ name: 'reader', params: { bookId: 42, fileId: 10 } }))
+    })
+
+    it('frames the cover of another medium in its own shape', () => {
+      const wrapper = mountCard({ book: dualFormatBook('epub'), coverKind: 'audiobook' })
+
+      expect(coverFrameStyle(wrapper)).toContain('aspect-ratio:1/1')
+    })
+
+    it('keeps the cover of the grid medium over a chosen one', () => {
+      const book = dualFormatBook('epub')
+      const wrapper = mountCard({ book, mediaKind: 'audiobook', coverKind: 'ebook' })
+
+      expect(mockCoverUrl).toHaveBeenLastCalledWith(42, 'thumbnail', book.coverVersion, 'audio')
+      expect(coverFrameStyle(wrapper)).toContain('aspect-ratio:1/1')
     })
 
     it('draws an audiobook-primary book as its ebook in an ebook grid', async () => {

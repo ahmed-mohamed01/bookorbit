@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import type { DiscoverCache, DiscoverCacheKind } from '../modules/discover/discover-cache';
+import type { DiscoverCache, DiscoverCacheKind } from '../modules/recommendations/discover-cache';
 
 /**
  * Keeps source answers as files, so a repeated run of the preview asks for nothing twice. Nothing expires, since runs are

@@ -44,6 +44,7 @@ import { awaitIndexNarration } from './epub/foliate-loader'
 import { decideNarrationFollow, isNarrationInView } from './media-overlay/lib/media-overlay-follow'
 import { useMediaOverlayFollow } from './media-overlay/composables/useMediaOverlayFollow'
 import MediaOverlayStartButton from './media-overlay/components/MediaOverlayStartButton.vue'
+import { registerNarrationReader } from './media-overlay/composables/useNarrationReaderLayer'
 import { registerNarrationChapters } from './media-overlay/composables/useNarrationChapters'
 import TtsResumePrompt from '@/features/tts/components/TtsResumePrompt.vue'
 import ReaderHeader from './epub/components/ReaderHeader.vue'
@@ -62,7 +63,7 @@ import TranslationSheet from './epub/components/TranslationSheet.vue'
 import KeyboardShortcutsModal from './epub/components/KeyboardShortcutsModal.vue'
 import PdfLoading from './pdf-v4/components/PdfLoading.vue'
 import CbzReaderView from './cbz/CbzReaderView.vue'
-import AudiobookReaderView from './audiobook/AudiobookReaderView.vue'
+import AudiobookPlayerView from '@/features/audio-player/components/AudiobookPlayerView.vue'
 import type { ReaderState } from './epub/composables/useReaderState'
 import type { FoliateLocationContext, FoliateRenderer } from './epub/composables/useFoliate'
 import type { AudioReaderSettings, EpubReaderSettings } from '@bookorbit/types'
@@ -329,8 +330,8 @@ const {
   clearHighlight,
 } = useFoliateTts()
 const { startPlayback, isActive, currentBook, currentBlockIndex, currentChapterIndex, playbackState, primeAudioContext } = useTtsPlayer()
-const { setExpanded: setMiniPlayerExpanded, setReaderFooterVisible, setReaderOpen } = useTtsMiniPlayerUi()
-setReaderOpen(true)
+const { setExpanded: setMiniPlayerExpanded, setReaderFooterVisible } = useTtsMiniPlayerUi()
+registerNarrationReader()
 const { loadBookPreferences, loadUserPreferences, defaultProviderId, defaultVoiceId, defaultSpeed } = useTtsPreferences()
 const ttsPosition = useTtsPosition()
 const mediaOverlay = useMediaOverlay()
@@ -1643,7 +1644,6 @@ onUnmounted(() => {
   mediaOverlayStartId++
   if (narrationPrepareTimer) clearTimeout(narrationPrepareTimer)
   setReaderFooterVisible(false)
-  setReaderOpen(false)
   if (isNarratingHere.value) mediaOverlay.stop()
 })
 </script>
@@ -1651,7 +1651,7 @@ onUnmounted(() => {
 <template>
   <PdfV4ReaderView v-if="isPdfFormat" :bookId="bookId" :fileId="fileId" :peek-mode="isPeekMode" />
   <CbzReaderView v-else-if="isComicFormat" :bookId="bookId" :fileId="fileId" :peek-mode="isPeekMode" :source="pageImageSource" />
-  <AudiobookReaderView v-else-if="isAudioFormat" :bookId="bookId" :fileId="fileId" :peek-mode="isPeekMode" />
+  <AudiobookPlayerView v-else-if="isAudioFormat" :book-id="bookId" :file-id="fileId" :peek-mode="isPeekMode" />
   <div
     v-else
     class="fixed inset-0 flex overflow-hidden"

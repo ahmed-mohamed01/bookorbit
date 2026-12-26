@@ -60,8 +60,7 @@ function label(volume: WebSerialPrintVolume) {
         :disabled="role === 'requester' && volume.state !== 'missing'"
         @click="toggle(volume)"
       >
-        <span>{{ volume.volume }}</span
-        ><span v-if="volume.state === 'owned'" class="absolute top-1 right-1 size-1 rounded-full bg-success" /><span
+        <span>{{ volume.volume }}</span><span v-if="volume.state === 'owned'" class="absolute top-1 right-1 size-1 rounded-full bg-success" /><span
           v-if="volume.state === 'downloading'"
           class="absolute inset-x-2 bottom-1.5 h-0.5 rounded bg-warning"
         />

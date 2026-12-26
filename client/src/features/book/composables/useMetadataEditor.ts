@@ -2,7 +2,10 @@ import { computed, reactive, readonly, ref } from 'vue'
 import { api } from '@/lib/api'
 import { readApiErrorDetail } from '@/lib/api-error'
 import {
+  generateSortTitle,
   isKnownMetadataProviderKey,
+  sortRulesLanguageWithRules,
+  type SortTextSource,
   type BookCommunityRating,
   type BookDetail,
   type BookMetadataLockField,
@@ -188,6 +191,7 @@ export function useMetadataEditor() {
 
   const form = reactive({
     title: null as string | null,
+    sortTitleOverride: undefined as string | null | undefined,
     subtitle: null as string | null,
     description: null as string | null,
     publisher: null as string | null,
@@ -242,6 +246,34 @@ export function useMetadataEditor() {
     customMetadata: [] as CustomMetadataBookValue[],
   })
 
+  const savedSort = ref<{
+    text: string | null
+    source: SortTextSource
+    language: string | null
+    title: string | null
+    bookLanguage: string | null
+  } | null>(null)
+  const sortTitle = computed(() => {
+    const saved = savedSort.value
+    const override = form.sortTitleOverride
+    if (typeof override === 'string') return { text: override, source: override.trim() ? 'manual' : 'auto', language: null } as const
+    if (override === undefined && saved) {
+      const sameTitle = form.title === saved.title
+      if (saved.source === 'manual' || (saved.source === 'embedded' && sameTitle) || (sameTitle && form.language === saved.bookLanguage)) {
+        return saved
+      }
+    }
+    return { text: generateSortTitle(form.title, form.language), source: 'auto', language: sortRulesLanguageWithRules(form.language) } as const
+  })
+
+  function editSortTitle(event: Event) {
+    form.sortTitleOverride = (event.target as HTMLInputElement).value
+  }
+
+  function resetSortTitle() {
+    form.sortTitleOverride = savedSort.value?.source === 'auto' ? undefined : null
+  }
+
   const snapshot = ref(JSON.stringify(form))
   const includeAudioMetadata = ref(false)
   const includeNarrators = ref(false)
@@ -253,6 +285,16 @@ export function useMetadataEditor() {
 
   function load(book: BookDetail) {
     form.title = book.title
+    form.sortTitleOverride = undefined
+    savedSort.value = book.sortTitleSource
+      ? {
+          text: book.sortTitle ?? null,
+          source: book.sortTitleSource,
+          language: book.sortTitleLanguage ?? null,
+          title: book.title,
+          bookLanguage: book.language,
+        }
+      : null
     form.subtitle = book.subtitle
     form.description = book.description
     form.publisher = book.publisher
@@ -323,7 +365,7 @@ export function useMetadataEditor() {
 
   function reset() {
     const s = JSON.parse(snapshot.value)
-    Object.assign(form, s)
+    Object.assign(form, { sortTitleOverride: undefined }, s)
     error.value = null
   }
 
@@ -338,6 +380,8 @@ export function useMetadataEditor() {
         payload[field] = current
       }
     }
+
+    if (form.sortTitleOverride !== undefined) payload.sortTitle = form.sortTitleOverride?.trim() || null
 
     if (isIssue.value && JSON.stringify(form.issueDate) !== JSON.stringify(previous.issueDate)) payload.issueDate = form.issueDate
 
@@ -355,8 +399,9 @@ export function useMetadataEditor() {
 
     const comicMetadata: Record<string, unknown> = {}
     for (const [payloadKey, formKey] of Object.entries(COMIC_FIELDS)) {
-      if (JSON.stringify(form[formKey]) !== JSON.stringify(previous[formKey])) {
-        comicMetadata[payloadKey] = form[formKey]
+      const value = form[formKey]
+      if (JSON.stringify(value) !== JSON.stringify(previous[formKey])) {
+        comicMetadata[payloadKey] = value === '' ? null : value
       }
     }
     if (Object.keys(comicMetadata).length > 0) {
@@ -403,7 +448,7 @@ export function useMetadataEditor() {
     try {
       const metadata = buildPayload()
       const submittedSnapshot = JSON.stringify(form)
-      const shouldSyncFileWrite = Object.keys(metadata).length > 0
+      const shouldSyncFileWrite = Object.keys(metadata).some((field) => field !== 'sortTitle')
       const res = await api(`/api/v1/books/${bookId}/metadata-and-locks${shouldSyncFileWrite ? '?syncFileWrite=true' : ''}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -414,7 +459,11 @@ export function useMetadataEditor() {
         return null
       }
       const updated = normalizeSaveResult((await res.json()) as BookDetail | BookMetadataSaveResult)
-      snapshot.value = submittedSnapshot
+      if (JSON.stringify(form) === submittedSnapshot) {
+        load(updated.book)
+      } else {
+        snapshot.value = submittedSnapshot
+      }
       return updated
     } catch {
       error.value = { detail: null, status: null }
@@ -426,6 +475,10 @@ export function useMetadataEditor() {
 
   return {
     form,
+    sortTitle,
+    supportsSortTitle: computed(() => savedSort.value !== null),
+    editSortTitle,
+    resetSortTitle,
     saving,
     error,
     isDirty,

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from 'fs/promises
 import { dirname, join } from 'path';
 import { Readable, Transform } from 'stream';
 import { pipeline } from 'stream/promises';
-import { BadGatewayException, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import { BadGatewayException, ForbiddenException, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import type { BookDockMetadata, WebSerialKind, WebSerialPackaging } from '@bookorbit/types';
@@ -12,9 +12,11 @@ import { moveFile } from '../../common/utils/file-move.utils';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { BookDockFinalizeService } from '../book-dock/book-dock-finalize.service';
 import { BookDockRepository } from '../book-dock/book-dock.repository';
+import { LibraryService } from '../library/library.service';
 import { PathService } from '../path/path.service';
+import { UserService } from '../user/user.service';
 import type { EngineDownload } from './engines/web-serial-engine';
-import { DuplicateBookError, ImportStageError } from './web-serials-import.errors';
+import { DuplicateBookError, ImportStageError, LibraryAccessLostError } from './web-serials-import.errors';
 import { WebSerialsSeriesUnitService } from './web-serials-series-unit.service';
 import { describeError } from './web-serials-log.utils';
 
@@ -77,6 +79,8 @@ export class WebSerialsImportService implements OnApplicationBootstrap {
     private readonly dockFinalize: BookDockFinalizeService,
     private readonly seriesUnits: WebSerialsSeriesUnitService,
     private readonly paths: PathService,
+    private readonly libraryService: LibraryService,
+    private readonly users: UserService,
   ) {
     this.bookDockPath = config.getOrThrow<string>('storage.bookDockPath');
     this.workRoot = join(config.getOrThrow<string>('storage.appDataPath'), 'tmp', 'web-serials');
@@ -136,6 +140,21 @@ export class WebSerialsImportService implements OnApplicationBootstrap {
     libraryFilePolicy.assertWritable(libraryId, library.readOnly);
   }
 
+  /**
+   * A job outlives the request that started it, through the queue, a restart and its own retries, so the
+   * owner's access is asked again before a unit is fetched and before it is filed.
+   */
+  async assertOwnerMayFile(ownerId: number, libraryId: number): Promise<void> {
+    const owner = await this.users.findByIdWithPermissions(ownerId);
+    if (!owner) throw new LibraryAccessLostError();
+    try {
+      await this.libraryService.verifyAccessLevel(owner, libraryId, 'editor');
+    } catch (error) {
+      if (error instanceof ForbiddenException) throw new LibraryAccessLostError();
+      throw error;
+    }
+  }
+
   /** Returns the id of the book that was filed. Everything it wrote in the dock is removed again when it fails. */
   async importUnit(request: WebSerialUnitImport): Promise<number> {
     const startedAt = Date.now();
@@ -149,6 +168,7 @@ export class WebSerialsImportService implements OnApplicationBootstrap {
 
     try {
       await this.assertDestinationWritable(request.targetLibraryId);
+      await this.assertOwnerMayFile(request.userId, request.targetLibraryId);
       if (download.size !== null && download.size > cap) {
         throw new BadGatewayException('The downloaded file is larger than the allowed size');
       }

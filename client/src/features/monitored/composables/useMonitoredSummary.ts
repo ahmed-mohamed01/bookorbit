@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import type { MonitoredSummary } from '@bookorbit/types'
+import { onSessionCleared } from '@/lib/session-reset'
 import { fetchMonitoredSummary } from '../api/monitored'
 
 /**
@@ -8,20 +9,28 @@ import { fetchMonitoredSummary } from '../api/monitored'
  */
 const summary = ref<MonitoredSummary | null>(null)
 let fetchPromise: Promise<void> | null = null
+let session = 0
+
+onSessionCleared(() => {
+  session += 1
+  summary.value = null
+  fetchPromise = null
+})
 
 export function useMonitoredSummary() {
   function fetchSummary(force = false): Promise<void> {
     if (!force && summary.value) return Promise.resolve()
     if (fetchPromise) return fetchPromise
+    const current = session
     fetchPromise = fetchMonitoredSummary()
       .then((next) => {
-        summary.value = next
+        if (current === session) summary.value = next
       })
       .catch(() => {
         // Supplementary data; the badge simply stays as it was.
       })
       .finally(() => {
-        fetchPromise = null
+        if (current === session) fetchPromise = null
       })
     return fetchPromise
   }

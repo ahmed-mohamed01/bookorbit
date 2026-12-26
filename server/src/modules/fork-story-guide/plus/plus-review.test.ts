@@ -186,10 +186,68 @@ it('propagates the later batch quota error after the first batch fails with inva
   expect(ctx.requests[3].user).toBe(ctx.requests[1].user);
 });
 
-it('fails the job after two invalid review replies', async () => {
+it('fails the job when the batches also answer with invalid JSON twice', async () => {
   const ctx = reviewContext(() => '{"groups":null}');
   await expect(plusReviewStep().run(ctx)).rejects.toBeInstanceOf(AiJobFailure);
-  expect(ctx.requests.map(({ maxOutputTokens }) => maxOutputTokens)).toEqual([8000, 8000]);
+  expect(ctx.requests.map(({ maxOutputTokens }) => maxOutputTokens)).toEqual([8000, 8000, 8000, 8000, 8000, 8000]);
+});
+
+it('splits the cast into batches after two invalid replies to the whole cast', async () => {
+  const idsIn = (request: AiStepRequest) => request.user.split('\n').map((line) => Number(line.split(' | ', 1)[0]));
+  const ctx = reviewContext((request, index) => {
+    if (index < 2) return '';
+    const [a, b] = idsIn(request);
+    return JSON.stringify({ groups: [{ ids: [a, b], from: 1 }], groupIds: [], characterIds: [] });
+  });
+  const result = await plusReviewStep().run(ctx);
+  expect(ctx.requests.map(idsIn)).toEqual([
+    [0, 1, 2, 3, 4, 5],
+    [0, 1, 2, 3, 4, 5],
+    [0, 1, 2],
+    [3, 4, 5],
+  ]);
+  expect(result.groups.map(({ ids }) => ids)).toEqual([
+    [0, 1],
+    [3, 4],
+  ]);
+});
+
+function cutShort(output: number, reasoning?: number) {
+  const error = new AiError('too-long', 'The reply was cut short even with twice the output allowance');
+  error.spent = { input: 30000, output, ...(reasoning !== undefined && { reasoning }) };
+  return error;
+}
+
+it('stops with a clear failure when the whole-cast reply was cut short while thinking', async () => {
+  const ctx = reviewContext(() => cutShort(36288, 36288));
+  const failure = await plusReviewStep()
+    .run(ctx)
+    .catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AiJobFailure);
+  expect(failure).toMatchObject({ reason: 'thinking-limit' });
+  expect((failure as Error).message).toMatch(/thinking/);
+  expect(ctx.requests).toHaveLength(1);
+});
+
+it('stops with a clear failure when a fallback batch was cut short while thinking', async () => {
+  const ctx = reviewContext((_, index) => {
+    if (index === 0) return new AiError('too-long');
+    return index === 1 ? cutShort(24192, 23900) : '{"groups":[]}';
+  });
+  await expect(plusReviewStep().run(ctx)).rejects.toMatchObject({ name: 'AiJobFailure', reason: 'thinking-limit' });
+  expect(ctx.requests).toHaveLength(3);
+});
+
+it('still splits a cut-short whole-cast reply that reports no reasoning', async () => {
+  const ctx = reviewContext((_, index) => (index === 0 ? cutShort(16000) : '{"groups":[]}'));
+  await plusReviewStep().run(ctx);
+  expect(ctx.requests).toHaveLength(3);
+});
+
+it('still splits a cut-short whole-cast reply that was mostly answer', async () => {
+  const ctx = reviewContext((_, index) => (index === 0 ? cutShort(16000, 2000) : '{"groups":[]}'));
+  await plusReviewStep().run(ctx);
+  expect(ctx.requests).toHaveLength(3);
 });
 
 it.each([

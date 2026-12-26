@@ -10,11 +10,15 @@ import BookCoverCard from '@/features/book/components/BookCoverCard.vue'
 import BookQuickView from '@/features/book/components/BookQuickView.vue'
 import AddToCollectionSheet from '@/features/collection/components/AddToCollectionSheet.vue'
 import DeleteBookDialog from '@/features/book/components/DeleteBookDialog.vue'
+import { cardMediaView } from '@/features/book/lib/card-media'
 import { useDashboardScroller } from '../composables/useDashboardScroller'
+import { useShelfCovers } from '../composables/useShelfCovers'
 import DashboardIssueStack from './DashboardIssueStack.vue'
 import { useDeleteBook } from '@/features/book/composables/useDeleteBook'
 import { coverShapeOf } from '../lib/board-order'
+import { isListShelfType, type ListShelfType } from '../lib/list-shelf'
 import { SHELF_ICONS } from '../lib/shelf-icons'
+import { SHELF_COVERS_ACROSS, shelfCover, shelfCoverShape } from '../lib/shelf-tiles'
 import { MIN_SHELF_ROWS, chunkIntoBands, effectiveShelfRows, shelfBookLimit } from '../lib/shelf-rows'
 
 defineOptions({
@@ -26,7 +30,8 @@ const props = defineProps<{
   title: string
   limit?: number
   rows?: number
-  smartScopeId?: number
+  /** The Smart Scope or collection a shelf of that type shows. */
+  listId?: number
 }>()
 
 const attrs = useAttrs()
@@ -42,7 +47,12 @@ const shelfRows = computed(() => effectiveShelfRows(props.rows ?? MIN_SHELF_ROWS
 const { books, stacks, loading, error, refresh } = useDashboardScroller(
   props.type,
   shelfBookLimit(props.limit ?? DEFAULT_BOOKS_PER_ROW, shelfRows.value),
-  props.smartScopeId,
+  props.listId,
+)
+
+const LIST_ROUTES: Record<ListShelfType, string> = { 'smart-scope': 'smartScope', collection: 'collection' }
+const listPage = computed(() =>
+  isListShelfType(props.type) && props.listId ? { name: LIST_ROUTES[props.type], params: { id: props.listId } } : null,
 )
 
 const bands = computed(() => chunkIntoBands(books.value, shelfRows.value))
@@ -79,6 +89,7 @@ function handleToggleExpanded() {
 const SKELETONS_PER_BAND = 8
 const skeletonBands = computed(() => Array.from({ length: shelfRows.value }, () => Array.from({ length: SKELETONS_PER_BAND })))
 const shelfMediaKind = computed<ConcreteBookMediaKind | null>(() => (props.type === 'continue-listening' ? 'audiobook' : null))
+const { coverKindOf } = useShelfCovers()
 
 // 'move-to-library' is part of the shared card contract; this view does not
 // opt in, so it never fires here.
@@ -117,12 +128,23 @@ function handleBookAction(book: BookCard, action: BookActionType) {
   }
 }
 
-/** Every cover of a shelf takes the same frame, so the row keeps one height; audiobooks keep theirs square. */
-const coverAspectRatio = computed<CoverAspectRatio>(() => (coverShapeOf(props.type) === 'square' ? '1/1' : '2/3'))
-/** The widest shelf shows sixteen covers across, the narrowest three. */
-const COVERS_ACROSS =
-  '[--across:3] [--gap:14px] @[520px]:[--across:4] @[620px]:[--across:5] @[620px]:[--gap:18px] @[760px]:[--across:6] @[900px]:[--across:7] @[1040px]:[--across:8] @[1190px]:[--across:9] @[1340px]:[--across:10] @[1490px]:[--across:11] @[1640px]:[--across:12] @[1940px]:[--across:14] @[2240px]:[--across:16]'
-const TILE = 'w-[calc((100cqi-(var(--across)-1)*var(--gap))/var(--across))]'
+const COVERS_ACROSS = SHELF_COVERS_ACROSS
+const placeholder = computed(() => shelfCover(coverShapeOf(props.type)))
+
+/**
+ * The frame a cover is drawn in, decided here once so the card and its tile always agree. Covers
+ * keep their own shape; the listening shelf draws every one square, a read-along's included, and an
+ * issue stack is always a book.
+ */
+function frameOf(book: BookCard): CoverAspectRatio {
+  if (stacks.value.has(book.id)) return '2/3'
+  if (shelfMediaKind.value === 'audiobook') return '1/1'
+  return cardMediaView(book, coverKindOf(book))?.coverAspectRatio ?? book.coverAspectRatio
+}
+
+function tileOf(book: BookCard) {
+  return shelfCover(shelfCoverShape(frameOf(book))).tile
+}
 </script>
 
 <template>
@@ -153,8 +175,8 @@ const TILE = 'w-[calc((100cqi-(var(--across)-1)*var(--gap))/var(--across))]'
           </button>
         </template>
         <RouterLink
-          v-if="smartScopeId && type === 'smart-scope'"
-          :to="{ name: 'smartScope', params: { id: smartScopeId } }"
+          v-if="listPage"
+          :to="listPage"
           class="rounded-sm text-foreground hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >{{ t('dashboard.scroller.seeAll') }}</RouterLink
         >
@@ -179,8 +201,7 @@ const TILE = 'w-[calc((100cqi-(var(--across)-1)*var(--gap))/var(--across))]'
             v-for="(_, n) in skeletonBand"
             :key="n"
             class="shrink-0 animate-pulse rounded-md bg-muted"
-            :class="TILE"
-            :style="{ aspectRatio: coverAspectRatio }"
+            :class="[placeholder.tile, placeholder.aspect]"
           />
         </div>
       </div>
@@ -211,6 +232,7 @@ const TILE = 'w-[calc((100cqi-(var(--across)-1)*var(--gap))/var(--across))]'
         <template v-else-if="type === 'up-next-in-series'">{{ t('dashboard.scroller.empty.upNextInSeries') }}</template>
         <template v-else-if="type === 'recently-added'">{{ t('dashboard.scroller.empty.recentlyAdded') }}</template>
         <template v-else-if="type === 'smart-scope'">{{ t('dashboard.scroller.empty.smartScope') }}</template>
+        <template v-else-if="type === 'collection'">{{ t('dashboard.scroller.empty.collection') }}</template>
         <template v-else>{{ t('dashboard.scroller.empty.default') }}</template>
       </p>
     </div>
@@ -231,14 +253,15 @@ const TILE = 'w-[calc((100cqi-(var(--across)-1)*var(--gap))/var(--across))]'
             class="flex items-end gap-(--gap)"
             :class="{ 'flex-wrap': expanded }"
           >
-            <div v-for="book in band" :key="book.id" class="shrink-0 snap-start" :class="TILE">
+            <div v-for="book in band" :key="book.id" class="shrink-0 snap-start" :class="tileOf(book)">
               <DashboardIssueStack v-if="stacks.has(book.id)" :book="book" :stack="stacks.get(book.id)!" />
               <BookCoverCard
                 v-else
                 quiet
                 :book="book"
-                :cover-aspect-ratio="coverAspectRatio"
+                :cover-aspect-ratio="frameOf(book)"
                 :media-kind="shelfMediaKind"
+                :cover-kind="coverKindOf(book)"
                 @action="handleBookAction(book, $event)"
               />
             </div>

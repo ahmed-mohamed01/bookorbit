@@ -562,6 +562,39 @@ describe('useMediaOverlay', () => {
       expect(sink.release).toHaveBeenCalled()
     })
 
+    it.each(['nextSentence', 'prevSentence'] as const)('%s starts a restored session at its saved sentence', async (step) => {
+      const player = useMediaOverlay()
+      player[step]()
+      expect(openHeadlessNarration).not.toHaveBeenCalled()
+
+      sessionStorage.setItem(
+        SNAPSHOT_KEY,
+        JSON.stringify({ userId: 7, book, fragment: 'c2.xhtml#s9', sectionIndex: 2, rate: 1, trackingEnabled: true }),
+      )
+      const mo = makeFakeMediaOverlay()
+      openHeadlessNarration.mockResolvedValue({ mediaOverlay: mo, sink: makeSink() })
+      player.restoreBackground(7)
+      player[step]()
+      player[step]()
+      await vi.waitFor(() => expect(mo.start).toHaveBeenCalledWith(2, expect.any(Function)))
+
+      expect(openHeadlessNarration).toHaveBeenCalledOnce()
+      expect(mo.next).not.toHaveBeenCalled()
+      expect(mo.prev).not.toHaveBeenCalled()
+      expect(player.isPlaying.value).toBe(true)
+    })
+
+    it('a sentence step resumes narration a reader holds paused', () => {
+      const player = useMediaOverlay()
+      const resumeInReader = vi.fn<() => Promise<void>>(() => new Promise(() => {}))
+      player.adoptPaused(book, { fragment: 'c2.xhtml#s9', sectionIndex: 2 }, resumeInReader)
+
+      player.nextSentence()
+      player.nextSentence()
+
+      expect(resumeInReader).toHaveBeenCalledOnce()
+    })
+
     it('keeps the restored session and shows an error when the engine fails to load', async () => {
       sessionStorage.setItem(
         SNAPSHOT_KEY,
