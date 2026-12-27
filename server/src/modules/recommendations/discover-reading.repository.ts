@@ -1,12 +1,26 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
+import { openableBooks } from '../../common/book-clues/book-clues';
 import { parsePgTimestamptz } from '../../common/utils/pg-timestamp.utils';
 import { DB } from '../../db';
 import { workKeySql } from '../../db/book-work-key';
-import { authors, bookAuthors, bookMetadata, books, readingSessions, userBookRatings, userBookStatus } from '../../db/schema';
+import {
+  audiobookProgress,
+  authors,
+  bookAuthors,
+  bookFiles,
+  bookLinks,
+  bookMetadata,
+  books,
+  readingProgress,
+  readingSessions,
+  userBookRatings,
+  userBookStatus,
+} from '../../db/schema';
 import type * as schema from '../../db/schema';
+import { authorSeeds } from '../discover/discover-ranking';
 import type { ReadingRow } from './pipeline/seed-selection';
 import { discoverUserState } from './schema/discover.schema';
 
@@ -41,6 +55,48 @@ export class DiscoverReadingRepository {
     return rows[0].active;
   }
 
+  async releaseSeeds(userId: number, libraryIds: number[]) {
+    if (!libraryIds.length) return [];
+    const stars = sql`coalesce(${userBookRatings.ratingExact}, ${userBookRatings.rating})`;
+    const author = sql<string | null>`(
+      select ${authors.name} from ${bookAuthors} inner join ${authors} on ${authors.id} = ${bookAuthors.authorId}
+      where ${bookAuthors.bookId} = ${books.id} order by ${bookAuthors.displayOrder}, ${authors.id} limit 1
+    )`;
+    const recent = (favorite: boolean) =>
+      this.db
+        .select({
+          bookId: books.id,
+          libraryId: books.libraryId,
+          title: sql<string>`${bookMetadata.title}`,
+          author,
+          asin: bookMetadata.audibleId,
+          goodreadsId: bookMetadata.goodreadsId,
+          series: bookMetadata.seriesName,
+          language: bookMetadata.language,
+          groupId: bookLinks.groupId,
+        })
+        .from(books)
+        .innerJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+        .leftJoin(bookLinks, eq(bookLinks.bookId, books.id))
+        .leftJoin(userBookRatings, and(eq(userBookRatings.bookId, books.id), eq(userBookRatings.userId, userId)))
+        .leftJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
+        .where(
+          and(
+            openableBooks(this.db, { libraryIds }),
+            eq(books.status, 'present'),
+            isNotNull(bookMetadata.title),
+            sql`${userBookStatus.status} is distinct from 'abandoned'`,
+            favorite
+              ? sql`${stars} >= 4`
+              : and(eq(userBookStatus.status, 'read'), isNotNull(userBookStatus.finishedAt), sql`(${stars} is null or ${stars} >= 3)`),
+          ),
+        )
+        .orderBy(desc(favorite ? userBookRatings.updatedAt : userBookStatus.finishedAt), books.id)
+        .limit(48);
+    const [favorites, finished] = await Promise.all([recent(true), recent(false)]);
+    return authorSeeds(favorites, finished);
+  }
+
   async readingRows(userId: number): Promise<ReadingRow[]> {
     const { rows } = await this.db.execute<ReadingProjection>(sql`
       with reading_books as (
@@ -52,6 +108,20 @@ export class DiscoverReadingRepository {
         from ${readingSessions}
         where ${readingSessions.userId} = ${userId}
         group by ${readingSessions.bookId}
+      ), progress as (
+        select ${bookFiles.bookId} as book_id, max(${readingProgress.percentage}) as percentage
+        from ${readingProgress}
+        inner join ${bookFiles} on ${bookFiles.id} = ${readingProgress.bookFileId}
+        where ${readingProgress.userId} = ${userId}
+        group by ${bookFiles.bookId}
+        union all
+        select ${audiobookProgress.bookId}, max(${audiobookProgress.percentage})
+        from ${audiobookProgress}
+        where ${audiobookProgress.userId} = ${userId}
+        group by ${audiobookProgress.bookId}
+      ), furthest as (
+        -- The furthest of a book's formats, so listening past a tenth counts however far the ebook is.
+        select book_id, max(percentage) as percentage from progress group by book_id
       )
       select ${books.id} as "bookId",
         ${workKeySql(books.id)} as "groupKey",
@@ -75,13 +145,16 @@ export class DiscoverReadingRepository {
         ${userBookStatus.updatedAt}::text as "statusChangedAt",
         case when ${userBookRatings.rating} is not null then ${userBookRatings.updatedAt}::text end as "ratedAt",
         sessions.first_at::text as "firstSessionAt",
-        sessions.last_at::text as "lastSessionAt"
+        sessions.last_at::text as "lastSessionAt",
+        furthest.percentage as "progress",
+        ${userBookRatings.cawpileE} as "enjoyment"
       from reading_books
       inner join ${books} on ${books.id} = reading_books.book_id
       left join ${bookMetadata} on ${bookMetadata.bookId} = ${books.id}
       left join ${userBookStatus} on ${userBookStatus.bookId} = ${books.id} and ${userBookStatus.userId} = ${userId}
       left join ${userBookRatings} on ${userBookRatings.bookId} = ${books.id} and ${userBookRatings.userId} = ${userId}
       left join sessions on sessions.book_id = ${books.id}
+      left join furthest on furthest.book_id = ${books.id}
       order by ${books.id}
     `);
     return rows.map(mapReadingRow);

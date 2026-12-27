@@ -520,6 +520,25 @@ describe('MonitoredStoreService work composition', () => {
     expect(values).toEqual({ paused: true, lastRefreshedAt: new Date('2026-09-02T00:00:00.000Z') });
   });
 
+  it('looks up audiobook coverage for a batch using only the reader’s author and book monitors', async () => {
+    const execute = vi.fn<(statement: SQL) => Promise<{ rows: { position: number }[] }>>().mockResolvedValue({ rows: [{ position: 1 }] });
+    const queryStore = new MonitoredStoreService({ execute } as never, {} as never);
+    const candidates = [
+      { title: 'New book', authors: ['First Author', 'Second Author'] },
+      { title: 'Watched book', authors: ['Watched Author'] },
+    ];
+    await expect(queryStore.watchedAudiobooks(42, [])).resolves.toEqual(new Set());
+    await expect(queryStore.watchedAudiobooks(42, candidates)).resolves.toEqual(new Set([1]));
+    expect(execute).toHaveBeenCalledOnce();
+    const query = new PgDialect().sqlToQuery(execute.mock.calls[0][0]);
+    expect(query.sql).toContain('"monitored_authors"."owner_user_id" = $2');
+    expect(query.sql).toContain('"monitored_books"."owner_user_id" = $3');
+    expect(query.sql).toContain('"monitored_authors"."audiobook_mode"');
+    expect(query.sql).toContain(`"monitored_books"."formats" @> '["audiobook"]'::jsonb`);
+    expect(query.params.slice(1)).toEqual([42, 42]);
+    expect(JSON.parse(String(query.params[0]))).toEqual(candidates.map((item, position) => ({ ...item, position })));
+  });
+
   it('counts only monitored books with an owned author and matching catalog work', () => {
     const queryStore = new MonitoredStoreService(drizzle.mock({ schema }) as never, {} as never);
     const query = Reflect.apply(

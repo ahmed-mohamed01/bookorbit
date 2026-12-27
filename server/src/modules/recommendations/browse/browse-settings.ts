@@ -9,7 +9,16 @@ export type RawBrowseSettings = Partial<{
   libraryId: number | null;
 }>;
 
-const sources: ReadonlySet<string> = new Set<DiscoverBrowseSource>(['for_you', 'top_picks', 'npr', 'goodreads', 'guardian', 'hardcover', 'awards']);
+const sources: ReadonlySet<string> = new Set<DiscoverBrowseSource>([
+  'for_you',
+  'top_picks',
+  'npr',
+  'goodreads',
+  'guardian',
+  'hardcover',
+  'book_clubs',
+  'awards',
+]);
 const awards: ReadonlySet<string> = new Set(AWARDS.map(({ id }) => id));
 
 export function normalizeSettings(raw: Partial<DiscoverBrowseSettings> | null): DiscoverBrowseSettings;

@@ -7,15 +7,22 @@ import {
   discoverBrowseSettings,
   discoverDismissals,
   discoverExposures,
+  discoverLatestOpens,
+  discoverSavedBooks,
+  discoverSavedLists,
+  discoverLatestSeen,
+  discoverLatestState,
   discoverLikes,
   discoverListBudget,
   discoverLists,
   discoverProviderCache,
+  discoverRedditReads,
   discoverUserState,
 } from './discover.schema';
 
 const tables = [
   discoverProviderCache,
+  discoverRedditReads,
   discoverUserState,
   discoverDismissals,
   discoverAwards,
@@ -25,6 +32,11 @@ const tables = [
   discoverListBudget,
   discoverExposures,
   discoverLikes,
+  discoverLatestSeen,
+  discoverLatestState,
+  discoverLatestOpens,
+  discoverSavedBooks,
+  discoverSavedLists,
 ];
 
 describe('Discover schema', () => {

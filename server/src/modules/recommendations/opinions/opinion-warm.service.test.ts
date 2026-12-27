@@ -1,3 +1,4 @@
+import type { DiscoverSectionKind } from '@bookorbit/types';
 import { Logger } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,7 +7,6 @@ import { MemoryDiscoverCache } from '../discover-cache';
 import type { DiscoverStoreRepository } from '../discover-store.repository';
 import type { GuardianClient } from '../lists/guardian.client';
 import type { ListStoreRepository } from '../lists/list-store.repository';
-import type { BuiltSection } from '../pipeline/pick-scoring';
 import { opinionKey, type DiscoverOpinionsService, type OpinionSavedState } from './discover-opinions.service';
 import type { OpinionWarmRepository } from './opinion-warm.repository';
 import { OpinionWarmService, WARM_GUARDIAN_DAILY_CAP, WARM_SUMMARY_DAILY_CAP } from './opinion-warm.service';
@@ -15,8 +15,10 @@ vi.mock('../browse/highly-recommended', () => ({ highlyRecommended: vi.fn() }));
 const { highlyRecommended } = await import('../browse/highly-recommended');
 
 const item = (title: string, audibleId: string | null = null) => ({ workKey: title, title, authors: [`${title} Author`], audibleId });
-const section = (kind: BuiltSection['kind'], ...titles: string[]) =>
-  ({ id: kind, kind, title: kind, items: titles.map((title) => item(title)) }) as unknown as BuiltSection;
+const section = (kind: DiscoverSectionKind, ...titles: string[]) => ({
+  kind,
+  items: titles.map((title) => ({ title, authors: [`${title} Author`], audibleId: null })),
+});
 const NOW = Date.UTC(2026, 11, 13, 12);
 
 describe('OpinionWarmService', () => {
@@ -88,6 +90,25 @@ describe('OpinionWarmService', () => {
     expect(await service.warmNext(NOW)).toBe('summary');
     expect(await service.warmNext(NOW + 60_000)).toBeNull();
     expect(warmed).toEqual([{ title: 'Praised', withSummary: true }]);
+  });
+
+  it('deduplicates personal books before applying the warm plan cap', async () => {
+    const listed = Array.from({ length: 2_000 }, (_, index) => `Listed book ${index}`);
+    const mine = { title: 'Mine', authors: ['Mine Author'], audibleId: 'B012345678' };
+    pages.savedPages.mockResolvedValue([
+      [section('list', ...listed), { kind: 'for_you', items: Array.from({ length: 2_000 }, () => mine) }],
+      [section('because_you_read', 'Yours')],
+    ]);
+    await create().warmNext(NOW);
+
+    const [books] = opinions.savedState.mock.calls[0];
+    expect(books).toHaveLength(2_000);
+    expect(books.slice(0, 3)).toEqual([
+      { title: 'Mine', author: 'Mine Author', audibleId: 'B012345678' },
+      { title: 'Yours', author: 'Yours Author' },
+      { title: listed[0], author: `${listed[0]} Author` },
+    ]);
+    expect(books.at(-1)?.title).toBe(listed[1997]);
   });
 
   it('rewrites toneless summaries after new ones, Highly recommended books first, within the same daily cap', async () => {

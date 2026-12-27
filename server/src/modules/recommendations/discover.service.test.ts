@@ -1,6 +1,7 @@
 import type { DiscoverSource } from '@bookorbit/types';
 import { EMPTY_CONTENT_FILTER_RULES } from '@bookorbit/types';
 import { Logger } from '@nestjs/common';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RequestUser } from '../../common/types/request-user';
@@ -9,15 +10,21 @@ import { unmatchedAwardItem } from './awards/award-matcher.service';
 import { indexAwardMentions, type AwardMentionsService } from './awards/award-mentions.service';
 import type { AwardStoreRepository, StoredAward } from './awards/award-store.repository';
 import type { AwardId } from './awards/award.config';
+import { MemoryDiscoverCache } from './discover-cache';
+import { TodaysPickService } from './todays-pick';
+import { DISCOVER_CLAIM_LEASE_MS, DISCOVER_LIKE_BUILD_DELAY_MS } from './discover.constants';
+import type { ItemWithSignalSeeds } from './discover-builder.service';
 import type { DiscoverLearningRepository, LearnedEvent } from './discover-learning.repository';
 import type { DiscoverOwnershipService } from './discover-ownership.service';
-import type { DiscoverStoreRepository, DiscoverUserState } from './discover-store.repository';
+import { DiscoverStoreRepository, type DiscoverUserState } from './discover-store.repository';
 import type { BrowseHeaderDraft } from './browse/browse-header';
 import { RecommendationsService, VISIBILITY_TTL_MS } from './discover.service';
 import type { ListStoreRepository, StoredList } from './lists/list-store.repository';
 import type { PermissionService } from '../../common/services/permission.service';
 import type { BuiltItem, BuiltSection } from './pipeline/pick-scoring';
 import type { LikedWork } from './pipeline/liked-work';
+import { ReaderStateRepository } from './reader-state/reader-state.repository';
+import { upstreamHash } from './reader-state/reader-work';
 import { workKey } from './pipeline/work-identity';
 
 const user = { id: 42, contentFilters: EMPTY_CONTENT_FILTER_RULES } as RequestUser;
@@ -56,6 +63,7 @@ function setup(overrides?: Partial<DiscoverUserState>) {
         userId: user.id,
         state: 'ready',
         generatedAt: new Date(),
+        summary: null,
         sections: [section],
         attemptedAt: null,
         dueAt: null,
@@ -67,14 +75,16 @@ function setup(overrides?: Partial<DiscoverUserState>) {
   const store = {
     getState: vi.fn<DiscoverStoreRepository['getState']>().mockResolvedValue(state),
     markViewed: vi.fn<DiscoverStoreRepository['markViewed']>().mockResolvedValue(undefined),
+    markAllDue: vi.fn<DiscoverStoreRepository['markAllDue']>().mockResolvedValue(undefined),
     markDue: vi.fn<DiscoverStoreRepository['markDue']>().mockResolvedValue(undefined),
     requestBuild: vi.fn<DiscoverStoreRepository['requestBuild']>().mockResolvedValue(undefined),
     dismissals: vi.fn<DiscoverStoreRepository['dismissals']>().mockResolvedValue([]),
-    addDismissal: vi.fn<DiscoverStoreRepository['addDismissal']>().mockImplementation((_userId, work) => {
-      store.dismissals.mockResolvedValue([work]);
+    hideBook: vi.fn<ReaderStateRepository['hideBook']>().mockImplementation((_userId, work) => {
+      liked.delete(work.workKey);
+      store.dismissals.mockResolvedValue([{ ...work, createdAt: new Date() }]);
       return Promise.resolve();
     }),
-    removeDismissal: vi.fn<DiscoverStoreRepository['removeDismissal']>().mockImplementation(() => {
+    removeBook: vi.fn<ReaderStateRepository['removeBook']>().mockImplementation(() => {
       store.dismissals.mockResolvedValue([]);
       return Promise.resolve();
     }),
@@ -88,25 +98,40 @@ function setup(overrides?: Partial<DiscoverUserState>) {
       return Promise.resolve();
     }),
   };
+  const readerState = {
+    hideBook: store.hideBook,
+    removeBook: store.removeBook,
+    upstreamFilters: vi.fn<ReaderStateRepository['upstreamFilters']>().mockResolvedValue(() => false),
+    savedBooks: vi.fn<ReaderStateRepository['savedBooks']>().mockResolvedValue(() => false),
+  };
   const config = { getConfig: vi.fn().mockResolvedValue({ audible: { enabled: true } }) };
+  const visibleWorks = vi.fn<DiscoverOwnershipService['visibleWorks']>().mockResolvedValue([]);
   const ownership = {
     annotate: vi
       .fn<DiscoverOwnershipService['annotate']>()
       .mockImplementation((items) => Promise.resolve(items.map((pick) => ({ ...pick, ebook: format, audiobook: format })))),
     isRestricted: vi.fn<DiscoverOwnershipService['isRestricted']>().mockReturnValue(false),
-    visibleWorks: vi.fn<DiscoverOwnershipService['visibleWorks']>().mockResolvedValue([]),
+    visibleWorks: visibleWorks as typeof visibleWorks & DiscoverOwnershipService['visibleWorks'],
   };
   const awards = { current: vi.fn<AwardStoreRepository['current']>().mockResolvedValue([]) };
   const catalog = { list: vi.fn<AwardCatalogService['list']>(), years: vi.fn<AwardCatalogService['years']>() };
   const mentions = { lookup: vi.fn<AwardMentionsService['lookup']>().mockResolvedValue(indexAwardMentions([])) };
+  const feel = {
+    rankingEnabled: vi.fn().mockResolvedValue(false),
+    setRankingEnabled: vi.fn().mockResolvedValue(undefined),
+    profiles: vi.fn().mockResolvedValue(new Map()),
+  };
   return {
-    service: new RecommendationsService(store, config, ownership, awards, catalog, mentions),
+    service: new RecommendationsService(store, config, ownership, awards, catalog, mentions, feel, readerState),
+    readerState,
     state,
     store,
     config,
     ownership,
     awards,
     mentions,
+    catalog,
+    feel,
   };
 }
 
@@ -151,7 +176,7 @@ describe('RecommendationsService', () => {
     const visible = await service.get(user);
     expect(visible.sections[0].sources).toEqual(['audible', 'goodreads']);
     expect(visible.sections[0].items[0]).not.toHaveProperty('voteSources');
-    store.dismissals.mockResolvedValue([sourced]);
+    store.dismissals.mockResolvedValue([{ ...sourced, createdAt: new Date() }]);
     expect((await service.get(user)).sections[0].sources).toEqual(['audible']);
   });
 
@@ -236,6 +261,7 @@ describe('RecommendationsService', () => {
       userId: user.id,
       state: 'needs_seeds',
       generatedAt: null,
+      summary: null,
       sections: null,
       attemptedAt: null,
       dueAt: null,
@@ -264,30 +290,47 @@ describe('RecommendationsService', () => {
       personal: 'ready',
       restricted: false,
       sections: [
-        { ...section, sources: ['audible'], items: section.items.map((pick) => ({ ...pick, ebook: format, audiobook: format, awards: [] })) },
+        {
+          ...section,
+          title: 'Picked for you',
+          sources: ['audible'],
+          items: section.items.map((pick) => ({ ...pick, ebook: format, audiobook: format, awards: [] })),
+        },
       ],
     });
     expect(store.requestBuild).toHaveBeenCalledWith(user.id, expect.any(Date));
   });
 
-  it('hides a dismissal without scheduling and asks for a build on undo', async () => {
+  it('honors upstream hashes and emits saved only on a saved For you item', async () => {
+    const stale = { ...others[1], saved: true as const };
+    const { service, readerState } = setup({ sections: [{ ...section, items: [item, others[0], stale, ...others.slice(2)] }] });
+    const hidden = upstreamHash(item);
+    readerState.upstreamFilters.mockResolvedValue((work) => upstreamHash(work) === hidden);
+    readerState.savedBooks.mockResolvedValue((work) => work.workKey === others[0].workKey);
+    const [{ items }] = (await service.get(user)).sections;
+    expect(items.map(({ workKey }) => workKey)).toEqual(others.map(({ workKey }) => workKey));
+    expect(items[0].saved).toBe(true);
+    expect(items[1]).not.toHaveProperty('saved');
+    expect(readerState.upstreamFilters).toHaveBeenCalledExactlyOnceWith(user.id);
+  });
+
+  it('hides a dismissal, schedules a build in two minutes and asks for a build on undo', async () => {
     const { service, store, state } = setup({});
     const work = { title: 'The Pick', authors: ['A Writer'] };
     const key = workKey(work);
     expect(key).not.toBe(item.workKey);
+    const beforeDismissal = Date.now();
     await expect(service.dismiss(user, work)).resolves.toEqual({ workKey: key });
-    expect(store.addDismissal).toHaveBeenCalledWith(user.id, { ...work, workKey: key });
-    expect(store.markDue).not.toHaveBeenCalled();
+    expect(store.markDue.mock.calls[0][1].getTime()).toBeGreaterThanOrEqual(beforeDismissal + DISCOVER_LIKE_BUILD_DELAY_MS);
+    expect(store.hideBook).toHaveBeenCalledWith(user.id, { ...work, workKey: key });
     const shown = async () => (await service.get(user)).sections.map(({ items }) => items.map(({ title }) => title));
     expect(await shown()).toEqual([others.map(({ title }) => title)]);
     store.getState.mockResolvedValue({ ...state!, generatedAt: new Date() });
     expect(await shown()).toEqual([others.map(({ title }) => title)]);
-    store.requestBuild.mockClear();
+    store.markDue.mockClear();
     await service.undoDismissal(user, key);
-    expect(store.removeDismissal).toHaveBeenCalledWith(user.id, key);
-    // requestBuild, unlike markDue, keeps the wait after a failed build.
-    expect(store.markDue).not.toHaveBeenCalled();
-    expect(store.requestBuild).toHaveBeenCalledExactlyOnceWith(user.id, expect.any(Date));
+    expect(store.removeBook).toHaveBeenCalledWith(user.id, key, 'hidden');
+    expect(store.markDue).toHaveBeenCalledExactlyOnceWith(user.id, expect.any(Date));
     await expect(service.get(user)).resolves.toMatchObject({ personal: 'ready', sections: [{ items: [{ workKey: item.workKey }, {}, {}, {}, {}] }] });
   });
 
@@ -295,10 +338,10 @@ describe('RecommendationsService', () => {
     const { service, store } = setup({});
     const work = { title: item.title, authors: item.authors, audibleId: ' b08g9prs1k ' };
     await service.dismiss(user, work);
-    store.requestBuild.mockClear();
+    store.markDue.mockClear();
     const before = Date.now();
     await expect(service.like(user, work)).resolves.toEqual({ workKey: item.workKey });
-    expect(store.removeDismissal).toHaveBeenCalledWith(user.id, item.workKey);
+    expect(store.removeBook).toHaveBeenCalledWith(user.id, item.workKey, 'hidden');
     expect(store.addLike).toHaveBeenCalledWith(user.id, {
       workKey: item.workKey,
       title: item.title,
@@ -306,19 +349,46 @@ describe('RecommendationsService', () => {
       seriesName: null,
       audibleId: 'B08G9PRS1K',
     });
-    const [[, at]] = store.requestBuild.mock.calls;
+    const [[, at]] = store.markDue.mock.calls;
     expect(at.getTime()).toBeGreaterThanOrEqual(before + 2 * 60_000);
-    expect(store.markDue).not.toHaveBeenCalled();
 
     const [{ items }] = (await service.get(user)).sections;
     expect(items[0]).toMatchObject({ workKey: item.workKey, liked: true });
     expect(items.slice(1).some((shown) => 'liked' in shown)).toBe(false);
 
-    store.requestBuild.mockClear();
+    store.markDue.mockClear();
     await service.undoLike(user, item.workKey);
     expect(store.removeLike).toHaveBeenCalledWith(user.id, item.workKey);
-    expect(store.requestBuild).toHaveBeenCalledOnce();
+    expect(store.markDue).toHaveBeenCalledOnce();
     expect((await service.get(user)).sections[0].items[0]).not.toHaveProperty('liked');
+  });
+
+  it('marks a follow-up build due two minutes after a like during a claim', async () => {
+    const now = new Date('2026-12-12T12:00:30Z');
+    vi.useFakeTimers({ now });
+    try {
+      const attemptedAt = new Date('2026-12-12T12:00:00Z');
+      const dueAt = new Date(attemptedAt.getTime() + DISCOVER_CLAIM_LEASE_MS);
+      const { service, store } = setup({ attemptedAt, dueAt });
+      const query = vi.fn<(config: { text: string }, params: unknown[]) => Promise<{ rows: unknown[] }>>().mockResolvedValue({ rows: [] });
+      query.mockResolvedValueOnce({ rows: [{ userId: user.id }] });
+      const repository = new DiscoverStoreRepository(drizzle({ client: { query } as never }));
+      store.markDue.mockImplementation((userId, at) => repository.markDue(userId, at));
+      store.requestBuild.mockImplementation((userId, at) => repository.requestBuild(userId, at));
+      await expect(repository.takeDue(attemptedAt, 1)).resolves.toEqual([user.id]);
+      await service.like(user, item);
+      await repository.saveBuild(user.id, { state: 'needs_seeds' }, attemptedAt, now);
+
+      const next = new Date(now.getTime() + DISCOVER_LIKE_BUILD_DELAY_MS).toISOString();
+      const [[, claimParams], [schedule, scheduleParams], [save]] = query.mock.calls;
+      expect(claimParams).toContain(dueAt.toISOString());
+      expect(scheduleParams).toEqual([next, user.id, next]);
+      expect(schedule.text).not.toContain('"attempted_at"');
+      expect(save.text).toContain('"due_at" is distinct from "discover_user_state"."attempted_at" + make_interval');
+      expect(save.text).toContain('then least("discover_user_state"."due_at", excluded.due_at)');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('matches a like sent with a shorter title by its author, as a dismissal does', async () => {
@@ -332,8 +402,7 @@ describe('RecommendationsService', () => {
     const { service, store } = setup({});
     await service.like(user, item);
     await service.dismiss(user, item);
-    expect(store.removeLike).toHaveBeenCalledWith(user.id, item.workKey);
-    expect(store.removeLike).toHaveBeenCalledBefore(store.addDismissal);
+    expect(store.hideBook).toHaveBeenCalledWith(user.id, item);
     await expect(store.likes(user.id)).resolves.toEqual([]);
   });
 
@@ -353,7 +422,7 @@ describe('RecommendationsService', () => {
   ])('honors an author-less dismissal saved under an earlier key, %s', async (_when, builtKey) => {
     const authorless = pick('Saga (Volume 1)', { authors: [], workKey: builtKey });
     const { service, store } = setup({ sections: [{ ...section, items: [authorless, ...others] }] });
-    store.dismissals.mockResolvedValue([{ title: authorless.title, authors: [], workKey: 'a'.repeat(32) }]);
+    store.dismissals.mockResolvedValue([{ title: authorless.title, authors: [], workKey: 'a'.repeat(32), createdAt: new Date() }]);
     const [{ items }] = (await service.get(user)).sections;
     expect(items.map(({ title }) => title)).toEqual(others.map(({ title }) => title));
   });
@@ -424,6 +493,18 @@ describe('RecommendationsService', () => {
   });
 });
 
+describe('RecommendationsService feel ranking', () => {
+  it.each([true, false])('marks saved Discover state due immediately after saving enabled=%s', async (enabled) => {
+    const { service, store, feel } = setup();
+    const before = Date.now();
+    await expect(service.setFeelRanking(enabled)).resolves.toEqual({ enabled });
+    expect(feel.setRankingEnabled).toHaveBeenCalledExactlyOnceWith(enabled);
+    expect(store.markAllDue).toHaveBeenCalledExactlyOnceWith(expect.any(Date));
+    expect(store.markAllDue.mock.calls[0][0].getTime()).toBeGreaterThanOrEqual(before);
+    expect(feel.setRankingEnabled.mock.invocationCallOrder[0]).toBeLessThan(store.markAllDue.mock.invocationCallOrder[0]);
+  });
+});
+
 describe('RecommendationsService award rows', () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -486,12 +567,15 @@ describe('RecommendationsService award rows', () => {
     expect(awards.current).toHaveBeenCalledExactlyOnceWith(new Date(viewedAt.getTime() - 30 * 24 * 60 * 60 * 1000));
   });
 
-  it('keep a dismissed book', async () => {
-    const { service, awards } = setup({ sections: [] });
+  it('hides a dismissed book from home awards before any personal build and keeps it in the award years', async () => {
+    const { service, awards, catalog } = setup();
     const { title, authors } = item;
     awards.current.mockResolvedValue([award('hugo', 2026, { title, authors, workKey: item.workKey })]);
     await service.dismiss(user, { title, authors });
-    expect((await service.get(user)).sections).toMatchObject([{ id: 'award:hugo', items: [{ workKey: item.workKey }] }]);
+    expect((await service.get(user)).sections).toEqual([]);
+    const full = { years: [{ year: 2026, items: [item] }] } as unknown as Awaited<ReturnType<AwardCatalogService['years']>>;
+    catalog.years.mockResolvedValue(full);
+    await expect(service.getAwardYears('hugo', undefined, 10, user)).resolves.toBe(full);
   });
 
   it('share one ownership call with the personal rows, each keeping its own reason and Audible ID', async () => {
@@ -530,7 +614,7 @@ describe('RecommendationsService award rows', () => {
 });
 
 describe('RecommendationsService with learning and lists', () => {
-  function withLearning(overrides?: Partial<DiscoverUserState>) {
+  function withLearning(overrides?: Partial<DiscoverUserState>, daily?: TodaysPickService) {
     const base = setup(overrides);
     const learning = {
       exposures: vi.fn<DiscoverLearningRepository['exposures']>().mockResolvedValue(() => 1),
@@ -540,6 +624,7 @@ describe('RecommendationsService with learning and lists', () => {
       clearExposure: vi.fn<DiscoverLearningRepository['clearExposure']>().mockResolvedValue(undefined),
       visibleBookIds: vi.fn<DiscoverLearningRepository['visibleBookIds']>().mockResolvedValue(new Set()),
       knownWorks: vi.fn<DiscoverLearningRepository['knownWorks']>().mockResolvedValue({ ids: new Map(), titles: new Map() }),
+      opinionsChangedSince: vi.fn<DiscoverLearningRepository['opinionsChangedSince']>().mockResolvedValue(false),
     };
     const lists = {
       current: vi.fn<ListStoreRepository['current']>().mockResolvedValue([]),
@@ -558,12 +643,275 @@ describe('RecommendationsService with learning and lists', () => {
       base.awards,
       base.catalog,
       base.mentions,
+      base.feel,
+      base.readerState,
       learning,
       lists,
       permissions,
+      daily,
     );
     return { ...base, service, learning, lists, owners };
   }
+
+  it('serves saved moods once for old personal and award rows with feel ranking off', async () => {
+    const { service, awards, feel } = withLearning({});
+    const storedAward = award('hugo');
+    const awardItem = storedAward.items[0].item;
+    awards.current.mockResolvedValue([storedAward]);
+    const profile = (axes: Record<string, { value: number; confidence: number }>) => ({ version: 1, themes: [], axes });
+    feel.profiles.mockResolvedValue(
+      new Map([
+        [workKey(item), profile({ humour: { value: 0.9, confidence: 1 } })],
+        [workKey(awardItem), profile({ tone: { value: 0.1, confidence: 1 } })],
+      ]),
+    );
+    const { sections } = await service.get(user);
+    expect(sections[0].items[0].moods).toEqual(['funny']);
+    expect(sections[0].items[1]).not.toHaveProperty('moods');
+    expect(sections.find(({ kind }) => kind === 'award')?.items[0].moods).toEqual(['dark']);
+    expect(feel.profiles).toHaveBeenCalledOnce();
+    expect(feel.rankingEnabled).not.toHaveBeenCalled();
+  });
+
+  it('renames a saved For you row so it does not repeat the view name', async () => {
+    const { service } = setup({});
+    expect((await service.get(user)).sections.find(({ kind }) => kind === 'for_you')?.title).toBe('Picked for you');
+  });
+
+  it('keeps today across rotation and rebuilds, refreshes ownership and requests, and replaces a dismissal', async () => {
+    const now = new Date(2026, 11, 20, 18);
+    vi.useFakeTimers({ now });
+    const daily = new TodaysPickService(new MemoryDiscoverCache());
+    const items = Array.from({ length: 9 }, (_, index) => pick(`Daily ${index}`));
+    const { service, learning, store, state, ownership, owners } = withLearning(
+      {
+        sections: [
+          { ...section, items },
+          { ...section, id: 'genre', kind: 'genre', items },
+        ],
+      },
+      daily,
+    );
+    const head = new Set(items.slice(0, 4).map(({ workKey }) => workKey));
+    learning.exposures.mockResolvedValue((key) => (head.has(key) ? 0.35 : 1));
+    const first = await service.get(user);
+    expect(first.today).toMatchObject({ day: '2026-12-20', sectionId: section.id, item: { workKey: items[4].workKey } });
+    expect(first.sections.find(({ id }) => id === section.id)?.items.map(({ workKey }) => workKey)).toContain(items[4].workKey);
+    expect(learning.recordServed).toHaveBeenLastCalledWith(
+      user.id,
+      [expect.objectContaining({ kind: 'for_you', items: [first.today?.item] }), ...first.sections],
+      now,
+      true,
+    );
+
+    learning.exposures.mockResolvedValue(() => 1);
+    const requested = { ...format, requestId: 51, requestStatus: 'pending' as const };
+    ownership.annotate.mockImplementation((works) =>
+      Promise.resolve(
+        works.map((work) => ({
+          ...work,
+          ebook: { ...format, ownedBookId: owners.get(work.title) ?? null },
+          audiobook: work.workKey === items[4].workKey ? requested : format,
+        })),
+      ),
+    );
+    owners.set(items[4].title, 8);
+    const requestedToday = (await service.get(user)).today;
+    expect(requestedToday?.item).toMatchObject({ workKey: items[4].workKey, ebook: { ownedBookId: 8 }, audiobook: requested });
+    store.getState.mockResolvedValue({ ...state!, sections: [{ ...section, items: items.filter((_, index) => index !== 4) }] });
+    expect((await service.get(user)).today?.item).toMatchObject({ workKey: items[4].workKey, ebook: { ownedBookId: 8 }, audiobook: requested });
+    await service.dismiss(user, items[4]);
+    expect((await service.get(user)).today?.item.workKey).toBe(items[0].workKey);
+    vi.setSystemTime(new Date(2026, 11, 21, 0, 5));
+    expect((await service.get(user)).today?.day).toBe('2026-12-21');
+  });
+
+  it('restores an owned series continuation to its NPR row', async () => {
+    const books = ['Sequel', 'First Pick', 'Second Pick', 'Third Pick', 'Fourth Pick'].map((title) => ({
+      title,
+      authors: ['Author'],
+      seriesName: title === 'Sequel' ? 'A series' : null,
+      seriesIndex: title === 'Sequel' ? '2' : null,
+    }));
+    const sequel = { ...pick(books[0].title), ...books[0], workKey: workKey(books[0]) };
+    const { service, lists, owners, learning } = withLearning({
+      sections: [{ id: 'series', kind: 'series', title: 'Series', items: [sequel] }],
+    });
+    lists.current.mockResolvedValue([
+      {
+        listId: 'npr:2025:sff',
+        source: 'npr',
+        title: 'NPR',
+        lane: null,
+        year: 2025,
+        publishedAt: null,
+        url: 'https://example.com',
+        books,
+        details: [],
+        refreshedAt: new Date(),
+      },
+    ]);
+    const first = await service.get(user);
+    expect(first.sections.find(({ kind }) => kind === 'list')?.items.map(({ workKey }) => workKey)).not.toContain(sequel.workKey);
+    expect(first.sections.find(({ kind }) => kind === 'series')?.items[0].workKey).toBe(sequel.workKey);
+    owners.set(sequel.title, 8);
+    learning.knownWorks.mockResolvedValue({ ids: new Map([[8, true]]), titles: new Map() });
+    const next = await service.get(user);
+    expect(next.sections.find(({ kind }) => kind === 'series')).toBeUndefined();
+    expect(next.sections.find(({ kind }) => kind === 'list')?.items.map(({ workKey }) => workKey)).toContain(sequel.workKey);
+  });
+
+  it('keeps today in its row, so older clients that ignore today still see the book', async () => {
+    const daily = new TodaysPickService(new MemoryDiscoverCache());
+    const storedAward = award('hugo', 2025, item);
+    const { service, store, awards, state } = withLearning({}, daily);
+    awards.current.mockResolvedValue([storedAward]);
+    const first = await service.get(user);
+    expect(first.today?.item.workKey).toBe(item.workKey);
+    expect(first.sections.find(({ kind }) => kind === 'award')?.items.map(({ workKey }) => workKey)).toEqual([item.workKey]);
+
+    store.getState.mockResolvedValue({ ...state!, sections: [{ id: 'series', kind: 'series', title: 'Series', items: [item] }] });
+    const next = await service.get(user);
+    expect(next.today?.item.workKey).toBe(item.workKey);
+    expect(next.sections.map(({ kind, items }) => [kind, items.length])).toEqual([['series', 1]]);
+  });
+
+  it('replaces a saved Goodreads pick when Goodreads is turned off after a same-day rebuild', async () => {
+    const daily = new TodaysPickService(new MemoryDiscoverCache());
+    const fromGoodreads = { ...item, voteSources: ['goodreads' as const] };
+    const { service, store, lists, state } = withLearning({ sections: [{ ...section, items: [fromGoodreads, ...others] }] }, daily);
+    expect((await service.get(user)).today?.item.workKey).toBe(item.workKey);
+
+    store.getState.mockResolvedValue({ ...state!, sections: [{ ...section, items: others }] });
+    lists.goodreadsEnabled.mockResolvedValue(false);
+    expect((await service.get(user)).today?.item.workKey).toBe(others[0].workKey);
+  });
+
+  it('keeps a saved Audible pick with an optional Goodreads vote when Goodreads is turned off', async () => {
+    const daily = new TodaysPickService(new MemoryDiscoverCache());
+    const fromAudible = {
+      ...item,
+      goodreadsSeed: { title: 'Another seed', authors: ['Author'], audibleId: null },
+      voteSources: ['audible' as const, 'goodreads' as const],
+      signals: [{ kind: 'seeds' as const, seedTitle: 'Another seed', otherSeedCount: 0, source: 'goodreads' as const }],
+    };
+    const { service, store, lists, state, ownership } = withLearning({ sections: [{ ...section, items: [fromAudible, ...others] }] }, daily);
+    ownership.visibleWorks.mockImplementation((works) => Promise.resolve(works));
+    expect((await service.get(user)).today?.item).toMatchObject({ workKey: item.workKey, signals: fromAudible.signals });
+
+    store.getState.mockResolvedValue({ ...state!, sections: [{ ...section, items: others }] });
+    lists.goodreadsEnabled.mockResolvedValue(false);
+    expect((await service.get(user)).today?.item.workKey).toBe(item.workKey);
+  });
+
+  it.each(['get', 'set'] as const)('serves all rows when the today cache fails to %s', async (method) => {
+    const cache = new MemoryDiscoverCache();
+    vi.spyOn(cache, method).mockRejectedValueOnce(new Error('Unavailable'));
+    const { service } = withLearning({}, new TodaysPickService(cache));
+    const response = await service.get(user);
+    expect(response.today).toBeUndefined();
+    expect(response.sections[0].items).toHaveLength(section.items.length);
+  });
+
+  it('rotates only the head of personal rows, keeps the saved tail, and still removes dismissals', async () => {
+    const items = Array.from({ length: 10 }, (_, index) => pick(`Pick ${index}`));
+    const rotating = ['for_you', 'because_you_read', 'more_like', 'lighter', 'genre'] as const;
+    const fixed = ['series', 'list', 'award'] as const;
+    const seriesItems = items.map((_, index) => pick(`Series ${index}`));
+    const sections = [...rotating, ...fixed].map((kind) => ({ ...section, id: kind, kind, items: kind === 'series' ? seriesItems : items }));
+    const { service, learning } = withLearning({ sections });
+    const rotated = new Set(items.slice(0, 4).map(({ workKey }) => workKey));
+    learning.exposures.mockResolvedValue((key) => (rotated.has(key) ? 0.35 : 1));
+    const get = () => service.personalBuild(user, new Date());
+    const first = (await get()).picks;
+    for (const row of first.slice(0, rotating.length)) {
+      expect(row.items).toEqual([...items.slice(4, 8), ...items.slice(0, 4), ...items.slice(8)]);
+    }
+    expect(first.find(({ kind }) => kind === 'series')?.items).toEqual(seriesItems);
+    for (const row of first.slice(rotating.length + 1)) expect(row.items).toEqual(items);
+    learning.exposures.mockResolvedValue(() => 1);
+    expect((await get()).picks[0].items).toEqual(items);
+    await service.dismiss(user, items[0]);
+    expect((await get()).picks[0].items).toEqual(items.slice(1));
+  });
+
+  it('uses saved score for rotation and keeps the saved order before any head has been shown', async () => {
+    const score = (points: number) => {
+      const part = { points, max: 20 };
+      return { readers: part, taste: part, reception: part, critics: part, awards: part, lane: part };
+    };
+    const items = [5, 5, 5, 5, 5, 15].map((points, index) => pick(`Scored ${index}`, { score: score(points) }));
+    const { service, learning } = withLearning({ sections: [{ ...section, items }] });
+    const get = async () => (await service.personalBuild(user, new Date())).picks[0].items;
+    expect(await get()).toEqual(items);
+    const exposure = vi.fn<(key: string, strength: number) => number>((key) => (key === items[0].workKey ? 0.35 : 1));
+    learning.exposures.mockResolvedValue(exposure);
+    expect(await get()).toEqual([items[1], items[2], items[3], items[5], items[0], items[4]]);
+    expect(exposure).toHaveBeenCalledWith(items[5].workKey, 0.9);
+  });
+
+  it('keeps the same top four across reloads on one day', async () => {
+    const items = Array.from({ length: 10 }, (_, index) => pick(`Daily ${index}`));
+    const { service, learning } = withLearning({ sections: [{ ...section, items }] });
+    const shownToday = new Set<string>();
+    const yesterday = new Set(items.slice(0, 4).map(({ workKey }) => workKey));
+    learning.exposures.mockImplementation(() => Promise.resolve((key: string) => (shownToday.has(key) ? 1 : yesterday.has(key) ? 0.35 : 1)));
+    learning.recordServed.mockImplementation((_userId, served) => {
+      for (const { items: row } of served) for (const { workKey } of row.slice(0, 4)) shownToday.add(workKey);
+      return Promise.resolve();
+    });
+    const topFour = async () => (await service.get(user)).sections[0].items.slice(0, 4).map(({ workKey }) => workKey);
+    const first = await topFour();
+    expect(first).toEqual(items.slice(4, 8).map(({ workKey }) => workKey));
+    expect(await topFour()).toEqual(first);
+    expect(await topFour()).toEqual(first);
+  });
+
+  it('checks the work behind each named feel signal and strips the saved identities', async () => {
+    const seed = { title: 'Visible Seed', authors: ['Visible Author'], audibleId: null };
+    const signals = [
+      { kind: 'comparison', seedTitle: seed.title, by: 'reader' },
+      { kind: 'shared_lists', seedTitle: seed.title, count: 2, from: 'lists' },
+      { kind: 'feel', seedTitle: seed.title, traits: ['dark'] },
+    ] as const;
+    const items: ItemWithSignalSeeds[] = signals.map((signal, i) => ({
+      ...others[i],
+      signals: [{ ...signal } as NonNullable<BuiltItem['signals']>[number]],
+      signalSeeds: [seed],
+    }));
+    const { service, ownership } = withLearning({ sections: [{ ...section, items: [...items, item, others[3]] }] });
+    expect((await service.get(user)).sections[0].items.slice(0, 3).map(({ signals }) => signals)).toEqual([[], [], []]);
+    ownership.visibleWorks.mockResolvedValue([seed]);
+    const shown = (await service.get(user)).sections[0].items.slice(0, 3);
+    expect(shown.map(({ signals }) => signals)).toEqual(signals.map((signal) => [signal]));
+    expect(shown.every((item) => !('signalSeeds' in item))).toBe(true);
+  });
+
+  it('asks for new picks shortly after the reader rates or finishes a book, and not otherwise', async () => {
+    const { service, store, learning, state } = withLearning({});
+    await service.get(user);
+    expect(learning.opinionsChangedSince).toHaveBeenCalledWith(user.id, state!.generatedAt);
+    expect(store.requestBuild).not.toHaveBeenCalled();
+    learning.opinionsChangedSince.mockResolvedValue(true);
+    const before = Date.now();
+    await service.get(user);
+    const at = store.requestBuild.mock.calls[0][1];
+    expect(at.getTime()).toBeGreaterThanOrEqual(before + DISCOVER_LIKE_BUILD_DELAY_MS);
+  });
+
+  it('reads opinion changes from the last attempt when an empty build kept the older picks', async () => {
+    const generatedAt = new Date(Date.now() - 3 * 86_400_000);
+    const attemptedAt = new Date(Date.now() - 60_000);
+    const { service, learning } = withLearning({ generatedAt, attemptedAt });
+    await service.get(user);
+    expect(learning.opinionsChangedSince).toHaveBeenCalledWith(user.id, attemptedAt);
+  });
+
+  it('asks for new picks shortly after a pick is turned down', async () => {
+    const { service, store } = withLearning({});
+    await service.dismiss(user, { title: item.title, authors: item.authors });
+    expect(store.markDue).toHaveBeenCalledWith(user.id, expect.any(Date));
+  });
 
   const events: LearnedEvent[] = [
     { kind: 'dismissed', title: 'Turned down', authors: ['A. Writer'], audibleId: null },
@@ -606,7 +954,7 @@ describe('RecommendationsService with learning and lists', () => {
 
   it('names dismissed and requested picks, which are never in the library, unless content filters apply', async () => {
     const { service, store, learning, ownership } = withLearning({ summary: { weights: {}, events } });
-    store.dismissals.mockResolvedValue([{ ...events[0], workKey: workKey(events[0]) }]);
+    store.dismissals.mockResolvedValue([{ ...events[0], workKey: workKey(events[0]), createdAt: new Date() }]);
     learning.visibleBookIds.mockResolvedValue(new Set([5]));
     expect((await service.get(user)).learned).toEqual([
       { kind: 'dismissed', title: 'Turned down' },

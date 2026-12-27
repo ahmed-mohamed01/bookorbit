@@ -1,88 +1,41 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { mount, RouterLinkStub } from '@vue/test-utils'
+import { h } from 'vue'
 import { describe, expect, it } from 'vitest'
-import type { DiscoverBrowseSource } from '@bookorbit/types'
 import DiscoverBrowseBar from './DiscoverBrowseBar.vue'
+import DiscoverViewSwitch from './DiscoverViewSwitch.vue'
+import { defaultBrowseSettings, offered } from '../__tests__/fixtures'
 
-const sources: DiscoverBrowseSource[] = ['for_you', 'top_picks', 'npr', 'goodreads', 'guardian', 'awards']
-
-describe('DiscoverBrowseBar', () => {
-  it('keeps the library picker on phones, where the saved library still scopes what is owned', async () => {
+describe('Discover toolbar', () => {
+  it('uses the same shell when filters and search wording change', async () => {
     const wrapper = mount(DiscoverBrowseBar, {
-      attachTo: document.body,
       props: {
         q: '',
-        sort: 'newest',
-        offered: { sources, awards: [] },
-        settings: { sourcesOff: [], awardsOff: [], libraryId: 2, pageSize: 20 },
+        placeholder: 'Search books or authors',
+        offered,
+        settings: defaultBrowseSettings,
+        viewMode: 'grid',
         libraries: [
-          { id: 1, name: 'Fiction' },
+          { id: 1, name: 'Books' },
           { id: 2, name: 'Audio' },
         ],
-        viewMode: 'list',
-        coverSize: 120,
-        gridGap: 12,
-        rowDensity: 'comfortable',
       },
-      global: { stubs: { BrowseInlineGroup: { template: '<div><slot /></div>' } } },
-    })
-    await flushPromises()
-    const picker = wrapper.get('button[aria-label="Library"]')
-    expect(picker.classes()).not.toContain('hidden')
-    expect(picker.element.parentElement?.className).not.toMatch(/(^|\s)hidden(\s|$)/)
-    wrapper.unmount()
-  })
-
-  it('shows offered tabs in order and emits the pressed source when clicked', async () => {
-    const wrapper = mount(DiscoverBrowseBar, {
-      attachTo: document.body,
-      props: {
-        q: '',
-        sort: 'newest',
-        offered: { sources: [...sources].reverse(), awards: ['hugo', 'nebula'] },
-        settings: { sourcesOff: [], awardsOff: ['nebula'], libraryId: null, pageSize: 20 },
-        libraries: [],
-        viewMode: 'list',
-        coverSize: 120,
-        gridGap: 12,
-        rowDensity: 'comfortable',
+      slots: {
+        tabs: () => h(DiscoverViewSwitch, { view: 'for_you' }),
+        filters: '<button type="button">All</button>',
+        more: '<button type="button">More</button>',
       },
-      global: { stubs: { BrowseInlineGroup: { template: '<div><slot /></div>' } } },
+      global: { stubs: { RouterLink: RouterLinkStub } },
     })
-    await flushPromises()
-    expect(wrapper.get('[data-browse-grow]').classes()).toContain('md:max-w-md')
-    const tabs = () => wrapper.get('[data-discover-sources]').findAll('button')
-    expect(tabs().map((tab) => tab.text())).toEqual(['For you', 'Highly recommended', 'NPR', 'Goodreads', 'Guardian', 'Awards'])
-    expect(tabs()[0]?.attributes('aria-pressed')).toBe('true')
-    await tabs()[0]?.trigger('click')
-    expect(wrapper.emitted('toggleSource')).toEqual([['for_you']])
-
-    // Awards opens a popover of switches, so it is announced as a popup button with its state in the name, not as a toggle.
-    const awardsTab = () => tabs().at(-1)!
-    expect(awardsTab().attributes('aria-pressed')).toBeUndefined()
-    expect(awardsTab().attributes('aria-haspopup')).toBe('dialog')
-    expect(awardsTab().attributes('aria-expanded')).toBe('false')
-    expect(awardsTab().attributes('aria-label')).toBe('Awards: on')
-    expect(awardsTab().classes()).toContain('bg-surface-4')
-    await awardsTab().trigger('click')
-    await flushPromises()
-    const switches = [...document.querySelectorAll<HTMLButtonElement>('[role="switch"]')]
-    expect(switches.map((award) => award.getAttribute('aria-checked'))).toEqual(['true', 'false'])
-    switches[1]?.click()
-    expect(wrapper.emitted('toggleAward')).toEqual([['nebula']])
-
-    await wrapper.get('button[aria-label="Lists per page"]').trigger('click')
-    await flushPromises()
-    const pageSizes = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"][aria-label="Lists per page"] button')]
-    expect(pageSizes.map((size) => size.textContent?.trim())).toEqual(['10', '20', '50'])
-    expect(pageSizes[1]?.getAttribute('aria-pressed')).toBe('true')
-    pageSizes[2]?.click()
-    expect(wrapper.emitted('pageSize')).toEqual([[50]])
-
-    await wrapper.setProps({ offered: { sources: sources.filter((source) => source !== 'guardian'), awards: ['hugo'] } })
-    expect(tabs().map((tab) => tab.text())).toEqual(['For you', 'Highly recommended', 'NPR', 'Goodreads', 'Awards'])
-    await wrapper.setProps({ settings: { sourcesOff: ['awards'], awardsOff: [], libraryId: null, pageSize: 20 } })
-    expect(awardsTab().attributes('aria-label')).toBe('Awards: off')
-    expect(awardsTab().classes()).not.toContain('bg-surface-4')
+    const shell = wrapper.get('[data-discover-shell]').element
+    const bar = shell.lastElementChild
+    expect(wrapper.get('[role="tablist"]').classes()).toContain('border-b')
+    expect(wrapper.get('input').attributes('placeholder')).toBe('Search books or authors')
+    await wrapper.setProps({ placeholder: 'Search saved books and lists' })
+    expect(wrapper.get('[data-discover-shell]').element).toBe(shell)
+    expect(shell.lastElementChild).toBe(bar)
+    expect(wrapper.get('input').attributes('placeholder')).toBe('Search saved books and lists')
+    expect(wrapper.find('[aria-label="Sources"]').exists()).toBe(true)
+    expect(wrapper.find('[aria-label="Library"]').exists()).toBe(true)
     wrapper.unmount()
   })
 })

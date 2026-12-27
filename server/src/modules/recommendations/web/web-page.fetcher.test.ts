@@ -1,0 +1,195 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { GoodreadsBudget } from '../lists/goodreads-budget';
+
+import { ensureSafeUrl } from '../../../common/utils/ssrf.utils';
+
+const routes = new Map<string, () => Response>();
+const asked: string[] = [];
+const lists = { goodreadsEnabled: vi.fn(() => Promise.resolve(true)) };
+
+// The real address check runs on every hop; only the network is replaced. Hosts here are IP literals or names that
+// need no DNS, so the check decides without a lookup.
+vi.mock('../../../common/utils/safe-fetch', () => ({
+  safeFetch: vi.fn(async (url: string, _init: unknown, options: Parameters<typeof ensureSafeUrl>[1]) => {
+    await ensureSafeUrl(url.replace('www.goodreads.com', '93.184.216.34'), options);
+    asked.push(url);
+    const route = routes.get(url);
+    return route ? route() : new Response('not found', { status: 404 });
+  }),
+}));
+
+const { WebPageFetcher } = await import('./web-page.fetcher');
+
+const html = (body: string, headers: Record<string, string> = {}) =>
+  new Response(`<html><body>${body}</body></html>`, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', ...headers } });
+const redirect = (location: string) => new Response(null, { status: 302, headers: { location } });
+
+describe('WebPageFetcher', () => {
+  beforeEach(() => {
+    routes.clear();
+    asked.length = 0;
+    lists.goodreadsEnabled.mockReset().mockResolvedValue(true);
+  });
+
+  it('reads a page robots.txt allows', async () => {
+    routes.set('https://93.184.216.34/robots.txt', () => new Response('User-agent: *\nDisallow: /private', { status: 200 }));
+    routes.set('https://93.184.216.34/list', () => html('<p>Books</p>'));
+    const outcome = await new WebPageFetcher(new GoodreadsBudget(), lists).page('https://93.184.216.34/list');
+    expect(outcome).toMatchObject({ kind: 'page', url: 'https://93.184.216.34/list' });
+  });
+
+  it('charges Goodreads robots and an allowed list to the shared budget', async () => {
+    const origin = 'https://www.goodreads.com';
+    const list = `${origin}/list/show/47732.Another_List`;
+    const robots = `${origin}/robots.txt`;
+    routes.set(robots, () => new Response('User-agent: BookOrbit\nDisallow: /private'));
+    routes.set(list, () => html('<p>A Goodreads list</p>'));
+    let now = Date.now();
+    const budget = new GoodreadsBudget(
+      {
+        now: () => now,
+        sleep: (ms) => {
+          now += ms;
+          return Promise.resolve();
+        },
+      },
+      undefined,
+      undefined,
+      2,
+    );
+    const fetcher = new WebPageFetcher(budget, lists);
+    expect(await fetcher.page(list)).toMatchObject({ kind: 'page', url: list });
+    expect(budget.state().sentAt).toHaveLength(2);
+    expect(await fetcher.page(`${origin}/private/list`)).toEqual({ kind: 'refused', reason: 'robots' });
+    expect(await fetcher.page(`${origin}/list/show/47733`)).toEqual({
+      kind: 'skipped',
+      reason: 'goodreads_budget',
+      detail: 'Goodreads daily budget is spent',
+    });
+    expect(asked).toEqual([robots, list]);
+  });
+
+  it('skips disabled Goodreads on direct requests, page redirects and robots redirects', async () => {
+    const origin = 'https://93.184.216.34';
+    const list = 'https://www.goodreads.com/list/show/47732';
+    const budget = new GoodreadsBudget();
+    const fetcher = new WebPageFetcher(budget, lists);
+    const skipped = { kind: 'skipped', reason: 'goodreads_budget', detail: 'Goodreads is disabled' };
+    lists.goodreadsEnabled.mockResolvedValue(false);
+
+    expect(await fetcher.page(list)).toEqual(skipped);
+    expect(asked).toEqual([]);
+
+    const entry = `${origin}/list`;
+    routes.set(entry, () => redirect(list));
+    expect(await fetcher.page(entry)).toEqual(skipped);
+    expect(asked).toEqual([`${origin}/robots.txt`, entry]);
+
+    const otherOrigin = 'https://93.184.216.35';
+    routes.set(`${otherOrigin}/robots.txt`, () => redirect('https://www.goodreads.com/robots.txt'));
+    expect(await fetcher.page(`${otherOrigin}/list`)).toEqual(skipped);
+    expect(asked.at(-1)).toBe(`${otherOrigin}/robots.txt`);
+    expect(asked.every((url) => !url.includes('goodreads.com'))).toBe(true);
+    expect(budget.state().sentAt).toHaveLength(0);
+  });
+
+  it('uses the Goodreads budget on a redirect and pauses it after a refusal', async () => {
+    const origin = 'https://www.goodreads.com';
+    const entry = 'https://93.184.216.34/list';
+    const list = `${origin}/list/show/47732.Another_List`;
+    const robots = `${origin}/robots.txt`;
+    routes.set(entry, () => redirect(list));
+    routes.set(robots, () => new Response('User-agent: *\nDisallow: /private'));
+    routes.set(list, () => new Response('', { status: 429 }));
+    let now = Date.now();
+    const budget = new GoodreadsBudget({
+      now: () => now,
+      sleep: (ms) => {
+        now += ms;
+        return Promise.resolve();
+      },
+    });
+    const fetcher = new WebPageFetcher(budget, lists);
+
+    expect(await fetcher.page(entry)).toEqual({ kind: 'refused', reason: 'status', status: 429 });
+    expect(budget.state().sentAt).toHaveLength(2);
+    expect(budget.state().stoppedUntil).toBeGreaterThan(now);
+    expect(await fetcher.page(list)).toMatchObject({ kind: 'skipped', reason: 'goodreads_budget' });
+    expect(asked).toEqual(['https://93.184.216.34/robots.txt', entry, robots, list]);
+  });
+
+  it('never asks for a page robots.txt disallows', async () => {
+    routes.set('https://93.184.216.34/robots.txt', () => new Response('User-agent: BookOrbit\nDisallow: /', { status: 200 }));
+    expect(await new WebPageFetcher(new GoodreadsBudget(), lists).page('https://93.184.216.34/list')).toEqual({ kind: 'refused', reason: 'robots' });
+    expect(asked).toEqual(['https://93.184.216.34/robots.txt']);
+  });
+
+  it('leaves a site alone when its robots.txt fails on its side', async () => {
+    routes.set('https://93.184.216.34/robots.txt', () => new Response('', { status: 503 }));
+    expect(await new WebPageFetcher(new GoodreadsBudget(), lists).page('https://93.184.216.34/list')).toEqual({ kind: 'refused', reason: 'robots' });
+  });
+
+  it('takes a 403 as a refusal and does not try again another way', async () => {
+    routes.set('https://93.184.216.34/list', () => new Response('blocked', { status: 403, headers: { 'content-type': 'text/html' } }));
+    expect(await new WebPageFetcher(new GoodreadsBudget(), lists).page('https://93.184.216.34/list')).toEqual({
+      kind: 'refused',
+      reason: 'status',
+      status: 403,
+    });
+    expect(asked.filter((url) => url.endsWith('/list'))).toHaveLength(1);
+  });
+
+  it('refuses a private, loopback or link-local address in the result itself', async () => {
+    const fetcher = new WebPageFetcher(new GoodreadsBudget(), lists);
+    for (const url of [
+      'http://10.0.0.5/list',
+      'http://127.0.0.1:6262/api',
+      'http://169.254.169.254/latest/meta-data',
+      'http://[::1]/x',
+      'http://localhost/x',
+    ]) {
+      expect(await fetcher.page(url)).toEqual({ kind: 'skipped', reason: 'address' });
+    }
+    expect(asked).toEqual([]);
+  });
+
+  it('checks every redirect hop and stops at one that points inside', async () => {
+    routes.set('https://93.184.216.34/list', () => redirect('http://192.168.1.1/admin'));
+    expect(await new WebPageFetcher(new GoodreadsBudget(), lists).page('https://93.184.216.34/list')).toEqual({ kind: 'skipped', reason: 'address' });
+    expect(asked).not.toContain('http://192.168.1.1/admin');
+  });
+
+  it('checks robots.txt before following a redirect, on the same site and on another', async () => {
+    routes.set('https://93.184.216.34/robots.txt', () => new Response('User-agent: *\nDisallow: /members', { status: 200 }));
+    routes.set('https://93.184.216.34/list', () => redirect('/members/list'));
+    routes.set('https://93.184.216.34/away', () => redirect('https://93.184.216.35/list'));
+    routes.set('https://93.184.216.35/robots.txt', () => new Response('User-agent: *\nDisallow: /', { status: 200 }));
+    const fetcher = new WebPageFetcher(new GoodreadsBudget(), lists);
+    expect(await fetcher.page('https://93.184.216.34/list')).toEqual({ kind: 'refused', reason: 'robots' });
+    expect(await fetcher.page('https://93.184.216.34/away')).toEqual({ kind: 'refused', reason: 'robots' });
+    expect(asked).not.toContain('https://93.184.216.34/members/list');
+    expect(asked).not.toContain('https://93.184.216.35/list');
+  });
+
+  it('follows a few public redirects but not a loop', async () => {
+    routes.set('https://93.184.216.34/a', () => redirect('/b'));
+    routes.set('https://93.184.216.34/b', () => redirect('/a'));
+    expect(await new WebPageFetcher(new GoodreadsBudget(), lists).page('https://93.184.216.34/a')).toEqual({ kind: 'skipped', reason: 'redirects' });
+  });
+
+  it('only reads http and https', async () => {
+    routes.set('https://93.184.216.34/a', () => redirect('file:///etc/passwd'));
+    const fetcher = new WebPageFetcher(new GoodreadsBudget(), lists);
+    expect(await fetcher.page('ftp://93.184.216.34/list')).toEqual({ kind: 'skipped', reason: 'scheme' });
+    expect(await fetcher.page('https://93.184.216.34/a')).toEqual({ kind: 'skipped', reason: 'scheme' });
+  });
+
+  it('skips what is not HTML, and a page past the size cap', async () => {
+    routes.set('https://93.184.216.34/file.pdf', () => new Response('%PDF', { status: 200, headers: { 'content-type': 'application/pdf' } }));
+    routes.set('https://93.184.216.34/huge', () => html('x', { 'content-length': String(50 * 1024 * 1024) }));
+    const fetcher = new WebPageFetcher(new GoodreadsBudget(), lists);
+    expect(await fetcher.page('https://93.184.216.34/file.pdf')).toEqual({ kind: 'skipped', reason: 'type' });
+    expect(await fetcher.page('https://93.184.216.34/huge')).toEqual({ kind: 'skipped', reason: 'size' });
+  });
+});

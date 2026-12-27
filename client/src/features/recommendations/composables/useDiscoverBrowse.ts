@@ -7,10 +7,11 @@ import type {
   DiscoverItem,
 } from '@bookorbit/types'
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
-import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
+import { useRouter, type LocationQueryRaw } from 'vue-router'
 import { fetchDiscoverBrowse, fetchDiscoverSettings, saveDiscoverSettings } from '../api/discover'
 import { refreshVisibleAnswer } from '../lib/discover-books'
 import type { DiscoverSession } from './discover-session'
+import { useDiscoverRoute } from './useDiscoverRoute'
 
 export const SEARCH_DELAY_MS = 300
 const SEARCH_MAX_LENGTH = 300
@@ -38,15 +39,24 @@ type BrowseVisit = { routeKey: string; response: DiscoverBrowseResponse }
 const lastVisit = new WeakMap<object, BrowseVisit>()
 const annotationStamps = new WeakMap<DiscoverItem, number>()
 
-export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatStamp'> | null>) {
-  const route = useRoute()
+export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatStamp'> | null>, feedOnly = false) {
+  const route = useDiscoverRoute()
   const router = useRouter()
-  const page = computed(() => positiveInteger(route.query.page) ?? 1)
+  const canBrowse = computed(
+    () => route.active && (!feedOnly || (route.name !== 'recommendations-header' && !(typeof route.query.card === 'string' && route.query.card))),
+  )
+  const page = computed(
+    () => positiveInteger(!feedOnly || (route.name === 'recommendations' && route.query.view === 'lists') ? route.query.page : undefined) ?? 1,
+  )
   const sort = computed<DiscoverBrowseSort>(() => {
     const value = route.query.sort
     return value === 'oldest' || value === 'source' ? value : 'newest'
   })
-  const routeQuery = computed(() => (typeof route.query.q === 'string' ? normalizeQuery(route.query.q) : ''))
+  const routeQuery = computed(() =>
+    (!feedOnly || (route.name === 'recommendations' && route.query.view === 'lists')) && typeof route.query.q === 'string'
+      ? normalizeQuery(route.query.q)
+      : '',
+  )
   const library = computed(() => positiveInteger(route.query.library, MAX_LIBRARY_ID))
   const q = ref(routeQuery.value)
   const browseKey = (currentPage: number) => JSON.stringify([currentPage, sort.value, routeQuery.value, library.value])
@@ -58,6 +68,7 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
   const shownQuery = ref(cached ? routeQuery.value : '')
   const settings = shallowRef<DiscoverBrowseSettings | null>(cached?.settings ?? null)
   const reload = ref(0)
+  let replaceOnRefresh = false
   const fetching = ref(false)
   const pendingSaves = ref(0)
   const saving = computed(() => pendingSaves.value > 0)
@@ -71,17 +82,13 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
   let disposed = false
 
   function replaceQuery(query: LocationQueryRaw) {
+    if (!route.active || router.currentRoute.value.path !== route.path) return
     return router.replace({ path: route.path, hash: route.hash, query: { ...route.query, ...query } })
   }
 
   function setPage(value: number) {
     if (fetchError.value && page.value === value) reload.value += 1
     return replaceQuery({ page: value > 1 ? String(value) : undefined })
-  }
-
-  function setSort(value: DiscoverBrowseSort) {
-    if (fetchError.value && page.value === 1 && sort.value === value) reload.value += 1
-    return replaceQuery({ page: undefined, sort: value === 'newest' ? undefined : value })
   }
 
   function setQuery(value: string) {
@@ -100,7 +107,13 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
   }
 
   function refresh() {
-    if (!response.value || showsCurrentSelection(response.value)) reload.value += 1
+    if (canBrowse.value && (!response.value || showsCurrentSelection(response.value))) reload.value += 1
+  }
+
+  function reloadAfterUnhide() {
+    if (!canBrowse.value) return
+    replaceOnRefresh = true
+    reload.value += 1
   }
 
   function updateSettings(update: (current: DiscoverBrowseSettings) => Partial<DiscoverBrowseSettings>) {
@@ -110,7 +123,7 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
     const result = saveQueue
       .then(async () => {
         if (obsolete()) return false
-        const current = settings.value ?? (await fetchDiscoverSettings())
+        const current = await fetchDiscoverSettings()
         if (obsolete()) return false
         const changes = update(current)
         const saved = await saveDiscoverSettings({ ...current, ...changes })
@@ -147,10 +160,6 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
     })
   }
 
-  function setPageSize(pageSize: DiscoverBrowseSettings['pageSize']) {
-    return updateSettings(() => ({ pageSize }))
-  }
-
   function setLibrary(libraryId: number | null) {
     return updateSettings(() => ({ libraryId }))
   }
@@ -180,13 +189,26 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
   })
 
   watch(
-    [page, sort, routeQuery, library, saving, reload, () => account?.value],
+    canBrowse,
+    (enabled) => {
+      if (enabled) refresh()
+      else if (searchTimer !== undefined) {
+        clearTimeout(searchTimer)
+        searchTimer = undefined
+        q.value = routeQuery.value
+      }
+    },
+    { flush: 'sync' },
+  )
+
+  watch(
+    [page, sort, routeQuery, library, saving, reload, () => account?.value, canBrowse],
     async (
-      [page, sort, q, library, saving, reload, owner],
+      [page, sort, q, library, saving, reload, owner, enabled],
       [previousPage, previousSort, previousQuery, previousLibrary, wasSaving, previousReload, previousOwner],
       onCleanup,
     ) => {
-      if (saving || (account && !owner)) {
+      if (!enabled || saving || (account && !owner)) {
         fetching.value = false
         return
       }
@@ -214,11 +236,14 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
       fetching.value = true
       fetchError.value = false
       try {
-        const answer = await fetchDiscoverBrowse({ page, sort, q, library })
+        const answer = await fetchDiscoverBrowse({ page, sort, q, library, fullPersonal: feedOnly })
         if (!current) return
         const routeKey = browseKey(answer.page)
         const key = JSON.stringify([routeKey, settingsKey(answer.settings)])
-        const next = quiet && key === shownKey.value ? refreshVisibleAnswer(displayed, answer) : answer
+        // A new build is a new set of rows. Only the same build is merged, so its rows keep their place.
+        const sameBuild = displayed?.generatedAt === answer.generatedAt
+        const next = quiet && sameBuild && !replaceOnRefresh && key === shownKey.value ? refreshVisibleAnswer(displayed, answer) : answer
+        replaceOnRefresh = false
         // Items carried forward without fresh annotations keep their previous stamp.
         for (const { items } of [...answer.pinned, ...answer.headers, ...next.pinned, ...next.headers]) {
           for (const item of items) {
@@ -250,6 +275,24 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
     { immediate: true },
   )
 
+  watch(
+    [() => route.active, canBrowse, () => account?.value],
+    async ([active, enabled, owner], _, onCleanup) => {
+      if (!active || enabled || settings.value || (account && !owner)) return
+      let current = true
+      onCleanup(() => {
+        current = false
+      })
+      try {
+        const answer = await fetchDiscoverSettings()
+        if (current && !settings.value && !saving.value) settings.value = answer
+      } catch {
+        // The list can still open when its toolbar settings fail to load.
+      }
+    },
+    { immediate: true },
+  )
+
   onScopeDispose(() => {
     disposed = true
     clearTimeout(searchTimer)
@@ -261,10 +304,14 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
 
   return {
     response,
+    canBrowse,
     shownKey,
-    shownQuery,
+    catalogueReady: computed(
+      () =>
+        !!response.value &&
+        (showsCurrentSelection(response.value) || (!fetching.value && response.value.page === page.value && shownQuery.value === routeQuery.value)),
+    ),
     page,
-    sort,
     library,
     q,
     settings,
@@ -273,12 +320,11 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
     fetchError,
     annotationStamp,
     refresh,
+    reloadAfterUnhide,
     setPage,
-    setSort,
     setQuery,
     toggleSource,
     toggleAward,
-    setPageSize,
     setLibrary,
     showAllSources,
   }

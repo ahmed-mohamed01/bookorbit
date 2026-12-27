@@ -1,9 +1,11 @@
+import type { DiscoverSignal } from '@bookorbit/types';
 import { unmatchedAwardItem } from '../awards/award-matcher.service';
 import type { AwardMentionsService, MentionLookup } from '../awards/award-mentions.service';
 import { withEarlierDetails } from '../awards/award-year';
 import { AWARDS } from '../awards/award.config';
 import { HIGHLY_RECOMMENDED_MIN_SOURCES } from '../discover.constants';
 import type { ListSource } from '../lists/list-book';
+import { linkedListSignal, listYear } from '../lists/list-link';
 import { rawItem } from '../lists/list-ranking';
 import type { StoredList } from '../lists/list-store.repository';
 import { coverJudged } from '../pipeline/cover-check';
@@ -25,6 +27,7 @@ interface SourceMention {
   strength: number;
   year: number;
   order: number;
+  signal?: DiscoverSignal;
 }
 
 interface RecommendedWork {
@@ -85,11 +88,17 @@ function rankWorks(lists: StoredList[], mentions: MentionLookup, min: number): R
   for (const list of lists) {
     const source = listSources.get(list.source);
     if (!source) continue;
-    const publishedYear = list.year ?? (list.publishedAt ? new Date(list.publishedAt).getUTCFullYear() : 0);
-    const year = Number.isFinite(publishedYear) ? publishedYear : 0;
+    const publishedYear = listYear(list);
+    const year = publishedYear !== null && Number.isFinite(publishedYear) ? publishedYear : 0;
     const label = year ? `${source.name} ${year}` : source.name;
     for (const [index, book] of list.books.entries()) {
-      addMention(findWork(book, rawItem(list, book, index)), list.source, { label, strength: 0, year, order: source.order });
+      addMention(findWork(book, rawItem(list, book, index)), list.source, {
+        label,
+        strength: 0,
+        year,
+        order: source.order,
+        signal: linkedListSignal(list.listId, list.title, publishedYear, book.result ?? null, 0),
+      });
     }
   }
 
@@ -124,7 +133,15 @@ function recommendedHeader(works: RecommendedWork[]): BrowseHeaderDraft {
     source: 'top_picks',
     title: 'Highly recommended',
     year: null,
-    items: works.map(({ item, sources }) => ({ ...item, sources: [...sources.values()].sort(compareMentions).map(({ label }) => label) })),
+    items: works.map(({ item, sources }) => {
+      const ordered = [...sources.values()].sort(compareMentions);
+      const lists = ordered.flatMap(({ signal }) => (signal?.kind === 'list' ? [signal] : []));
+      return {
+        ...item,
+        sources: ordered.map(({ label }) => label),
+        ...(lists.length ? { signals: lists.map((signal) => ({ ...signal, otherListCount: lists.length - 1 })) } : {}),
+      };
+    }),
   };
 }
 

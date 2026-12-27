@@ -69,6 +69,7 @@ export const forkWebSerialSettingsNav: SettingsNavItem[] = [
     labelKey: 'absorbSettingsSync.page.title',
     descriptionKey: 'absorbSettingsSync.page.description',
     icon: SlidersHorizontal,
-    keywords: 'fork settings absorb lectern settings sync devices purge export backup download',
+    keywords:
+      'fork settings absorb lectern settings sync devices purge export backup download discover ollama local ai searxng search book lists web',
   },
 ]

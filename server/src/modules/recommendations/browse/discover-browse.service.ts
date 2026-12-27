@@ -5,23 +5,34 @@ import type {
   DiscoverBrowseSort,
   DiscoverBrowseSource,
   DiscoverHeaderPage,
+  DiscoverListsResponse,
   DiscoverSection,
 } from '@bookorbit/types';
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 
 import type { RequestUser } from '../../../common/types/request-user';
 import { LibraryService } from '../../library/library.service';
+import { AWARDS } from '../awards/award.config';
 import { AWARD_ABOUT } from '../awards/award-about';
 import { AwardMentionsService } from '../awards/award-mentions.service';
-import { BROWSE_HEADER_CAP, BROWSE_SHOW_ALL_PAGE_SIZE } from '../discover.constants';
+import { BROWSE_HEADER_CAP, BROWSE_SHOW_ALL_PAGE_SIZE, HIGHLY_RECOMMENDED_FULL_CAP } from '../discover.constants';
 import { RecommendationsService } from '../discover.service';
+import { logDiscoverRead } from '../latest/discover-read-log';
+import { clubCards } from '../lists/book-clubs';
 import { GuardianClient } from '../lists/guardian.client';
+import { listIdentity, listYear } from '../lists/list-link';
+import type { DismissedWork } from '../pipeline/dismissed-work';
 import { listDismissed, rawItem } from '../lists/list-ranking';
+import { otherListCounter, withOtherLists } from '../lists/other-lists';
 import { ListStoreRepository, type ListDetail, type StoredList } from '../lists/list-store.repository';
 import { DiscoverOpinionsService } from '../opinions/discover-opinions.service';
+import { withoutSeriesPicks } from '../pipeline/series-picks';
+import { mergeRedditLike } from '../threads/reddit-rows-merge';
+import { RedditRowsService } from '../threads/reddit-rows.service';
+import { WebListsService } from '../web/web-lists.service';
 import { primarySeries } from '../pipeline/pick-filter';
 import type { BrowseHeaderDraft } from './browse-header';
-import { allowsHeader, browsePage, searchItems } from './browse-page';
+import { allowsHeader, browsePage, searchHeader, searchItems } from './browse-page';
 import { BrowseSettingsRepository } from './browse-settings.repository';
 import { guardianHeaders } from './guardian-years';
 import { detailedHighlyRecommended } from './highly-recommended';
@@ -32,6 +43,7 @@ interface HeaderQuery {
 }
 
 interface BrowseQuery extends HeaderQuery {
+  fullPersonal?: '1';
   sort: DiscoverBrowseSort;
   library?: number;
 }
@@ -40,9 +52,18 @@ interface BrowseQuery extends HeaderQuery {
 export const SHARED_ROWS_TTL_MS = 5 * 60_000;
 
 interface SharedRows {
-  lists: StoredList[];
-  highly: BrowseHeaderDraft;
+  at: number;
+  guardian: boolean;
+  lists: Promise<StoredList[]>;
+  highly?: Promise<BrowseHeaderDraft>;
 }
+
+const LISTS = {
+  npr: { title: 'NPR Books We Love', about: 'Annual book selections from NPR staff and contributors.' },
+  guardian: { title: 'Guardian SFF', about: 'The Guardian’s round-ups of recent science fiction and fantasy.' },
+  goodreads_choice: { title: 'Goodreads Choice', about: 'Books shortlisted for the annual Goodreads reader vote.' },
+  hardcover: { title: 'Hardcover lists', about: 'Books trending among Hardcover readers.' },
+};
 
 function isPinned({ source }: BrowseHeaderDraft): boolean {
   return source === 'for_you' || source === 'top_picks';
@@ -50,16 +71,19 @@ function isPinned({ source }: BrowseHeaderDraft): boolean {
 
 @Injectable()
 export class DiscoverBrowseService {
-  private shared?: { at: number; guardian: boolean; rows: Promise<SharedRows> };
+  private readonly logger = new Logger(DiscoverBrowseService.name);
+  private shared?: SharedRows;
 
   constructor(
     private readonly discover: RecommendationsService,
     @Inject(BrowseSettingsRepository) private readonly settings: Pick<BrowseSettingsRepository, 'get' | 'save'>,
-    @Inject(ListStoreRepository) private readonly lists: Pick<ListStoreRepository, 'browse'>,
+    @Inject(ListStoreRepository) private readonly lists: Pick<ListStoreRepository, 'browse' | 'bookClubLists'>,
     @Inject(AwardMentionsService) private readonly awards: Pick<AwardMentionsService, 'lookup' | 'details'>,
     @Inject(GuardianClient) private readonly guardian: Pick<GuardianClient, 'enabled'>,
     @Inject(LibraryService) private readonly libraries: Pick<LibraryService, 'findAccessibleLibraryIds'>,
     @Inject(DiscoverOpinionsService) private readonly opinions: Pick<DiscoverOpinionsService, 'forItems'>,
+    @Optional() @Inject(WebListsService) private readonly web?: Pick<WebListsService, 'shownLists'>,
+    @Optional() @Inject(RedditRowsService) private readonly reddit?: Pick<RedditRowsService, 'listsFor'>,
   ) {}
 
   /** The reader's saved tabs, award switches, page size and library. */
@@ -71,13 +95,15 @@ export class DiscoverBrowseService {
     return this.settings.save(userId, raw);
   }
 
-  async browse(user: RequestUser, { page, sort, q = '', library }: BrowseQuery): Promise<DiscoverBrowseResponse> {
+  async browse(user: RequestUser, { page, sort, q = '', library, fullPersonal }: BrowseQuery): Promise<DiscoverBrowseResponse> {
     const now = new Date();
     const isSearch = !!q.trim();
     const [rows, { settings, libraryId }] = await Promise.all([this.rows(user, now), this.librarySettings(user, library)]);
+    const series = await this.servedSeries(rows.pinned, rows.build.hideGoodreads, user, settings, libraryId, rows.mentions);
     const candidates = [...rows.pinned, ...rows.headers]
+      .map((row) => this.withServedSeries(row, series))
       .filter((row) => allowsHeader(row, settings))
-      .map((row) => (row.source === 'for_you' ? row : { ...row, items: searchItems(row.items, q) }));
+      .map((row) => (row.source === 'for_you' ? row : { ...row, items: searchHeader(row, q) }));
     const visible = await this.discover.browseVisible(candidates, user);
     const result = browsePage({
       pinned: visible.filter(isPinned),
@@ -87,9 +113,12 @@ export class DiscoverBrowseService {
       sort,
       q,
     });
-    const [sections, learned] = await Promise.all([
+    const [preview, learned] = await Promise.all([
       this.discover.annotateBrowse(
-        [...result.pinned, ...result.headers].map((row) => ({ ...row, items: row.items.slice(0, BROWSE_HEADER_CAP) })),
+        [...result.pinned, ...result.headers].map((row) => ({
+          ...row,
+          items: row.items.slice(0, previewCap(row, fullPersonal === '1')),
+        })),
         user,
         rows.build.hideGoodreads,
         libraryId,
@@ -97,17 +126,29 @@ export class DiscoverBrowseService {
       ),
       result.page === 1 ? this.discover.learned(rows.build.events, user, rows.build.dismissals) : [],
     ]);
+    const { sections, today } = await this.discover.feedItems(
+      preview,
+      user,
+      now,
+      result.page === 1 && !isSearch && !settings.sourcesOff.includes('for_you') ? rows.build : undefined,
+      { libraryId, mentions: rows.mentions },
+    );
     const annotated = new Map(sections.map((section) => [section.id, section]));
-    const sentiment = await this.opinions.forItems(sections.flatMap(({ items }) => items));
-    if (!isSearch) await this.discover.recordServed(user, sections, now);
+    const sentiment = await this.opinions.forItems([...sections.flatMap(({ items }) => items), ...(today ? [today.item] : [])]);
+    if (!isSearch) await this.discover.recordServed(user, sections, now, true, today);
+    const dailySentiment = today && sentiment.get(today.item.workKey);
 
     const sources: DiscoverBrowseSource[] = ['for_you', 'top_picks', 'npr', 'goodreads'];
     if (this.guardian.enabled) sources.push('guardian');
     if (rows.hardcover) sources.push('hardcover');
+    sources.push('book_clubs');
     if (rows.awardIds.length) sources.push('awards');
     const rateNext = rows.build.rateNext;
     const anySourceOn = sources.some(
-      (source) => !settings.sourcesOff.includes(source) && (source !== 'awards' || rows.awardIds.some((id) => !settings.awardsOff.includes(id))),
+      (source) =>
+        source !== 'book_clubs' &&
+        !settings.sourcesOff.includes(source) &&
+        (source !== 'awards' || rows.awardIds.some((id) => !settings.awardsOff.includes(id))),
     );
     return {
       generatedAt: rows.build.generatedAt,
@@ -116,10 +157,11 @@ export class DiscoverBrowseService {
       page: result.page,
       pageCount: result.pageCount,
       headerCount: result.headerCount,
-      pinned: result.pinned.map((row) => this.headerResponse(row, annotated.get(row.id), sentiment)),
+      pinned: result.pinned.filter((row) => annotated.has(row.id)).map((row) => this.headerResponse(row, annotated.get(row.id), sentiment)),
       ...(result.page === 1 && !isSearch && rateNext?.length && anySourceOn ? { rateNext } : {}),
+      ...(today ? { today: dailySentiment ? { ...today, item: { ...today.item, sentiment: dailySentiment } } : today } : {}),
       ...(learned.length ? { learned } : {}),
-      headers: result.headers.map((row) => this.headerResponse(row, annotated.get(row.id), sentiment)),
+      headers: result.headers.filter((row) => annotated.has(row.id)).map((row) => this.headerResponse(row, annotated.get(row.id), sentiment)),
       settings,
       offered: { sources, awards: rows.awardIds },
     };
@@ -127,21 +169,30 @@ export class DiscoverBrowseService {
 
   async header(user: RequestUser, id: string, { page, q = '' }: HeaderQuery): Promise<DiscoverHeaderPage> {
     const now = new Date();
-    const [rows, { libraryId }] = await Promise.all([this.rows(user, now, id), this.librarySettings(user)]);
+    const [rows, { settings, libraryId }] = await Promise.all([this.rows(user, now, id), this.librarySettings(user)]);
+    const series = await this.servedSeries(rows.pinned, rows.build.hideGoodreads, user, settings, libraryId, rows.mentions);
     const draft = [...rows.pinned, ...rows.headers].find((row) => row.id === id);
     if (!draft) throw new NotFoundException('Unknown Discover header');
-    const searched = draft.source === 'for_you' ? draft : { ...draft, items: searchItems(draft.items, q) };
-    const [visible] = await this.discover.browseVisible([searched], user);
+    const filtered = this.withServedSeries(draft, series);
+    const searched = filtered.source === 'for_you' ? filtered : { ...filtered, items: searchItems(filtered.items, q) };
+    const [visible] = await this.discover.browseVisible([filtered.kind === 'series' ? draft : searched], user);
     if (!visible) throw new NotFoundException('Unknown Discover header');
 
-    const matches = visible.source === 'for_you' ? searchItems(visible.items, q) : visible.items;
-    const pageCount = Math.ceil(matches.length / BROWSE_SHOW_ALL_PAGE_SIZE);
-    const current = Math.max(1, Math.min(page, pageCount));
+    const visibleItems = filtered.kind === 'series' ? filtered.items : visible.items;
+    const matches = filtered.source === 'for_you' ? searchItems(visibleItems, q) : visibleItems;
+    const personal = visible.source === 'for_you';
+    const totalPages = Math.ceil(matches.length / BROWSE_SHOW_ALL_PAGE_SIZE);
+    const current = Math.max(1, Math.min(page, totalPages));
     const items = matches.slice((current - 1) * BROWSE_SHOW_ALL_PAGE_SIZE, current * BROWSE_SHOW_ALL_PAGE_SIZE);
-    const sections = await this.discover.annotateBrowse([{ ...visible, items }], user, rows.build.hideGoodreads, libraryId, rows.mentions);
-    const sentiment = await this.opinions.forItems(sections[0]?.items ?? []);
-    if (!q.trim()) await this.discover.recordServed(user, sections, now);
-    return { header: this.headerResponse({ ...visible, items: matches }, sections[0], sentiment), page: current, pageCount };
+    const pageItems = await this.discover.annotateBrowse([{ ...visible, items }], user, rows.build.hideGoodreads, libraryId, rows.mentions);
+    const { sections } = await this.discover.feedItems(pageItems, user, now);
+    const served = sections[0]?.items ?? [];
+    const sentiment = await this.opinions.forItems(served);
+    if (!q.trim()) await this.discover.recordServed(user, sections, now, current === 1);
+    const header = this.headerResponse({ ...visible, items: matches }, sections[0], sentiment);
+    // Personal rows fit on one page, so their total can use the fully annotated items.
+    if (personal) header.total = served.length;
+    return { header, page: current, pageCount: personal ? Number(served.length > 0) : totalPages };
   }
 
   private headerResponse(
@@ -149,9 +200,13 @@ export class DiscoverBrowseService {
     annotated: DiscoverSection | undefined,
     sentiment: Awaited<ReturnType<DiscoverOpinionsService['forItems']>>,
   ): DiscoverBrowseHeader {
-    const sources = metadata.source === 'for_you' ? annotated?.sources : undefined;
+    const { source } = metadata;
+    // Web lists are only ever Latest rows, which never become a browse header.
+    if (source === 'web') throw new NotFoundException('Unknown Discover header');
+    const sources = source === 'for_you' ? annotated?.sources : undefined;
     return {
       ...metadata,
+      source,
       ...(sources?.length ? { sources } : {}),
       total: items.length,
       items: (annotated?.items ?? []).map((item) => {
@@ -161,7 +216,7 @@ export class DiscoverBrowseService {
     };
   }
 
-  private async librarySettings(user: RequestUser, requested?: number): Promise<{ settings: DiscoverBrowseSettings; libraryId: number | null }> {
+  async librarySettings(user: RequestUser, requested?: number): Promise<{ settings: DiscoverBrowseSettings; libraryId: number | null }> {
     const saved = await this.settings.get(user.id);
     if (saved.libraryId === null && requested === undefined) return { settings: saved, libraryId: null };
     const ids = await this.libraries.findAccessibleLibraryIds(user);
@@ -169,38 +224,203 @@ export class DiscoverBrowseService {
     return { settings, libraryId: requested === undefined ? settings.libraryId : ids.includes(requested) ? requested : null };
   }
 
-  /** Every reader's browse starts from the same saved lists, so they are read and ranked once for a few minutes. */
-  private sharedRows(now: Date): Promise<SharedRows> {
-    const guardian = this.guardian.enabled;
-    const cached = this.shared;
-    if (cached && cached.guardian === guardian && now.getTime() - cached.at < SHARED_ROWS_TTL_MS) return cached.rows;
-    const rows = (async () => {
-      const stored = await this.lists.browse(now);
-      const lists = guardian ? stored : stored.filter(({ source }) => source !== 'guardian');
-      return { lists, highly: await detailedHighlyRecommended(lists, this.awards) };
-    })();
-    const entry = { at: now.getTime(), guardian, rows };
-    this.shared = entry;
-    rows.catch(() => {
-      if (this.shared === entry) this.shared = undefined;
-    });
-    return rows;
+  async listCatalog(user: RequestUser): Promise<DiscoverListsResponse> {
+    const now = new Date();
+    const [lists, { settings, libraryId }, build] = await Promise.all([
+      this.sharedRows(now).lists,
+      this.librarySettings(user),
+      this.discover.personalBuild(user, now, false),
+    ]);
+    const series = await this.servedSeries(this.personalHeaders(build), build.hideGoodreads, user, settings, libraryId);
+    const headers = this.listHeaders(lists, now, build.dismissal)
+      .filter((row) => row.id !== 'guardian:latest' && allowsHeader(row, settings))
+      .map((row) => this.withServedSeries(row, series));
+    const visible = await this.discover.browseVisible(headers, user);
+    const entries = new Map<string, DiscoverListsResponse['lists'][number]>();
+
+    for (const row of visible) {
+      const identity = listIdentity(row.id);
+      if (!identity) continue;
+      const { id, key, category } = identity;
+      const { title, about } = LISTS[id];
+      const entry = entries.get(key) ?? {
+        id,
+        key,
+        title: category ? `${title}: ${category}` : id === 'hardcover' ? row.title : title,
+        about,
+        years: [],
+      };
+      if (!entry.years.some(({ year }) => year === row.year)) {
+        entry.years.push({ year: row.year, headerId: row.id, total: row.items.length });
+      }
+      entries.set(key, entry);
+    }
+    return {
+      lists: [...entries.values()]
+        .sort((a, b) => Object.keys(LISTS).indexOf(a.id) - Object.keys(LISTS).indexOf(b.id) || a.title.localeCompare(b.title))
+        .map((entry) => ({
+          ...entry,
+          years: entry.years.sort((a, b) => (b.year ?? 0) - (a.year ?? 0)),
+        })),
+    };
   }
 
-  private async rows(user: RequestUser, now: Date, headerId?: string) {
-    const [build, awardRows, { lists, highly }, mentions] = await Promise.all([
-      this.discover.personalBuild(user, now),
+  /**
+   * What the Latest feed is built from, for one reader: one draft per stored list (each Guardian round-up on its own),
+   * the current year of each award and the reader's own rows, already filtered by their settings and content limits.
+   * `entries` holds every list's and award's work keys before the reader's turned-down books are taken out.
+   */
+  async latestRows(user: RequestUser, now: Date) {
+    const [shared, web, reddit, { settings, libraryId }, build, awardRows, mentions] = await Promise.all([
+      this.sharedRows(now).lists,
+      this.web?.shownLists(now).catch(() => []) ?? [],
+      this.reddit?.listsFor(user.id, now).catch(() => []) ?? [],
+      this.librarySettings(user),
+      this.discover.personalBuild(user, now, false),
       this.discover.awardRows(now),
-      this.sharedRows(now),
       this.awards.lookup(),
     ]);
-    const curated = (row: BrowseHeaderDraft): BrowseHeaderDraft => ({
+    // Web lists are counted apart: a book on one should not read as on "other lists" elsewhere.
+    const otherLists = otherListCounter(shared);
+    const clubs = settings.sourcesOff.includes('book_clubs') ? [] : clubCards(await this.lists.bookClubLists(now), now);
+    const lists = [...shared, ...web, ...reddit];
+    const entries = new Map<string, string[]>();
+    const listDrafts = lists.flatMap((list): BrowseHeaderDraft[] => {
+      if (list.source === 'goodreads_shelf' || list.source === 'goodreads_similar' || list.source === 'book_clubs') return [];
+      const items = list.books.map((book, index) => rawItem(list, book, index));
+      entries.set(
+        list.listId,
+        items.map(({ workKey }) => workKey),
+      );
+      const draft: BrowseHeaderDraft = {
+        id: list.listId,
+        source: list.source === 'goodreads_choice' ? 'goodreads' : list.source,
+        kind: 'list',
+        title: list.title,
+        year: listYear(list),
+        sourceUrl: list.url,
+        items: withOtherLists(items, new Set([list.listId]), otherLists),
+      };
+      return [this.curated(draft, build.dismissal)];
+    });
+    const awardDrafts = awardRows.map(({ section: { id, kind, title, subtitle, items }, awardId, year }): BrowseHeaderDraft => {
+      entries.set(
+        id,
+        items.map(({ workKey }) => workKey),
+      );
+      return {
+        id,
+        kind,
+        title,
+        ...(subtitle ? { subtitle } : {}),
+        items: items.filter((item) => !build.dismissal(item)),
+        awardId,
+        year,
+        source: 'awards',
+      };
+    });
+    const series = await this.servedSeries(this.personalHeaders(build), build.hideGoodreads, user, settings, libraryId, mentions);
+    const clubDrafts = clubs.map(({ id, title, items, publishedAt }): BrowseHeaderDraft => {
+      entries.set(
+        id,
+        items.map(({ workKey }) => workKey),
+      );
+      return this.curated({ id, title, items, source: 'book_clubs', kind: 'list', year: null, publishedAt }, build.dismissal);
+    });
+    const { lists: shownLists, personal } = mergeRedditLike(listDrafts, this.personalHeaders(build));
+    const rows = [...shownLists, ...awardDrafts, ...clubDrafts, ...personal]
+      .filter((row) => allowsHeader(row, settings))
+      .map((row) => this.withServedSeries(row, series));
+    const visible = await this.discover.browseVisible(rows, user);
+    return { build, settings, libraryId, mentions, lists, entries, rows: visible };
+  }
+
+  async catalogueRow(
+    user: RequestUser,
+    cardId: string,
+    now: Date,
+    { build, settings }: Awaited<ReturnType<DiscoverBrowseService['latestRows']>>,
+  ): Promise<BrowseHeaderDraft | undefined> {
+    return logDiscoverRead(
+      this.logger,
+      'discover.catalogue_row',
+      user.id,
+      () => this.findCatalogueRow(user, cardId, now, build, settings),
+      (row) => `found=${!!row} books=${row?.items.length ?? 0}`,
+    );
+  }
+
+  private async findCatalogueRow(
+    user: RequestUser,
+    cardId: string,
+    now: Date,
+    build: Awaited<ReturnType<RecommendationsService['personalBuild']>>,
+    settings: DiscoverBrowseSettings,
+  ): Promise<BrowseHeaderDraft | undefined> {
+    const awardKey = /^award:([a-z_]+):(\d{4})$/.exec(cardId);
+    if (awardKey) {
+      const award = AWARDS.find(({ id }) => id === awardKey[1]);
+      if (!award || !allowsHeader({ source: 'awards', awardId: award.id }, settings)) return undefined;
+      const year = Number(awardKey[2]);
+      const entry = await this.discover.catalogueAwardYear(award.id, year, user);
+      if (!entry) return undefined;
+      const items = entry.items.flatMap((item) => {
+        if (!item.reason || build.dismissal(item)) return [];
+        return [
+          {
+            workKey: item.workKey,
+            title: item.title,
+            subtitle: item.subtitle,
+            authors: item.authors,
+            seriesName: item.seriesName,
+            seriesIndex: item.seriesIndex,
+            coverUrl: item.coverUrl,
+            year: item.year,
+            description: item.description,
+            audibleId: item.audibleId,
+            isbn13: item.isbn13,
+            language: item.language,
+            reason: item.reason,
+          },
+        ];
+      });
+      return { id: cardId, items, kind: 'award', source: 'awards', title: `${award.title} ${year}`, awardId: award.id, year };
+    }
+    const id = cardId.startsWith('list:') ? cardId.slice(5) : '';
+    if (!listIdentity(id) || id === 'guardian:latest') return undefined;
+    const lists = await this.sharedRows(now).lists;
+    const [row] = this.listHeaders(lists, now, build.dismissal, id);
+    if (!row || !allowsHeader(row, settings)) return undefined;
+    return (await this.discover.browseVisible([row], user))[0];
+  }
+
+  private sharedRows(now: Date): SharedRows {
+    const guardian = this.guardian.enabled;
+    const cached = this.shared;
+    if (cached && cached.guardian === guardian && now.getTime() - cached.at < SHARED_ROWS_TTL_MS) return cached;
+    const lists = this.lists.browse(now).then((stored) => (guardian ? stored : stored.filter(({ source }) => source !== 'guardian')));
+    const entry: SharedRows = { at: now.getTime(), guardian, lists };
+    this.shared = entry;
+    lists.catch(() => {
+      if (this.shared === entry) this.shared = undefined;
+    });
+    return entry;
+  }
+
+  private curated(row: BrowseHeaderDraft, dismissal: (work: DismissedWork) => boolean): BrowseHeaderDraft {
+    return {
       ...row,
       items: row.items.flatMap(({ catalog, ...item }: ListDetail) =>
-        listDismissed(item, build.dismissal, catalog ? primarySeries(catalog)?.name : (item.seriesName ?? undefined)) ? [] : [item],
+        listDismissed(item, dismissal, catalog ? primarySeries(catalog)?.name : (item.seriesName ?? undefined)) ? [] : [item],
       ),
-    });
-    const listHeaders = lists.flatMap((list): BrowseHeaderDraft[] => {
+    };
+  }
+
+  /** `only` builds one list's header; "other lists" counts still come from every list. */
+  private listHeaders(lists: StoredList[], now: Date, dismissal: (work: DismissedWork) => boolean, only?: string): BrowseHeaderDraft[] {
+    const otherLists = otherListCounter(lists);
+    const headers = lists.flatMap((list): BrowseHeaderDraft[] => {
+      if (only !== undefined && list.listId !== only) return [];
       if (list.source !== 'npr' && list.source !== 'goodreads_choice' && list.source !== 'hardcover') return [];
       return [
         {
@@ -210,19 +430,42 @@ export class DiscoverBrowseService {
           title: list.title,
           year: list.year,
           sourceUrl: list.url,
-          items: list.books.map((book, index) => rawItem(list, book, index)),
+          items: withOtherLists(
+            list.books.map((book, index) => rawItem(list, book, index)),
+            new Set([list.listId]),
+            otherLists,
+          ),
         },
       ];
     });
-    // Award rows always list every winner and nominee, as the legacy route does; a dismissal trims list rows only.
+    const guardian = only === undefined || only.startsWith('guardian') ? guardianHeaders(lists, now, otherLists) : [];
+    return [...headers, ...guardian].filter((row) => only === undefined || row.id === only).map((row) => this.curated(row, dismissal));
+  }
+
+  private async rows(user: RequestUser, now: Date, headerId?: string) {
+    const shared = this.sharedRows(now);
+    const wantsHighly = !headerId || headerId === 'highly_recommended';
+    if (wantsHighly && !shared.highly) {
+      shared.highly = shared.lists.then((lists) => detailedHighlyRecommended(lists, this.awards));
+      shared.highly.catch(() => {
+        shared.highly = undefined;
+      });
+    }
+    const [build, awardRows, lists, highly, mentions] = await Promise.all([
+      this.discover.personalBuild(user, now),
+      this.discover.awardRows(now),
+      shared.lists,
+      wantsHighly ? shared.highly : undefined,
+      this.awards.lookup(),
+    ]);
     const headers: BrowseHeaderDraft[] = [
-      ...[...listHeaders, ...guardianHeaders(lists, now)].map(curated),
+      ...this.listHeaders(lists, now, build.dismissal),
       ...awardRows.map(({ section: { id, kind, title, subtitle, items }, awardId, year }): BrowseHeaderDraft => ({
         id,
         kind,
         title,
         ...(subtitle ? { subtitle } : {}),
-        items,
+        items: items.filter((item) => !build.dismissal(item)),
         awardId,
         about: AWARD_ABOUT[awardId].summary,
         year,
@@ -230,19 +473,7 @@ export class DiscoverBrowseService {
       })),
     ];
 
-    const pinned: BrowseHeaderDraft[] = [
-      ...(!headerId || headerId === 'highly_recommended' ? [curated(highly)] : []),
-      ...build.picks.map(({ id, kind, title, subtitle, lane, items }): BrowseHeaderDraft => ({
-        id,
-        kind,
-        title,
-        ...(subtitle ? { subtitle } : {}),
-        ...(lane ? { lane } : {}),
-        items,
-        year: null,
-        source: 'for_you',
-      })),
-    ];
+    const pinned = [...(highly ? [this.curated(highly, build.dismissal)] : []), ...this.personalHeaders(build)];
     return {
       build,
       pinned,
@@ -252,4 +483,41 @@ export class DiscoverBrowseService {
       hardcover: lists.some(({ source }) => source === 'hardcover'),
     };
   }
+  private personalHeaders(build: Awaited<ReturnType<RecommendationsService['personalBuild']>>): BrowseHeaderDraft[] {
+    return build.picks.map(({ id, kind, title, subtitle, seed, lane, items }) => ({
+      id,
+      kind,
+      title,
+      ...(subtitle ? { subtitle } : {}),
+      ...(seed ? { seed } : {}),
+      ...(lane ? { lane } : {}),
+      items,
+      year: null,
+      source: 'for_you',
+    }));
+  }
+
+  private async servedSeries(
+    personal: BrowseHeaderDraft[],
+    hideGoodreads: boolean,
+    user: RequestUser,
+    settings: DiscoverBrowseSettings,
+    libraryId: number | null,
+    mentions?: Awaited<ReturnType<AwardMentionsService['lookup']>>,
+  ): Promise<ReadonlySet<string>> {
+    const series = personal.filter((row) => row.kind === 'series' && row.items.length && allowsHeader(row, settings));
+    if (!series.length) return new Set();
+    const annotated = await this.discover.annotateBrowse(series, user, hideGoodreads, libraryId, mentions ?? (await this.awards.lookup()), false);
+    return new Set(annotated.flatMap(({ items }) => items.map(({ workKey }) => workKey)));
+  }
+
+  private withServedSeries(row: BrowseHeaderDraft, series: ReadonlySet<string>): BrowseHeaderDraft {
+    return row.kind === 'series' ? { ...row, items: row.items.filter(({ workKey }) => series.has(workKey)) } : withoutSeriesPicks(row, series);
+  }
+}
+
+function previewCap(row: { id: string; source: string; items: unknown[] }, fullPersonal: boolean): number {
+  if (!fullPersonal) return BROWSE_HEADER_CAP;
+  if (row.source === 'for_you') return row.items.length;
+  return row.id === 'highly_recommended' ? HIGHLY_RECOMMENDED_FULL_CAP : BROWSE_HEADER_CAP;
 }

@@ -5,9 +5,14 @@ import type {
   DiscoverBrowseResponse,
   DiscoverBrowseSettings,
   DiscoverBrowseSort,
+  DiscoverDismissalsResponse,
   DiscoverHeaderPage,
   DiscoverItem,
+  DiscoverLatestCardPage,
+  DiscoverLatestResponse,
   DiscoverOpinionsResponse,
+  DiscoverSavedResponse,
+  DiscoveryMute,
 } from '@bookorbit/types'
 import { api } from '@/lib/api'
 
@@ -21,6 +26,7 @@ interface DiscoverHeaderQuery {
 interface DiscoverBrowseQuery extends DiscoverHeaderQuery {
   sort?: DiscoverBrowseSort
   library?: number
+  fullPersonal?: boolean
 }
 
 function discoverPagingParams({ page, q }: DiscoverHeaderQuery) {
@@ -30,8 +36,9 @@ function discoverPagingParams({ page, q }: DiscoverHeaderQuery) {
   return params
 }
 
-export async function fetchDiscoverBrowse({ sort, library, ...query }: DiscoverBrowseQuery): Promise<DiscoverBrowseResponse> {
+export async function fetchDiscoverBrowse({ sort, library, fullPersonal, ...query }: DiscoverBrowseQuery): Promise<DiscoverBrowseResponse> {
   const params = discoverPagingParams(query)
+  if (fullPersonal) params.set('fullPersonal', '1')
   if (sort !== undefined) params.set('sort', sort)
   if (library !== undefined) params.set('library', String(library))
   const response = await api(`${endpoint}/browse?${params}`)
@@ -63,6 +70,26 @@ export async function saveDiscoverSettings(settings: DiscoverBrowseSettings): Pr
   return response.json()
 }
 
+export async function fetchDiscoverLatest(): Promise<DiscoverLatestResponse> {
+  const response = await api(`${endpoint}/latest?books=1`)
+  if (!response.ok) throw new Error()
+  return response.json()
+}
+
+export async function fetchDiscoverLatestCard(id: string, page: number, signal?: AbortSignal): Promise<DiscoverLatestCardPage | null> {
+  const query = new URLSearchParams({ page: String(page) })
+  const url = `${endpoint}/latest/cards/${encodeURIComponent(id)}?${query}`
+  const response = signal ? await api(url, { signal }) : await api(url)
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error()
+  return response.json()
+}
+
+export async function markDiscoverLatestOpened(id: string): Promise<void> {
+  const response = await api(`${endpoint}/latest/cards/${encodeURIComponent(id)}/opened`, { method: 'POST' })
+  if (!response.ok) throw new Error()
+}
+
 export async function fetchDiscoverAwards(): Promise<DiscoverAwardsResponse> {
   const response = await api(`${endpoint}/awards`)
   if (!response.ok) throw new Error()
@@ -91,11 +118,21 @@ export async function fetchDiscoverOpinions(book: DiscoverItem, { skipSummary = 
   return response.json()
 }
 
-export async function dismissDiscoverBook({ title, authors, seriesName }: DiscoverItem): Promise<string> {
+function readerWork({ title, authors, seriesName, coverUrl, audibleId }: DiscoverItem) {
+  return {
+    title,
+    authors,
+    seriesName: seriesName ?? undefined,
+    coverUrl: coverUrl && coverUrl.length <= 2048 && /^(?:https?:\/\/|\/api\/v1\/)/i.test(coverUrl) ? coverUrl : undefined,
+    audibleId: audibleId && /^[A-Z0-9]{10}$/.test(audibleId) ? audibleId : undefined,
+  }
+}
+
+export async function dismissDiscoverBook(book: DiscoverItem): Promise<string> {
   const response = await api(`${endpoint}/dismissals`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title, authors, ...(seriesName ? { seriesName } : {}) }),
+    body: JSON.stringify(readerWork(book)),
   })
   if (!response.ok) throw new Error()
   const { workKey } = (await response.json()) as { workKey: string }
@@ -128,7 +165,52 @@ export async function skipDiscoverRating(bookId: number): Promise<void> {
 }
 
 export async function undoDiscoverDismissal(workKey: string): Promise<void> {
-  if (!/^[a-f0-9]{32}$/i.test(workKey)) throw new Error()
+  if (!/^(?:[a-f0-9]{32}|[a-f0-9]{64})$/i.test(workKey)) throw new Error()
   const response = await api(`${endpoint}/dismissals/${workKey}`, { method: 'DELETE' })
+  if (!response.ok) throw new Error()
+}
+
+export async function fetchDiscoverSaved(page: number, books = true): Promise<DiscoverSavedResponse> {
+  const response = await api(`${endpoint}/saved?${books ? 'books=1&' : ''}${discoverPagingParams({ page })}`)
+  if (!response.ok) throw new Error()
+  return response.json()
+}
+
+export async function saveDiscoverBook(book: DiscoverItem): Promise<string> {
+  const response = await api(`${endpoint}/saved/books`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...readerWork(book), seriesIndex: book.seriesIndex ?? undefined }),
+  })
+  if (!response.ok) throw new Error()
+  const { workKey } = (await response.json()) as { workKey: string }
+  return workKey
+}
+
+export async function unsaveDiscoverBook(workKey: string): Promise<void> {
+  const response = await api(`${endpoint}/saved/books/${encodeURIComponent(workKey)}`, { method: 'DELETE' })
+  if (!response.ok) throw new Error()
+}
+
+export async function setDiscoverListSaved(cardId: string, saved: boolean): Promise<void> {
+  const response = await api(`${endpoint}/saved/lists/${encodeURIComponent(cardId)}`, { method: saved ? 'PUT' : 'DELETE' })
+  if (!response.ok) throw new Error()
+}
+
+export async function fetchDiscoverDismissals(page: number): Promise<DiscoverDismissalsResponse> {
+  const response = await api(`${endpoint}/dismissals?${discoverPagingParams({ page })}`)
+  if (!response.ok) throw new Error()
+  return response.json()
+}
+
+export async function fetchDiscoverMutes(): Promise<DiscoveryMute[]> {
+  const response = await api(`${endpoint}/mutes`)
+  if (!response.ok) throw new Error()
+  return response.json()
+}
+
+export async function deleteDiscoverMute({ kind, name }: DiscoveryMute): Promise<void> {
+  const query = new URLSearchParams({ kind, name })
+  const response = await api(`${endpoint}/mutes?${query}`, { method: 'DELETE' })
   if (!response.ok) throw new Error()
 }

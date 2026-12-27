@@ -42,10 +42,10 @@ export class AwardCatalogService {
     return { awards: awards.sort((a, b) => b.newest - a.newest || b.month - a.month).map(({ award }) => award) };
   }
 
-  async years(id: AwardId, from: number | undefined, limit: number, user: RequestUser): Promise<DiscoverAwardYearsResponse> {
+  async years(id: AwardId, from: number | undefined, limit: number, user: RequestUser, exact = false): Promise<DiscoverAwardYearsResponse> {
     const restricted = this.ownership.isRestricted(user);
-    const [latest, history] = await this.catalog(user.id, restricted, id, from, restricted ? undefined : limit);
-    const candidates = [...history, ...latest].filter(({ year }) => from === undefined || year <= from);
+    const [latest, history] = await this.catalog(user.id, restricted, id, from, restricted && !exact ? undefined : limit);
+    const candidates = [...history, ...latest].filter(({ year }) => from === undefined || (exact ? year === from : year <= from));
     const page = (await this.visibleYears(candidates, user, restricted)).slice(0, limit);
     if (!page.length) return { years: [] };
 

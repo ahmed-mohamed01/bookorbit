@@ -1,14 +1,22 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
+import { useRouter, type LocationQueryRaw } from 'vue-router'
 import type { DiscoverHeaderPage, DiscoverItem } from '@bookorbit/types'
 import { fetchDiscoverHeader } from '../api/discover'
 import type { useDiscoverSession } from './discover-session'
 import { normalizeQuery, positiveInteger, SEARCH_DELAY_MS } from './useDiscoverBrowse'
+import { useDiscoverRoute } from './useDiscoverRoute'
 
 export function useDiscoverHeader(session: ReturnType<typeof useDiscoverSession>) {
-  const route = useRoute()
+  const route = useDiscoverRoute()
   const router = useRouter()
-  const id = computed(() => (route.name === 'recommendations-header' && typeof route.params.id === 'string' ? route.params.id : ''))
+  const id = computed(() =>
+    route.name === 'recommendations-header' &&
+    typeof route.params.id === 'string' &&
+    route.params.id !== 'saved' &&
+    !route.params.id.startsWith('latest:')
+      ? route.params.id
+      : '',
+  )
   const page = computed(() => positiveInteger(route.query.page) ?? 1)
   const routeQuery = computed(() => (typeof route.query.q === 'string' ? normalizeQuery(route.query.q) : ''))
   const q = ref(routeQuery.value)
@@ -21,6 +29,7 @@ export function useDiscoverHeader(session: ReturnType<typeof useDiscoverSession>
   let correction: { id: string; page: number; q: string } | undefined
 
   function replaceQuery(query: LocationQueryRaw, replace = true) {
+    if (!route.active || router.currentRoute.value.path !== route.path) return
     const location = { path: route.path, hash: route.hash, query: { ...route.query, ...query } }
     return replace ? router.replace(location) : router.push(location)
   }
@@ -46,15 +55,16 @@ export function useDiscoverHeader(session: ReturnType<typeof useDiscoverSession>
     reload.value += 1
   }
 
-  watch([id, routeQuery], ([, value]) => {
+  watch([id, routeQuery, () => route.active], ([, value]) => {
     clearTimeout(searchTimer)
     q.value = value
   })
 
   watch(
-    [id, page, routeQuery, session, reload],
-    async ([id, page, q, owner], [previousId, , , previousOwner], onCleanup) => {
+    [id, page, routeQuery, session, reload, () => route.active],
+    async ([id, page, q, owner, , active], [previousId, , , previousOwner], onCleanup) => {
       if (id !== previousId || owner !== previousOwner) response.value = null
+      if (!active) return
       if (!id || !owner) {
         state.value = 'idle'
         return

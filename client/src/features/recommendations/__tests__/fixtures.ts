@@ -53,7 +53,7 @@ export const offered: DiscoverBrowseResponse['offered'] = {
 
 export function browseAnswer(data: RecommendationsResponse, page = 1, settings = defaultBrowseSettings): DiscoverBrowseResponse {
   const headers = data.sections
-    .filter(({ kind }) => ['list', 'award', 'for_you', 'because_you_read', 'genre'].includes(kind))
+    .filter(({ kind }) => ['list', 'award', 'for_you', 'because_you_read', 'more_like', 'lighter', 'series', 'coming_soon', 'genre'].includes(kind))
     .map((section): DiscoverBrowseHeader => ({
       ...section,
       source: section.kind === 'award' ? 'awards' : section.kind === 'list' ? 'npr' : 'for_you',

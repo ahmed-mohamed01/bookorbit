@@ -37,6 +37,21 @@ describe('AwardMatcherService', () => {
     vi.restoreAllMocks();
   });
 
+  it('finds the first book of a named series by one of its authors, never a later one', async () => {
+    const candidate = (title: string, seriesName: string, seriesIndex: string, authors = ['David Farland']): MetadataSearchEvent => ({
+      kind: 'candidate',
+      candidate: { provider: AUDIBLE, providerId: title, title, authors, seriesName, seriesIndex } as MetadataCandidate,
+    });
+    const { matcher } = setup([
+      candidate('Sons of the Oak', 'The Runelords', '5'),
+      candidate('Runelords Fan Guide', 'The Runelords', '1', ['Someone Else']),
+      candidate('The Sum of All Men', 'Runelords', '1'),
+    ]);
+    expect(await matcher.firstInSeries('The Runelords', ['David Farland'])).toBe('The Sum of All Men');
+    const { matcher: none } = setup([candidate('Sons of the Oak', 'The Runelords', '5')]);
+    expect(await none.firstInSeries('The Runelords', ['David Farland'])).toBeNull();
+  });
+
   it('sends only the title and first author, to every provider', async () => {
     const { matcher, search } = setup([]);
     await matcher.match({ ...BOOK, authors: ['T. Kingfisher', 'Ursula Vernon'] });
@@ -244,6 +259,7 @@ describe('AwardMatcherService', () => {
       },
       matched: true,
       failed: false,
+      candidate: { title: 'The Everlasting', authors: ['Alix E. Harrow'], exact: true },
     });
   });
 
@@ -282,9 +298,11 @@ describe('AwardMatcherService', () => {
         found(AMAZON, { title: 'The Everlasting: Book Two', isbn13: '9780306406157' }),
         found(GOOGLE, { title: 'The Everlasting: A Novel', isbn13: '9781250799081' }),
       ],
-      { isbn: [AMAZON, GOOGLE] },
+      { isbn: [AMAZON, GOOGLE], title: [AMAZON, GOOGLE] },
     );
-    expect((await matcher.match(BOOK)).item.isbn13).toBe('9781250799081');
+    const result = await matcher.match(BOOK);
+    expect(result.item.isbn13).toBe('9781250799081');
+    expect(result.candidate).toEqual({ title: 'The Everlasting: A Novel', authors: BOOK.authors, exact: true });
   });
 
   it("prefers the work's first year to an edition's", async () => {

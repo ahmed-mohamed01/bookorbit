@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { and, desc, eq, gt, inArray, isNotNull, isNull, like, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, like, lt, lte, notInArray, notLike, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../../db';
@@ -8,6 +8,8 @@ import type { CoverCheckState } from '../pipeline/cover-check';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import type { DiscoverTitle } from '../providers/audible-similar.client';
 import { discoverListBudget, discoverLists } from '../schema/discover.schema';
+import { GOODREADS_CLUBS, REDDIT_CLUB_REFRESH_ID } from './book-clubs';
+import { BOOK_CLUB_INTERVAL_MS } from './list-schedule';
 import { goodreadsRequestBlock, type GoodreadsBudgetState } from './goodreads-budget';
 import { GuardianClient } from './guardian.client';
 import type { ListSource, ParsedList } from './list-book';
@@ -21,6 +23,8 @@ import {
   RANKING_CHOICE_YEARS,
   RANKING_NPR_YEARS,
 } from './list.config';
+
+const CLUB_HISTORY_SNAPSHOTS = 50;
 
 export interface ListDetail extends BuiltItem, CoverCheckState {
   catalog?: DiscoverTitle;
@@ -83,6 +87,16 @@ export class ListStoreRepository {
   async hardcoverEnabled(): Promise<boolean> {
     const config = await this.config?.getConfig();
     return !!config?.hardcover.enabled && !!config.hardcover.apiKey.trim();
+  }
+
+  async coveredGuardianLists(listIds: string[]): Promise<Set<string>> {
+    if (!listIds.length) return new Set();
+    const table = discoverLists;
+    const rows = await this.db
+      .select({ listId: table.listId })
+      .from(table)
+      .where(and(eq(table.source, 'guardian'), inArray(table.listId, listIds), isNotNull(table.refreshedAt)));
+    return new Set(rows.map(({ listId }) => listId));
   }
 
   /** Every current list in the window, however old, with all Guardian round-ups. Shelves are never browsed. */
@@ -193,7 +207,7 @@ export class ListStoreRepository {
         and(
           isNotNull(table.refreshedAt),
           or(
-            inArray(table.source, ['npr', 'goodreads_choice', 'guardian']),
+            inArray(table.source, ['npr', 'goodreads_choice', 'guardian', 'web', 'book_clubs']),
             // A stale Hardcover list is no longer shown, so its books are not worth a lookup.
             and(eq(table.source, 'hardcover'), gt(table.refreshedAt, new Date(now.getTime() - HARDCOVER_STALE_MS))),
           ),
@@ -217,6 +231,61 @@ export class ListStoreRepository {
       .update(table)
       .set({ details })
       .where(and(eq(table.listId, listId), eq(table.refreshedAt, refreshedAt)));
+  }
+
+  /** Lists a web search found, newest first, while young enough for Latest. Never part of For you or Lists and awards. */
+  async webLists(since: Date, limit: number): Promise<StoredList[]> {
+    const table = discoverLists;
+    const newest = await this.db
+      .select({ listId: table.listId })
+      .from(table)
+      .where(and(eq(table.source, 'web'), gt(table.refreshedAt, since), notLike(table.listId, 'reddit:%')))
+      .orderBy(desc(table.refreshedAt), table.listId)
+      .limit(limit);
+    return this.saved(newest.map(({ listId }) => listId));
+  }
+
+  /** Reddit lists by id, while young enough to show. Each belongs to the readers whose plan names it. */
+  async redditLists(ids: string[], since: Date): Promise<StoredList[]> {
+    const table = discoverLists;
+    return ids.length ? this.read(and(eq(table.source, 'web'), inArray(table.listId, ids), gt(table.refreshedAt, since))) : [];
+  }
+
+  async bookClubLists(now: Date): Promise<StoredList[]> {
+    const table = discoverLists;
+    const rows = await this.db
+      .select({ listId: table.listId })
+      .from(table)
+      .where(
+        and(
+          eq(table.source, 'book_clubs'),
+          isNotNull(table.refreshedAt),
+          sql`${table.books} <> '[]'::jsonb`,
+          or(isNull(table.publishedAt), lte(table.publishedAt, now)),
+        ),
+      )
+      .orderBy(sql`${table.publishedAt} desc nulls first`, table.listId)
+      .limit(CLUB_HISTORY_SNAPSHOTS + 2 * GOODREADS_CLUBS.length + 1);
+    return this.saved(rows.map(({ listId }) => listId));
+  }
+
+  async pruneWebLists(before: Date): Promise<void> {
+    const table = discoverLists;
+    await this.db.delete(table).where(and(eq(table.source, 'web'), lt(table.refreshedAt, before)));
+  }
+
+  /** Saved with its books already looked up. A list read again keeps its id, so Latest can tell what was added. */
+  async saveWebList(list: StoredList, nextCheck: Date): Promise<void> {
+    const table = discoverLists;
+    const values = {
+      ...list,
+      publishedAt: list.publishedAt ? new Date(list.publishedAt) : null,
+      attemptedAt: list.refreshedAt,
+      dueAt: nextCheck,
+      failedSince: null,
+      leaseUntil: null,
+    };
+    await this.db.insert(table).values(values).onConflictDoUpdate({ target: table.listId, set: values });
   }
 
   async forEvaluation(): Promise<StoredList[]> {
@@ -264,7 +333,12 @@ export class ListStoreRepository {
       if (!next) return null;
 
       // Guardian must keep its daily reservation even if the process dies during the request.
-      const dueAt = next.source === 'guardian' ? new Date(now.getTime() + LIST_DAY_MS) : leaseUntil;
+      const dueAt =
+        next.source === 'guardian'
+          ? new Date(now.getTime() + LIST_DAY_MS)
+          : next.id === REDDIT_CLUB_REFRESH_ID
+            ? new Date(now.getTime() + BOOK_CLUB_INTERVAL_MS)
+            : leaseUntil;
       const values = { attemptedAt: now, dueAt, leaseUntil };
       await tx
         .insert(table)

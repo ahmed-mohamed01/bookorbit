@@ -33,7 +33,8 @@ export class GoodreadsBudget {
     private readonly persistence?: Pick<ListStoreRepository, 'withBudget'>,
     private readonly dailyLimit = GOODREADS_REQUESTS_PER_DAY,
   ) {
-    this.spacer = new RequestSpacer(GOODREADS_REQUEST_SPACING_MS, clock);
+    // The persisted reservation enforces spacing after checking whether requests are allowed.
+    this.spacer = new RequestSpacer(persistence ? 0 : GOODREADS_REQUEST_SPACING_MS, clock);
     this.sentAt = [...saved.sentAt];
     this.stoppedUntil = saved.stoppedUntil;
     this.refusals = saved.refusals ?? [];

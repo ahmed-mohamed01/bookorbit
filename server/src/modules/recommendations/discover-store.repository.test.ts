@@ -23,6 +23,39 @@ function setup() {
 }
 
 describe('DiscoverStoreRepository', () => {
+  it('loads anchor and series evidence in one query scoped to the readers and their libraries', async () => {
+    const { store, statement, query } = setup();
+    await expect(store.bookAnchorEvidence([])).resolves.toEqual([]);
+    expect(query).not.toHaveBeenCalled();
+    const rows = [
+      { position: 0, seriesName: 'Ends of Magic', isAnchor: true, subtitle: 'An Isekai LitRPG Adventure', labels: [] },
+      { position: 0, seriesName: 'Ends of Magic', isAnchor: false, subtitle: null, labels: ['LitRPG'] },
+      { position: 1, seriesName: null, isAnchor: true, subtitle: null, labels: ['Science Fiction', 'Fantasy'] },
+    ];
+    query.mockResolvedValueOnce({ rows });
+    await expect(
+      store.bookAnchorEvidence([
+        { userId: 2, bookId: 21 },
+        { userId: 5, bookId: 42 },
+      ]),
+    ).resolves.toEqual(rows);
+    expect(query).toHaveBeenCalledOnce();
+    expect(statement().sql).toContain(
+      '"user_library_access"."user_id" = wanted.user_id and "user_library_access"."library_id" = "books"."library_id"',
+    );
+    expect(statement().sql).toContain(
+      '"user_library_access"."user_id" = anchors.user_id and "user_library_access"."library_id" = "books"."library_id"',
+    );
+    expect(statement().sql).toContain('order by "book_series_memberships"."display_order"');
+    expect(statement().sql).toContain('limit 48');
+    expect(statement().params).toEqual([
+      JSON.stringify([
+        { user_id: 2, book_id: 21, position: 0 },
+        { user_id: 5, book_id: 42, position: 1 },
+      ]),
+    ]);
+  });
+
   it('takes a lease only when no one holds it, and ends only the lease it took', async () => {
     const { store, statement, query } = setup();
     const until = new Date(at.getTime() + 600_000);
@@ -137,8 +170,20 @@ describe('DiscoverStoreRepository', () => {
     expect(statement().params.slice(0, 4)).toEqual(['similar', 'com', 'asin', '{"title":"A\\u0000B"}']);
     await store.purgeCache(at);
     expect(statement(1)).toEqual({
-      sql: 'delete from "discover_provider_cache" where ("discover_provider_cache"."fetched_at" < $1 and "discover_provider_cache"."kind" not in ($2, $3, $4, $5, $6) and ("discover_provider_cache"."kind" <> $7 or "discover_provider_cache"."payload" = $8))',
-      params: [at.toISOString(), 'opinion-sources', 'opinion-summary', 'opinion-sentiment', 'npr-writeup', 'npr-year', 'titles', 'null'],
+      sql: 'delete from "discover_provider_cache" where ("discover_provider_cache"."fetched_at" < $1 and "discover_provider_cache"."kind" not in ($2, $3, $4, $5, $6, $7, $8, $9) and ("discover_provider_cache"."kind" <> $10 or "discover_provider_cache"."payload" = $11))',
+      params: [
+        at.toISOString(),
+        'opinion-sources',
+        'opinion-summary',
+        'opinion-sentiment',
+        'npr-writeup',
+        'npr-year',
+        'feel',
+        'todays-pick',
+        'web-lists',
+        'titles',
+        'null',
+      ],
     });
   });
 
@@ -266,6 +311,16 @@ describe('DiscoverStoreRepository', () => {
     expect(statement().params).toEqual([at.toISOString(), 42, at.toISOString()]);
   });
 
+  it('advances all saved Discover rows in one update without postponing users already due', async () => {
+    const { store, query, statement } = setup();
+    await store.markAllDue(at);
+    expect(query).toHaveBeenCalledOnce();
+    expect(statement().sql).toMatch(
+      /^update "discover_user_state" set "due_at" = .* where \(.*"due_at" > .* between .*"attempted_at" .* is not true\)/,
+    );
+    expect(statement().sql).not.toContain('is null');
+  });
+
   it('records a view without scheduling a build when Audible is off', async () => {
     const { store, statement } = setup();
     await store.markViewed(42, at, false);
@@ -315,16 +370,6 @@ describe('DiscoverStoreRepository', () => {
     expect(statement().params).toEqual([at.toISOString(), 2, retryAt.toISOString(), at.toISOString()]);
   });
 
-  it('keeps duplicate dismissals and preserves their series when omitted', async () => {
-    const { store, statement } = setup();
-    const work = { workKey: 'work-one', title: 'A book', authors: ['An Author'] };
-    await store.addDismissal(42, work);
-    await store.addDismissal(42, work);
-    expect(statement()).toEqual(statement(1));
-    expect(statement().sql).toContain('on conflict ("user_id","work_key") do update');
-    expect(statement().params).toEqual([42, work.workKey, work.title, JSON.stringify(work.authors)]);
-  });
-
   it('saves a like once per user and work, keeping its series and Audible ID when omitted later', async () => {
     const { store, statement } = setup();
     const work = { workKey: 'work-one', title: 'A book', authors: ['An Author'], seriesName: null, audibleId: 'B08G9PRS1K' };
@@ -357,10 +402,12 @@ describe('DiscoverStoreRepository', () => {
     expect(statement(2).params).toEqual([43, 'work-one']);
   });
 
-  it('scopes dismissal reads and removal to the user', async () => {
+  it('scopes dismissal reads to the user', async () => {
     const { store, query, statement } = setup();
-    query.mockResolvedValueOnce({ rows: [['work-one', 'A book', ['An Author']]] });
-    await expect(store.dismissals(42)).resolves.toEqual([{ workKey: 'work-one', title: 'A book', authors: ['An Author'] }]);
+    query.mockResolvedValueOnce({ rows: [['work-one', 'A book', ['An Author'], null, at.toISOString()]] });
+    await expect(store.dismissals(42)).resolves.toEqual([
+      { workKey: 'work-one', title: 'A book', authors: ['An Author'], seriesName: null, createdAt: at },
+    ]);
     await expect(store.dismissals(43)).resolves.toEqual([]);
     expect(statement().sql).toContain('where "discover_dismissals"."user_id" = $1');
     expect(statement().params).toEqual([42]);
@@ -370,9 +417,5 @@ describe('DiscoverStoreRepository', () => {
     await expect(store.dismissals(42, at)).resolves.toEqual([]);
     expect(statement(2).sql).toContain('where ("discover_dismissals"."user_id" = $1 and "discover_dismissals"."created_at" < $2)');
     expect(statement(2).params).toEqual([42, at.toISOString()]);
-
-    await store.removeDismissal(43, 'work-one');
-    expect(statement(3).sql).toContain('where ("discover_dismissals"."user_id" = $1 and "discover_dismissals"."work_key" = $2)');
-    expect(statement(3).params).toEqual([43, 'work-one']);
   });
 });

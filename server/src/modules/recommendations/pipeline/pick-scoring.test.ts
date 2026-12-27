@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { DiscoverTitle } from '../providers/audible-similar.client';
+import { tierEvidenceWeight } from '../tiers/tier-score';
 import { laneFit } from './genre-lane';
 import { buildSections, collectPicks, scorePicks, toBuiltItem, type Candidate, type ScoreContext, type SeedList } from './pick-scoring';
+import { partPoints } from './score';
 import { workKey } from './work-identity';
 
 let nextId = 0;
@@ -108,7 +110,11 @@ describe('collectPicks', () => {
 });
 
 describe('buildSections', () => {
-  const sectionsFor = (lists: SeedList[]) => buildSections(scored(collectPicks(lists, new Map(), noExclusions)), lists, noLanes);
+  const now = new Date('2026-12-13');
+  const recent = (...sources: SeedList[]) => {
+    for (const source of sources) source.seed.finishedAt = now;
+  };
+  const sectionsFor = (lists: SeedList[]) => buildSections(scored(collectPicks(lists, new Map(), noExclusions)), lists, noLanes, now);
 
   it('keeps the Like reason and adds a Goodreads signal for the seed that contributed that vote', () => {
     const titles = filler(4);
@@ -167,33 +173,32 @@ describe('buildSections', () => {
 
   it('leaves For you out at 3 picks and shows it at 4', () => {
     expect(sectionsFor([list(0, ...filler(3))])).toEqual([]);
-    expect(sectionsFor([list(0, ...filler(4))])[0]).toMatchObject({ id: 'for_you', kind: 'for_you', title: 'For you' });
+    expect(sectionsFor([list(0, ...filler(4))])[0]).toMatchObject({ id: 'for_you', kind: 'for_you', title: 'Picked for you' });
   });
 
-  it('keeps For you books out of Because rows and keeps positions 6 through 10', () => {
+  it('keeps For you books out of Next after and keeps positions 6 through 10', () => {
     const source = list(0, ...filler(10));
+    recent(source);
     const [forYou, because] = sectionsFor([source]);
     expect(forYou.items).toHaveLength(5);
     expect(because).toMatchObject({
       id: `because:${workKey(source.seed)}`,
       kind: 'because_you_read',
-      title: 'Because you read Seed 0',
+      title: 'Next after Seed 0',
+      seed: { title: 'Seed 0' },
     });
     expect(because.items.map(({ title }) => title)).toEqual(source.similar.slice(5).map(({ title }) => title));
     expect(sectionsFor([list(0, ...source.similar.slice(0, 9))])).toHaveLength(1);
   });
 
-  it('rotates exposed picks within the Because row, keeping the recent finish as its heading', () => {
+  it('orders Next after by vote alone, keeping the recent finish as its heading', () => {
     const source = list(0, ...filler(10));
-    const exposed = source.similar[5];
     const now = new Date('2026-12-13');
     source.seed.finishedAt = now;
-    const ranked = scored(collectPicks([source], new Map(), noExclusions), {
-      exposure: (title) => (title === exposed ? 0.6 : 1),
-    });
+    const ranked = scored(collectPicks([source], new Map(), noExclusions));
     const row = buildSections(ranked, [source], noLanes, now).find(({ kind }) => kind === 'because_you_read');
-    expect(row?.title).toBe('Because you finished Seed 0');
-    expect(row?.items.at(-1)?.title).toBe(exposed.title);
+    expect(row?.title).toBe('Next after Seed 0');
+    expect(row?.items.map(({ title }) => title)).toEqual(source.similar.slice(5).map(({ title }) => title));
   });
 
   it('skips The Final Empire when its fifth remaining pick is Restarting the Apocalypse at position 13', () => {
@@ -215,19 +220,21 @@ describe('buildSections', () => {
     const bounceHouse = list(1, ...top, ...Array.from({ length: 5 }, (_, index) => book(`Bounce House suggestion ${index}`)));
     bounceHouse.match.title = 'Operation Bounce House';
 
+    recent(empire, bounceHouse);
     const [, ...because] = sectionsFor([empire, bounceHouse]);
-    expect(because.map(({ title }) => title)).toEqual(['Because you read Operation Bounce House']);
+    expect(because.map(({ title }) => title)).toEqual(['Next after Operation Bounce House']);
   });
 
   it('uses the matched and cleaned Final Empire title in both labels while keeping the section ID', () => {
     const source = list(0, ...filler(10));
     source.seed.title = 'The Final Empire (1 of 3) [Dramatized Adaptation]';
     source.match.title = 'Mistborn: The Final Empire (Unabridged Edition)';
+    recent(source);
     const [forYou, because] = sectionsFor([source]);
     const shown = 'Mistborn: The Final Empire';
 
     expect(forYou.items[0].reason).toMatchObject({ seedTitle: shown });
-    expect(because).toMatchObject({ id: `because:${workKey(source.seed)}`, title: `Because you read ${shown}` });
+    expect(because).toMatchObject({ id: `because:${workKey(source.seed)}`, title: `Next after ${shown}` });
     expect(because.items.every(({ reason }) => reason.kind === 'seeds' && reason.seedTitle === shown)).toBe(true);
   });
 
@@ -255,7 +262,8 @@ describe('buildSections', () => {
     const bounceHouse = list(1, ...filler(9), kaiju);
     bounceHouse.match.title = bounceHouse.seed.title = 'Operation Bounce House';
     bounceHouse.seed.weight = 0.2;
-    const section = sectionsFor([allSystemsRed, bounceHouse]).find(({ title }) => title === 'Because you read Operation Bounce House');
+    recent(allSystemsRed, bounceHouse);
+    const section = sectionsFor([allSystemsRed, bounceHouse]).find(({ title }) => title === 'Next after Operation Bounce House');
     expect(section?.items.find(({ title }) => title === kaiju.title)?.reason).toEqual({
       kind: 'seeds',
       seedTitle: bounceHouse.seed.title,
@@ -271,6 +279,7 @@ describe('buildSections', () => {
     const top = filler(4);
     const bounceHouse = list(0, ...top, top[0], ...scalzi, book('Dark Matter'), book('The Hole'));
     bounceHouse.match.title = bounceHouse.seed.title = 'Operation Bounce House';
+    recent(bounceHouse);
     expect(sectionsFor([bounceHouse]).map(({ kind }) => kind)).toEqual(['for_you']);
 
     bounceHouse.similar[7] = book('Dominion of Blades');
@@ -281,20 +290,21 @@ describe('buildSections', () => {
     );
   });
 
-  it('gives The Well of Ascension and The Hero of Ages only one Because row', () => {
+  it('gives The Well of Ascension and The Hero of Ages only one Next after row', () => {
     const well = mistbornList(0, '2', ...filler(10));
     const hero = mistbornList(1, '3', ...Array.from({ length: 10 }, (_, i) => book(`Hero suggestion ${i}`)));
+    recent(well, hero);
     expect(
       sectionsFor([hero, well])
         .slice(1)
         .map(({ title }) => title),
-    ).toEqual(['Because you read The Well of Ascension']);
+    ).toEqual(['Next after The Well of Ascension']);
     well.similar = well.similar.slice(0, 9);
     expect(
       sectionsFor([hero, well])
         .slice(1)
         .map(({ title }) => title),
-    ).toEqual(['Because you read The Hero of Ages']);
+    ).toEqual(['Next after The Hero of Ages']);
   });
 
   it('drops display edition notes from A Knight of the Seven Kingdoms and preserves We Are Legion (We Are Bob)', () => {
@@ -315,16 +325,91 @@ describe('buildSections', () => {
     ]);
   });
 
-  it('selects only the highest-ranked eligible Because row when there are no recent finishes', () => {
+  it('omits Next after when no finish falls inside the window', () => {
     const lists = [3, 2, 1, 0].map((rank) => {
       const top = book(`Top pick for seed ${rank}`);
       const others = Array.from({ length: 22 }, (_, i) => book(`Seed ${rank} suggestion ${i}`));
       return list(rank, top, top, top, top, top, ...others);
     });
 
-    const [, ...because] = sectionsFor(lists);
-    expect(because.map(({ title }) => title)).toEqual(['Because you read Seed 0']);
-    expect(because.map(({ items }) => items.length)).toEqual([5]);
+    lists[0].seed.finishedAt = new Date('2026-11-12');
+    expect(sectionsFor(lists).map(({ kind }) => kind)).toEqual(['for_you']);
+  });
+
+  it('orders Next after, More like, Something lighter and series before genres without repeating earlier picks', () => {
+    const unique = (name: string, n: number) =>
+      Array.from({ length: n }, (_, i) => book(`${name} ${i}`, { genres: [['Science Fiction & Fantasy', 'Fantasy']] }));
+    const [a, b, c, d] = [
+      list(0, ...unique('Recent', 10)),
+      list(2, ...unique('Favourite', 10)),
+      list(1, ...unique('Other', 10)),
+      list(3, ...unique('Lukewarm', 10)),
+    ];
+    const lists = [a, b, c, d];
+    recent(a);
+    a.seed.rating = 5;
+    b.seed.rating = 5;
+    b.seed.weight = 2;
+    c.seed.rating = 5;
+    d.seed.rating = 5;
+    d.seed.weight = 3;
+    d.seed.lukewarm = true;
+    const extra = unique('Lighter', 6);
+    const picks = scored(collectPicks(lists, new Map(), noExclusions)).map((pick) => ({ ...pick, score: 60 }));
+    picks.push(
+      ...scored(extra.map((title) => ({ title, votes: [{ seed: c.seed, position: 0 }], against: [] }))).map((pick) => ({
+        ...pick,
+        score: 30,
+        laneScore: 65,
+      })),
+    );
+    const sequel = toBuiltItem(book('Sequel'), { kind: 'list', listTitle: 'A series', otherListCount: 0 });
+    const rows = buildSections(picks, lists, noLanes, now, 0, () => ['funny'], [sequel]);
+    const [forYou, next, more, lighter, seriesRow, fantasy] = rows;
+    expect(rows.map(({ kind }) => kind)).toEqual(['for_you', 'because_you_read', 'more_like', 'lighter', 'series', 'genre']);
+    expect(next).toMatchObject({ title: 'Next after Seed 0', seed: { title: 'Seed 0' } });
+    expect(more).toMatchObject({
+      id: `more_like:${workKey(b.seed)}`,
+      title: 'More like Seed 2',
+      subtitle: 'Because you rated it 5 stars',
+      seed: { title: 'Seed 2' },
+    });
+    expect(lighter).toMatchObject({ title: 'Something lighter', subtitle: 'Funny and lighthearted, between bigger books' });
+    expect(lighter.items.length).toBeGreaterThanOrEqual(3);
+    const named = [forYou, next, more, lighter].flatMap(({ items }) => items.map(({ workKey }) => workKey));
+    expect(new Set(named).size).toBe(named.length);
+    expect(seriesRow.items).toEqual([sequel]);
+    expect(fantasy.lane).toBe('fantasy');
+  });
+
+  it('requires three light or funny books and excludes dark comedies from Something lighter', () => {
+    const books = filler(9);
+    const source = list(0, ...books);
+    const picks = scored(collectPicks([source], new Map(), noExclusions)).map((pick) => ({ ...pick, score: 50 }));
+    const light = new Set(books.slice(5, 7).map(({ title }) => title));
+    const moods = ({ title }: { title: string }) => (light.has(title) ? ['light' as const] : (['dark', 'funny'] as const));
+    expect(buildSections(picks, [source], noLanes, now, 0, moods).some(({ kind }) => kind === 'lighter')).toBe(false);
+    light.add(books[7].title);
+    expect(
+      buildSections(picks, [source], noLanes, now, 0, moods)
+        .find(({ kind }) => kind === 'lighter')
+        ?.items.map(({ title }) => title),
+    ).toEqual([...light]);
+  });
+
+  it('adds a linked list signal to a personal pick', () => {
+    const books = filler(4);
+    const source = list(0, ...books);
+    const picks = scored(collectPicks([source], new Map(), noExclusions), {
+      mentions: () => [{ list: 'goodreads-choice:2025:fantasy', title: 'Choice Fantasy', weight: 1, year: 2025, result: 'winner', lane: null }],
+    });
+    const [row] = buildSections(picks, [source], noLanes);
+    expect(row.items[0].signals).toContainEqual(
+      expect.objectContaining({
+        kind: 'list',
+        link: { kind: 'list', list: 'goodreads_choice', key: 'goodreads_choice:fantasy', year: 2025 },
+      }),
+    );
   });
 
   it('breaks For you score ties by rating count, then title', () => {
@@ -340,7 +425,17 @@ describe('scorePicks', () => {
   const fantasy = [['Science Fiction & Fantasy', 'Fantasy']];
   const pickFor = (lists: SeedList[], disliked: SeedList[] = []) => collectPicks(lists, new Map(), noExclusions, undefined, disliked);
 
-  it('adds the four parts and applies the author and exposure penalties', () => {
+  it('gives full tier evidence the reader points of one ordinary seed vote', () => {
+    const [tierOnly, single, shared] = [book('Tier only'), book('One seed'), book('Two seeds')];
+    const candidates = pickFor([list(0, single), list(1, shared), list(2, shared)]);
+    const weight = tierEvidenceWeight({ agreeingHigh: 15, score: 0.2, base: 0 });
+    const [tierPick, singlePick, sharedPick] = scored([{ title: tierOnly, votes: [], against: [], tier: { weight } }, ...candidates]);
+
+    expect(partPoints(tierPick.parts).similar).toBe(partPoints(singlePick.parts).similar);
+    expect(sharedPick.score).toBeGreaterThan(tierPick.score);
+  });
+
+  it('adds the four parts and applies the author penalty', () => {
     const title = book('Shared', { genres: fantasy, rating: 5, ratingCount: 1_000_000 });
     const awards = () => [
       { awardId: 'hugo' as const, title: 'Hugo Award', category: 'Best Novel', year: 2024, result: 'winner' as const },
@@ -351,8 +446,9 @@ describe('scorePicks', () => {
     expect(pick).toMatchObject({ lane: 'fantasy', parts: { genre: 1, rating: 1 } });
     expect(pick.parts.curated).toBeCloseTo(1 - Math.exp(-1 / 1.5));
     expect(pick.score).toBeCloseTo(45 * similarOf(1) + 20 + 15 + 20 * pick.parts.curated);
-    const [penalised] = scored(pickFor([list(0, title)]), { lanes, awards, authorPenalty: () => 0.5, exposure: () => 0.9 });
-    expect(penalised.score).toBeCloseTo(pick.score * 0.45);
+    const [penalised] = scored(pickFor([list(0, title)]), { lanes, awards, authorPenalty: () => 0.5 });
+    expect(penalised.score).toBeCloseTo(pick.score * 0.5);
+    expect(penalised).not.toHaveProperty('exposure');
   });
 
   it('takes half of a disliked vote off, and makes no pick of a title only a disliked book suggests', () => {

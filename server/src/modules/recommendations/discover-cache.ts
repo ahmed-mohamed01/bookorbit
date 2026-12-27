@@ -1,8 +1,9 @@
-import { DISCOVER_CACHE_TTL_MS, DISCOVER_EMPTY_CACHE_TTL_MS, DISCOVER_READER_TITLE_TTL_MS } from './discover.constants';
+import { DAY_MS, DISCOVER_CACHE_TTL_MS, DISCOVER_EMPTY_CACHE_TTL_MS, DISCOVER_READER_TITLE_TTL_MS } from './discover.constants';
 
 export type DiscoverCacheKind =
   | 'match'
   | 'similar'
+  | 'audible-releases'
   | 'series'
   | 'titles'
   | 'goodreads-work'
@@ -12,7 +13,12 @@ export type DiscoverCacheKind =
   | 'npr-writeup'
   | 'npr-year'
   | 'opinion-sentiment'
-  | 'opinion-warm';
+  | 'opinion-warm'
+  | 'feel'
+  | 'goodreads-lists'
+  | 'goodreads-list'
+  | 'todays-pick'
+  | 'web-lists';
 
 /**
  * Kinds kept until they are replaced: the daily purge leaves them, and a read finds them at any age. Their own
@@ -24,6 +30,9 @@ export const KEPT_CACHE_KINDS = [
   'opinion-sentiment',
   'npr-writeup',
   'npr-year',
+  'feel',
+  'todays-pick',
+  'web-lists',
 ] as const satisfies readonly DiscoverCacheKind[];
 /** Long enough to never lapse, short enough that a date counted back from now stays valid. */
 const KEPT_TTL_MS = 100 * 365 * 24 * 60 * 60 * 1000;
@@ -50,15 +59,22 @@ export interface DiscoverCache {
 }
 
 export function longestTtlMs(kind: DiscoverCacheKind): number {
+  if (kind === 'audible-releases') return DAY_MS;
+  if (kind === 'todays-pick') return 3 * DAY_MS;
   if (isKeptCacheKind(kind) || keepsFound(kind)) return KEPT_TTL_MS;
-  return kind === 'goodreads-work' || kind === 'goodreads-similar' ? DISCOVER_READER_TITLE_TTL_MS : DISCOVER_CACHE_TTL_MS;
+  return kind === 'goodreads-work' || kind === 'goodreads-similar' || kind === 'goodreads-lists' || kind === 'goodreads-list'
+    ? DISCOVER_READER_TITLE_TTL_MS
+    : DISCOVER_CACHE_TTL_MS;
 }
 
 /** An empty answer can be a passing fault at the source, so it is asked for again sooner. */
 export function cacheTtlMs(kind: DiscoverCacheKind, value: unknown): number {
   const empty = value === null || (Array.isArray(value) && value.length === 0);
+  if (kind === 'audible-releases' && value === null) return 15 * 60_000;
   if (empty && keepsFound(kind)) return DISCOVER_READER_TITLE_TTL_MS;
-  return empty && (kind === 'match' || kind === 'similar') ? DISCOVER_EMPTY_CACHE_TTL_MS : longestTtlMs(kind);
+  return empty && (kind === 'match' || kind === 'similar' || kind === 'goodreads-lists' || kind === 'goodreads-list')
+    ? DISCOVER_EMPTY_CACHE_TTL_MS
+    : longestTtlMs(kind);
 }
 
 export class MemoryDiscoverCache implements DiscoverCache {

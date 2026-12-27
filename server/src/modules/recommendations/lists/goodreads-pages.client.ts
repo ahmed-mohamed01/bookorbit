@@ -7,11 +7,11 @@ import { buildRequestSignal } from '../../metadata-fetch/providers/provider-util
 import type { SearchDeadline } from '../../metadata-fetch/providers/provider-utils';
 import { DiscoverSourceError } from '../providers/discover-source';
 import { GoodreadsBudget } from './goodreads-budget';
-import { choiceUrl, parseChoicePage, parseShelfPage, parseSimilarPage, shelfUrl, similarUrl } from './goodreads-pages.parser';
+import { choiceUrl, parseChoicePage, parseGroupPage, parseShelfPage, parseSimilarPage, shelfUrl, similarUrl } from './goodreads-pages.parser';
 import type { ParsedList } from './list-book';
 import { GoodreadsRobots } from './goodreads-robots';
 import { requestLists } from './list-request';
-import { GOODREADS_PAGE_MAX_CHARACTERS, LIST_TIMEOUT_MS } from './list.config';
+import { GOODREADS_ORIGIN, GOODREADS_PAGE_MAX_CHARACTERS, LIST_TIMEOUT_MS } from './list.config';
 import type { ChoiceCategory, GoodreadsShelf } from './list.config';
 
 const SOURCE = 'Goodreads';
@@ -51,10 +51,22 @@ export class GoodreadsPagesClient {
     return this.page(`similar-${workId}`, similarUrl(workId), (html) => parseSimilarPage(html, workId), signal);
   }
 
+  async group(id: string): Promise<{ name: string; current: ParsedList['books']; past: ParsedList['books'] }> {
+    if (!WORK_ID.test(id)) throw new DiscoverSourceError('Invalid Goodreads group ID', 'lookup');
+    if (!this.robots) throw new DiscoverSourceError('Goodreads robots.txt check unavailable', 'source');
+    const group = parseGroupPage(await this.readPage(`group-${id}`, `${GOODREADS_ORIGIN}/group/show/${id}`));
+    if (!group) throw new DiscoverSourceError('Invalid Goodreads group page', 'lookup');
+    return group;
+  }
+
+  private async readPage(name: string, url: string, signal?: AbortSignal): Promise<string> {
+    if (this.robots && !(await this.robots.allows(url))) throw new DiscoverSourceError('Goodreads robots.txt disallows this path', 'lookup');
+    return this.budget.run(() => this.fetchPage(name, url, signal));
+  }
+
   private async page(name: string, url: string, parse: (html: string) => ParsedList | null, signal?: AbortSignal): Promise<ParsedList> {
     const [list] = await requestLists(this.logger, { event: 'discover.goodreads', source: SOURCE, fields: `page=${name}` }, async () => {
-      if (this.robots && !(await this.robots.allows(url))) throw new DiscoverSourceError('Goodreads robots.txt disallows this path', 'lookup');
-      const parsed = parse(await this.budget.run(() => this.fetchPage(name, url, signal)));
+      const parsed = parse(await this.readPage(name, url, signal));
       return parsed && [parsed];
     });
     return list;

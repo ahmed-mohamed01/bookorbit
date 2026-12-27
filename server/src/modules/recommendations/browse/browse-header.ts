@@ -1,4 +1,4 @@
-import type { DiscoverAwardId, DiscoverBrowseHeader, DiscoverBrowseSource } from '@bookorbit/types';
+import type { DiscoverAwardId, DiscoverBrowseHeader, DiscoverBrowseSource, DiscoverSection } from '@bookorbit/types';
 
 import type { BuiltItem } from '../pipeline/pick-scoring';
 
@@ -6,11 +6,14 @@ import type { BuiltItem } from '../pipeline/pick-scoring';
 export interface BrowseHeaderDraft {
   id: string;
   kind: DiscoverBrowseHeader['kind'];
-  source: DiscoverBrowseSource;
+  /** web: a list a web search found. Only Latest shows those, so no reader setting names them. */
+  source: DiscoverBrowseSource | 'web';
   awardId?: DiscoverAwardId;
   title: string;
   subtitle?: string;
+  seed?: DiscoverSection['seed'];
   sourceUrl?: string;
+  publishedAt?: Date | null;
   year: number | null;
   lane?: DiscoverBrowseHeader['lane'];
   about?: string;

@@ -18,11 +18,12 @@ export interface CardDockAction {
   progress: number | null
   /** The progress as text, shown beside the label on wide covers. */
   progressLabel: string | null
+  disabled?: boolean
 }
 
 withDefaults(
   defineProps<{
-    action: CardDockAction
+    action: CardDockAction | null
     ownKeys: string[]
     linked?: BookCardLinkInfo | null
     showFormats: boolean
@@ -90,10 +91,12 @@ function handleMenuOpenChange(open: boolean) {
         data-testid="grid-card-dock"
       >
         <button
+          v-if="action"
           type="button"
           class="relative flex min-w-0 flex-1 items-center overflow-hidden rounded-full bg-primary px-[clamp(5px,3.6cqi,10px)] text-[clamp(10.5px,6cqi,13px)] font-[650] text-primary-foreground transition-[filter] duration-150 hover:brightness-107"
           :class="coverButtonFocus"
           :aria-label="action.ariaLabel"
+          :disabled="action.disabled"
           data-testid="grid-card-primary-action"
           @click.stop="handlePrimary"
         >
@@ -132,6 +135,7 @@ function handleMenuOpenChange(open: boolean) {
           <PanelRight class="size-[1em]" aria-hidden="true" />
         </button>
 
+        <slot name="actions" />
         <DropdownMenu v-if="showMenu" @update:open="handleMenuOpenChange">
           <DropdownMenuTrigger as-child>
             <button

@@ -26,6 +26,10 @@ export interface ReadingRow {
   ratedAt: Date | null;
   firstSessionAt: Date | null;
   lastSessionAt: Date | null;
+  /** The furthest progress over the book's formats, 0 to 100. */
+  progress?: number | null;
+  /** CAWPILE Enjoyment, 1 to 10, when the reader rated with CAWPILE. */
+  enjoyment?: number | null;
 }
 
 export interface Seed {
@@ -41,6 +45,7 @@ export interface Seed {
   weight: number;
   /** Too lukewarm to name a row after. */
   lukewarm: boolean;
+  rating?: number | null;
   finishedAt?: Date | null;
 }
 
@@ -252,7 +257,7 @@ export function selectDislikedSeeds(units: ReadingUnit[]): Seed[] {
 }
 
 function toSeed(
-  { title, authors, seriesName, audibleId, goodreadsId, weight, finishedAt }: ReadingUnit['works'][number],
+  { title, authors, seriesName, audibleId, goodreadsId, weight, rating, finishedAt }: ReadingUnit['works'][number],
   unit: number,
   strength: number,
 ): Omit<Seed, 'rank'> {
@@ -264,6 +269,7 @@ function toSeed(
     ...(goodreadsId ? { goodreadsId } : {}),
     unit,
     weight: strength,
+    rating,
     ...(finishedAt ? { finishedAt } : {}),
     lukewarm: weight <= SEED_WEIGHTS.ratedThree,
   };

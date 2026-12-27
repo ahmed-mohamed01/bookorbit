@@ -7,12 +7,17 @@ import { authorToken, sameWork, workKey, type WorkRef } from '../pipeline/work-i
 import type { DiscoverTitle } from '../providers/audible-similar.client';
 import type { ListBook } from './list-book';
 import type { ListDetail, StoredList } from './list-store.repository';
+import { linkedListSignal, listYear } from './list-link';
+import { otherListCounter, shownList, withOtherLists } from './other-lists';
 
 export function rawItem(list: StoredList, book: ListBook, index: number): ListDetail {
   const reason = { kind: 'list' as const, listTitle: list.title, otherListCount: 0 };
   const detail = list.details[index];
-  if (!detail) return unmatchedItem(book, reason);
-  const shown: ListDetail = { ...detail, year: knownYear(detail.year), reason };
+  const year = listYear(list);
+  const signal = linkedListSignal(list.listId, list.title, year, book.result ?? null, 0);
+  const signals = signal.link ? [signal] : undefined;
+  if (!detail) return { ...unmatchedItem(book, reason), ...(signals ? { signals } : {}) };
+  const shown: ListDetail = { ...detail, year: knownYear(detail.year), reason, ...(signals ? { signals } : {}) };
   delete shown.retryAt;
   // Saved before stand-ins were recognized. Without it, the list's own details show the book.
   if (shown.catalog && isStandIn(shown.catalog)) delete shown.catalog;
@@ -55,7 +60,7 @@ export function indexLists(lists: StoredList[]) {
               : list.source === 'hardcover'
                 ? CURATED_LIST_WEIGHTS.hardcover
                 : CURATED_LIST_WEIGHTS.npr;
-      const mention = { list: list.listId, title: list.title, weight, lane: list.lane, year: list.year, result: book.result ?? null };
+      const mention = { list: list.listId, title: list.title, weight, lane: list.lane, year: listYear(list), result: book.result ?? null };
       for (const token of new Set(book.authors.map(authorToken).filter(Boolean))) {
         const entries = indexed.get(token) ?? [];
         entries.push({ book, mention });
@@ -102,6 +107,7 @@ const ROWS = [
 ];
 
 export function listRows(lists: StoredList[], itemFor: (list: StoredList, book: ListBook, index: number) => BuiltItem | undefined): BuiltSection[] {
+  const otherLists = otherListCounter(lists);
   return ROWS.flatMap(({ id, filter, title }) => {
     const ordered = lists
       .filter(({ listId }) => filter.test(listId))
@@ -112,7 +118,7 @@ export function listRows(lists: StoredList[], itemFor: (list: StoredList, book: 
           a.listId.localeCompare(b.listId),
       );
     const [latest] = ordered;
-    if (!latest || latest.source === 'goodreads_similar') return [];
+    if (!latest || latest.source === 'goodreads_similar' || latest.source === 'web') return [];
     const included = id === 'guardian' ? [latest] : ordered.filter(({ year }) => year === latest.year);
     const seen = new Set<string>();
     const items = included.flatMap((list) =>
@@ -123,15 +129,17 @@ export function listRows(lists: StoredList[], itemFor: (list: StoredList, book: 
         return [item];
       }),
     );
+    const rowTitle = title(latest.year, latest.publishedAt);
+    const own = new Set(included.flatMap((list) => shownList(list) ?? []));
     return [
       {
         section: {
           id: `list:${id}`,
           kind: 'list' as const,
-          title: title(latest.year, latest.publishedAt),
+          title: rowTitle,
           sourceUrl: latest.url,
           sources: [latest.source],
-          items,
+          items: withOtherLists(items, own, otherLists, included.length > 1 ? rowTitle : undefined),
         },
         at: Math.max(...included.map(({ refreshedAt }) => refreshedAt.getTime())),
       },

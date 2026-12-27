@@ -7,6 +7,7 @@ import { ProviderThrottleError } from '../../metadata-fetch/provider-throttle.er
 import { GoodreadsProvider } from '../../metadata-fetch/providers/goodreads/goodreads.provider';
 import { GoodreadsBudget } from './goodreads-budget';
 import { GoodreadsPagesClient } from './goodreads-pages.client';
+import { GoodreadsRobots } from './goodreads-robots';
 import { CHOICE_CATEGORIES, GOODREADS_SHELVES } from './list.config';
 
 const fixture = (name: string) => readFileSync(join(__dirname, '__fixtures__', name), 'utf8');
@@ -42,6 +43,29 @@ describe('GoodreadsPagesClient', () => {
     ]);
     expect(budget.state().sentAt).toHaveLength(3);
     expect(stopped()).toBe(false);
+  });
+
+  it.each(['allow', 'disallow', 'paused'])('checks the shared robots rules and request budget for groups (%s)', async (mode) => {
+    const fetchRobots = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(`User-agent: *\n${mode === 'disallow' ? 'Disallow' : 'Allow'}: /group/show`));
+    try {
+      const pages = new GoodreadsPagesClient({ fetchHtml } as unknown as GoodreadsProvider, budget, new GoodreadsRobots(budget));
+      fetchHtml.mockResolvedValueOnce({ html: fixture('goodreads-group.html'), outcome: 'ok' });
+      if (mode === 'paused') budget.stop();
+      const request = pages.group('4170');
+      if (mode === 'allow') {
+        await expect(request).resolves.toMatchObject({ current: [{ goodreadsBookId: '10001' }, { goodreadsBookId: '10002' }] });
+        expect(fetchHtml).toHaveBeenCalledWith('https://www.goodreads.com/group/show/4170', 'lookup', expect.anything());
+        expect(budget.state().sentAt).toHaveLength(2);
+      } else {
+        await expect(request).rejects.toThrow(mode === 'paused' ? 'paused' : 'disallows');
+        expect(fetchHtml).not.toHaveBeenCalled();
+      }
+      expect(fetchRobots).toHaveBeenCalledTimes(mode === 'paused' ? 0 : 1);
+    } finally {
+      fetchRobots.mockRestore();
+    }
   });
 
   it.each([['a challenge or a 403', { html: null, outcome: 'blocked' as const }]])('stops after %s', async (_name, answer) => {

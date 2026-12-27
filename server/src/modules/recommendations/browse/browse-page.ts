@@ -16,12 +16,25 @@ export function searchItems(items: BrowseHeaderDraft['items'], q: string): Brows
   return items.filter(({ title, authors }) => fold(title).includes(query) || authors.some((author) => fold(author).includes(query)));
 }
 
+export function searchHeader(row: BrowseHeaderDraft, q: string): BrowseHeaderDraft['items'] {
+  const query = fold(q.trim());
+  return fold(row.title).includes(query) ||
+    fold(row.source).includes(query) ||
+    fold(row.awardId ? (awardTitles.get(row.awardId) ?? '') : '').includes(query)
+    ? row.items
+    : searchItems(row.items, q);
+}
+
+function sourceRank(source: BrowseHeaderDraft['source']): number {
+  return source === 'web' ? sourceOrder.length : sourceOrder.indexOf(source);
+}
+
 function compareHeaders(a: BrowseHeaderDraft, b: BrowseHeaderDraft, sort: DiscoverBrowseSort): number {
   const newest = (b.year ?? -Infinity) - (a.year ?? -Infinity);
   const title = a.title.localeCompare(b.title);
   if (sort === 'oldest') return -newest || title;
   if (sort === 'source') {
-    const group = sourceOrder.indexOf(a.source) - sourceOrder.indexOf(b.source);
+    const group = sourceRank(a.source) - sourceRank(b.source);
     const aAward = (a.awardId && awardTitles.get(a.awardId)) || '';
     const bAward = (b.awardId && awardTitles.get(b.awardId)) || '';
     return group || aAward.localeCompare(bAward) || newest || title;
@@ -38,8 +51,8 @@ interface BrowsePageInput {
   page: number;
 }
 
-export function allowsHeader({ source, awardId }: BrowseHeaderDraft, settings: DiscoverBrowseSettings): boolean {
-  return !settings.sourcesOff.includes(source) && (!awardId || !settings.awardsOff.includes(awardId));
+export function allowsHeader({ source, awardId }: Pick<BrowseHeaderDraft, 'source' | 'awardId'>, settings: DiscoverBrowseSettings): boolean {
+  return (source === 'web' || !settings.sourcesOff.includes(source)) && (!awardId || !settings.awardsOff.includes(awardId));
 }
 
 export function browsePage(input: BrowsePageInput) {
@@ -47,7 +60,7 @@ export function browsePage(input: BrowsePageInput) {
   const visible = (rows: BrowseHeaderDraft[]) =>
     rows.flatMap((row) => {
       if (!allowsHeader(row, settings)) return [];
-      const items = searchItems(row.items, q);
+      const items = searchHeader(row, q);
       return items.length ? [{ ...row, items }] : [];
     });
   const headers = visible(input.headers).sort((a, b) => compareHeaders(a, b, sort));

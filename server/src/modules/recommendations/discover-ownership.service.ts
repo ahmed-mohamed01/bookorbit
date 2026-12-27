@@ -17,7 +17,45 @@ import { normalizeDiscoverAsin } from './providers/audible-similar.client';
 const AVAILABILITY_LIMIT = 50;
 const MEDIA_KINDS = ['ebook', 'audiobook'] as const;
 
-export type OwnedDiscoverItem = Omit<DiscoverItem, 'awards'>;
+export type OwnedDiscoverItem = Omit<DiscoverItem, 'awards'> & {
+  /** The reader's books of the series a list entry names, for its read state. Only the selector sees it. */
+  seriesBookIds?: number[];
+};
+
+type OwnedCopies = Record<(typeof MEDIA_KINDS)[number], number | null> & { seriesBookIds: number[] };
+
+function seriesKey(name: string | null | undefined): string {
+  return (name ?? '')
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/^(?:the|a|an)\s+/, '')
+    .replace(/\s+(?:series|saga|trilogy|chronicles|cycle)$/, '')
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/** A list entry named after a series ("Cradle"), or a series' first book, stands for the whole series. */
+function standsForSeries(work: WantedWork): string {
+  const series = seriesKey(work.seriesName);
+  if (series && (seriesKey(work.title) === series || Number(work.seriesIndex) === 1)) return series;
+  return work.seriesName ? '' : seriesKey(work.title);
+}
+
+/**
+ * An entry named after its series is often the first book itself (Dune, Red Rising): the reader owns it only when
+ * they have volume 1 or one with no number, so a reader with only Dune Messiah or a prequel can still request Dune.
+ */
+function startsSeries({ seriesIndex }: OwnershipCandidate): boolean {
+  const index = Number.parseFloat(seriesIndex ?? '');
+  return !Number.isFinite(index) || index === 1;
+}
+
+function bySeriesIndex(a: OwnershipCandidate, b: OwnershipCandidate): number {
+  const index = (candidate: OwnershipCandidate) => {
+    const value = Number.parseFloat(candidate.seriesIndex ?? '');
+    return Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER;
+  };
+  return index(a) - index(b) || a.bookId - b.bookId;
+}
 
 function indexCandidates(candidates: OwnershipCandidate[], keys: (candidate: OwnershipCandidate) => string[]): Map<string, OwnershipCandidate[]> {
   const byKey = new Map<string, OwnershipCandidate[]>();
@@ -61,6 +99,7 @@ export class DiscoverOwnershipService {
     user: RequestUser,
     select?: (items: OwnedDiscoverItem[]) => Promise<OwnedDiscoverItem[]>,
     libraryId?: number | null,
+    requests = true,
   ): Promise<OwnedDiscoverItem[]> {
     if (items.length === 0) return [];
 
@@ -75,14 +114,19 @@ export class DiscoverOwnershipService {
             ),
           )
         : undefined;
-    const visible = items.flatMap((item, index) => {
-      const { ebook, audiobook } = owned[index];
+    const visible = items.flatMap((item, index): OwnedDiscoverItem[] => {
+      const { ebook, audiobook, seriesBookIds } = owned[index];
       if (restricted && ebook === null && audiobook === null && !visibleElsewhere?.has(item)) return [];
-      return [{ ...item, ebook: formatState(ebook), audiobook: formatState(audiobook) }];
+      return [{ ...item, ebook: formatState(ebook), audiobook: formatState(audiobook), ...(seriesBookIds.length ? { seriesBookIds } : {}) }];
     });
 
-    const annotated = select ? await select(visible) : visible;
-    if (annotated.length && this.permissions.userHas(user, Permission.BookRequestAccess)) {
+    const annotated = (select ? await select(visible) : visible).map((item) => {
+      if (!item.seriesBookIds) return item;
+      const shown = { ...item };
+      delete shown.seriesBookIds;
+      return shown;
+    });
+    if (requests && annotated.length && this.permissions.userHas(user, Permission.BookRequestAccess)) {
       const startedAt = Date.now();
       try {
         await this.annotateRequests(annotated, user);
@@ -103,11 +147,7 @@ export class DiscoverOwnershipService {
     return works.filter((_work, index) => owned[index].ebook !== null || owned[index].audiobook !== null);
   }
 
-  private async ownedCopies(
-    works: WantedWork[],
-    user: RequestUser,
-    libraryId?: number | null,
-  ): Promise<Record<(typeof MEDIA_KINDS)[number], number | null>[]> {
+  private async ownedCopies(works: WantedWork[], user: RequestUser, libraryId?: number | null): Promise<OwnedCopies[]> {
     const accessible = await this.libraries.findAccessibleLibraryIds(user);
     const libraryIds = libraryId != null && accessible.includes(libraryId) ? [libraryId] : accessible;
     const candidates = await this.repository.candidates(works, libraryIds, user.contentFilters);
@@ -121,12 +161,22 @@ export class DiscoverOwnershipService {
         (candidate) => candidate.title && sameWork(work, { title: candidate.title, authors: candidate.authors }) && isSameEdition(candidate, work),
       );
 
+      // Series and author must both match: a series name alone is shared by unrelated books.
+      const series = standsForSeries(work);
+      const inSeries = series ? [...possible].filter((candidate) => seriesKey(candidate.seriesName) === series).sort(bySeriesIndex) : [];
+      const namesSeries = !!series && seriesKey(work.title) === series;
+
       const owner = (kind: (typeof MEDIA_KINDS)[number]) => {
         const formats = BOOK_REQUEST_FORMATS_BY_MEDIA_KIND[kind];
         const match = (candidate: OwnershipCandidate) => candidate.formats.some((format) => formats.includes(format));
-        return direct.find(match)?.bookId ?? byWork.find(match)?.bookId ?? null;
+        return (
+          direct.find(match)?.bookId ??
+          byWork.find(match)?.bookId ??
+          (namesSeries ? inSeries.find((candidate) => match(candidate) && startsSeries(candidate))?.bookId : undefined) ??
+          null
+        );
       };
-      return { ebook: owner('ebook'), audiobook: owner('audiobook') };
+      return { ebook: owner('ebook'), audiobook: owner('audiobook'), seriesBookIds: inSeries.map(({ bookId }) => bookId) };
     });
   }
 

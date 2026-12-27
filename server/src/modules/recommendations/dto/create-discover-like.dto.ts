@@ -1,9 +1,9 @@
 import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 
-import { CreateDiscoverDismissalDto } from './create-discover-dismissal.dto';
+import { DiscoverWorkDto } from './create-discover-dismissal.dto';
 
 /** The liked pick as shown. The server keys it from its title and authors, as it does a dismissal. */
-export class CreateDiscoverLikeDto extends CreateDiscoverDismissalDto {
+export class CreateDiscoverLikeDto extends DiscoverWorkDto {
   @IsOptional()
   @IsString()
   @Matches(/^[a-f0-9]{32}$/i)

@@ -222,6 +222,10 @@ export class MonitoredService {
     @Inject(MONITORED_FETCH_REQUESTS) private readonly coordinator: MonitoredFetchRequests,
   ) {}
 
+  watchedAudiobooks(user: RequestUser, works: readonly { title: string; authors: string[] }[]): Promise<Set<number>> {
+    return this.store.watchedAudiobooks(user.id, works);
+  }
+
   async getSummary(user: RequestUser): Promise<MonitoredSummary> {
     const now = Date.now();
     const today = new Date(now).toISOString().slice(0, 10);

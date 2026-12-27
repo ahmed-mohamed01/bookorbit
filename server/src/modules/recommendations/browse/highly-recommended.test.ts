@@ -14,7 +14,7 @@ function book(title: string): ListBook {
 
 function list(source: StoredList['source'], year: number, ...books: ListBook[]): StoredList {
   return {
-    listId: `${source}:${year}`,
+    listId: source === 'npr' ? `npr:${year}:sff` : source === 'goodreads_choice' ? `goodreads-choice:${year}:fantasy` : `${source}:${year}`,
     source,
     title: `${source} ${year}`,
     lane: null,
@@ -32,6 +32,27 @@ function award(awardId: AwardCatalogYear['awardId'], year: number, work: ListBoo
 }
 
 describe('highlyRecommended', () => {
+  it('links Highly recommended to catalog categories and the Guardian publication year', () => {
+    const shared = book('Shared Recommendation');
+    const lists = [
+      list('npr', 2020, shared),
+      list('goodreads_choice', 2021, shared),
+      { ...list('guardian', 2022, shared), year: 2021, publishedAt: '2022-01-03T00:00:00Z' },
+      {
+        ...list('hardcover', 2023, shared),
+        listId: 'hardcover:trending',
+        year: null,
+      },
+    ];
+    const { items } = highlyRecommended(lists, indexAwardMentions([]));
+    expect(items[0].signals?.map((signal) => signal.kind === 'list' && signal.link)).toEqual([
+      { kind: 'list', list: 'guardian', key: 'guardian', year: 2022 },
+      { kind: 'list', list: 'goodreads_choice', key: 'goodreads_choice:fantasy', year: 2021 },
+      { kind: 'list', list: 'npr', key: 'npr:sff', year: 2020 },
+      { kind: 'list', list: 'hardcover', key: 'hardcover:trending', year: null },
+    ]);
+  });
+
   it('counts two NPR years as one source', () => {
     const shared = book('Same List Twice');
     const lists = [list('npr', 2019, shared), list('npr', 2020, shared), list('goodreads_choice', 2020, shared)];

@@ -16,3 +16,5 @@ export function listInterval(year: number, now: Date): number {
   const month = now.getUTCMonth();
   return (month >= 10 || month === 0 ? 7 : 30) * LIST_DAY_MS;
 }
+
+export const BOOK_CLUB_INTERVAL_MS = 7 * LIST_DAY_MS;

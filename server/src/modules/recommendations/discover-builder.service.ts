@@ -2,22 +2,31 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 
 import { languageSubtagOf, type DiscoverAwardMention, type DiscoverLane } from '@bookorbit/types';
 
+import { chunk } from '../../common/utils/batch.utils';
 import { queryFailureReason } from '../../common/utils/db-error.utils';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
+import { UserService } from '../user/user.service';
+import { DiscoverOwnershipService } from './discover-ownership.service';
+import { moodsOf } from './pipeline/moods';
+import { nextSeriesItems, seriesCandidates } from './pipeline/series-picks';
 import { ProviderConfigService } from '../metadata-preferences/provider-config.service';
 import { AwardMentionsService } from './awards/award-mentions.service';
 import { DiscoverLearningRepository, type LearnedEvent } from './discover-learning.repository';
-import { ListStoreRepository } from './lists/list-store.repository';
+import { HARDCOVER_TRENDING_ID } from './lists/hardcover-lists.parser';
+import { ListStoreRepository, type StoredList } from './lists/list-store.repository';
 import { unmatchedItem } from './awards/award-matcher.service';
 import { indexLists, listTitle } from './lists/list-ranking';
 import { dismissalFilter, type DismissedWork } from './pipeline/dismissed-work';
 import type { LikedWork } from './pipeline/liked-work';
 import { DiscoverReadingRepository } from './discover-reading.repository';
 import { DiscoverTitlesService } from './discover-titles.service';
+import { tasteFit, type TasteFit } from './latest/taste-fit';
 import {
+  DISCOVER_DISMISSAL_GRACE_PERIOD_MS,
   DISMISSED_AUTHOR_PENALTY,
   LIKED_AUTHOR_BOOST,
   LIKED_SEED_WEIGHT,
+  MAX_LIKED_SEEDS,
   MAX_CURATED_LOOKUPS,
   REQUEST_SEED_WEIGHT,
   FIRST_SERIES_INDEX,
@@ -39,6 +48,8 @@ import {
   type Candidate,
   type ScoreContext,
   type BuiltSection,
+  type BuiltItem,
+  type SeedWork,
   type Pick as DiscoverPick,
   type SeedList,
 } from './pipeline/pick-scoring';
@@ -53,11 +64,28 @@ import {
   type Seed,
 } from './pipeline/seed-selection';
 import { recency } from './pipeline/seed-weight';
-import { authorToken, sameWork, shownWorkKey, type WorkRef } from './pipeline/work-identity';
+import { authorToken, sameWork, shownTitle, shownWorkKey, workKey, type WorkRef } from './pipeline/work-identity';
 import { normalizeDiscoverAsin, type DiscoverTitle } from './providers/audible-similar.client';
 import { addGoodreadsVotes } from './pipeline/goodreads-votes';
 import { GoodreadsSimilarService } from './providers/goodreads-similar.client';
 import { DiscoverSourceError } from './providers/discover-source';
+import { FeelService, type QueuedFeelBook } from './feel/feel.service';
+import { laneRating, tasteRatingScale } from './pipeline/taste-rating';
+import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
+import { selectPool, type PoolMember } from './pipeline/taste-pool';
+import { selectAnchors, unitKey, type AnchorWork } from './pipeline/anchors';
+import { FEEL_POOL_NEAREST, feelSimilarity, median, type FeelAnchor, type FeelProfile } from './pipeline/feel';
+import { addRelatedVotes, comparisonBooks, type RelatedBook } from './pipeline/related-votes';
+import { indexWorksByAuthor, sharedListBooks, THREAD_VOTE_WEIGHT, worksByAuthor, type SharedList } from './pipeline/shared-lists';
+import { RedditRowsService } from './threads/reddit-rows.service';
+import { RedditThreadsService, type RedditThreadAnchor } from './threads/reddit-threads.service';
+import { GoodreadsReaderListsService } from './providers/goodreads-reader-lists.service';
+import { identityKeys, tierWork } from './tiers/tier-matching';
+import { TierSuggestionsService } from './tiers/tier-suggestions.service';
+import { WEB_LIST_MAX_AGE_MS, WEB_LISTS_SHOWN } from './web/web-lists.config';
+
+type BuildDismissal = DismissedWork & { createdAt?: Date };
+export type ItemWithSignalSeeds = BuiltItem & { signalSeeds?: SeedWork[] };
 
 export type BuildResult =
   | { state: 'source_off' }
@@ -71,7 +99,7 @@ export type BuildResult =
       disliked?: { seed: Seed; matched: boolean }[];
       /** No seed brought a single suggestion, which says more about the source than about the reader. */
       noAnswers?: boolean;
-      summary?: { weights: Partial<Record<DiscoverLane, number>>; events: LearnedEvent[] };
+      summary?: { weights: Partial<Record<DiscoverLane, number>>; events: LearnedEvent[]; fit?: TasteFit };
     };
 
 export type SuggestionDropReason = 'known' | 'started series' | 'language' | 'adult or edition' | 'no first book';
@@ -103,16 +131,17 @@ function skipLookup(error: unknown, skipped: BuildSkips): void {
   skipped.unavailable = unavailable;
 }
 
-function indexKnownWorks(works: WorkRef[]): Map<string, WorkRef[]> {
-  const byAuthor = new Map<string, WorkRef[]>();
-  for (const work of works) {
-    for (const author of new Set(work.authors.map(authorToken).filter(Boolean))) {
-      const matches = byAuthor.get(author);
-      if (matches) matches.push(work);
-      else byAuthor.set(author, [work]);
-    }
-  }
-  return byAuthor;
+/** Candidates queued for feel profiles per build: about the rows a page shows, and the next ones down. */
+const MAX_FEEL_QUEUED_PICKS = 300;
+/** First-volume lookups asked at once. */
+const FIRST_BOOK_LOOKUPS = 4;
+
+const STARTED = new Set<ReadingRow['status']>(['reading', 'rereading', 'read', 'skimmed']);
+
+/** "More like" rows follow books the reader has opened: a like on a book never started is not enough to name it. */
+export function startedAnchors(anchors: AnchorWork[], rows: ReadingRow[]): AnchorWork[] {
+  const started = new Set(rows.filter(({ status }) => STARTED.has(status)).map(unitKey));
+  return anchors.filter((anchor) => started.has(unitKey(anchor)));
 }
 
 function authorPenalties(rows: ReadingRow[], dismissed: DismissedWork[], liked: WorkRef[] = []): (title: DiscoverTitle) => number {
@@ -136,18 +165,34 @@ export class DiscoverBuilderService {
     @Inject(DiscoverReadingRepository) private readonly reading: Pick<DiscoverReadingRepository, 'readingRows'>,
     @Inject(DiscoverTitlesService)
     private readonly titles: Pick<DiscoverTitlesService, 'matchSeed' | 'similarTo' | 'firstInSeries' | 'readerTitles'> &
-      Partial<Pick<DiscoverTitlesService, 'matchTitle'>>,
+      Partial<Pick<DiscoverTitlesService, 'matchTitle' | 'matchSeries'>>,
     @Inject(ProviderConfigService) private readonly providerConfig: AudibleConfigReader,
     @Inject(AwardMentionsService) private readonly awards: { lookup(): Promise<(work: WorkRef) => DiscoverAwardMention[]> },
-    @Optional() @Inject(ListStoreRepository) private readonly listStore?: Pick<ListStoreRepository, 'current'>,
+    @Optional()
+    @Inject(ListStoreRepository)
+    private readonly listStore?: Pick<ListStoreRepository, 'current'> & Partial<Pick<ListStoreRepository, 'webLists' | 'bookClubLists'>>,
     @Optional()
     @Inject(DiscoverLearningRepository)
-    private readonly learning?: Pick<DiscoverLearningRepository, 'exposures' | 'requests' | 'dismissals'>,
+    private readonly learning?: Pick<DiscoverLearningRepository, 'requests' | 'dismissals'>,
     @Optional() @Inject(GoodreadsSimilarService) private readonly goodreads?: Pick<GoodreadsSimilarService, 'forSeeds'>,
+    @Optional() @Inject(FeelService) private readonly feel?: Pick<FeelService, 'profiles' | 'queue' | 'rankingEnabled' | 'ratings'>,
+    @Optional() @Inject(GoodreadsReaderListsService) private readonly readerLists?: Pick<GoodreadsReaderListsService, 'forSeeds'>,
+    @Optional() @Inject(RedditThreadsService) private readonly threads?: Pick<RedditThreadsService, 'forAnchors'>,
+    @Optional() @Inject(DiscoverOpinionsService) private readonly opinions?: Pick<DiscoverOpinionsService, 'forItems'>,
+    @Optional() @Inject(UserService) private readonly users?: Pick<UserService, 'findByIdWithPermissions'>,
+    @Optional() @Inject(DiscoverOwnershipService) private readonly ownership?: Pick<DiscoverOwnershipService, 'visibleWorks'>,
+    @Optional() @Inject(TierSuggestionsService) private readonly tiers?: Pick<TierSuggestionsService, 'forReader'>,
+    @Optional() @Inject(RedditRowsService) private readonly redditRows?: Pick<RedditRowsService, 'plan'>,
   ) {}
 
-  /** `liked` holds the reader's most recent likes, newest first; each seeds the build ahead of the library. */
-  async build(userId: number, dismissed: DismissedWork[], observer?: BuildObserver, now = new Date(), liked: LikedWork[] = []): Promise<BuildResult> {
+  /** `liked` holds the reader's likes, newest first; the newest seed the build ahead of the library. */
+  async build(
+    userId: number,
+    dismissed: BuildDismissal[],
+    observer?: BuildObserver,
+    now = new Date(),
+    liked: LikedWork[] = [],
+  ): Promise<BuildResult> {
     const { audible, goodreads } = await this.providerConfig.getConfig();
     if (!audible.enabled) return { state: 'source_off' };
 
@@ -172,7 +217,7 @@ export class DiscoverBuilderService {
 
   private async buildEnabled(
     userId: number,
-    dismissed: DismissedWork[],
+    dismissed: BuildDismissal[],
     liked: LikedWork[],
     domain: string,
     skipped: BuildSkips,
@@ -182,13 +227,23 @@ export class DiscoverBuilderService {
   ): Promise<BuildResult> {
     const rows = await this.reading.readingRows(userId);
     observer?.onRowsRead?.(rows.length);
-    const units = readingUnits(rows, now);
+    // "Not interested" is a dislike of that book, however it was rated, so it may not seed or name a row.
+    const dismissedKeys = new Set(dismissed.map(workKey));
+    const dismissedByAuthor = indexWorksByAuthor(dismissed);
+    const tasteRows = rows.filter(
+      (row) => !dismissedKeys.has(workKey(row)) && ![...worksByAuthor(row, dismissedByAuthor)].some((work) => sameWork(row, work)),
+    );
+    const units = readingUnits(tasteRows, now);
     const storedLists = (await this.listStore?.current(now)) ?? [];
     const curated = indexLists(storedLists);
     const known = knownBooks(rows);
-    const hidden = dismissalFilter(dismissed);
+    const byAuthor = indexWorksByAuthor(known.works);
+    // Once the reader has the book, what they made of it replaces the like.
+    const freshLikes = liked.filter((work) => ![...worksByAuthor(work, byAuthor)].some((own) => sameWork(work, own)));
+    const cutoff = now.getTime() - DISCOVER_DISMISSAL_GRACE_PERIOD_MS;
+    const olderDismissals = dismissed.filter(({ createdAt }) => !createdAt || createdAt.getTime() < cutoff);
+    const hidden = dismissalFilter(olderDismissals);
     const requests = (await this.learning?.requests(userId, now)) ?? [];
-    const exposure = await this.learning?.exposures(userId, now);
     const eligible = selectSeeds(units);
     const requestSeeds: Seed[] = requests
       .filter(({ work }) => !hidden(work) && !known.works.some((own) => sameWork(work, own)))
@@ -200,8 +255,9 @@ export class DiscoverBuilderService {
         lukewarm: true,
       }));
     // A like is the reader asking for more like it, so its seeds are tried before the library's.
-    const likedSeeds: Seed[] = liked
-      .filter((work) => !hidden(work) && !known.works.some((own) => sameWork(work, own)))
+    const likedSeeds: Seed[] = freshLikes
+      .filter((work) => !hidden(work))
+      .slice(0, MAX_LIKED_SEEDS)
       .map(({ title, authors, seriesName, audibleId, createdAt }, i) => ({
         title,
         authors,
@@ -215,7 +271,10 @@ export class DiscoverBuilderService {
       }));
     eligible.push(...requestSeeds);
     eligible.unshift(...likedSeeds);
-    if (!eligible.length && !curated.candidates.length) return { state: 'needs_seeds' };
+    const tiers = this.tiers;
+    const tier =
+      tiers && (await this.optionalBuildStep(userId, 'tiers.forReader', () => tiers.forReader(userId, tasteRows, freshLikes, dismissed, now)));
+    if (!eligible.length && !curated.candidates.length && !tier?.suggestions.length) return { state: 'needs_seeds' };
 
     const lists: SeedList[] = [];
     const dislikedLists: SeedList[] = [];
@@ -281,7 +340,8 @@ export class DiscoverBuilderService {
     }
 
     const knownAsins = new Set(known.works.flatMap(({ audibleId }) => audibleId ?? []));
-    const byAuthor = indexKnownWorks(known.works);
+    const seriesTitles = new Map<string, DiscoverTitle>();
+    const seriesDismissed = dismissalFilter(dismissed);
     const started = (title: DiscoverTitle) => inStartedSeries(title, known, startedSeriesAsins);
     const dropReason = (suggestion: DiscoverTitle, title: DiscoverTitle | undefined): SuggestionDropReason | null => {
       if (knownAsins.has(suggestion.asin) || (title && knownAsins.has(title.asin))) return 'known';
@@ -291,7 +351,16 @@ export class DiscoverBuilderService {
       )
         return 'known';
       if (title?.authors.some((author) => byAuthor.get(authorToken(author))?.some((work) => sameWork(title, work)))) return 'known';
-      if (started(suggestion) || (title && title !== suggestion && started(title))) return 'started series';
+      if (started(suggestion) || (title && title !== suggestion && started(title))) {
+        if (
+          started(suggestion) &&
+          isShowable(suggestion, languages) &&
+          !seriesDismissed({ ...suggestion, seriesName: primarySeries(suggestion)?.name }) &&
+          !suggestion.authors.some((author) => byAuthor.get(authorToken(author))?.some((work) => sameWork(suggestion, work)))
+        )
+          seriesTitles.set(suggestion.asin, suggestion);
+        return 'started series';
+      }
       const seriesAsin = primarySeries(suggestion)?.asin;
       if (!title || (seriesAsin && skipped.series.has(seriesAsin))) return 'no first book';
       if (title.language === null || !languages.has(languageSubtagOf(title.language) ?? title.language)) return 'language';
@@ -301,6 +370,10 @@ export class DiscoverBuilderService {
 
     if (!languages.size || storedLists.length) languages.add('en');
     const firstBooks = await this.loadFirstBooks(lists, started, languages, domain, skipped);
+    for (const { similar } of lists)
+      for (const suggestion of similar) {
+        if (started(suggestion)) dropReason(suggestion, suggestion);
+      }
     const aliases: [WorkRef, Candidate][] = [];
     const candidates = collectPicks(
       lists,
@@ -323,10 +396,12 @@ export class DiscoverBuilderService {
       mentions: curated.mentions,
       awards: await this.awards.lookup(),
       authorPenalty: authorPenalties(rows, dismissed, liked),
-      exposure: exposure && ((title) => exposure(shownWorkKey(title))),
     };
+    const anchors = selectAnchors(tasteRows, freshLikes, now);
+    const pool = selectPool(tasteRows, freshLikes, now, dismissed);
     const listCandidates = curated.candidates.filter(({ title }) => {
       const series = primarySeries(title);
+      if (started(title)) dropReason(title, title);
       return (!title.series.length || series?.index === FIRST_SERIES_INDEX || series?.opens) && !dropReason(title, title);
     });
     const sourceIds = [...new Set([...seeds, ...disliked].flatMap(({ seed }) => (seed.goodreadsId ? [seed.goodreadsId] : [])))];
@@ -347,19 +422,110 @@ export class DiscoverBuilderService {
         return reason !== 'known' && reason !== 'started series';
       });
     }
-    const picks = scorePicks(
-      await this.mergeListCandidates(
-        candidates,
-        listCandidates,
-        dislikedLists,
-        context,
-        domain,
-        (title) => !dropReason(title, title),
-        languages,
-        observer,
-      ),
+    const feel = this.feel;
+    const feelEnabled = feel && (await this.optionalBuildStep(userId, 'feel.rankingEnabled', () => feel.rankingEnabled()));
+    const anchorSeeds = new Map<FeelAnchor, SeedWork>();
+    const loaded = new Set<string>();
+    const profiles = new Map<string, FeelProfile>();
+    const loadProfiles = async (works: WorkRef[]) => {
+      const missing = works.filter((work) => {
+        const key = workKey(work);
+        if (loaded.has(key)) return false;
+        loaded.add(key);
+        return true;
+      });
+      if (feel && missing.length) {
+        for (const [key, profile] of await feel.profiles(missing)) profiles.set(key, profile);
+      }
+    };
+    const listAffinities = new Map<string, number>();
+    if (feelEnabled) {
+      await loadProfiles([
+        ...pool,
+        ...lists.map(({ seed }) => seed),
+        ...candidates.map(({ title }) => title),
+        ...listCandidates.map(({ title }) => title),
+      ]);
+      const feelAnchors = pool.flatMap((member) => {
+        const profile = profiles.get(workKey(member));
+        if (!profile) return [];
+        const anchor = { profile, weight: member.verdict * member.weight, title: member.title };
+        anchorSeeds.set(anchor, { title: member.title, authors: member.authors, audibleId: member.audibleId });
+        return [anchor];
+      });
+      const feelContext = { anchors: feelAnchors, profile: (work: WorkRef) => profiles.get(workKey(work)) };
+      context.feel = feelContext;
+      const related: RelatedBook[] = [];
+      const comparisons = comparisonBooks([...candidates, ...listCandidates], lists, feelContext.profile);
+      for (const [candidate, vote] of comparisons.votes) candidate.votes.push(vote);
+      related.push(...comparisons.related);
+      const stored = await this.votingLists(userId, storedLists, now);
+      related.push(...(await this.sharedLists(userId, lists, dislikedLists, stored, goodreadsEnabled, listAffinities)));
+      related.push(...(await this.threadBooks(userId, anchors, lists, now)));
+      addRelatedVotes(candidates, listCandidates, lists, related, (title) => {
+        const reason = dropReason(title, title);
+        return reason !== 'known' && reason !== 'started series';
+      });
+    }
+    const finalCandidates = await this.mergeListCandidates(
+      candidates,
+      listCandidates,
+      dislikedLists,
       context,
-    ).filter(({ title }) => !exposure || exposure(shownWorkKey(title)) > 0);
+      domain,
+      (title) => !dropReason(title, title),
+      languages,
+      observer,
+    );
+    if (tier?.suggestions.length) {
+      const tierCandidates: Candidate[] = tier.suggestions.map(({ series, evidence }) => ({
+        title: listTitle(unmatchedItem(tierWork(series), { kind: 'list', listTitle: '', otherListCount: 0 })),
+        votes: [],
+        against: [],
+        needsMatch: true,
+        tier: evidence,
+      }));
+      const resolved = await this.optionalBuildStep(userId, 'tiers.resolve', async () => {
+        const found = await this.mergeListCandidates(
+          [],
+          tierCandidates,
+          dislikedLists,
+          context,
+          domain,
+          (title) => !dropReason(title, title),
+          languages,
+        );
+        return tier.excludeOwned(
+          found.map((candidate) => ({
+            candidate,
+            title: candidate.title.title,
+            authors: candidate.title.authors,
+            seriesName: primarySeries(candidate.title)?.name,
+          })),
+        );
+      });
+      for (const { candidate } of resolved ?? []) {
+        const existing = finalCandidates.find(({ title }) => title.asin === candidate.title.asin || sameWork(title, candidate.title));
+        if (!existing) finalCandidates.push(candidate);
+        else if (!existing.tier || (candidate.tier && existing.tier.weight < candidate.tier.weight)) existing.tier = candidate.tier;
+      }
+    }
+    await loadProfiles(finalCandidates.map(({ title }) => title));
+    if (context.feel) {
+      [context.tasteRating, context.sentiment] = await Promise.all([
+        this.tasteRating(pool, finalCandidates, context.feel.profile),
+        this.sentiment(userId, finalCandidates),
+      ]);
+    }
+    const picks = scorePicks(finalCandidates, context);
+
+    await this.queueFeel([...anchors, ...pool], lists, picks);
+    const redditRows = this.redditRows;
+    if (redditRows) {
+      await this.optionalBuildStep(userId, 'redditRows.plan', () =>
+        redditRows.plan(userId, startedAnchors(anchors, rows), Object.fromEntries(lanes.weights)),
+      );
+    }
 
     // Judged on provider answers alone: stored lists always give candidates, so they must not hide an empty answer.
     const noAnswers = matchAttempts > 0 && !readers?.size && lists.every(({ similar }) => similar.length === 0);
@@ -367,9 +533,207 @@ export class DiscoverBuilderService {
       ? {
           weights: Object.fromEntries(lanes.weights),
           events: await this.learnedEvents(userId, rows, requests),
+          fit: tasteFit(picks, listAffinities),
         }
       : undefined;
-    return { state: 'ready', sections: buildSections(picks, lists, lanes, now, nonfictionFinished), picks, seeds, disliked, noAnswers, summary };
+    const continuations = seriesCandidates(rows, lists, [...seriesTitles.values()]);
+    const owner = continuations.length ? await this.users?.findByIdWithPermissions(userId) : null;
+    const owned = owner
+      ? await this.ownership?.visibleWorks(
+          continuations.map(({ item }) => item),
+          owner,
+        )
+      : undefined;
+    const sections = buildSections(
+      picks,
+      lists,
+      lanes,
+      now,
+      nonfictionFinished,
+      (work) => {
+        const profile = profiles.get(workKey(work));
+        return profile ? moodsOf(profile) : [];
+      },
+      nextSeriesItems(continuations, owned ?? []),
+    );
+    if (context.feel) this.attachSignalSeeds(sections, picks, lists, anchorSeeds);
+    return { state: 'ready', sections, picks, seeds, disliked, noAnswers, summary };
+  }
+
+  private attachSignalSeeds(sections: BuiltSection[], picks: DiscoverPick[], lists: SeedList[], anchors: ReadonlyMap<FeelAnchor, SeedWork>): void {
+    const byKey = new Map(picks.map((pick) => [`${shownWorkKey(pick.title)}:${normalizeDiscoverAsin(pick.title.asin) ?? ''}`, pick]));
+    const matches = new Map(lists.map(({ seed, match }) => [seed.rank, match]));
+    for (const { items } of sections) {
+      for (const item of items as ItemWithSignalSeeds[]) {
+        const signal = item.signals?.find((signal) => signal.kind === 'comparison' || signal.kind === 'shared_lists' || signal.kind === 'feel');
+        const pick = byKey.get(`${item.workKey}:${normalizeDiscoverAsin(item.audibleId) ?? ''}`);
+        if (!signal || !pick) continue;
+        if (signal.kind === 'feel') {
+          const anchor = pick.feelMatch?.anchor;
+          const seed = anchor && anchors.get(anchor);
+          if (seed) item.signalSeeds = [seed];
+          continue;
+        }
+        const kind = signal.kind === 'comparison' ? 'comparison' : signal.from;
+        // A display title can name more than one edition or work. Require visibility of every possible source.
+        item.signalSeeds = pick.votes.flatMap(({ seed, kind: voteKind }) => {
+          const match = matches.get(seed.rank);
+          if (voteKind !== kind || shownTitle(match?.title ?? seed.title) !== signal.seedTitle) return [];
+          return [{ title: seed.title, authors: seed.authors, audibleId: normalizeDiscoverAsin(match?.asin) ?? seed.audibleId }];
+        });
+      }
+    }
+  }
+
+  private async optionalBuildStep<T>(userId: number, step: string, run: () => Promise<T>): Promise<T | undefined> {
+    const startedAt = Date.now();
+    try {
+      return await run();
+    } catch (error) {
+      const errorClass = error instanceof Error ? error.name : 'UnknownError';
+      const message = queryFailureReason(error) ?? (error instanceof Error ? error.message : 'Optional build step failed');
+      this.logger.warn(
+        `[discover.build] [fail] userId=${userId} step=${step} durationMs=${Date.now() - startedAt} errorClass=${sanitizeLogValue(errorClass)} error="${sanitizeLogValue(message)}" - optional build step failed`,
+      );
+      return undefined;
+    }
+  }
+
+  /** Books readers agree on in "books like X" Reddit threads about the reader's anchors, from saved reads only. */
+  private async threadBooks(userId: number, anchors: AnchorWork[], lists: SeedList[], now: Date): Promise<RelatedBook[]> {
+    const threads = this.threads;
+    const recentSince = now.getTime() - 30 * 24 * 60 * 60 * 1000;
+    const targets = anchors
+      .filter(({ weight }) => weight > 0)
+      .map((anchor): RedditThreadAnchor => ({
+        ...anchor,
+        priority: !anchor.readingNow && anchor.activityAt >= recentSince ? 'recent' : 'favourite',
+      }));
+    const saved = threads && (await this.optionalBuildStep(userId, 'threads.forAnchors', () => threads.forAnchors(targets)));
+    if (!saved?.size) return [];
+    return anchors.flatMap((anchor) => {
+      const seed = lists.find(({ seed, match }) => seed.weight > 0 && (sameWork(seed, anchor) || sameWork(match, anchor)))?.seed;
+      if (!seed) return [];
+      return (saved.get(workKey(anchor)) ?? []).map((book): RelatedBook => ({
+        seed,
+        work: { title: book.title, authors: [book.author] },
+        kind: 'threads',
+        weight: THREAD_VOTE_WEIGHT * seed.weight * (1 - Math.exp(-((book.evidence ?? book.threads) + (book.topScore >= 10 ? 1 : 0)) / 2)),
+        count: book.threads,
+      }));
+    });
+  }
+
+  /** Saved lists somebody chose the books for. Trending only says a book is popular, so it is no sign of shared taste. */
+  private async votingLists(userId: number, current: StoredList[], now: Date): Promise<SharedList[]> {
+    const store = this.listStore;
+    const [web, clubs] = await Promise.all([
+      this.optionalBuildStep(userId, 'lists.webLists', async () => store?.webLists?.(new Date(now.getTime() - WEB_LIST_MAX_AGE_MS), WEB_LISTS_SHOWN)),
+      this.optionalBuildStep(userId, 'lists.bookClubLists', async () => store?.bookClubLists?.(now)),
+    ]);
+    return [...current, ...(web ?? []), ...(clubs ?? [])]
+      .filter(({ listId }) => listId !== HARDCOVER_TRENDING_ID)
+      .map(({ listId, books }) => ({ id: listId, size: books.length, books }));
+  }
+
+  /** Books on the reader-made Goodreads lists that hold the reader's seeds, from saved lists only. */
+  private async sharedLists(
+    userId: number,
+    lists: SeedList[],
+    disliked: SeedList[],
+    stored: SharedList[],
+    goodreadsEnabled: boolean,
+    affinities: Map<string, number>,
+  ): Promise<RelatedBook[]> {
+    const ids = [...new Set(lists.flatMap(({ seed }) => (seed.weight > 0 && seed.goodreadsId ? [seed.goodreadsId] : [])))];
+    const readerLists = this.readerLists;
+    const saved =
+      goodreadsEnabled && ids.length && readerLists
+        ? await this.optionalBuildStep(userId, 'readerLists.forSeeds', () => readerLists.forSeeds(ids))
+        : undefined;
+    const bySeed = new Map<number, SharedList[]>();
+    for (const { seed } of lists) {
+      const found = seed.goodreadsId ? saved?.get(seed.goodreadsId) : undefined;
+      if (found?.length) bySeed.set(seed.rank, found);
+    }
+    return sharedListBooks(lists, disliked, bySeed, stored, affinities);
+  }
+
+  /** Saved Audible star shares and critic leans: one cache read, no request to any source. */
+  private async sentiment(userId: number, candidates: Candidate[]): Promise<ScoreContext['sentiment']> {
+    const opinions = this.opinions;
+    if (!opinions) return undefined;
+    const items = candidates.map(({ title }) => ({
+      workKey: shownWorkKey(title),
+      title: shownTitle(title.title),
+      authors: title.authors,
+      audibleId: normalizeDiscoverAsin(title.asin),
+    }));
+    const found = await this.optionalBuildStep(userId, 'opinions.forItems', () => opinions.forItems(items));
+    return (title) => found?.get(shownWorkKey(title));
+  }
+
+  private async tasteRating(
+    pool: PoolMember[],
+    candidates: Candidate[],
+    profileOf: (work: WorkRef) => FeelProfile | undefined,
+  ): Promise<ScoreContext['tasteRating']> {
+    if (!this.feel) return undefined;
+    const ratings = await this.feel.ratings([...pool, ...candidates.map(({ title }) => title)]);
+    const rated = pool.flatMap((member) => {
+      const found = ratings.get(workKey(member));
+      return found ? [{ member, rating: found.rating, count: found.count, profile: profileOf(member) }] : [];
+    });
+    const scale = tasteRatingScale(
+      rated.map(({ member, rating, count }) => ({ rating, verdict: member.verdict, weight: member.weight * Math.min(1, count / 20) })),
+    );
+    if (!scale) return undefined;
+    const liked = rated.filter(({ member }) => member.verdict > 0);
+    const poolMedian = median(liked.map(({ rating }) => rating)) ?? 0;
+    const neighbours = (work: WorkRef) => {
+      const profile = profileOf(work);
+      if (!profile) return [];
+      return liked
+        .flatMap(({ rating, profile: other }) => {
+          const similarity = feelSimilarity(profile, other);
+          return similarity === null ? [] : [{ similarity, rating }];
+        })
+        .sort((a, b) => b.similarity - a.similarity)
+        .slice(0, FEEL_POOL_NEAREST)
+        .map(({ rating }) => rating);
+    };
+    return (work) => {
+      const found = ratings.get(workKey(work));
+      return found ? { part: scale(laneRating(found.rating, neighbours(work), poolMedian)), count: found.count, rating: found.rating } : undefined;
+    };
+  }
+
+  /**
+   * Queues books for feel profiles on every build, ranking on or off, so the profiles are there when it is turned on:
+   * the reader's anchors and seeds first, then the best-scored candidates.
+   */
+  private async queueFeel(anchors: (WorkRef & { audibleId: string | null })[], lists: SeedList[], picks: DiscoverPick[]): Promise<void> {
+    if (!this.feel) return;
+    const matches = new Map(lists.map(({ seed, match }) => [workKey(seed), match]));
+    const own = [...anchors, ...lists.map(({ seed }) => seed)].map((work): QueuedFeelBook => {
+      const match = matches.get(workKey(work));
+      return {
+        title: work.title,
+        authors: work.authors,
+        description: match?.description ?? null,
+        genres: match?.genres.flat() ?? [],
+        audibleId: normalizeDiscoverAsin(match?.asin) ?? normalizeDiscoverAsin(work.audibleId),
+      };
+    });
+    const best = [...picks].sort(comparePicks).slice(0, MAX_FEEL_QUEUED_PICKS);
+    const others = best.map(({ title }): QueuedFeelBook => ({
+      title: title.title,
+      authors: title.authors,
+      description: title.description,
+      genres: [...new Set(title.genres.flat())],
+      audibleId: normalizeDiscoverAsin(title.asin),
+    }));
+    await this.feel.queue([...own, ...others]);
   }
 
   private async learnedEvents(
@@ -431,10 +795,17 @@ export class DiscoverBuilderService {
       if (!resolved && sourceAvailable && i < MAX_CURATED_LOOKUPS) {
         try {
           const work = item ?? { title: title.title, authors: title.authors, audibleId: null, seriesName: primarySeries(title)?.name ?? null };
-          resolved =
-            (await (this.titles.matchTitle
-              ? this.titles.matchTitle(work, domain)
-              : this.titles.matchSeed({ ...work, unit: -1, rank: i, weight: 0, lukewarm: true }, domain))) ?? undefined;
+          const match =
+            candidate.tier && this.titles.matchSeries
+              ? this.titles.matchSeries(work, domain)
+              : this.titles.matchTitle
+                ? this.titles.matchTitle(work, domain)
+                : this.titles.matchSeed({ ...work, unit: -1, rank: i, weight: 0, lukewarm: true }, domain);
+          resolved = (await match) ?? undefined;
+          if (candidate.tier && resolved) {
+            const original = new Set(identityKeys(title));
+            if (!identityKeys({ ...resolved, seriesName: primarySeries(resolved)?.name }).some((key) => original.has(key))) resolved = undefined;
+          }
           if (needsMatch && resolved && isShowable(resolved, languages) && allowed(resolved)) {
             const series = primarySeries(resolved);
             if (series?.asin && series.index !== FIRST_SERIES_INDEX) {
@@ -461,6 +832,7 @@ export class DiscoverBuilderService {
       const picked = resolved ?? title;
       const duplicate = find(picked);
       if (duplicate) {
+        if (candidate.tier && (!duplicate.tier || candidate.tier.weight > duplicate.tier.weight)) duplicate.tier = candidate.tier;
         duplicate.votes.push(...candidate.votes);
         duplicate.against.push(...candidate.against);
         continue;
@@ -546,15 +918,19 @@ export class DiscoverBuilderService {
       }
     }
     const firstBooks = new Map([...directlyOffered].filter(([asin]) => !positiveNeedsLookup.has(asin)));
-    for (const asin of positiveNeedsLookup) {
-      try {
-        const titles = await this.titles.firstInSeries(asin, domain);
+    for (const asins of chunk([...positiveNeedsLookup], FIRST_BOOK_LOOKUPS)) {
+      // Asked together, judged in order, so a source that stops answering still ends the build at the next group.
+      const answers = await Promise.allSettled(asins.map((asin) => this.titles.firstInSeries(asin, domain)));
+      for (const [index, answer] of answers.entries()) {
+        const asin = asins[index];
+        if (answer.status === 'rejected') {
+          skipLookup(answer.reason, skipped);
+          skipped.series.add(asin);
+          continue;
+        }
         skipped.unavailable = false;
-        const first = titles.filter((title) => isShowable(title, languages)).sort((a, b) => b.ratingCount - a.ratingCount)[0];
+        const first = answer.value.filter((title) => isShowable(title, languages)).sort((a, b) => b.ratingCount - a.ratingCount)[0];
         if (first) firstBooks.set(asin, first);
-      } catch (error) {
-        skipLookup(error, skipped);
-        skipped.series.add(asin);
       }
     }
     return firstBooks;

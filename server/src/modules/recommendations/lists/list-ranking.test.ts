@@ -82,4 +82,31 @@ describe('curated lists', () => {
     ]);
     expect(indexLists([trending]).mentions(book)).toMatchObject([{ list: 'hardcover:trending', weight: 0.5 }]);
   });
+
+  it('counts the other shown lists a row book is on, with Guardian round-ups of one year as one list', () => {
+    const other = { title: 'Other Book', authors: ['Ben Jones'], seriesName: null, seriesIndex: null };
+    const rows = listRows(
+      [
+        list('npr:2025:sff', { lane: 'sff', books: [book, other] }),
+        list('goodreads-choice:2025:fantasy', { source: 'goodreads_choice', year: 2025, books: [book] }),
+        list('goodreads-choice:2025:science_fiction', { source: 'goodreads_choice', year: 2025, books: [other] }),
+        list('guardian:a', { source: 'guardian', year: null, publishedAt: '2025-03-01T00:00:00Z', books: [book] }),
+        list('guardian:b', { source: 'guardian', year: null, publishedAt: '2025-07-01T00:00:00Z', books: [book] }),
+        list('goodreads-shelf:litrpg', { source: 'goodreads_shelf', books: [book] }),
+      ],
+      rawItem,
+    );
+    const npr = rows.find(({ id }) => id === 'list:npr-sff')!;
+    // Goodreads Choice and one Guardian year; the shelf and the second round-up add nothing.
+    expect(npr.items.map(({ title, reason }) => [title, reason])).toEqual([
+      [book.title, { kind: 'list', listTitle: 'npr:2025:sff', otherListCount: 2 }],
+      [other.title, { kind: 'list', listTitle: 'npr:2025:sff', otherListCount: 1 }],
+    ]);
+    // A row merged from two Choice categories names the row, not each category, and doesn't count its own lists.
+    const choice = rows.find(({ id }) => id === 'list:choice-sff')!;
+    expect(choice.items.map(({ reason }) => reason)).toEqual([
+      { kind: 'list', listTitle: 'Goodreads Choice 2025: Fantasy & sci-fi', otherListCount: 2 },
+      { kind: 'list', listTitle: 'Goodreads Choice 2025: Fantasy & sci-fi', otherListCount: 1 },
+    ]);
+  });
 });

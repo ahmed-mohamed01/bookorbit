@@ -168,7 +168,7 @@ describe('GuardianClient', () => {
 
   it('is on with a key from the environment', () => {
     vi.stubEnv('GUARDIAN_API_KEY', ` ${KEY} `);
-    expect(discoverListsConfig()).toEqual({ guardianApiKey: KEY });
+    expect(discoverListsConfig()).toMatchObject({ guardianApiKey: KEY });
     expect(client.enabled).toBe(true);
   });
 });

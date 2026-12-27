@@ -1,381 +1,878 @@
 <script setup lang="ts">
-import { useI18n } from 'vue-i18n'
-import { computed, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
-import { Loader2 } from '@lucide/vue'
+import { computed, nextTick, onDeactivated, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { ChevronLeft } from '@lucide/vue'
 import { useDocumentVisibility } from '@vueuse/core'
+import { useI18n } from 'vue-i18n'
+import { useRouter, type LocationQueryRaw, type RouteLocationRaw } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { Permission, type DiscoverAwardId, type DiscoverBrowseSettings, type DiscoverBrowseSource, type DiscoverItem } from '@bookorbit/types'
+import {
+  Permission,
+  type DiscoverAwardId,
+  type DiscoverBrowseSource,
+  type DiscoverItem,
+  type DiscoverLatestCard,
+  type DiscoverSection,
+} from '@bookorbit/types'
 import EmptyState from '@/components/EmptyState.vue'
 import LoadErrorPanel from '@/components/LoadErrorPanel.vue'
+import { Button } from '@/components/ui/button'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
-import { useLibraries } from '@/features/library/composables/useLibraries'
+import { useAuth } from '@/features/auth/composables/useAuth'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
-import { formatNumber } from '@/i18n/formatters'
-import { useDiscoverRatings } from '../composables/useDiscoverRatings'
-import { useDiscoverBrowse } from '../composables/useDiscoverBrowse'
-import { useDiscoverBrowseSections } from '../composables/useDiscoverBrowseSections'
-import { useDiscoverSession } from '../composables/discover-session'
-import { useDiscoverHistory, type DiscoverSelection } from '../composables/useDiscoverHistory'
-import { dismissBook } from '../composables/useDiscoverDismissals'
-import { useDiscoverRequests } from '../composables/useDiscoverRequests'
-import { canDismiss, requestableBooks } from '../lib/discover-books'
-import DiscoverRateStrip from '../components/DiscoverRateStrip.vue'
+import { useLibraries } from '@/features/library/composables/useLibraries'
 import DiscoverBrowseBar from '../components/DiscoverBrowseBar.vue'
+import DiscoverCard from '../components/DiscoverCard.vue'
+import DiscoverDestinationDialog from '../components/DiscoverDestinationDialog.vue'
 import DiscoverHeaderSection from '../components/DiscoverHeaderSection.vue'
 import DiscoverPager from '../components/DiscoverPager.vue'
 import DiscoverPanel from '../components/DiscoverPanel.vue'
-import DiscoverDestinationDialog from '../components/DiscoverDestinationDialog.vue'
+import DiscoverRateStrip from '../components/DiscoverRateStrip.vue'
+import DiscoverTodayCard from '../components/DiscoverTodayCard.vue'
+import DiscoverViewSwitch from '../components/DiscoverViewSwitch.vue'
+import { useDiscoverSession } from '../composables/discover-session'
+import { loadAwardCatalog } from '../composables/useDiscoverAward'
+import { positiveInteger, useDiscoverBrowse } from '../composables/useDiscoverBrowse'
+import { useDiscoverBrowseSections } from '../composables/useDiscoverBrowseSections'
+import { dismissBook, isDismissed } from '../composables/useDiscoverDismissals'
+import { useDiscoverHeader } from '../composables/useDiscoverHeader'
+import { useDiscoverHistory, type DiscoverSelection } from '../composables/useDiscoverHistory'
+import { useDiscoverListSearch } from '../composables/useDiscoverListSearch'
+import { useDiscoverLatest } from '../composables/useDiscoverLatest'
+import { useDiscoverRatings } from '../composables/useDiscoverRatings'
+import { useDiscoverRequests } from '../composables/useDiscoverRequests'
+import { useDiscoverSaved, useDiscoverSaveToggle } from '../composables/useDiscoverSaved'
+import { isDiscoverAwardId } from '../lib/discover-awards'
+import { fetchDiscoverHeader, fetchDiscoverLatestCard } from '../api/discover'
+import { useDiscoverRoute } from '../composables/useDiscoverRoute'
+import { requestableBooks } from '../lib/discover-books'
+import { feedView, TODAY_SECTION_ID, type DiscoverFeedView } from '../lib/discover-feed'
+import { cardRow, GROUPS, headerRow, matchesBook, mixedRows, searchRows, type DiscoverFeedRow } from '../lib/discover-rows'
+import { expectsToday, rememberToday } from '../lib/discover-today-hint'
 
 const { t } = useI18n()
+const route = useDiscoverRoute()
+const router = useRouter()
 const { hasPermission } = usePermissions()
+const { user } = useAuth()
 const session = useDiscoverSession()
-const browse = useDiscoverBrowse(session)
-const { response, settings, loading, error, fetchError, shownQuery, sort, q, refresh, setPage, setSort, setQuery } = browse
-const { snapshot, sections, headers, latestBook } = useDiscoverBrowseSections(browse, session)
-const { rateBooks, submit } = useDiscoverRatings(session, snapshot, () => t('recommendations.picks.skipFailed'))
-const { enabled, pending, busy, progress, requestBook, requestAll, prompt, saveDestinations, cancelDestinations } = useDiscoverRequests({
-  latestBook,
-  restricted: () => response.value?.restricted === true,
+const browse = useDiscoverBrowse(session, true)
+const { response, settings } = browse
+const allSourcesOff = computed(() => {
+  const answer = response.value
+  if (!answer?.offered.sources.length) return false
+  return answer.offered.sources.every(
+    (source) =>
+      answer.settings.sourcesOff.includes(source) ||
+      (source === 'awards' && answer.offered.awards.every((award) => answer.settings.awardsOff.includes(award))),
+  )
 })
+const { snapshot, headers, latestBook } = useDiscoverBrowseSections(browse, session)
+const latest = useDiscoverLatest()
+const { feed: latestFeed } = latest
+const header = useDiscoverHeader(session)
+const { rateBooks, submit } = useDiscoverRatings(session, snapshot, () => t('recommendations.picks.skipFailed'))
+const { enabled, pending, busy, requestBook, requestAll, progress, prompt, saveDestinations, cancelDestinations } = useDiscoverRequests({
+  latestBook,
+  restricted: () => session.value?.restricted.value === true,
+})
+const canManageSettings = computed(() => hasPermission(Permission.ManageMetadataConfig))
+const canRequest = computed(() => enabled.value && !session.value?.restricted.value)
+const { libraries, fetchLibraries } = useLibraries()
+onMounted(fetchLibraries)
 
-const { viewMode, portraitCoverSize, gridGap, tableDensity } = useDisplaySettings()
-const discoverMode = computed({
+const fullHeader = computed(() => route.name === 'recommendations-header' && route.params.id !== 'saved' && !latestId.value)
+const fullSaved = computed(() => route.name === 'recommendations-header' && route.params.id === 'saved')
+const latestId = computed(() => {
+  const id =
+    route.name === 'recommendations-header' && typeof route.params.id === 'string' && route.params.id.startsWith('latest:')
+      ? route.params.id.slice(7)
+      : route.query.card
+  return typeof id === 'string' ? id : null
+})
+const full = computed(() => fullHeader.value || fullSaved.value || !!latestId.value)
+const view = computed<DiscoverFeedView>(() => {
+  if (full.value && route.query.view === undefined) return fullSaved.value ? 'saved' : 'lists'
+  return feedView(route.query)
+})
+const onSaved = computed(() => view.value === 'saved' && !full.value)
+const savedPage = computed(() => positiveInteger(route.query.savedPage) ?? 1)
+const saved = useDiscoverSaved(() => onSaved.value || fullSaved.value, savedPage)
+const catalogueSaved = useDiscoverSaved(
+  () => view.value === 'lists',
+  () => 1,
+  false,
+)
+const savedFirstPage = useDiscoverSaved(
+  () => onSaved.value && savedPage.value > 1,
+  () => 1,
+)
+const { isSaved } = useDiscoverSaveToggle()
+const { viewMode, tableDensity, portraitCoverSize, gridGap } = useDisplaySettings()
+const mode = computed({
   get: () => (viewMode.value === 'table' ? 'list' : viewMode.value),
   set: (value) => {
     viewMode.value = value
   },
 })
-const { libraries, fetchLibraries } = useLibraries()
-const libraryId = computed(() => {
-  const id = browse.library.value
-  return libraries.value.some((library) => library.id === id) ? id : undefined
+
+const shell = useTemplateRef<HTMLElement>('shell')
+const scroller = useTemplateRef<HTMLElement>('scroller')
+const heading = useTemplateRef<HTMLElement>('heading')
+const picked = shallowRef<DiscoverSelection | null>(null)
+const feedName = computed(() => t(`recommendations.feed.view.${view.value}`))
+const group = computed(() => GROUPS.find((value) => value === route.query.group) ?? (isDiscoverAwardId(route.query.pick) ? 'awards' : 'all'))
+const award = computed(() =>
+  isDiscoverAwardId(route.query.award) ? route.query.award : isDiscoverAwardId(route.query.pick) ? route.query.pick : null,
+)
+const savedFilter = computed(() => (route.query.filter === 'books' || route.query.filter === 'lists' ? route.query.filter : 'all'))
+const filterValues = computed(() =>
+  full.value || view.value === 'for_you' ? [] : view.value === 'lists' ? ['all', ...GROUPS] : ['all', 'books', 'lists'],
+)
+const filter = computed(() => (view.value === 'lists' ? group.value : savedFilter.value))
+const localQuery = shallowRef(typeof route.query.q === 'string' ? route.query.q : '')
+const query = computed(() => (fullHeader.value ? header.q.value : localQuery.value))
+const listSearch = useDiscoverListSearch(
+  latestId,
+  query,
+  computed(() => latest.card.value?.pageCount ?? 0),
+)
+const placeholder = computed(() => t(`recommendations.v14.search.${full.value ? 'list' : view.value}`))
+const expectToday = computed(() => expectsToday(user.value?.id))
+
+function tabLocation(next: DiscoverFeedView): RouteLocationRaw {
+  return { name: 'recommendations', query: { library: route.query.library, ...(next !== 'for_you' ? { view: next } : {}) } }
+}
+function showView(next: DiscoverFeedView) {
+  if (next !== view.value || full.value) void router.push(tabLocation(next))
+}
+function changeFilter(value: string) {
+  const query: LocationQueryRaw = { ...route.query }
+  if (view.value === 'lists') {
+    query.group = value === 'all' ? undefined : value
+    delete query.award
+    delete query.pick
+  } else query.filter = value === 'all' ? undefined : value
+  delete query.page
+  void router.replace({ query })
+  if (scroller.value) scroller.value.scrollTop = 0
+}
+function changeAward(value: DiscoverAwardId | null) {
+  void router.replace({ query: { ...route.query, award: value ?? undefined, pick: undefined, page: undefined } })
+  if (scroller.value) scroller.value.scrollTop = 0
+}
+function clearAward() {
+  changeAward(null)
+}
+function setSearch(value: string) {
+  if (fullHeader.value) header.setQuery(value)
+  else if (!full.value && view.value === 'lists') {
+    localQuery.value = value
+    browse.setQuery(value)
+  } else {
+    localQuery.value = value
+    void router.replace({ query: { ...route.query, q: value || undefined } })
+  }
+  if (scroller.value) scroller.value.scrollTop = 0
+}
+function back(event: MouseEvent) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  const previous = router.options.history.state.back
+  if (route.query.from === 'feed' && typeof previous === 'string' && router.resolve(previous).name === 'recommendations') router.back()
+  else void router.replace(returnLocation.value)
+}
+const returnLocation = computed(() => {
+  const previous = typeof route.query.returnTo === 'string' ? router.resolve(route.query.returnTo) : null
+  return previous?.name === 'recommendations' ? previous.fullPath : tabLocation(view.value)
 })
-onMounted(fetchLibraries)
+function showAll(row: DiscoverFeedRow): RouteLocationRaw {
+  const query = { view: view.value, from: 'feed', returnTo: route.fullPath, library: route.query.library }
+  return row.card && !row.header
+    ? { name: 'recommendations-header', params: { id: `latest:${row.card.id}` }, query }
+    : { name: 'recommendations-header', params: { id: row.id }, query }
+}
+function handleCataloguePage(value: number) {
+  void browse.setPage(value)
+  if (scroller.value) scroller.value.scrollTop = 0
+}
+function handleHeaderPage(value: number) {
+  header.setPage(value)
+  if (scroller.value) scroller.value.scrollTop = 0
+}
+function handleLatestPage(value: number) {
+  void router.replace({ query: { ...route.query, cardPage: value > 1 ? String(value) : undefined } })
+  if (scroller.value) scroller.value.scrollTop = 0
+}
+function handleSavedPage(value: number) {
+  void router.replace({ query: { ...route.query, savedPage: value > 1 ? String(value) : undefined } })
+  if (scroller.value) scroller.value.scrollTop = 0
+}
+
+const visible = (book: DiscoverItem) => !isDismissed(session.value?.dismissals.value, book)
+const showBooks = (books: DiscoverItem[]) => books.filter(visible).map(latestBook)
+const cards = computed(() => [...(latestFeed.value?.cards ?? []), ...(latestFeed.value?.opened ?? [])])
+const personalRows = computed(() => {
+  const pinned = new Set(response.value?.pinned.map(({ id }) => id))
+  return headers.value
+    .filter(({ id, source }) => (source === 'for_you' || source === 'top_picks') && pinned.has(id))
+    .map((header) => headerRow(header, response.value?.generatedAt ?? undefined))
+})
+const latestRows = computed(() =>
+  cards.value.map((card) => {
+    const row = cardRow(card, view.value !== 'for_you')
+    return { ...row, items: showBooks(row.items) }
+  }),
+)
+const firstCataloguePage = computed(() => browse.page.value === 1 && response.value?.page === 1)
+const catalogueRows = computed(() =>
+  headers.value
+    .filter(({ kind, id }) => kind === 'award' || (kind === 'list' && id !== 'guardian:latest'))
+    .map((header) => {
+      const row = headerRow(header)
+      const stored = cards.value.find(({ id }) => id === row.saveTarget?.id)
+      const saved = catalogueSaved.answer.value?.lists?.find(({ id }) => id === row.saveTarget?.id)
+      return stored
+        ? { ...row, card: stored, matched: row.header?.kind === 'award' ? undefined : stored.matched }
+        : saved
+          ? { ...row, saveTarget: saved }
+          : row
+    }),
+)
+const awardNames = computed(() => {
+  const names = new Map<DiscoverAwardId, string>()
+  for (const entry of session.value?.awards.catalog.value ?? []) {
+    if (response.value?.offered.awards.includes(entry.id)) names.set(entry.id, entry.title)
+  }
+  for (const id of response.value?.offered.awards ?? []) {
+    if (!names.has(id)) names.set(id, t(`recommendations.browse.awards.${id}`))
+  }
+  return [...names].filter(([id]) => !settings.value?.sourcesOff.includes('awards') && !settings.value?.awardsOff.includes(id))
+})
+const groupedRows = computed(() => {
+  const presented = new Set(catalogueRows.value.flatMap(({ header, saveTarget }) => (header?.kind === 'award' && saveTarget ? [saveTarget.id] : [])))
+  const ranked = new Set(latestRows.value.map(({ id }) => id))
+  return GROUPS.filter((name) => group.value === 'all' || group.value === name)
+    .map((name) => {
+      const lists = (firstCataloguePage.value ? latestRows.value : [])
+        .filter((row) => row.card?.group === name && !presented.has(row.id))
+        .map((row) => ({ ...row, about: session.value?.awards.catalog.value?.find(({ id }) => id === row.card?.awardId)?.about?.summary }))
+      const catalogue = catalogueRows.value.filter(({ header, saveTarget }) => {
+        if (name === 'awards') return header?.kind === 'award'
+        if (!saveTarget || (firstCataloguePage.value && ranked.has(saveTarget.id)) || header?.kind !== 'list') return false
+        return (header.source === 'hardcover' || header.source === 'goodreads' ? 'readers' : 'critics') === name
+      })
+      const rows = [...catalogue, ...searchRows(lists, query.value, true)]
+      return {
+        name,
+        rows: rows.filter((row) => name !== 'awards' || !award.value || (row.card?.awardId ?? row.header?.awardId) === award.value),
+      }
+    })
+    .filter(({ rows }) => rows.length)
+})
+
+const savedBooks = computed<DiscoverFeedRow>(() => ({
+  id: 'saved',
+  title: t('recommendations.saved.books'),
+  items: showBooks(saved.answer.value?.books ?? []).filter(isSaved),
+  total: saved.answer.value?.books.length ?? 0,
+}))
+const sourceKey: Partial<Record<DiscoverLatestCard['source'], DiscoverBrowseSource>> = {
+  made_for_you: 'for_you',
+  npr: 'npr',
+  guardian: 'guardian',
+  hardcover: 'hardcover',
+  goodreads_choice: 'goodreads',
+  award: 'awards',
+  book_clubs: 'book_clubs',
+}
+function cardEnabled(card: DiscoverLatestCard) {
+  const key = sourceKey[card.source]
+  return (!key || !settings.value?.sourcesOff.includes(key)) && (!card.awardId || !settings.value?.awardsOff.includes(card.awardId))
+}
+const savedRows = computed(() => {
+  const lists = ((savedPage.value > 1 ? savedFirstPage.answer.value : saved.answer.value)?.lists ?? [])
+    .filter((card) => isSaved(card) && cardEnabled(card))
+    .map((card) => ({ ...cardRow({ ...card, books: showBooks(card.books ?? []) }), allowSavedPersonal: true }))
+  return searchRows(
+    [...(savedFilter.value !== 'lists' && savedBooks.value.items.length ? [savedBooks.value] : []), ...(savedFilter.value !== 'books' ? lists : [])],
+    query.value,
+    true,
+  )
+})
+const personalPick = computed(() => {
+  const book = snapshot.value?.today?.item
+  return book && visible(book) ? latestBook(book) : null
+})
+const listsPick = computed(() => {
+  const pick = latestFeed.value?.pick
+  if (!pick || !visible(pick.item)) return null
+  const card = cards.value.find(({ id }) => id === pick.cardId)
+  const item = latestBook(pick.item)
+  if (!card) return null
+  return { item, title: card.title }
+})
+const hero = computed(() => (view.value === 'for_you' ? personalPick.value : view.value === 'lists' ? listsPick.value?.item : null))
+const showHero = computed(
+  () =>
+    !full.value &&
+    !query.value.trim() &&
+    (view.value !== 'lists' || (group.value === 'all' && firstCataloguePage.value && browse.catalogueReady.value)) &&
+    (!!hero.value || (view.value === 'for_you' && !response.value && expectToday.value)),
+)
+const readyForYou = computed(() => browse.catalogueReady.value && response.value?.page === 1 && (!!latestFeed.value || latest.error.value))
+// Mixed once per change of rows, so typing a search only filters.
+const mixedForYou = computed(() =>
+  mixedRows(
+    personalRows.value
+      .map((row) => {
+        const items = row.items.filter(({ workKey }) => workKey !== personalPick.value?.workKey)
+        return { ...row, items, total: Math.max(items.length, row.total - (row.items.length - items.length)) }
+      })
+      .filter(({ items }) => items.length),
+    latestRows.value,
+  ),
+)
+const forYouRows = computed(() => searchRows(mixedForYou.value, query.value, false))
+
+const fullRow = computed(() => {
+  if (fullHeader.value) {
+    const result = header.response.value?.header
+    if (!result) return null
+    const row = headerRow({ ...result, items: result.items.filter(visible).map(header.latestBook) })
+    const card = cards.value.find(({ id }) => id === row.saveTarget?.id)
+    const saved = catalogueSaved.answer.value?.lists?.find(({ id }) => id === row.saveTarget?.id)
+    return card ? { ...row, card, matched: row.header?.kind === 'award' ? undefined : card.matched } : saved ? { ...row, saveTarget: saved } : row
+  }
+  if (fullSaved.value && !saved.answer.value) return null
+  if (fullSaved.value) return { ...savedBooks.value, items: searchRows([savedBooks.value], query.value, false)[0]?.items ?? [] }
+  const page = latest.card.value
+  if (!page) return null
+  const forYou = view.value === 'for_you'
+  const books = showBooks(listSearch.results.value ?? latest.items.value)
+  const row = cardRow({ ...page.card, books }, !forYou)
+  return { ...row, allowSavedPersonal: view.value === 'saved' || isSaved(page.card), items: searchRows([row], query.value, false)[0]?.items ?? [] }
+})
+const rows = computed(() => (view.value === 'for_you' ? forYouRows.value : savedRows.value))
+const ready = computed(() =>
+  full.value
+    ? !!fullRow.value
+    : view.value === 'for_you'
+      ? readyForYou.value
+      : view.value === 'lists'
+        ? browse.catalogueReady.value && (!firstCataloguePage.value || !!latestFeed.value)
+        : !!saved.answer.value,
+)
+const failed = computed(() =>
+  full.value
+    ? fullHeader.value
+      ? header.state.value === 'error' && !header.response.value?.header.items.length
+      : fullSaved.value
+        ? saved.error.value
+        : latest.cardState.value === 'error'
+    : view.value === 'for_you'
+      ? (browse.fetchError.value && !browse.catalogueReady.value) || (browse.error.value && !response.value)
+      : view.value === 'lists'
+        ? (browse.fetchError.value && !browse.catalogueReady.value) || (firstCataloguePage.value && latest.error.value && !latestFeed.value)
+        : saved.error.value,
+)
+const missing = computed(
+  () => full.value && (fullHeader.value ? header.state.value === 'not-found' : latestId.value && latest.cardState.value === 'not-found'),
+)
+const notice = computed(() => {
+  if (!snapshot.value || view.value !== 'for_you' || full.value || query.value || settings.value?.sourcesOff.includes('for_you')) return null
+  if (snapshot.value.restricted) return 'restricted'
+  return snapshot.value.personal === 'ready' ? null : snapshot.value.personal
+})
+const empty = computed(() => (full.value ? !fullRow.value?.items.length : view.value === 'lists' ? !groupedRows.value.length : !rows.value.length))
 
 watch(
-  response,
-  (answer) => {
-    if (answer && session.value) session.value.restricted.value = answer.restricted
+  [latestId, () => positiveInteger(route.query.cardPage) ?? 1, session],
+  ([id, page, owner]) => {
+    if (id && owner) void latest.open(id, page)
+    else latest.close()
   },
-  { immediate: true, flush: 'sync' },
+  { immediate: true },
 )
-watch(fetchError, (failed) => {
-  if (failed && response.value) toast.error(t('recommendations.loadError'))
+watch(
+  [view, full, session, () => route.active],
+  ([tab, expanded, owner, active]) => {
+    if (!active) return
+    if (owner && tab !== 'saved' && !expanded) latest.ensure()
+    if (owner && tab === 'lists' && !owner.awards.catalog.value) void loadAwardCatalog(owner).catch(() => undefined)
+  },
+  { immediate: true },
+)
+watch([() => route.name, view], () => {
+  localQuery.value = typeof route.query.q === 'string' ? route.query.q : ''
 })
-
-const canRequest = computed(() => enabled.value && !response.value?.restricted)
-const allSourcesOff = computed(() => {
-  if (!response.value) return false
-  const { sourcesOff, awardsOff } = response.value.settings
-  const { sources, awards } = response.value.offered
-  return (
-    sources.length > 0 &&
-    sources.every((source) => sourcesOff.includes(source) || (source === 'awards' && awards.every((award) => awardsOff.includes(award))))
-  )
+// A new build ranks the lists again too.
+watch(
+  () => response.value?.generatedAt,
+  (built, before) => {
+    if (built && before !== undefined) latest.refresh()
+  },
+)
+watch(
+  [response, latestFeed],
+  ([answer, feed]) => {
+    const source = answer ?? feed
+    if (session.value && source) session.value.restricted.value = source.restricted
+    if (answer) rememberToday(user.value?.id, !!answer.today)
+  },
+  { immediate: true },
+)
+watch(header.state, (state) => {
+  if (state === 'error' && header.response.value?.header.items.length) toast.error(t('recommendations.loadError'))
+})
+watch(browse.fetchError, (value) => {
+  if (value && response.value) toast.error(t('recommendations.loadError'))
 })
 
 const visibility = useDocumentVisibility()
 let polls = 0
-watch(
-  session,
-  () => {
-    polls = 0
-  },
-  { flush: 'sync' },
-)
-watch([response, loading, visibility], ([answer, active, state], _, onCleanup) => {
-  if (answer?.personal !== 'building' || answer.page !== 1 || shownQuery.value || allSourcesOff.value || active || state !== 'visible' || polls >= 12)
-    return
+watch(session, () => {
+  polls = 0
+})
+// A hidden feed or a list page has nothing to refresh, so only a feed on screen polls.
+watch([response, browse.loading, visibility, browse.canBrowse], ([answer, loading, state, browsing], _, onCleanup) => {
+  if (!browsing || answer?.personal !== 'building' || loading || state !== 'visible' || polls >= 12) return
   const timer = setTimeout(() => {
     polls += 1
-    refresh()
+    browse.refresh()
+    latest.refresh()
   }, 15_000)
   onCleanup(() => clearTimeout(timer))
 })
 
-async function notifySave(save: Promise<boolean>) {
-  const current = session.value
-  if (!(await save) && current === session.value) toast.error(t('recommendations.browse.saveError'))
+async function updateSettings(save: Promise<boolean>) {
+  if (await save) {
+    latest.reloadAfterUnhide()
+    if (onSaved.value || fullSaved.value) saved.refresh()
+    if (fullHeader.value) header.refresh()
+  } else toast.error(t('recommendations.browse.saveError'))
 }
-
-function handleSource(source: DiscoverBrowseSource) {
-  return notifySave(browse.toggleSource(source))
+function handleSource(value: DiscoverBrowseSource) {
+  void updateSettings(browse.toggleSource(value))
 }
-
-function handleAward(award: DiscoverAwardId) {
-  return notifySave(browse.toggleAward(award))
+function handleAward(value: DiscoverAwardId) {
+  void updateSettings(browse.toggleAward(value))
 }
-
-function handlePageSize(size: DiscoverBrowseSettings['pageSize']) {
-  return notifySave(browse.setPageSize(size))
+function enableSources() {
+  void updateSettings(browse.showAllSources())
 }
-
-function handleLibrary(id: number | null) {
-  return notifySave(browse.setLibrary(id))
-}
-
-function handleShowAllSources() {
-  return notifySave(browse.showAllSources())
-}
-
 function clearSearch() {
-  setQuery('')
+  setSearch('')
+}
+function handleLibrary(value: number | null) {
+  void updateSettings(browse.setLibrary(value))
+}
+function refreshAfterUnhide() {
+  browse.reloadAfterUnhide()
+  latest.reloadAfterUnhide()
+  if (onSaved.value || fullSaved.value) saved.refresh()
+  if (fullHeader.value) header.refresh()
+}
+function retry() {
+  if (full.value) {
+    if (fullHeader.value) header.refresh()
+    else if (fullSaved.value) saved.refresh()
+    else latest.retry()
+  } else if (onSaved.value) saved.refresh()
+  else {
+    browse.reloadAfterUnhide()
+    latest.refresh()
+  }
 }
 
-const canManageProviders = computed(() => hasPermission(Permission.ManageMetadataConfig))
-const notice = computed(() => {
-  if (!snapshot.value) return null
-  const { restricted, personal } = snapshot.value
-  if (restricted) return 'restricted'
-  if (shownQuery.value || response.value?.page !== 1 || response.value?.settings.sourcesOff.includes('for_you')) return null
-  return personal === 'ready' ? null : personal
+const loadingBatch = shallowRef(false)
+const requestSection = computed<DiscoverSection | null>(() => {
+  const row = fullRow.value
+  return row ? { id: row.id, title: row.title, kind: 'list', items: row.items } : null
 })
-const progressLabel = computed(() =>
-  progress.value && canRequest.value
-    ? t('recommendations.requestProgress', { index: formatNumber(progress.value.index), total: formatNumber(progress.value.total) })
-    : '',
+const canRequestAll = computed(
+  () =>
+    canRequest.value &&
+    !fullSaved.value &&
+    !!requestSection.value &&
+    (!!requestableBooks(requestSection.value).length ||
+      (!query.value.trim() && Math.max(header.response.value?.pageCount ?? 1, latest.card.value?.pageCount ?? 1) > 1)),
 )
+const progressLabel = computed(() => (progress.value ? t('recommendations.requestProgress', progress.value) : ''))
 
-const heading = useTemplateRef<HTMLElement>('heading')
-const page = useTemplateRef<HTMLElement>('page')
-const scroller = useTemplateRef<HTMLElement>('scroller')
-
-function handlePage(value: number) {
-  if (value === response.value?.page) return
-  void setPage(value)
-}
-
-watch(
-  browse.shownKey,
-  (key, previous) => {
-    if (key && previous && scroller.value) scroller.value.scrollTop = 0
-  },
-  { flush: 'post' },
-)
-const picked = shallowRef<DiscoverSelection | null>(null)
-const selectedSection = computed(() => sections.value.find(({ id }) => id === picked.value?.sectionId) ?? null)
-const selectedTotal = computed(() => headers.value.find(({ id }) => id === picked.value?.sectionId)?.total)
-const detail = computed(() => selectedSection.value?.items.find(({ workKey }) => workKey === picked.value?.workKey) ?? null)
-const confirming = shallowRef(false)
-const count = computed(() => (selectedSection.value ? requestableBooks(selectedSection.value).length : 0))
-
-let opener: HTMLElement | null = null
+const toConfirm = shallowRef<DiscoverSection | null>(null)
+const confirmCount = computed(() => (toConfirm.value ? requestableBooks(toConfirm.value).length : 0))
 let confirmOpener: HTMLElement | null = null
-
-useDiscoverHistory(
-  page,
-  picked,
-  (trigger) => {
-    opener = trigger
-  },
-  scroller,
-)
-
-function closePanel() {
-  picked.value = null
-  confirming.value = false
+function cancelRequestAll() {
+  toConfirm.value = null
 }
-
-function restoreFocus() {
-  if (picked.value) return
-  if (opener?.isConnected) opener.focus()
-  else heading.value?.focus()
-  opener = null
-}
-
-function openRow(id: string, trigger: HTMLElement) {
-  opener = trigger
-  picked.value = { sectionId: id, fromRow: true }
-}
-
-function openBook(id: string, book: DiscoverItem, trigger: HTMLElement) {
-  opener = trigger
-  picked.value = { sectionId: id, workKey: book.workKey, fromRow: false }
-}
-
-function openRowBook(book: DiscoverItem) {
-  if (picked.value) picked.value = { ...picked.value, workKey: book.workKey }
-}
-
-function backToRow() {
-  if (picked.value) picked.value = { sectionId: picked.value.sectionId, fromRow: true }
-}
-
-function handleDismiss(book: DiscoverItem) {
-  if (!session.value || !snapshot.value || !selectedSection.value || !canDismiss(selectedSection.value, book)) return
-  const previous = snapshot.value
-  closePanel()
-  void dismissBook(session.value, book, previous)
-}
-
-function askToRequestAll(trigger: HTMLElement | null) {
-  if (!canRequest.value || busy.value || !count.value) return
-  confirmOpener = trigger
-  confirming.value = true
-}
-
-function cancelConfirm() {
-  confirming.value = false
-}
-
 function confirmRequestAll() {
-  cancelConfirm()
-  if (selectedSection.value && count.value) void requestAll(selectedSection.value)
+  const section = toConfirm.value
+  cancelRequestAll()
+  if (section) void requestAll(section)
 }
-
 function restoreConfirmFocus(event: Event) {
   event.preventDefault()
   if (prompt.value) return
-  const trigger = confirmOpener
-  if (trigger?.isConnected && !trigger.matches(':disabled')) trigger.focus()
-  else document.querySelector<HTMLElement>('[data-slot="sheet-content"] h2')?.focus()
+  if (confirmOpener?.isConnected && !confirmOpener.matches(':disabled')) confirmOpener.focus({ preventScroll: true })
+  else heading.value?.focus({ preventScroll: true })
   confirmOpener = null
 }
+watch([session, () => route.fullPath, canRequest], cancelRequestAll)
 
-watch(session, closePanel)
-watch(canRequest, (allowed) => {
-  if (!allowed) cancelConfirm()
+/** Gathers every page of the list first, so the question names how many books would be requested. */
+async function handleRequestAll(event: MouseEvent) {
+  const section = requestSection.value
+  const owner = session.value
+  const location = route.fullPath
+  if (!section || !owner || loadingBatch.value || busy.value) return
+  confirmOpener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  loadingBatch.value = true
+  try {
+    const items = new Map(section.items.map((book) => [book.workKey, book]))
+    const searching = query.value.trim()
+    const latestCard = latestId.value
+    const headerId = fullHeader.value && typeof route.params.id === 'string' ? route.params.id : null
+    const pages = latestCard ? latest.card.value?.pageCount : headerId ? header.response.value?.pageCount : 1
+    for (let page = 1; page <= (pages ?? 1) && (pages ?? 1) > 1; page++) {
+      if (!route.active || owner !== session.value || location !== route.fullPath) return
+      const result = latestCard
+        ? await fetchDiscoverLatestCard(latestCard, page)
+        : headerId
+          ? await fetchDiscoverHeader(headerId, { page, q: query.value })
+          : null
+      if (!result) return
+      // With a search active only the books it finds are requested, never the rest of the list.
+      for (const book of 'header' in result ? result.header.items : [...result.best, ...result.rest]) {
+        if (visible(book) && (!searching || matchesBook(book, searching))) items.set(book.workKey, latestBook(book))
+      }
+    }
+    const gathered = { ...section, items: [...items.values()] }
+    if (route.active && owner === session.value && location === route.fullPath && requestableBooks(gathered).length) toConfirm.value = gathered
+  } catch {
+    if (owner === session.value) toast.error(t('recommendations.loadError'))
+  } finally {
+    loadingBatch.value = false
+  }
+}
+
+const selected = shallowRef<{ row: DiscoverSection; book: DiscoverItem } | null>(null)
+const detail = computed(() => selected.value && latestBook(selected.value.book))
+let opener: HTMLElement | null = null
+useDiscoverHistory(
+  shell,
+  picked,
+  (trigger) => {
+    opener = trigger
+    if (trigger) trigger.click()
+  },
+  scroller,
+  ready,
+)
+
+function openBook(id: string, book: DiscoverItem, trigger: HTMLElement) {
+  const row =
+    fullRow.value?.id === id ? fullRow.value : [...rows.value, ...groupedRows.value.flatMap(({ rows }) => rows)].find((row) => row.id === id)
+  selected.value = { row: { id, kind: row?.personal ? 'for_you' : 'list', title: row?.title ?? book.title, items: row?.items ?? [book] }, book }
+  picked.value = { sectionId: id, workKey: book.workKey }
+  opener = trigger
+}
+function openHero(book: DiscoverItem, trigger: HTMLElement) {
+  openBook(TODAY_SECTION_ID, book, trigger)
+}
+function closePanel() {
+  selected.value = null
+  picked.value = null
+}
+function restoreFocus() {
+  if (opener?.isConnected) opener.focus({ preventScroll: true })
+  else heading.value?.focus({ preventScroll: true })
+  opener = null
+}
+function hideBook(book: DiscoverItem) {
+  closePanel()
+  if (session.value) void dismissBook(session.value, book, snapshot.value ?? undefined)
+}
+watch([session, view, full], closePanel)
+// Discover is kept alive, and an open sheet or question would stay on top of the page the reader went to. Its history
+// entry keeps the sheet, so Back opens it again.
+onDeactivated(() => {
+  closePanel()
+  cancelRequestAll()
 })
-watch([selectedSection, detail], ([section, book]) => {
-  if (!picked.value) return
-  if (!section || (!book && !picked.value.fromRow)) closePanel()
-  else if (!book && picked.value.workKey) backToRow()
-})
+watch(
+  full,
+  async (expanded) => {
+    if (!expanded) return
+    await nextTick()
+    shell.value?.querySelector<HTMLElement>('[data-discover-list-back]')?.focus({ preventScroll: true })
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
-  <div ref="page" class="flex h-full min-w-0 flex-col">
+  <div ref="shell" class="flex h-full min-w-0 flex-col">
     <div ref="heading" tabindex="-1" class="shrink-0 outline-none">
       <DiscoverBrowseBar
-        v-model:view-mode="discoverMode"
-        v-model:cover-size="portraitCoverSize"
-        v-model:grid-gap="gridGap"
-        v-model:row-density="tableDensity"
-        :q="q"
-        :sort="sort"
+        v-model:view-mode="mode"
+        :q="query"
+        :placeholder="placeholder"
         :offered="response?.offered"
         :settings="settings"
+        :library-id="browse.library.value"
         :libraries="libraries"
-        :library-id="libraryId"
-        :scroll-container="scroller"
-        class="mb-0!"
-        @search="setQuery"
-        @sort="setSort"
+        @search="setSearch"
         @toggle-source="handleSource"
         @toggle-award="handleAward"
-        @page-size="handlePageSize"
+        :show-settings="canManageSettings"
         @library="handleLibrary"
-      />
+        @hidden-changed="refreshAfterUnhide"
+      >
+        <template #tabs><DiscoverViewSwitch :view="view" @change="showView" /></template>
+        <template v-if="filterValues.length" #filters>
+          <div role="group" :aria-label="t('recommendations.v14.filter')" class="flex min-w-max items-center gap-0.5">
+            <button
+              v-for="value in filterValues"
+              :key="value"
+              type="button"
+              :aria-pressed="filter === value"
+              class="min-h-8 cursor-pointer rounded-md px-2 text-xs whitespace-nowrap text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted aria-pressed:font-semibold aria-pressed:text-foreground max-[699px]:min-h-11"
+              @click="changeFilter(value)"
+            >
+              {{ t(`recommendations.v14.groups.${value}`) }}
+            </button>
+          </div>
+        </template>
+      </DiscoverBrowseBar>
     </div>
 
-    <div ref="scroller" data-discover-scroll class="@container/page min-h-0 flex-1 overflow-y-auto pt-3 pe-2 pb-8">
-      <p v-if="!picked" role="status" class="mb-3 text-sm text-muted-foreground" :class="{ 'sr-only': !progressLabel }">{{ progressLabel }}</p>
-      <LoadErrorPanel
-        v-if="error && !response"
-        :message="t('recommendations.loadError')"
-        class="[@media(pointer:coarse)]:[&_button]:min-h-11"
-        @retry="refresh"
+    <main ref="scroller" data-discover-scroll class="@container/page min-h-0 flex-1 space-y-7 overflow-y-auto pe-1 pb-8 [scrollbar-gutter:stable]">
+      <RouterLink v-if="full" :to="returnLocation" custom v-slot="{ href }">
+        <a
+          :href="href"
+          data-discover-list-back
+          class="-mb-4 inline-flex min-h-11 items-center gap-1 rounded-md pe-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          @click="back"
+        >
+          <ChevronLeft :size="16" aria-hidden="true" />
+          {{ t('recommendations.v14.back', { tab: feedName }) }}
+        </a>
+      </RouterLink>
+      <DiscoverTodayCard
+        v-if="showHero"
+        :book="hero"
+        :list-title="view === 'lists' ? listsPick?.title : undefined"
+        :can-request="canRequest"
+        :busy="busy"
+        :pending="pending"
+        @detail="openHero"
+        @request="requestBook"
+        @dismiss="hideBook"
       />
       <div
-        v-else-if="!response"
-        role="status"
-        class="flex items-center gap-2 rounded-md border border-border bg-card/60 p-5 text-sm text-muted-foreground"
+        v-if="!full && view === 'lists' && group === 'awards' && awardNames.length"
+        class="flex flex-wrap gap-2"
+        role="group"
+        :aria-label="t('recommendations.v14.groups.awards')"
       >
-        <Loader2 :size="16" class="motion-safe:animate-spin" aria-hidden="true" />{{ t('recommendations.loading') }}
+        <Button
+          type="button"
+          variant="outline"
+          :aria-pressed="!award"
+          class="h-auto min-h-11 px-3 text-xs font-normal aria-pressed:border-primary aria-pressed:text-primary"
+          @click="clearAward"
+        >
+          {{ t('recommendations.v14.allAwards') }}
+        </Button>
+        <Button
+          v-for="[id, name] in awardNames"
+          :key="id"
+          type="button"
+          variant="outline"
+          :aria-pressed="award === id"
+          class="h-auto min-h-11 px-3 text-xs font-normal aria-pressed:border-primary aria-pressed:text-primary"
+          @click="changeAward(id)"
+        >
+          {{ name }}
+        </Button>
       </div>
-      <div v-else class="space-y-5" :aria-busy="loading">
-        <EmptyState v-if="allSourcesOff" icon="compass" :title="t('recommendations.browse.allSourcesOff')">
-          <template #actions>
-            <button type="button" class="rounded-md border border-input px-3 py-2 text-sm font-medium hover:bg-muted" @click="handleShowAllSources">
-              {{ t('recommendations.browse.showAllSources') }}
-            </button>
+      <LoadErrorPanel v-if="failed" :message="t('recommendations.loadError')" @retry="retry" />
+      <EmptyState v-else-if="missing" icon="compass" :title="t('recommendations.browse.listNotFound')" role="alert" />
+      <EmptyState v-else-if="allSourcesOff && !full && view === 'for_you'" icon="compass" :title="t('recommendations.browse.allSourcesOff')">
+        <template #actions
+          ><button type="button" class="min-h-11 rounded-md border border-border px-3 text-sm hover:bg-muted" @click="enableSources">
+            {{ t('recommendations.browse.showAllSources') }}
+          </button></template
+        >
+      </EmptyState>
+      <div v-else-if="!ready && session" role="status" class="space-y-7">
+        <span class="sr-only">{{ t('recommendations.loading') }}</span>
+        <div v-for="index in 2" :key="index" aria-hidden="true">
+          <span class="mb-3 block h-4 w-40 rounded bg-muted" />
+          <div class="flex overflow-hidden" :style="{ gap: `${gridGap}px` }">
+            <DiscoverCard
+              v-for="slot in 8"
+              :key="slot"
+              square
+              :style="{ width: `${portraitCoverSize}px` }"
+              :can-request="false"
+              :busy="false"
+              :pending="null"
+            />
+          </div>
+        </div>
+      </div>
+      <template v-else-if="ready">
+        <EmptyState
+          v-if="notice"
+          icon="compass"
+          :title="t(`recommendations.states.${notice}.title`)"
+          :hint="t(`recommendations.states.${notice}.hint`)"
+        >
+          <template v-if="notice === 'source_off' && canManageSettings" #actions>
+            <RouterLink
+              :to="{ name: 'settings-metadata-providers' }"
+              class="inline-flex min-h-11 items-center rounded-md border border-input px-4 text-sm hover:bg-muted"
+              >{{ t('recommendations.providerSettings') }}</RouterLink
+            >
           </template>
         </EmptyState>
-        <EmptyState v-else-if="shownQuery && !headers.length" icon="compass" :title="t('recommendations.browse.searchEmpty', { query: shownQuery })">
-          <template #actions>
-            <button type="button" class="rounded-md border border-input px-3 py-2 text-sm font-medium hover:bg-muted" @click="clearSearch">
+        <EmptyState
+          v-if="empty && !notice && !listSearch.loading.value && !listSearch.error.value"
+          icon="compass"
+          :title="
+            query.trim() ? t('recommendations.browse.searchEmpty', { query }) : t(onSaved ? 'recommendations.saved.empty' : 'recommendations.empty')
+          "
+        >
+          <template v-if="query.trim()" #actions
+            ><button type="button" class="min-h-11 rounded-md border border-border px-3 text-sm hover:bg-muted" @click="clearSearch">
               {{ t('recommendations.browse.clearSearch') }}
-            </button>
-          </template>
-        </EmptyState>
-        <template v-else>
-          <EmptyState
-            v-if="notice"
-            icon="compass"
-            :title="t(`recommendations.states.${notice}.title`)"
-            :hint="t(`recommendations.states.${notice}.hint`)"
-            :role="notice === 'building' ? 'status' : undefined"
+            </button></template
           >
-            <template v-if="notice === 'source_off' && canManageProviders" #actions>
-              <RouterLink
-                :to="{ name: 'settings-metadata-providers' }"
-                class="inline-flex min-h-11 items-center rounded-md border border-input px-4 text-sm font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              >
-                {{ t('recommendations.providerSettings') }}
-              </RouterLink>
-            </template>
-          </EmptyState>
-          <EmptyState v-else-if="!headers.length && !rateBooks.length" icon="compass" :title="t('recommendations.empty')" />
-
-          <DiscoverRateStrip v-if="rateBooks.length" :books="rateBooks" @submit="submit" />
-
+        </EmptyState>
+        <template v-if="full">
           <DiscoverHeaderSection
-            v-for="(header, index) in headers"
-            :key="header.id"
-            :header="header"
-            :view-mode="discoverMode"
-            :cover-size="portraitCoverSize"
-            :grid-gap="gridGap"
+            v-if="fullRow"
+            :row="fullRow"
+            :view-mode="mode"
             :row-density="tableDensity"
-            :eager="index === 0"
             :can-request="canRequest"
             :busy="busy"
             :pending="pending"
-            @row="openRow"
+            full
+            @detail="openBook"
+            @request="requestBook"
+          >
+            <template #actions>
+              <Button
+                v-if="canRequestAll"
+                type="button"
+                variant="outline"
+                size="sm"
+                :disabled="busy || loadingBatch"
+                class="text-xs [@media(pointer:coarse)]:min-h-11"
+                @click="handleRequestAll"
+              >
+                {{ t('recommendations.v14.requestAll') }}
+              </Button>
+            </template>
+          </DiscoverHeaderSection>
+          <p v-if="progressLabel" role="status" class="text-sm text-muted-foreground">{{ progressLabel }}</p>
+          <DiscoverPager
+            v-if="fullHeader && header.response.value"
+            :page="header.response.value.page"
+            :page-count="header.response.value.pageCount"
+            @page="handleHeaderPage"
+          />
+          <p v-if="listSearch.loading.value" role="status" class="text-sm text-muted-foreground">{{ t('recommendations.loading') }}</p>
+          <LoadErrorPanel v-if="listSearch.error.value" :message="t('recommendations.loadError')" @retry="listSearch.retry" />
+          <DiscoverPager
+            v-if="latestId && latest.card.value && !query.trim()"
+            :page="latest.card.value.page"
+            :page-count="latest.card.value.pageCount"
+            @page="handleLatestPage"
+          />
+        </template>
+        <template v-else-if="view === 'lists'">
+          <section v-for="section in groupedRows" :key="section.name" :data-discover-group="section.name" class="space-y-5">
+            <h2 class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              {{ t(`recommendations.v14.groups.${section.name}`) }}
+            </h2>
+            <DiscoverHeaderSection
+              v-for="row in section.rows"
+              :key="row.id"
+              :row="row"
+              :to="showAll(row)"
+              :view-mode="mode"
+              :row-density="tableDensity"
+              :can-request="canRequest"
+              :busy="busy"
+              :pending="pending"
+              @detail="openBook"
+              @request="requestBook"
+            />
+          </section>
+          <DiscoverPager
+            v-if="response && ['all', 'awards', 'readers', 'critics'].includes(group)"
+            :page="response.page"
+            :page-count="response.pageCount"
+            @page="handleCataloguePage"
+          />
+        </template>
+        <template v-else>
+          <DiscoverHeaderSection
+            v-for="(row, index) in rows"
+            :key="row.id"
+            :row="row"
+            :to="showAll(row)"
+            :eager="index === 0"
+            :view-mode="mode"
+            :row-density="tableDensity"
+            :can-request="canRequest"
+            :busy="busy"
+            :pending="pending"
             @detail="openBook"
             @request="requestBook"
           />
-          <DiscoverPager :page="response.page" :page-count="response.pageCount" @page="handlePage" />
+          <DiscoverRateStrip v-if="view === 'for_you' && rateBooks.length && !query" :books="rateBooks" @submit="submit" />
+          <LoadErrorPanel
+            v-if="view === 'for_you' && latest.error.value && !latestFeed"
+            :message="t('recommendations.loadError')"
+            @retry="latest.refresh"
+          />
         </template>
-      </div>
-    </div>
+        <DiscoverPager
+          v-if="(fullSaved || onSaved) && saved.answer.value && savedFilter !== 'lists'"
+          :page="saved.answer.value.page"
+          :page-count="saved.answer.value.pageCount"
+          @page="handleSavedPage"
+        />
+      </template>
+    </main>
 
     <DiscoverPanel
-      :section="selectedSection"
+      :section="selected?.row ?? null"
       :detail="detail"
-      :from-row="picked?.fromRow ?? false"
       :can-request="canRequest"
       :busy="busy"
       :pending="pending"
-      :progress-label="progressLabel"
-      :total="selectedTotal"
       @close="closePanel"
       @restore-focus="restoreFocus"
       @request="requestBook"
-      @request-all="askToRequestAll"
-      @detail="openRowBook"
-      @back="backToRow"
-      @dismiss="handleDismiss"
+      @dismiss="hideBook"
     />
-
     <ConfirmDialog
-      :open="confirming"
-      :title="t('recommendations.confirmTitle', { count })"
+      :open="!!toConfirm"
+      :title="t('recommendations.confirmTitle', { count: confirmCount })"
       :description="t('recommendations.confirmDescription')"
       :confirm-label="t('bookRequests.search.request')"
-      :confirm-disabled="!count"
+      :confirm-disabled="!confirmCount || busy"
       :destructive="false"
       @confirm="confirmRequestAll"
-      @cancel="cancelConfirm"
+      @cancel="cancelRequestAll"
       @close-auto-focus="restoreConfirmFocus"
     />
-    <DiscoverDestinationDialog
-      v-if="prompt"
-      :prompt="prompt"
-      @confirm="saveDestinations"
-      @cancel="cancelDestinations"
-      @close-auto-focus="restoreConfirmFocus"
-    />
+    <DiscoverDestinationDialog v-if="prompt" :prompt="prompt" @confirm="saveDestinations" @cancel="cancelDestinations" />
   </div>
 </template>

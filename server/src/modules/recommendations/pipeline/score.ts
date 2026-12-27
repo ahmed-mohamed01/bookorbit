@@ -4,6 +4,7 @@ import {
   AUDIBLE_RATING_SPAN,
   CURATED_SATURATION,
   DISLIKED_VOTE_FACTOR,
+  FEEL_SCORE_WEIGHTS,
   MISSING_RATING_PART,
   SCORE_WEIGHTS,
   SIMILAR_SATURATION,
@@ -16,6 +17,10 @@ export interface ScoreParts {
   genre: number;
   rating: number;
   curated: number;
+  /** Present only while ranking by feel is on. */
+  feel?: number;
+  /** The critics' lean. Present only while ranking by feel is on. */
+  critics?: number;
 }
 
 export interface CuratedMention {
@@ -49,16 +54,27 @@ export function curatedPart(mentions: CuratedMention[]): number {
 }
 
 /** What each part adds to the score before penalties, out of 100. */
-export function partPoints(parts: ScoreParts): ScoreParts {
+export function partPoints(parts: ScoreParts, weights: ScoreWeights = parts.feel === undefined ? SCORE_WEIGHTS : FEEL_SCORE_WEIGHTS): ScoreParts {
   return {
-    similar: 100 * SCORE_WEIGHTS.similar * parts.similar,
-    genre: 100 * SCORE_WEIGHTS.genre * parts.genre,
-    rating: 100 * SCORE_WEIGHTS.rating * parts.rating,
-    curated: 100 * SCORE_WEIGHTS.curated * parts.curated,
+    similar: 100 * weights.similar * parts.similar,
+    genre: 100 * weights.genre * parts.genre,
+    rating: 100 * weights.rating * parts.rating,
+    curated: 100 * weights.curated * parts.curated,
+    ...(parts.feel === undefined ? {} : { feel: 100 * (weights.feel ?? 0) * parts.feel }),
+    ...(parts.critics === undefined ? {} : { critics: 100 * (weights.critics ?? 0) * parts.critics }),
   };
 }
 
-export function totalScore(parts: ScoreParts, { exposure = 1, author = 1 }: { exposure?: number; author?: number } = {}): number {
-  const { similar, genre, rating, curated } = partPoints(parts);
-  return (similar + genre + rating + curated) * exposure * author;
+export interface ScoreWeights {
+  similar: number;
+  genre: number;
+  rating: number;
+  curated: number;
+  feel?: number;
+  critics?: number;
+}
+
+export function totalScore(parts: ScoreParts, { author = 1, weights }: { author?: number; weights?: ScoreWeights } = {}): number {
+  const { similar, genre, rating, curated, feel = 0, critics = 0 } = partPoints(parts, weights);
+  return (similar + genre + rating + curated + feel + critics) * author;
 }

@@ -2202,7 +2202,7 @@
               "privacyConfirmed": "Sending sentences confirmed by {name}, {time}"
             },
             "discover-opinions": {
-              "privacyBody": "sends review text about a book",
+              "privacyBody": "sends book descriptions, public reviews, reader threads and web pages",
               "privacyConfirmed": "Sending review text confirmed by {name}, {time}"
             }
           },
@@ -2276,7 +2276,7 @@
             "vision-scan": "sends photos",
             "reading-help": "sends passages",
             "book-knowledge": "sends selected sentences",
-            "discover-opinions": "sends review text about a book"
+            "discover-opinions": "sends book descriptions, public reviews, reader threads and web pages"
           },
           "stateOn": "On",
           "stateOff": "Off",
@@ -23885,6 +23885,66 @@
       "runFailed": "Couldn't start the thumbnail run."
     }
   },
+  "discoverAi": {
+    "heading": "Discover",
+    "loadFailed": "Could not load Discover's settings.",
+    "enabled": {
+      "label": "Find book lists on the web",
+      "help": "Searches once a day for new book lists and adds them to Discover."
+    },
+    "search": {
+      "label": "Search server",
+      "help": "Your SearXNG address. JSON output must be on."
+    },
+    "run": {
+      "now": "Search now",
+      "running": "Searching now.",
+      "never": "No search yet.",
+      "last": "{count, plural, one {Last search {when} found # list.} other {Last search {when} found # lists.}}",
+      "stopped": {
+        "search": "The search {when} stopped: the search server did not answer.",
+        "model": "The search {when} stopped: no AI could read the pages.",
+        "error": "The search {when} stopped on an error."
+      }
+    },
+    "ollama": {
+      "title": "Use Ollama first",
+      "help": "If Ollama is off, slow or gives a bad answer, the Fast model takes over. Choose that model in",
+      "aiSettings": "AI settings",
+      "address": "Ollama address",
+      "addressHelp": "Leave empty to always use the Fast model.",
+      "model": "Ollama model",
+      "timeout": "Give up after (seconds)",
+      "timeoutHelp": "Then the Fast model does the job, and Ollama rests for an hour.",
+      "timeoutRange": "Enter {min} to {max} seconds."
+    },
+    "jobs": {
+      "title": "Ollama does these jobs",
+      "reviews": {
+        "label": "Review summaries",
+        "help": "Written in the background. A summary you ask for on screen always uses the Fast model."
+      },
+      "lists": {
+        "label": "Book lists from websites",
+        "help": "Picks the books out of each page."
+      },
+      "threads": {
+        "label": "Reader threads (like r/Fantasy)",
+        "help": "Picks out the books readers recommend. Small models often make up the authors, so the Fast model is safer."
+      },
+      "feel": {
+        "label": "Book feel",
+        "help": "Rates tone, pace and themes for your picks. Small models often get the tone wrong, so the Fast model is safer."
+      }
+    },
+    "toast": {
+      "saved": "Discover settings saved",
+      "saveFailed": "Could not save Discover's settings",
+      "started": "Search started",
+      "notStarted": "The search could not start. Check the search server and that an AI is set.",
+      "runFailed": "Could not start the search"
+    }
+  },
   "absorbSettingsSync": {
     "page": {
       "title": "Fork settings",
@@ -25002,12 +25062,42 @@
     }
   },
   "recommendations": {
+    "v14": {
+      "settings": "Discover settings",
+      "requestAll": "Request all",
+      "filter": "Filter",
+      "groups": {
+        "all": "All",
+        "web": "From the web",
+        "readers": "Readers",
+        "critics": "Critics",
+        "clubs": "Book clubs",
+        "awards": "Awards",
+        "books": "Books",
+        "lists": "Lists"
+      },
+      "search": {
+        "for_you": "Search books or authors",
+        "lists": "Search lists, books or authors",
+        "saved": "Search saved books and lists",
+        "list": "Search this list"
+      },
+      "todayLists": "Today's pick from the lists",
+      "fromList": "From {title}",
+      "made": "Made for you",
+      "matches": "{count, plural, one {# matches your taste, shown first} other {# match your taste, shown first}}",
+      "article": "Read the article",
+      "previous": "Previous books",
+      "next": "Next books",
+      "allAwards": "All awards",
+      "back": "Back to {tab}",
+      "like": "Like {title}"
+    },
+    "tierListsReason": "Readers who rank {first} and {second} highly also rank this highly",
     "loading": "Loading Discover",
     "loadError": "Discover could not be loaded.",
     "empty": "No books to show yet",
     "browse": {
-      "searchPlaceholder": "Search books or authors",
-      "bookCount": "{count, plural, one {{shown} book} other {{shown} books}}",
       "sourcesLabel": "Sources",
       "sources": {
         "for_you": "For you",
@@ -25016,6 +25106,7 @@
         "goodreads": "Goodreads",
         "guardian": "Guardian",
         "hardcover": "Hardcover",
+        "book_clubs": "Book clubs",
         "awards": "Awards"
       },
       "awards": {
@@ -25042,19 +25133,9 @@
         "audie_romance": "Audie Award: Romance",
         "audie_history": "Audie Award: History or Biography"
       },
-      "sort": {
-        "newest": "Newest",
-        "oldest": "Oldest",
-        "source": "Source A–Z"
-      },
-      "sourceOn": "{name}: on",
-      "sourceOff": "{name}: off",
-      "rowsPerPage": "Lists per page",
-      "perPage": "{count, plural, one {{shown} list} other {{shown} lists}}",
       "showAll": "Show all {count}",
       "allSourcesOff": "All Discover sources are hidden.",
       "listTitle": "Discover list",
-      "listBack": "Back to Discover",
       "listNotFound": "Discover list not found.",
       "showAllSources": "Show all sources",
       "searchEmpty": "No books match “{query}”.",
@@ -25118,7 +25199,6 @@
       "audie_romance": "Audie Award: Romance",
       "audie_history": "Audie Award: History or Biography"
     },
-    "inLibrary": "In library",
     "open": "Open",
     "openBook": "Open {title}",
     "requested": "Requested",
@@ -25129,22 +25209,7 @@
     "bookDetails": "Details for {title}",
     "winnerDetails": "Details for {title}, award winner",
     "bookDetailsPanel": "Book details",
-    "shelfPanel": "Discover shelf",
-    "openShelf": "{count, plural, one {{shelf}, # book} other {{shelf}, # books}}",
-    "backToShelf": "Back to {shelf}",
-    "authorYear": "{authors}, {year}",
     "seriesNumber": "{series}, book {number}",
-    "requestAll": "Request all {count}",
-    "requestSome": "Request {count}",
-    "filter": "Filter",
-    "filterLabel": "Filter books",
-    "filters": {
-      "all": "All books",
-      "available": "To request",
-      "requested": "Requested",
-      "owned": "In library"
-    },
-    "noFilterMatches": "No books match this filter.",
     "formats": {
       "ebook": "Ebook",
       "audiobook": "Audiobook"
@@ -25185,7 +25250,6 @@
         "fantasy": "fantasy",
         "nonfiction": "nonfiction"
       },
-      "viewSource": "View source list",
       "sources": {
         "audible": "Audible",
         "goodreads": "Goodreads",
@@ -25194,6 +25258,7 @@
         "goodreads_shelf": "Goodreads lists",
         "guardian": "Guardian",
         "hardcover": "Hardcover",
+        "book_clubs": "Book clubs",
         "wikipedia": "Wikipedia"
       },
       "sourceDetails": {
@@ -25204,12 +25269,14 @@
         "goodreads_shelf": "Goodreads lists",
         "guardian": "The Guardian’s book lists",
         "hardcover": "Hardcover’s trending books",
+        "book_clubs": "Book clubs",
         "wikipedia": "Wikipedia's award lists"
       },
       "sourceRecommendations": "what {readers} who liked your books also enjoyed",
       "sourceFrom": "From {sources}",
       "header": {
         "genre": "Your picks in {genre}, from {sources}",
+        "comingSoon": "New and recent audiobooks from authors you love",
         "topPicks": "Books that three or more of these lists and awards name",
         "hardcover": "What Hardcover readers are finishing",
         "moreAbout": "More about {award}"
@@ -25218,7 +25285,18 @@
       "rateBook": "Rate {title}",
       "skip": "Skip",
       "skipBook": "Skip rating {title}",
-      "skipFailed": "The book could not be skipped."
+      "skipFailed": "The book could not be skipped.",
+      "score": {
+        "title": "How it scored",
+        "total": "{points} of 100",
+        "readers": "Readers link it to your books",
+        "taste": "Taste match",
+        "reception": "Reader reception",
+        "critics": "Critics",
+        "awards": "Awards and lists",
+        "lane": "Fits what you read",
+        "part": "{label}: {points} of {max}"
+      }
     },
     "opinions": {
       "title": "What readers say",
@@ -25272,6 +25350,93 @@
       "all": "All",
       "moreReviews": "More reviews ({count})",
       "fewerReviews": "Fewer reviews"
+    },
+    "feed": {
+      "views": "Discover view",
+      "view": {
+        "for_you": "For you",
+        "lists": "Lists and awards",
+        "saved": "Saved"
+      },
+      "today": "Today's pick",
+      "awardWinner": "{award} winner {year}",
+      "awardNominee": "{award} nominee {year}",
+      "sourcesCount": "{on} of {total}"
+    },
+    "saved": {
+      "add": "Save {title}",
+      "remove": "Unsave {title}",
+      "changeFailed": "Couldn't update your saved items.",
+      "books": "Saved books",
+      "empty": "You haven’t saved any books or lists yet."
+    },
+    "hidden": {
+      "more": "More Discover options",
+      "books": "Hidden books",
+      "mutes": "Hidden authors and series",
+      "noBooks": "You haven’t hidden any books.",
+      "noMutes": "You haven’t hidden any authors or series.",
+      "unhide": "Unhide",
+      "unhideBook": "Unhide {title}",
+      "unmute": "Unmute",
+      "unmuteName": "Unmute {name}",
+      "author": "Author",
+      "series": "Series",
+      "changeFailed": "Couldn’t update your hidden items."
+    },
+    "release": {
+      "out": "Out {date}",
+      "released": "Released {date}"
+    },
+    "latest": {
+      "siteCount": "{count, plural, one {Recommended by # site} other {Recommended by # sites}}",
+      "age": {
+        "year": "{year}",
+        "today": "today",
+        "yesterday": "yesterday",
+        "days": "{count, plural, one {# day ago} other {# days ago}}",
+        "weeks": "{count, plural, one {# week ago} other {# weeks ago}}",
+        "months": "{count, plural, one {# month ago} other {# months ago}}",
+        "years": "{count, plural, one {# year ago} other {# years ago}}",
+        "seen": "seen {age}",
+        "thisWeek": "this week"
+      },
+      "reason": {
+        "rated": "You gave {title} {rating} stars",
+        "finished": "You finished {title}",
+        "liked": "You asked for more like {title}",
+        "reading": "You're reading {title}",
+        "seed": "After {title}"
+      }
+    },
+    "feel": {
+      "one": "{first}, like {title}",
+      "two": "{first} and {second}, like {title}",
+      "traits": {
+        "lighthearted": "lighthearted",
+        "dark": "dark",
+        "funny": "funny",
+        "cosy": "cosy",
+        "tense": "tense",
+        "fast_paced": "fast-paced",
+        "slow_burn": "slow-burning",
+        "dense": "dense",
+        "easy_read": "easy reading",
+        "emotional": "emotional",
+        "wondrous": "full of wonder",
+        "romantic": "romantic",
+        "progression": "progression-heavy",
+        "character_driven": "character-driven",
+        "plot_driven": "plot-driven",
+        "gentle": "gentle"
+      },
+      "comparison": {
+        "critic": "Critics compare it to {title}",
+        "reader": "Readers of {title} recommend it",
+        "publisher": "Pitched to fans of {title}"
+      },
+      "lists": "{count, plural, one {On a reader list with {title}} other {On # reader lists with {title}}}",
+      "threads": "{count, plural, one {Recommended in a thread about {title}} other {Recommended in # threads about {title}}}"
     }
   }
 }

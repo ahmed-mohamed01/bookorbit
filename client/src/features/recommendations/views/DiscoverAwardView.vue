@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDiscoverSaved } from '../composables/useDiscoverSaved'
 import { computed, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -10,6 +11,7 @@ import PageTitleRow from '@/components/page-header/PageTitleRow.vue'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useAwardYearNavigation } from '../composables/useAwardYearNavigation'
 import { useDiscoverAward } from '../composables/useDiscoverAward'
+import { dismissBook } from '../composables/useDiscoverDismissals'
 import { useDiscoverLabels } from '../composables/useDiscoverLabels'
 import { useDiscoverRequests } from '../composables/useDiscoverRequests'
 import { awardHeadingYear, awardIdFromParam, awardLocation, displayAwardYears, isDiscoverAwardId } from '../lib/discover-awards'
@@ -20,6 +22,12 @@ import DiscoverDestinationDialog from '../components/DiscoverDestinationDialog.v
 
 const route = useRoute()
 const router = useRouter()
+const saved = useDiscoverSaved(
+  () => true,
+  () => 1,
+  false,
+)
+const savedIds = computed(() => new Set(saved.answer.value?.lists?.map(({ id }) => id)))
 const { t } = useI18n()
 const { awardShortTitle } = useDiscoverLabels()
 const id = computed(() => awardIdFromParam(route.params.awardId))
@@ -67,6 +75,11 @@ let opener: HTMLElement | null = null
 
 function closePanel() {
   picked.value = null
+}
+
+function hideBook(book: DiscoverItem) {
+  closePanel()
+  if (session.value) void dismissBook(session.value, book)
 }
 
 function restoreFocus() {
@@ -233,6 +246,8 @@ watch(
           v-for="summary in years"
           :key="summary.year"
           :award-id="id"
+          :award-title="award?.title"
+          :saved="savedIds.has(`award:${id}:${summary.year}`) ? true : undefined"
           :summary="summary"
           :books="booksFor(summary.year)"
           :winners-only="winnersOnly"
@@ -252,14 +267,13 @@ watch(
     <DiscoverPanel
       :section="detailSection"
       :detail="detail"
-      :from-row="false"
       :can-request="canRequest"
       :busy="busy"
       :pending="pending"
-      progress-label=""
       @close="closePanel"
       @restore-focus="restoreFocus"
       @request="requestBook"
+      @dismiss="hideBook"
       @award-link="closePanel"
     />
     <DiscoverDestinationDialog v-if="prompt" :prompt="prompt" @confirm="saveDestinations" @cancel="cancelDestinations" />

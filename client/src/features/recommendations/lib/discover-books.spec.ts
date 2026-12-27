@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bookState, canDismiss, httpsCoverUrl, sharedFormats, refreshVisibleAnswer, restoreBooks, sectionCounts } from './discover-books'
+import { bookState, httpsCoverUrl, sharedFormats, refreshVisibleAnswer, restoreBooks, requestableBooks } from './discover-books'
 import { discoverRequestPlan, requestCandidate, requestLanguage } from './discover-request'
 import { absent, browseAnswer, pick, response, shelf } from '../__tests__/fixtures'
 
@@ -10,7 +10,7 @@ describe('Discover presentation and request inputs', () => {
     expect(sharedFormats(sections).get('A')).toMatchObject({ audiobook: { ownedBookId: 6 } })
   })
 
-  it('counts works once by their strongest status and limits dismissal to available personal picks', () => {
+  it('requests only available books and treats ownership as the strongest status', () => {
     const book = pick('A')
     const requested = pick('B', {
       ebook: { ...absent, requestId: 4, requestStatus: 'pending' },
@@ -18,12 +18,8 @@ describe('Discover presentation and request inputs', () => {
     })
     const owned = { ...requested, ebook: { ...absent, ownedBookId: 6 } }
     const row = shelf('personal', [book, requested, owned])
-    expect(sectionCounts(row.items)).toEqual({ all: 3, owned: 1, requested: 1, available: 1 })
+    expect(requestableBooks(row)).toEqual([book])
     expect(bookState(owned)).toBe('owned')
-    expect(canDismiss(row, owned)).toBe(false)
-    expect(canDismiss(row, requested)).toBe(false)
-    expect(canDismiss(row, book)).toBe(true)
-    expect(canDismiss(shelf('award', [book], 'award'), book)).toBe(false)
   })
 
   it.each(['http://book.test/cover', '/cover', 'data:image/png,', 'javascript:alert(1)', 'https://name:secret@book.test/cover', null])(
@@ -38,7 +34,6 @@ describe('Discover presentation and request inputs', () => {
     for (const book of [partial, settled]) {
       expect(bookState(book)).toBe('available')
       expect(discoverRequestPlan(book)).toEqual({ kind: 'pair', actionable: ['audiobook'] })
-      expect(canDismiss(shelf('personal', [book]), book)).toBe(false)
     }
   })
 
@@ -92,6 +87,21 @@ describe('Discover presentation and request inputs', () => {
     const old = response([shelf('old', [a, pick('B')])], { restricted: true })
     const fresh = response([shelf('old', [pick('A')])], { restricted: true })
     expect(refreshVisibleAnswer(browseAnswer(old), browseAnswer(fresh)).pinned[0]?.items).toEqual([pick('A', { signals: [] })])
+  })
+
+  it('replaces tier reasons and clears missing ones without reordering the displayed books', () => {
+    const privateReason = { kind: 'tier_lists', first: 'Private A', second: 'Private B', count: 2 } as const
+    const freshReason = { kind: 'tier_lists', first: 'Visible A', second: 'Visible B', count: 2 } as const
+    const displayed = response([
+      shelf(
+        'personal',
+        ['Changed', 'Cleared', 'Missing'].map((key) => pick(key, { tierReason: privateReason })),
+      ),
+    ])
+    const fresh = response([shelf('personal', [pick('Cleared'), pick('Changed', { tierReason: freshReason })])])
+    const items = refreshVisibleAnswer(browseAnswer(displayed), browseAnswer(fresh)).pinned[0]?.items
+
+    expect(items).toEqual([pick('Changed', { tierReason: freshReason }), pick('Cleared'), pick('Missing')])
   })
 
   it('restores a dismissed work at its old position, including if the server omitted its entire shelf', () => {

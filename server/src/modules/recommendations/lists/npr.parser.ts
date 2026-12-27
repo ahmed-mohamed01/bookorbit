@@ -11,7 +11,7 @@ const FICTION = 'fiction';
 const COOKBOOKS = 'cookbooks & food';
 const EXCLUDED = ['kids’ books', 'comics & graphic novels'];
 
-const LISTS: readonly { id: string; tag: string; title: string; lane: ListLane | null }[] = [
+export const NPR_CATEGORIES: readonly { id: string; tag: string; title: string; lane: ListLane | null }[] = [
   { id: 'sff', tag: SPECULATIVE, title: 'Sci-fi & fantasy', lane: null },
   { id: 'nonfiction', tag: NONFICTION, title: 'Nonfiction', lane: 'nonfiction' },
 ];
@@ -47,7 +47,7 @@ function belongs({ tags }: TaggedBook, tag: string): boolean {
 export function parseNprYear(file: unknown, year: number): ParsedList[] | null {
   if (!Array.isArray(file)) return null;
   const entries = file.flatMap((entry) => readEntry(entry, year));
-  const lists = LISTS.map(({ id, tag, title, lane }): ParsedList => ({
+  const lists = NPR_CATEGORIES.map(({ id, tag, title, lane }): ParsedList => ({
     listId: `npr:${year}:${id}`,
     source: 'npr',
     title: `NPR Books We Love ${year}: ${title}`,

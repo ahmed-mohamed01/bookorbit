@@ -10,16 +10,20 @@ import { AwardMatcherService, unmatchedItem } from '../awards/award-matcher.serv
 import { retryAfter, withEarlierDetails } from '../awards/award-year';
 import { coverJudged, coverSearched, needsCoverCheck, needsCoverSearch, retryCoverCheckAt, DiscoverCoverCheck } from '../pipeline/cover-check';
 import { sameWork, workKey } from '../pipeline/work-identity';
+import { DiscoverSourceError } from '../providers/discover-source';
+import { RedditThreadsService } from '../threads/reddit-threads.service';
+import { clubList, clubMonth, GOODREADS_CLUBS, REDDIT_CLUB, REDDIT_CLUB_REFRESH_ID } from './book-clubs';
 import { GoodreadsPagesClient } from './goodreads-pages.client';
 import { GuardianClient } from './guardian.client';
 import { HardcoverListsClient } from './hardcover-lists.client';
 import { HARDCOVER_TRENDING_ID } from './hardcover-lists.parser';
 import type { ListBook, ListSource, ParsedList } from './list-book';
 import { ListStoreRepository, type ListClaim, type ListDetail, type ListWork, type StoredList } from './list-store.repository';
-import { listInterval, listYears } from './list-schedule';
+import { BOOK_CLUB_INTERVAL_MS, listInterval, listYears } from './list-schedule';
 import {
   CHOICE_CATEGORIES,
   GOODREADS_CHOICE_FIRST_YEAR,
+  GOODREADS_ORIGIN,
   GOODREADS_SHELVES,
   HARDCOVER_TRENDING_INTERVAL_MS,
   LIST_DAY_MS,
@@ -88,6 +92,7 @@ export class ListRefreshService {
     @Inject(appConfig.KEY) private readonly app: Pick<ConfigType<typeof appConfig>, 'nodeEnv'>,
     @Inject(DiscoverCoverCheck) private readonly covers: Pick<DiscoverCoverCheck, 'verdict'>,
     @Optional() private readonly hardcover?: HardcoverListsClient,
+    @Optional() private readonly threads?: RedditThreadsService,
   ) {}
 
   @Interval(60_000)
@@ -106,7 +111,8 @@ export class ListRefreshService {
         await this.store.prune(NPR_FIRST_YEAR, GOODREADS_CHOICE_FIRST_YEAR);
         this.prunedYear = year;
       }
-      const jobs: Job[] = [];
+      const goodreadsEnabled = await this.store.goodreadsEnabled(now, true);
+      const jobs = this.clubJobs(now, goodreadsEnabled);
       if (this.guardian.enabled)
         jobs.push({
           id: 'refresh:guardian',
@@ -138,7 +144,7 @@ export class ListRefreshService {
         });
       }
       // While Goodreads is paused or its budget is spent its jobs stay due, rather than failing and waiting a week.
-      if (await this.store.goodreadsEnabled(now, true)) {
+      if (goodreadsEnabled) {
         for (const shelf of GOODREADS_SHELVES) {
           const id = `goodreads-shelf:${shelf.tag}`;
           jobs.push({
@@ -180,10 +186,49 @@ export class ListRefreshService {
     }
   }
 
+  private clubJobs(now: Date, goodreadsEnabled: boolean): Job[] {
+    const month = clubMonth(now);
+    const threads = this.threads;
+    const jobs: Job[] = [];
+    if (threads?.clubsEnabled) {
+      jobs.push({
+        id: REDDIT_CLUB_REFRESH_ID,
+        source: 'book_clubs',
+        interval: BOOK_CLUB_INTERVAL_MS,
+        targets: [],
+        fetch: async () => {
+          const books = await threads.clubPicks(now);
+          return Array.from(books ?? [], ([period, picks]) =>
+            clubList(REDDIT_CLUB.id, period, REDDIT_CLUB.name, 'https://www.reddit.com/r/Fantasy/', picks),
+          );
+        },
+      });
+    }
+    if (goodreadsEnabled) {
+      for (const { id, name } of GOODREADS_CLUBS) {
+        jobs.push({
+          id: `refresh:club:${id}`,
+          source: 'book_clubs',
+          interval: BOOK_CLUB_INTERVAL_MS,
+          targets: [],
+          fetch: async () => {
+            const { current, past } = await this.goodreads.group(id);
+            if (!current.length && !past.length) throw new DiscoverSourceError('Goodreads group has no book picks', 'lookup');
+            const url = `${GOODREADS_ORIGIN}/group/show/${id}`;
+            return [clubList(id, month, name, url, current), clubList(id, 'shelf', name, url, past)].filter(({ books }) => books.length);
+          },
+        });
+      }
+    }
+    return jobs;
+  }
+
   private async refresh(job: Job, claim: ListClaim): Promise<void> {
+    const startedAt = Date.now();
     const now = claim.at;
     const fields = `source=${job.source} job=${job.id}`;
-    this.logger.debug(`[discover.list_refresh] [start] ${fields} - list refresh started`);
+    const event = job.source === 'book_clubs' ? 'discover.book_clubs' : 'discover.list_refresh';
+    this.logger.debug(`[${event}] [start] ${fields} - list refresh started`);
     const dueAt = new Date(now.getTime() + job.interval);
     try {
       const lists = await job.fetch();
@@ -200,16 +245,20 @@ export class ListRefreshService {
         saved.push({ ...parsed, books, details, refreshedAt: new Date() });
       }
       await this.store.finish(claim, saved, job.targets, dueAt);
-      this.logger.debug(
-        `[discover.list_refresh] [end] ${fields} durationMs=${Date.now() - now.getTime()} lists=${saved.length} - list refresh completed`,
-      );
+      this.logger.debug(`[${event}] [end] ${fields} durationMs=${Date.now() - startedAt} lists=${saved.length} - list refresh completed`);
     } catch (error) {
       // A past year that keeps failing (an old page gone or changed) must not spend the Goodreads budget every day.
       const pastYear = job.year !== undefined && job.year < now.getUTCFullYear();
-      await this.store.finish(claim, [], job.targets, new Date(now.getTime() + (pastYear ? 7 : 1) * LIST_DAY_MS));
+      await this.store.finish(
+        claim,
+        [],
+        job.targets,
+        job.source === 'book_clubs' ? dueAt : new Date(now.getTime() + (pastYear ? 7 : 1) * LIST_DAY_MS),
+      );
       const errorClass = error instanceof Error ? sanitizeLogValue(error.name) : 'UnknownError';
+      const detail = job.source === 'book_clubs' && error instanceof DiscoverSourceError ? sanitizeLogValue(error.message) : 'Could not refresh list';
       this.logger.warn(
-        `[discover.list_refresh] [fail] ${fields} durationMs=${Date.now() - now.getTime()} errorClass="${errorClass}" error="Could not refresh list" - list refresh failed`,
+        `[${event}] [fail] ${fields} durationMs=${Date.now() - startedAt} errorClass="${errorClass}" error="${detail}" - list refresh failed`,
       );
     }
   }

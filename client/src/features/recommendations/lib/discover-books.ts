@@ -9,7 +9,6 @@ import {
 } from '@bookorbit/types'
 
 export type DiscoverBookState = 'owned' | 'requested' | 'available'
-export type DiscoverFilter = 'all' | DiscoverBookState
 export type DiscoverFormats = Pick<DiscoverItem, 'ebook' | 'audiobook'>
 
 export function ownedBookId(book: DiscoverFormats): number | null {
@@ -30,27 +29,25 @@ export function bookState(book: DiscoverFormats): DiscoverBookState {
   return formatState(book.ebook) === 'requested' && formatState(book.audiobook) === 'requested' ? 'requested' : 'available'
 }
 
-export function sectionCounts(items: readonly DiscoverItem[]): Record<DiscoverFilter, number> {
-  const counts = { all: items.length, available: 0, requested: 0, owned: 0 }
-  for (const book of items) counts[bookState(book)] += 1
-  return counts
-}
-
 export function requestableBooks(section: DiscoverSection): DiscoverItem[] {
   return section.items.filter((book) => bookState(book) === 'available')
 }
 
 export function isPersonalSection(kind: DiscoverSection['kind']): boolean {
-  return kind === 'for_you' || kind === 'because_you_read' || kind === 'genre'
+  return (
+    kind === 'for_you' ||
+    kind === 'because_you_read' ||
+    kind === 'more_like' ||
+    kind === 'lighter' ||
+    kind === 'series' ||
+    kind === 'genre' ||
+    kind === 'coming_soon'
+  )
 }
 
 export function usesSquareCover(kind: DiscoverSection['kind']): boolean {
   // Picks and list books are matched on Audible, whose art is square; award books come from Apple Books.
   return kind !== 'award'
-}
-
-export function canDismiss(section: DiscoverSection, book: DiscoverItem): boolean {
-  return isPersonalSection(section.kind) && formatState(book.ebook) === 'available' && formatState(book.audiobook) === 'available'
 }
 
 export function httpsUrl(value: string | null | undefined): URL | null {
@@ -109,18 +106,21 @@ export function refreshVisibleAnswer(current: DiscoverBrowseResponse, answer: Di
       if (header.source === 'for_you' && answer.personal !== 'ready') return []
       const allowed = allowedSections.get(header.id)
       if (answer.restricted && allowed?.kind !== header.kind) return []
-      const visibleItems = answer.restricted ? new Map(allowed?.items.map((item) => [item.workKey, item])) : null
+      const freshItems = new Map(allowed?.items.map((item) => [item.workKey, item]))
       const items = header.items.flatMap((item) => {
-        const visible = visibleItems?.get(item.workKey)
-        if (visibleItems && !visible) return []
+        const freshItem = freshItems.get(item.workKey)
+        if (answer.restricted && !freshItem) return []
         const state = formats.get(item.workKey)
-        if (!state) return [item]
-        const next = { ...item, ebook: state.ebook, audiobook: state.audiobook }
+        if (!state && !item.tierReason) return [item]
+        const next = { ...item, ebook: state?.ebook ?? item.ebook, audiobook: state?.audiobook ?? item.audiobook }
+        if (freshItem?.tierReason) next.tierReason = freshItem.tierReason
+        else delete next.tierReason
+        if (!state) return [next]
         if (read.has(item.workKey)) next.read = true
         else delete next.read
-        if (visible) {
-          next.reason = visible.reason
-          if (item.signals || visible.signals) next.signals = visible.signals ?? []
+        if (answer.restricted && freshItem) {
+          next.reason = freshItem.reason
+          if (item.signals || freshItem.signals) next.signals = freshItem.signals ?? []
         }
         return [next]
       })
@@ -132,11 +132,16 @@ export function refreshVisibleAnswer(current: DiscoverBrowseResponse, answer: Di
   if (current.personal === 'building' && answer.personal === 'ready') {
     pinned = [...pinned.filter(({ source }) => source !== 'for_you'), ...answer.pinned.filter(({ source }) => source === 'for_you')]
   }
+  const releaseIndex = answer.pinned.findIndex(({ kind }) => kind === 'coming_soon')
+  pinned = pinned.filter(({ kind }) => kind !== 'coming_soon')
+  if (releaseIndex >= 0) pinned.splice(releaseIndex, 0, answer.pinned[releaseIndex]!)
+
   return {
     ...current,
     personal: answer.personal,
     pinned,
     headers: updateHeaders(current.headers),
+    today: answer.today,
     ...(answer.restricted ? { learned: answer.learned, rateNext: current.rateNext?.filter(({ bookId }) => allowedRateIds.has(bookId)) } : {}),
   }
 }

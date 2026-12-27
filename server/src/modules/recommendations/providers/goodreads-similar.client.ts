@@ -6,7 +6,15 @@ import { PROVIDER_TIMEOUT_MS } from '../../metadata-fetch/providers/provider-con
 import { GOODREADS_CACHE_VERSION } from '../discover.constants';
 import type { DiscoverCache } from '../discover-cache';
 import type { GoodreadsBudget } from '../lists/goodreads-budget';
-import { parseSimilarPage, similarUrl } from '../lists/goodreads-pages.parser';
+import {
+  bookListsUrl,
+  parseBookListsPage,
+  parseReaderListPage,
+  parseSimilarPage,
+  readerListUrl,
+  similarUrl,
+  type ReaderList,
+} from '../lists/goodreads-pages.parser';
 import type { GoodreadsRobots } from '../lists/goodreads-robots';
 import type { ListBook } from '../lists/list-book';
 import { GOODREADS_ORIGIN, GOODREADS_PAGE_MAX_CHARACTERS, LIST_TIMEOUT_MS, LIST_USER_AGENT } from '../lists/list.config';
@@ -46,7 +54,21 @@ export class GoodreadsSimilarClient {
     return list.books;
   }
 
-  private async page(kind: 'book' | 'similar', url: string, follow = true): Promise<string | null> {
+  /** The reader-made lists that hold a book, by its Goodreads book ID. */
+  async bookLists(bookId: string): Promise<ReaderList[]> {
+    if (!ID.test(bookId)) throw new DiscoverSourceError('Invalid Goodreads book ID', 'lookup');
+    const html = await this.page('lists', bookListsUrl(bookId));
+    return html === null ? [] : parseBookListsPage(html);
+  }
+
+  /** The first page of books on a reader-made list. */
+  async readerList(list: Pick<ReaderList, 'path'>): Promise<ListBook[]> {
+    if (!/^\/list\/show\/\d{1,12}(\.[A-Za-z0-9_%.-]*)?$/.test(list.path)) throw new DiscoverSourceError('Invalid Goodreads list path', 'lookup');
+    const html = await this.page('list', readerListUrl(list));
+    return html === null ? [] : parseReaderListPage(html);
+  }
+
+  private async page(kind: 'book' | 'similar' | 'lists' | 'list', url: string, follow = true): Promise<string | null> {
     const started = Date.now();
     this.logger.debug(`[discover.goodreads_votes] [start] page=${kind} - Goodreads request started`);
     try {
@@ -66,7 +88,8 @@ export class GoodreadsSimilarClient {
           if (status >= 300 && status < 400 && location) {
             const target = new URL(location, url);
             if (kind === 'similar' && target.origin === GOODREADS_ORIGIN && /^\/book\/show\/\d/.test(target.pathname)) return null;
-            if (follow && target.origin === GOODREADS_ORIGIN && target.pathname.startsWith(kind === 'book' ? '/book/show/' : '/book/similar/')) {
+            const followed = { book: '/book/show/', similar: '/book/similar/', lists: '/list/book/', list: '/list/show/' }[kind];
+            if (follow && target.origin === GOODREADS_ORIGIN && target.pathname.startsWith(followed)) {
               return target;
             }
           }

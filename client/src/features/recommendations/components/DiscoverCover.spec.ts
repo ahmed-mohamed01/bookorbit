@@ -25,6 +25,13 @@ describe('DiscoverCover', () => {
     expect(wrapper.get('[data-discover-cover-frame]').attributes('style')).toContain('width: 66.6')
   })
 
+  it('keeps the same box and bottom-aligns a square image discovered after load', async () => {
+    const wrapper = mount(DiscoverCover, { props: { book, square: false, natural: true }, global: { plugins: [i18n] } })
+    await load(wrapper, 400, 400)
+    expect(wrapper.get('[data-discover-cover-slot]').classes()).toContain('aspect-2/3')
+    expect(wrapper.get('[data-discover-cover-frame]').attributes('style')).toContain('bottom: 0')
+  })
+
   it('leaves the frame full size when the cover already matches the slot', async () => {
     const wrapper = mount(DiscoverCover, { props: { book, square: false }, global: { plugins: [i18n] } })
     await load(wrapper, 400, 600)

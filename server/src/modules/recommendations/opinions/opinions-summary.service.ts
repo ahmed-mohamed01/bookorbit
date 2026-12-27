@@ -2,11 +2,11 @@ import type { DiscoverOpinionsResponse, DiscoverTone } from '@bookorbit/types';
 import { Injectable } from '@nestjs/common';
 
 import { toMicros } from '../../ai/ai-budget.service';
-import { AiClient } from '../../ai/ai-client.service';
 import { AiError, type AiSlotChoice, type JsonSchema } from '../../ai/ai-client.types';
 import { AiLedgerRepository } from '../../ai/ai-ledger.repository';
 import { aiMonthKey } from '../../ai/ai-month';
 import { AiSettingsService, type AiSettingsSnapshot } from '../../ai/ai-settings.service';
+import { DiscoverAiClient } from '../discover-ai.client';
 
 import type { AudibleReview, OpinionBook, OpinionSources } from './opinion-sources';
 import { isTone, TONES } from './opinion-sentiment';
@@ -45,7 +45,7 @@ export interface SavedOpinionsSummary extends OpinionsSummary {
 @Injectable()
 export class OpinionsSummaryService {
   constructor(
-    private readonly ai: AiClient,
+    private readonly ai: DiscoverAiClient,
     private readonly settings: AiSettingsService,
     private readonly ledger: AiLedgerRepository,
   ) {}
@@ -82,13 +82,15 @@ export class OpinionsSummaryService {
     const suffix = '\n</review_text>';
     const sample = sampleReviews(sources, MAX_REVIEW_CHARACTERS - prefix.length - suffix.length);
     const response = await this.ai.complete({
+      // A reader who asked for the summary is waiting for it.
+      job: userId === undefined ? 'reviews' : null,
       feature: FEATURE,
       slot: 'fast',
       use: choice,
       ...(userId === undefined ? {} : { userId }),
       maxOutputTokens: 1_800,
       effort: 'none',
-      signal: AbortSignal.timeout(30_000),
+      timeoutMs: 30_000,
       schema: SCHEMA,
       system: systemPrompt(sample.critics.length > 0, sample.helpful.length + sample.critical.length > 0),
       user: prefix + promptJson(sample) + suffix,

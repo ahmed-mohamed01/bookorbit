@@ -4,7 +4,8 @@ import { htmlToPlainText } from '../../../common/utils/html-to-text.utils';
 import { shownTitle, workKey } from '../pipeline/work-identity';
 
 export type ListLane = 'litrpg' | 'science_fiction' | 'fantasy' | 'nonfiction';
-export type ListSource = 'npr' | 'goodreads_choice' | 'goodreads_shelf' | 'goodreads_similar' | 'guardian' | 'hardcover';
+/** web: a list a web search found, stored as "<site name>: <page title>". */
+export type ListSource = 'npr' | 'goodreads_choice' | 'goodreads_shelf' | 'goodreads_similar' | 'guardian' | 'hardcover' | 'web' | 'book_clubs';
 
 export interface ListBook {
   title: string;
@@ -13,6 +14,8 @@ export interface ListBook {
   /** Null for a book outside a series and for a volume that covers several numbers. */
   seriesIndex: string | null;
   isbn13?: string;
+  goodreadsBookId?: string;
+  clubName?: string;
   /** Only for a list that picks a winner. */
   result?: 'winner' | 'nominee';
   /** The source's own picture of the cover, which wins over any provider's. */
@@ -42,6 +45,13 @@ const SERIES_MEMBERSHIP = /^([^;#]+?),?\s*#\s*(\d[\d.]*(?:\s*[-\u2013]\s*\d[\d.]
 export function cleanText(value: unknown): string {
   if (typeof value !== 'string' || value.length > MAX_TEXT_LENGTH) return '';
   return (ENTITY.test(value) ? htmlToPlainText(value) : value).replace(/\s+/g, ' ').trim();
+}
+
+export function cleanClubText(value: unknown, limit: number): string {
+  return cleanText(value)
+    .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '')
+    .trim()
+    .slice(0, limit);
 }
 
 /** Goodreads writes a book's series after its title, as in "Unsouled (Cradle, #1)". */

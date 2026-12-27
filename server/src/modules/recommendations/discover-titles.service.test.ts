@@ -67,6 +67,21 @@ describe('DiscoverTitlesService', () => {
     expect(client.search).toHaveBeenCalledWith(seed.title, seed.authors[0], DOMAIN);
   });
 
+  it('matches a series name with a shared author even when its first book has another title', async () => {
+    const work = { title: 'Warformed: Stormweaver', authors: ["Bryce O'Connor", 'Luke Chmilenko'], audibleId: null };
+    const first = {
+      ...book,
+      title: 'Iron Prince',
+      authors: ['Bryce O’Connor'],
+      series: [{ asin: 'B000000001', name: 'Warformed: Stormweaver', index: '1' }],
+    };
+    client.search.mockResolvedValue([first, { ...first, authors: ['Other author'], ratingCount: 1000 }]);
+    expect(await service.matchSeries(work, DOMAIN)).toBe(first);
+    expect(await service.matchSeries(work, DOMAIN)).toBe(first);
+    expect(await service.matchTitle(work, DOMAIN)).toBeNull();
+    expect(client.search).toHaveBeenCalledTimes(2);
+  });
+
   it('skips an unusable stored ID and caches a genuine no-match result', async () => {
     client.search.mockResolvedValueOnce([{ ...book, authors: ['Different Author'] }]);
     const invalidSeed = { ...seed, audibleId: 'not/valid' };

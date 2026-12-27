@@ -81,7 +81,7 @@ describe('DiscoverRefreshService', () => {
     vi.advanceTimersByTime(2 * MINUTE);
     await service.tick();
     await service.tick();
-    expect(builder.build).toHaveBeenCalledExactlyOnceWith(1, [], undefined, undefined, []);
+    expect(builder.build).toHaveBeenCalledExactlyOnceWith(1, [], undefined, new Date(now.getTime() + 2 * MINUTE), []);
     expect(store.saveBuild).toHaveBeenCalledExactlyOnceWith(
       1,
       result,
@@ -102,19 +102,22 @@ describe('DiscoverRefreshService', () => {
     expect(builder.build).not.toHaveBeenCalled();
   });
 
-  it('passes only dismissals older than 24 hours at build start to the builder', async () => {
+  it('passes both fresh and older dismissals to the builder', async () => {
     const { service, store, builder, due } = setup();
-    const dismissals = [{ workKey: 'work-one', title: 'A book', authors: ['An Author'] }];
+    const dismissals = [
+      { workKey: 'work-one', title: 'A book', authors: ['An Author'], createdAt: now },
+      { workKey: 'work-two', title: 'Old dismissal', authors: ['Another Author'], createdAt: new Date(now.getTime() - 2 * DAY) },
+    ];
     store.dismissals.mockResolvedValue(dismissals);
     due.set(1, now);
 
     await service.tick();
 
-    expect(store.dismissals).toHaveBeenCalledExactlyOnceWith(1, new Date(now.getTime() - DAY));
-    expect(builder.build).toHaveBeenCalledExactlyOnceWith(1, dismissals, undefined, undefined, []);
+    expect(store.dismissals).toHaveBeenCalledExactlyOnceWith(1);
+    expect(builder.build).toHaveBeenCalledExactlyOnceWith(1, dismissals, undefined, now, []);
   });
 
-  it('passes the ten newest likes to the builder as seeds', async () => {
+  it('passes every like to the builder', async () => {
     const { service, store, builder, due } = setup();
     const likes = [{ workKey: 'work-two', title: 'Liked', authors: ['An Author'], seriesName: null, audibleId: 'B000000001', createdAt: now }];
     store.likes.mockResolvedValue(likes);
@@ -122,8 +125,8 @@ describe('DiscoverRefreshService', () => {
 
     await service.tick();
 
-    expect(store.likes).toHaveBeenCalledExactlyOnceWith(1, 10);
-    expect(builder.build).toHaveBeenCalledExactlyOnceWith(1, [], undefined, undefined, likes);
+    expect(store.likes).toHaveBeenCalledExactlyOnceWith(1);
+    expect(builder.build).toHaveBeenCalledExactlyOnceWith(1, [], undefined, now, likes);
   });
 
   it('never overlaps itself and claims at most five users', async () => {

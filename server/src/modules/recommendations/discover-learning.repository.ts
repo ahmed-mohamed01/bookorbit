@@ -1,6 +1,7 @@
+import { discoverDay } from './discover-day';
 import { Inject, Injectable } from '@nestjs/common';
 import type { DiscoverLearned, DiscoverRateBook } from '@bookorbit/types';
-import { and, desc, type SQLWrapper, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, desc, type SQLWrapper, eq, gte, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import type { RequestUser } from '../../common/types/request-user';
@@ -8,15 +9,13 @@ import { buildContentFilterClauses } from '../../common/utils/content-filter-sql
 import { DB } from '../../db';
 import { workKeySql } from '../../db/book-work-key';
 import type * as schema from '../../db/schema';
-import { authors, bookAuthors, bookMetadata, bookRequests, books, userBookRatings, userBookStatus } from '../../db/schema';
+import { authors, bookAuthors, bookMetadata, bookRequests, books, readingAttempts, userBookRatings, userBookStatus } from '../../db/schema';
 import { LibraryService } from '../library/library.service';
 import {
   DAY_MS,
-  EXPOSURE_DECAY,
-  EXPOSURE_GRACE_DAYS,
-  EXPOSURE_HEAD,
-  EXPOSURE_REST_AT,
-  EXPOSURE_REST_DAYS,
+  EXPOSURE_RECOVERY_DAYS,
+  EXPOSURE_ROTATION_FLOOR,
+  EXPOSURE_ROTATION_HEAD,
   RATE_NEXT_DAYS,
   RATE_NEXT_LIMIT,
   REQUEST_SEED_DAYS,
@@ -48,23 +47,21 @@ export class DiscoverLearningRepository {
     private readonly libraries: LibraryService,
   ) {}
 
-  async recordServed(userId: number, sections: DiscoverSection[], now: Date): Promise<void> {
+  async recordServed(userId: number, sections: DiscoverSection[], now: Date, showHead = true): Promise<void> {
     const offered = new Set<string>();
     const shown = new Set<string>();
     for (const { kind, items } of sections) {
       for (const [index, item] of items.entries()) {
         offered.add(item.workKey);
-        if (kind !== 'award' && kind !== 'list' && index < EXPOSURE_HEAD) shown.add(item.workKey);
+        if (showHead && kind !== 'award' && kind !== 'list' && index < EXPOSURE_ROTATION_HEAD) shown.add(item.workKey);
       }
     }
     if (!offered.size) return;
 
     const t = discoverExposures;
-    const today = now.toISOString().slice(0, 10);
-    const rest = new Date(now.getTime() + EXPOSURE_REST_DAYS * DAY_MS);
+    const today = discoverDay(now);
     const counts = sql`excluded.shown_days = 1 and (${t.lastShownOn} is null or ${t.lastShownOn} < excluded.last_shown_on)
-      and ${t.requestedAt} is null and (${t.restUntil} is null or ${t.restUntil} <= excluded.last_offered_at)`;
-    const startsRest = sql`${counts} and ${t.shownDays} + 1 >= ${EXPOSURE_REST_AT}`;
+      and ${t.requestedAt} is null`;
     await this.db
       .insert(t)
       .values(
@@ -83,29 +80,24 @@ export class DiscoverLearningRepository {
         set: {
           firstOfferedAt: sql`coalesce(${t.firstOfferedAt}, excluded.first_offered_at)`,
           lastOfferedAt: sql`greatest(${t.lastOfferedAt}, excluded.last_offered_at)`,
-          shownDays: sql`case when ${startsRest} then 0 when ${counts} then ${t.shownDays} + 1 else ${t.shownDays} end`,
+          shownDays: sql`case when ${counts} then ${t.shownDays} + 1 else ${t.shownDays} end`,
           lastShownOn: sql`case when ${counts} then excluded.last_shown_on else ${t.lastShownOn} end`,
-          restUntil: sql`case when ${startsRest} then ${rest.toISOString()}::timestamptz else ${t.restUntil} end`,
         },
       });
   }
 
-  async exposures(userId: number, now: Date, keys?: string[]): Promise<(key: string) => number> {
-    if (keys?.length === 0) return () => 1;
+  async exposures(userId: number, now: Date, keys: string[]): Promise<(key: string, strength: number) => number> {
+    if (!keys.length) return () => 1;
     const t = discoverExposures;
     const rows = await this.db
-      .select({ workKey: t.workKey, shownDays: t.shownDays, restUntil: t.restUntil })
+      .select({ workKey: t.workKey, lastShownOn: t.lastShownOn })
       .from(t)
-      .where(
-        and(
-          eq(t.userId, userId),
-          keys ? inArray(t.workKey, keys) : undefined,
-          isNull(t.requestedAt),
-          or(gte(t.restUntil, now), sql`${t.shownDays} > 0`),
-        ),
-      );
-    const penalties = new Map(rows.map((row) => [row.workKey, exposurePenalty(row, now)]));
-    return (key) => penalties.get(key) ?? 1;
+      .where(and(eq(t.userId, userId), inArray(t.workKey, keys), isNull(t.requestedAt), isNotNull(t.lastShownOn)));
+    const shown = new Map(rows.map((row) => [row.workKey, row.lastShownOn]));
+    return (key, strength) => {
+      const lastShownOn = shown.get(key);
+      return lastShownOn ? exposurePenalty(lastShownOn, now, strength) : 1;
+    };
   }
 
   async requests(userId: number, now: Date): Promise<{ work: SeedWork & { seriesName: string | null }; at: Date }[]> {
@@ -150,6 +142,32 @@ export class DiscoverLearningRepository {
         .set({ shownDays: 0, restUntil: null, requestedAt: now })
         .where(and(eq(e.userId, userId), isNull(e.requestedAt), inArray(e.workKey, [...found])));
     return requests.slice(0, REQUEST_SEED_LIMIT);
+  }
+
+  /**
+   * Whether the reader rated a book, or finished, abandoned or started one, since the given time: what the taste pool
+   * reads, so the picks are due again. Progress alone is not a change of opinion.
+   */
+  async opinionsChangedSince(userId: number, since: Date): Promise<boolean> {
+    const at = sql`${since.toISOString()}::timestamptz`;
+    // Reading progress rewrites the auto-projected status row on every sync, so only a status the reader set counts.
+    const { rows } = await this.db.execute<{ changed: boolean }>(sql`
+      select (
+        exists (
+          select 1 from ${userBookRatings}
+          where ${eq(userBookRatings.userId, userId)} and ${userBookRatings.updatedAt} > ${at}
+        ) or exists (
+          select 1 from ${readingAttempts}
+          where ${eq(readingAttempts.userId, userId)}
+            and (${readingAttempts.createdAt} > ${at} or ${readingAttempts.updatedAt} > ${at})
+        ) or exists (
+          select 1 from ${userBookStatus}
+          where ${eq(userBookStatus.userId, userId)} and ${eq(userBookStatus.source, 'manual')}
+            and ${userBookStatus.updatedAt} > ${at}
+        )
+      ) as changed
+    `);
+    return rows[0].changed;
   }
 
   async dismissals(userId: number): Promise<(LearnedEvent & { at: Date })[]> {
@@ -283,11 +301,16 @@ export class DiscoverLearningRepository {
     const t = discoverExposures;
     await this.db
       .update(t)
-      .set({ restUntil: null, shownDays: 0 })
+      .set({ lastShownOn: null, shownDays: 0 })
       .where(and(eq(t.userId, userId), eq(t.workKey, key)));
   }
 }
 
-export function exposurePenalty({ shownDays, restUntil }: Pick<Exposure, 'shownDays' | 'restUntil'>, now: Date): number {
-  return restUntil && restUntil > now ? 0 : EXPOSURE_DECAY ** Math.max(0, shownDays - EXPOSURE_GRACE_DAYS);
+function exposurePenalty(lastShownOn: NonNullable<Exposure['lastShownOn']>, now: Date, strength: number): number {
+  const today = Date.parse(discoverDay(now));
+  const days = Math.max(0, (today - Date.parse(lastShownOn)) / DAY_MS);
+  // Shown in the top spots today: it keeps its place, so the head changes once a day and not on every reload.
+  if (days === 0) return 1;
+  const recovered = Math.min(1, (days * (0.5 + strength)) / EXPOSURE_RECOVERY_DAYS);
+  return EXPOSURE_ROTATION_FLOOR + (1 - EXPOSURE_ROTATION_FLOOR) * recovered;
 }

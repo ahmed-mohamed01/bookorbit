@@ -7,6 +7,9 @@
 | `goodreads-choice.html`         | Hand-made markup in the shape of a Goodreads Choice category page. Not a saved page.                |
 | `goodreads-shelf.html`          | Hand-made markup in the shape of a Goodreads shelf page. Not a saved page.                          |
 | `goodreads-similar.html`        | Hand-made markup in the shape of a Goodreads similar-books page. Not a saved page.                  |
+| `goodreads-group.html`          | Synthetic Goodreads group with current, upcoming and bookshelf entries.                             |
+| `goodreads-list-book.html`      | Trimmed saved Goodreads page of the lists that hold Anathem (`/list/book/2845024`), 19 Dec 2026.    |
+| `goodreads-list-show.html`      | The first six books of a saved Goodreads list page (`/list/show/47731`), 19 Dec 2026.               |
 | `hardcover-trending-ids.json`   | Hand-made `books_trending` answer in the shape Hardcover's API docs give. Not a saved response.     |
 | `hardcover-trending-books.json` | Hand-made `books` answer for those ids, in id order rather than ranked order. Not a saved response. |
 

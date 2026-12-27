@@ -4,7 +4,7 @@ import type { DiscoverCache, DiscoverCacheKind } from './discover-cache';
 import { AUDIBLE_PRODUCTS_BATCH_SIZE, DISCOVER_CACHE_VERSION, FIRST_SERIES_INDEX, READER_TITLE_DOMAINS } from './discover.constants';
 import { isOtherEdition } from './pipeline/pick-filter';
 import type { Seed } from './pipeline/seed-selection';
-import { sameWork, stripBracketedParts, workHash, workTitleParts, type WorkRef } from './pipeline/work-identity';
+import { sameWork, seriesToken, stripBracketedParts, workHash, workTitleParts, type WorkRef } from './pipeline/work-identity';
 import { normalizeDiscoverAsin, opensASeries, type AudibleSimilarClient, type DiscoverTitle } from './providers/audible-similar.client';
 import { DiscoverSourceError } from './providers/discover-source';
 
@@ -34,6 +34,18 @@ export class DiscoverTitlesService {
       }
 
       return (await this.searchEditions(seed, region, matchesSeed))[0] ?? null;
+    });
+  }
+
+  async matchSeries(work: WorkRef, domain: string): Promise<DiscoverTitle | null> {
+    return this.lookup('match', domain, `series:${workHash(work)}`, async (region) => {
+      const name = seriesToken(work.title);
+      const matches = (title: DiscoverTitle) =>
+        !title.placeholder &&
+        !isOtherEdition(title) &&
+        (sameWork(work, title) ||
+          title.series.some((series) => name === seriesToken(series.name) && sameWork({ ...work, title: name }, { ...title, title: name })));
+      return (await this.searchEditions(work, region, matches))[0] ?? null;
     });
   }
 

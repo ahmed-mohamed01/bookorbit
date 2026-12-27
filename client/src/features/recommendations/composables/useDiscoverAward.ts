@@ -4,12 +4,13 @@ import { fetchDiscoverAwards, fetchDiscoverAwardYears } from '../api/discover'
 import { awardWindows, isDiscoverAwardId } from '../lib/discover-awards'
 import { sharedFormats } from '../lib/discover-books'
 import { awardYearKey } from './discover-award-cache'
+import { isDismissed } from './useDiscoverDismissals'
 import { currentBook, isCurrentSession, rememberFormats, useDiscoverSession, type DiscoverSession } from './discover-session'
 
 const MAX_ACTIVE_WINDOWS = 2
 const empty: DiscoverItem[] = []
 
-function loadCatalog(current: DiscoverSession): Promise<void> {
+export function loadAwardCatalog(current: DiscoverSession): Promise<void> {
   const cache = current.awards
   if (cache.catalogFlight) return cache.catalogFlight
   cache.catalogFlight = fetchDiscoverAwards()
@@ -81,7 +82,7 @@ export function useDiscoverAward(id: Ref<DiscoverAwardId | null>) {
     if (!current || !id.value) return
     error.value = false
     try {
-      await loadCatalog(current)
+      await loadAwardCatalog(current)
     } catch {
       if (isCurrentSession(current) && !catalog.value) error.value = true
     }
@@ -102,7 +103,9 @@ export function useDiscoverAward(id: Ref<DiscoverAwardId | null>) {
   }
 
   function booksFor(year: number): DiscoverItem[] {
-    return entry(year)?.books ?? empty
+    const books = entry(year)?.books ?? empty
+    const dismissals = session.value?.dismissals.value
+    return books.some((book) => isDismissed(dismissals, book)) ? books.filter((book) => !isDismissed(dismissals, book)) : books
   }
 
   function failed(year: number): boolean {

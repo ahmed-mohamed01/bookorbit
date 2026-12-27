@@ -16,10 +16,14 @@ function createSession() {
     opinions: shallowReactive(new Map<string, DiscoverOpinionsResponse | 'loading' | null>()),
     // Works whose AI summary is being written after the reader expanded the block.
     summarizing: shallowReactive(new Set<string>()),
-    discoverHistory: new Map<number, DiscoverHistoryPosition>(),
+    discoverHistory: new Map<number | string, DiscoverHistoryPosition>(),
     dismissals: shallowRef(new Map<string, DismissedSeries | null>()),
     // Likes changed since the page loaded, over each item's own `liked`.
     likes: shallowReactive(new Map<string, boolean>()),
+    saved: shallowReactive(new Map<string, boolean>()),
+    saving: shallowReactive(new Set<string>()),
+    savedBookKeys: new Map<string, string>(),
+    savedRevision: shallowRef(0),
     handledRatings: shallowReactive(new Set<number>()),
     pending: shallowRef<string | null>(null),
     progress: shallowRef<{ index: number; total: number } | null>(null),

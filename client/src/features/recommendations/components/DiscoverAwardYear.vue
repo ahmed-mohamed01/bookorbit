@@ -9,9 +9,12 @@ import { awardIcon } from '../lib/discover-award-icons'
 import DiscoverBookAction from './DiscoverBookAction.vue'
 import DiscoverCard from './DiscoverCard.vue'
 import DiscoverCover from './DiscoverCover.vue'
+import DiscoverSaveButton from './DiscoverSaveButton.vue'
 
 const props = defineProps<{
   awardId: DiscoverAwardId | null
+  awardTitle?: string
+  saved?: true
   summary: DiscoverAwardYearSummary
   books: DiscoverItem[]
   winnersOnly: boolean
@@ -70,6 +73,10 @@ function handleRetry() {
         <RotateCcw :size="14" aria-hidden="true" />
         {{ t('recommendations.awards.retryYear', { year: summary.year }) }}
       </button>
+      <DiscoverSaveButton
+        v-if="awardId && awardTitle"
+        :item="{ id: `award:${awardId}:${summary.year}`, title: `${awardTitle} ${summary.year}`, saved }"
+      />
     </div>
     <ul v-if="slots.winners.length" class="grid gap-3 sm:grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
       <li

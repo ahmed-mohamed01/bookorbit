@@ -81,8 +81,17 @@ export const GOODREADS_SHELVES = [
   { tag: 'progression-fantasy', title: 'Progression fantasy', lane: 'litrpg' },
 ] as const satisfies readonly GoodreadsShelf[];
 
+function monthlyRedditReads(value: string | undefined): number {
+  const input = value?.trim() ?? '';
+  const reads = Number(input);
+  return /^[0-9]+$/.test(input) && reads > 0 && reads <= 2_147_483_647 ? reads : 1000;
+}
+
 export const discoverListsConfig = registerAs('discoverLists', () => ({
+  tierListsPath: process.env.TIER_LISTS_PATH?.trim() || null,
   guardianApiKey: process.env.GUARDIAN_API_KEY?.trim() || null,
+  redditApisKey: process.env.REDDITAPIS_KEY?.trim() || null,
+  redditMonthlyReads: monthlyRedditReads(process.env.REDDITAPIS_MONTHLY_READS),
 }));
 
 export const LIST_DAY_MS = DAY_MS;

@@ -7,7 +7,6 @@ import { Test } from '@nestjs/testing';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest';
 
 import { normalizeTitleText } from '../../../common/text-match/title-match';
-import { AiClient } from '../../ai/ai-client.service';
 import { AiError } from '../../ai/ai-client.types';
 import { AiLedgerRepository } from '../../ai/ai-ledger.repository';
 import { AiSettingsService } from '../../ai/ai-settings.service';
@@ -24,6 +23,7 @@ import { AudibleOpinionsService } from './audible-opinions.service';
 import { DiscoverOpinionsService, opinionKey } from './discover-opinions.service';
 import { NprWriteupsService } from './npr-writeups.service';
 import type { AudibleOpinions, AudibleReview } from './opinion-sources';
+import { DiscoverAiClient } from '../discover-ai.client';
 import { OpinionsSummaryService } from './opinions-summary.service';
 
 const book = { title: 'Project Hail Mary', author: 'Andy Weir' };
@@ -47,7 +47,7 @@ describe('DiscoverOpinionsService', () => {
   let service: DiscoverOpinionsService;
   const settings = { snapshot: vi.fn() };
   const ledger = { readerSpend: vi.fn() };
-  const ai = { resolveSlot: vi.fn(), complete: vi.fn<AiClient['complete']>() };
+  const ai = { resolveSlot: vi.fn(), complete: vi.fn<DiscoverAiClient['complete']>() };
   let audible: { get: MockInstance<AudibleOpinionsService['get']> };
   let loadAudible: AudibleOpinionsService['get'];
   const audibleClient = { reviews: vi.fn<AudibleSimilarClient['reviews']>() };
@@ -64,14 +64,14 @@ describe('DiscoverOpinionsService', () => {
     vi.resetAllMocks();
     enableAi();
     ai.resolveSlot.mockResolvedValue({ prices: null });
-    ai.complete.mockResolvedValue({ json: { points } } as Awaited<ReturnType<AiClient['complete']>>);
+    ai.complete.mockResolvedValue({ json: { points } } as Awaited<ReturnType<DiscoverAiClient['complete']>>);
     guardian.reviews.mockResolvedValue([]);
     npr.detail.mockResolvedValue(null);
     const module = await Test.createTestingModule({
       providers: [
         DiscoverOpinionsService,
         OpinionsSummaryService,
-        { provide: AiClient, useValue: ai },
+        { provide: DiscoverAiClient, useValue: ai },
         { provide: AiSettingsService, useValue: settings },
         { provide: AiLedgerRepository, useValue: ledger },
         AudibleOpinionsService,
@@ -332,7 +332,7 @@ describe('DiscoverOpinionsService', () => {
   });
 
   it('reports nothing and caches a valid empty summary for off-topic material', async () => {
-    ai.complete.mockResolvedValue({ json: { points: [] } } as Awaited<ReturnType<AiClient['complete']>>);
+    ai.complete.mockResolvedValue({ json: { points: [] } } as Awaited<ReturnType<DiscoverAiClient['complete']>>);
     expect((await service.get(book, 1)).summaryState).toBe('nothing');
     expect((await service.get(book, 2)).summaryState).toBe('nothing');
     expect(ai.complete).toHaveBeenCalledOnce();
@@ -388,7 +388,7 @@ describe('DiscoverOpinionsService', () => {
 
   it('keeps and caches a one-point answer and cuts a point over 50 words', async () => {
     const long = Array.from({ length: 60 }, (_, index) => `word${index}`).join(' ');
-    ai.complete.mockResolvedValueOnce({ json: { points: [` ${long} `] } } as Awaited<ReturnType<AiClient['complete']>>);
+    ai.complete.mockResolvedValueOnce({ json: { points: [` ${long} `] } } as Awaited<ReturnType<DiscoverAiClient['complete']>>);
     const first = await service.get(book, 1);
     expect(first).toMatchObject({ summaryState: 'ready', summary: { points: [long.split(' ').slice(0, 50).join(' ')] } });
     expect(await service.get(book, 2)).toEqual(first);
@@ -430,7 +430,7 @@ describe('DiscoverOpinionsService', () => {
 
   it('shares both a pending source lookup and a pending summary across readers', async () => {
     const source = Promise.withResolvers<AudibleOpinions>();
-    const completion = Promise.withResolvers<Awaited<ReturnType<AiClient['complete']>>>();
+    const completion = Promise.withResolvers<Awaited<ReturnType<DiscoverAiClient['complete']>>>();
     audible.get.mockReturnValue(source.promise);
     ai.complete.mockReturnValue(completion.promise);
     const first = service.get(book, 1);
@@ -439,7 +439,7 @@ describe('DiscoverOpinionsService', () => {
     expect(ai.complete).not.toHaveBeenCalled();
     source.resolve(audibleAnswer);
     await vi.waitFor(() => expect(ai.complete).toHaveBeenCalledOnce());
-    completion.resolve({ json: { points } } as Awaited<ReturnType<AiClient['complete']>>);
+    completion.resolve({ json: { points } } as Awaited<ReturnType<DiscoverAiClient['complete']>>);
     expect(await first).toEqual(await second);
     expect(audible.get).toHaveBeenCalledOnce();
     expect(ai.complete).toHaveBeenCalledOnce();
@@ -452,7 +452,7 @@ describe('DiscoverOpinionsService', () => {
       helpful: Array.from({ length: 10 }, (_, index) => ({ ...review, id: `h-${index}`, body: injection.repeat(120) })),
       critical: Array.from({ length: 10 }, (_, index) => ({ ...review, id: `c-${index}`, body: 'Critical detail. '.repeat(200) })),
     });
-    ai.complete.mockResolvedValueOnce({ json: { points: [points[0], 'word '.repeat(51)] } } as Awaited<ReturnType<AiClient['complete']>>);
+    ai.complete.mockResolvedValueOnce({ json: { points: [points[0], 'word '.repeat(51)] } } as Awaited<ReturnType<DiscoverAiClient['complete']>>);
     expect((await service.get(book, 1)).summary?.points).toEqual([points[0], 'word '.repeat(50).trim()]);
     const [request] = ai.complete.mock.calls[0];
     expect(request).toMatchObject({ feature: 'discover-opinions', slot: 'fast', userId: 1 });
@@ -473,7 +473,7 @@ describe('DiscoverOpinionsService', () => {
   describe('sentiment', () => {
     const readers = { positive: 86, mixed: 9, negative: 5, count: 5800 };
     const critic = (id: string, trailText: string) => ({ ...guardianArticle, webUrl: `${guardianArticle.webUrl}-${id}`, fields: { trailText } });
-    const tonesReply = (critics: unknown) => ({ json: { points, critics } }) as Awaited<ReturnType<AiClient['complete']>>;
+    const tonesReply = (critics: unknown) => ({ json: { points, critics } }) as Awaited<ReturnType<DiscoverAiClient['complete']>>;
 
     beforeEach(() => {
       audible.get.mockResolvedValue({ ...audibleAnswer, readers });
@@ -511,7 +511,7 @@ describe('DiscoverOpinionsService', () => {
     });
 
     it('keeps the points when the model leaves out the tones, and sends no tones for a summary saved before them', async () => {
-      ai.complete.mockResolvedValueOnce({ json: { points } } as Awaited<ReturnType<AiClient['complete']>>);
+      ai.complete.mockResolvedValueOnce({ json: { points } } as Awaited<ReturnType<DiscoverAiClient['complete']>>);
       const answer = await service.get(book, 1);
       expect(answer).toMatchObject({ summaryState: 'ready', summary: { points }, criticTone: null });
       expect(answer.critics.map(({ tone }) => tone)).toEqual([null, null]);
@@ -575,7 +575,7 @@ describe('DiscoverOpinionsService', () => {
 
   describe('summaries saved before tones', () => {
     const critic = (id: string, trailText: string) => ({ ...guardianArticle, webUrl: `${guardianArticle.webUrl}-${id}`, fields: { trailText } });
-    const reply = (json: object) => ({ json }) as Awaited<ReturnType<AiClient['complete']>>;
+    const reply = (json: object) => ({ json }) as Awaited<ReturnType<DiscoverAiClient['complete']>>;
     const item = { workKey: 'w', title: book.title, authors: [book.author], audibleId: null };
 
     /** Saves a summary in the shape written before critic tones existed. */
@@ -737,7 +737,7 @@ describe('DiscoverOpinionsService', () => {
       expect(ai.complete).toHaveBeenCalledOnce();
       expect((await service.savedState([book], now + 31 * DAY)).get(opinionKey(book))?.summarized).toBe(false);
 
-      ai.complete.mockResolvedValueOnce({ json: { points: ['Rewritten.'] } } as Awaited<ReturnType<AiClient['complete']>>);
+      ai.complete.mockResolvedValueOnce({ json: { points: ['Rewritten.'] } } as Awaited<ReturnType<DiscoverAiClient['complete']>>);
       expect(await service.warm(book, true)).toMatchObject({ summaryCalled: true, summaryState: 'ready' });
       expect(await service.get(book, 2, true)).toMatchObject({ summaryState: 'ready', summary: { points: ['Rewritten.'] } });
       expect(await service.warm(book, true)).toMatchObject({ summaryCalled: false });
@@ -782,6 +782,7 @@ describe('DiscoverOpinionsService', () => {
   });
 });
 
+// The removed opinions source stays gone; Discover's "books like X" threads (threads/) are a separate, current source.
 it('contains no legacy feature source, locale keys or environment configuration', () => {
   const root = resolve(import.meta.dirname, '../../../../..');
   const token = ['red', 'dit'].join('');
@@ -795,9 +796,19 @@ it('contains no legacy feature source, locale keys or environment configuration'
         .map((name) => `${dir}/${name}`),
     );
   }
+  const threadsSource = (path: string) =>
+    (path.startsWith('server/src/modules/recommendations/') && !path.startsWith('server/src/modules/recommendations/opinions/')) ||
+    path.startsWith('client/src/features/recommendations/lib/') ||
+    path === 'server/src/scripts/replay-discover-feel.ts' ||
+    path === `server/src/scripts/seed-${token}-reads.ts`;
+  const currentEnv = new RegExp(`^${token.toUpperCase()}APIS_(?:KEY|MONTHLY_READS)=.*$`, 'gmu');
   const matches = [...new Set(files)].filter((path) => {
+    if (threadsSource(path)) return false;
     const absolute = resolve(root, path);
-    return existsSync(absolute) && (path.toLowerCase().includes(token) || readFileSync(absolute, 'utf8').toLowerCase().includes(token));
+    if (!existsSync(absolute)) return false;
+    const contents = readFileSync(absolute, 'utf8');
+    const legacy = /(?:^|\/)\.env(?:\.|$)/u.test(path) ? contents.replace(currentEnv, '') : contents;
+    return path.toLowerCase().includes(token) || legacy.toLowerCase().includes(token);
   });
   expect(matches).toEqual([]);
 });

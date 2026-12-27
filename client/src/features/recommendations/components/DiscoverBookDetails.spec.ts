@@ -22,13 +22,13 @@ describe('DiscoverBookDetails', () => {
       global: { stubs: { RouterLink: RouterLinkStub, SheetTitle: true, DiscoverCover: true, DiscoverBookAction: true, DiscoverOpinions: true } },
     })
     const medals = () => wrapper.findAll('[data-award-entry]').length
-    expect(medals()).toBe(5)
+    expect(medals()).toBe(6)
     await wrapper.get('button[aria-expanded="false"]').trigger('click')
     expect(medals()).toBe(8)
     await wrapper.setProps({ book: book('first') })
     expect(medals()).toBe(8)
     await wrapper.setProps({ book: book('second') })
-    expect(medals()).toBe(5)
+    expect(medals()).toBe(6)
     wrapper.unmount()
   })
   it('keeps only the lists in the line under the author when the medals name the awards', () => {

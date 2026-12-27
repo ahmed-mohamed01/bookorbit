@@ -15,6 +15,9 @@ vi.mock('@/features/absorb-settings-sync/api/my-copies', () => ({
   deleteMyCopy: vi.fn<() => Promise<void>>(),
   SettingsSyncDisabledError: class extends Error {},
 }))
+vi.mock('@/features/recommendations/components/DiscoverAiSettings.vue', () => ({
+  default: { template: '<div data-testid="discover-ai-settings" />' },
+}))
 vi.mock('@/features/auth/composables/usePermissions', () => ({ usePermissions: () => ({ hasPermission: () => auth.admin }) }))
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn<() => void>(), error: vi.fn<() => void>() } }))
 
@@ -31,5 +34,6 @@ describe('ForkAdminSettings', () => {
 
     expect(wrapper.find(`[data-testid="${shown}"]`).exists()).toBe(true)
     expect(wrapper.find(`[data-testid="${hidden}"]`).exists()).toBe(false)
+    expect(wrapper.find('[data-testid="discover-ai-settings"]').exists()).toBe(admin)
   })
 })

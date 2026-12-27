@@ -1,6 +1,5 @@
 import { computed, shallowRef, watch } from 'vue'
 import type { DiscoverBrowseHeader, DiscoverItem, RecommendationsResponse, DiscoverSection } from '@bookorbit/types'
-import { isPersonalSection } from '../lib/discover-books'
 import type { useDiscoverBrowse } from './useDiscoverBrowse'
 import type { useDiscoverSession } from './discover-session'
 import { isDismissed, restoreDismissedBooks } from './useDiscoverDismissals'
@@ -57,9 +56,7 @@ export function useDiscoverBrowseSections(
 
   const visible = computed(() =>
     (snapshot.value?.sections ?? []).flatMap((section) => {
-      const items = section.items
-        .filter((book) => !isPersonalSection(section.kind) || !isDismissed(session.value?.dismissals.value, book))
-        .map(latestBook)
+      const items = section.items.filter((book) => !isDismissed(session.value?.dismissals.value, book)).map(latestBook)
       return items.length ? [{ ...section, items }] : []
     }),
   )
@@ -71,5 +68,5 @@ export function useDiscoverBrowseSections(
     })),
   )
 
-  return { snapshot, sections: visible, headers, latestBook }
+  return { snapshot, headers, latestBook }
 }

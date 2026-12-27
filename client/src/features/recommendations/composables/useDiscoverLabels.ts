@@ -1,7 +1,17 @@
 import { useI18n } from 'vue-i18n'
-import type { DiscoverAwardId, DiscoverBrowseHeader, DiscoverItem, DiscoverSection, DiscoverSignal, DiscoverSource } from '@bookorbit/types'
-import { formatConjunctionList, formatList, formatNumber } from '@/i18n/formatters'
-import { shelfAwardId } from '../lib/discover-awards'
+import type {
+  DiscoverAwardId,
+  DiscoverBrowseHeader,
+  DiscoverItem,
+  DiscoverLatestSource,
+  DiscoverSection,
+  DiscoverSignal,
+  DiscoverSource,
+} from '@bookorbit/types'
+import { formatDate, formatConjunctionList, formatList, formatNumber } from '@/i18n/formatters'
+import { awardMentions, shelfAwardId } from '../lib/discover-awards'
+import { isPersonalSection } from '../lib/discover-books'
+import { bookLink, linkLocation } from '../lib/discover-feed'
 
 /** Sources with a label under `recommendations.picks.sources`; a newer server's unknown source is left out rather than shown as a key. */
 const LABELLED_SOURCES: ReadonlySet<string> = new Set<DiscoverSource>([
@@ -12,6 +22,7 @@ const LABELLED_SOURCES: ReadonlySet<string> = new Set<DiscoverSource>([
   'goodreads_shelf',
   'guardian',
   'hardcover',
+  'book_clubs',
   'wikipedia',
 ])
 
@@ -30,7 +41,16 @@ const CATEGORY_TITLED: ReadonlySet<DiscoverAwardId> = new Set<DiscoverAwardId>([
 ])
 
 /** The row a card sits in, so its line leaves out what the row's heading says. */
-export type CardRow = { kind: DiscoverBrowseHeader['kind']; title: string }
+export type CardRow = { kind: DiscoverBrowseHeader['kind']; title: string; source?: DiscoverBrowseHeader['source'] | DiscoverLatestSource }
+
+type RelationSignal = Extract<DiscoverSignal, { kind: 'feel' | 'comparison' | 'shared_lists' }>
+const RELATION_KINDS = new Set<DiscoverSignal['kind']>(['feel', 'comparison', 'shared_lists'])
+/** Personal rows named after one of the reader's books, so their cards need not name it again. */
+const SEED_ROWS = new Set<CardRow['kind']>(['because_you_read', 'more_like', 'lighter', 'series'])
+
+function namesSeed(row: CardRow | undefined, seedTitle: string): boolean {
+  return !!row && SEED_ROWS.has(row.kind) && !!seedTitle && row.title.endsWith(seedTitle)
+}
 
 export function useDiscoverLabels() {
   const { t } = useI18n({ useScope: 'global' })
@@ -58,6 +78,7 @@ export function useDiscoverLabels() {
   }
 
   function sourceDescription(section: DiscoverSection): string {
+    if (section.kind === 'coming_soon') return t('recommendations.picks.header.comingSoon')
     const sources = sourcesText(section)
     return sources ? t('recommendations.picks.sourceFrom', { sources }) : ''
   }
@@ -79,6 +100,7 @@ export function useDiscoverLabels() {
 
   /** The quiet line under a browse header: why these books are here. Empty when an older server sends too little to say. */
   function headerDescription(header: DiscoverBrowseHeader): string {
+    if (header.subtitle && header.kind !== 'highly_recommended' && isPersonalSection(header.kind)) return header.subtitle
     switch (header.kind) {
       case 'highly_recommended':
         return t('recommendations.picks.header.topPicks')
@@ -106,6 +128,7 @@ export function useDiscoverLabels() {
     // A Highly recommended book names every list and award that put it there ("Hugo winner 2020, NPR 2020").
     const sources = book.sources?.filter((source) => source.trim())
     if (sources?.length) return formatList(sources)
+    if (book.tierReason) return t('recommendations.tierListsReason', book.tierReason)
     const reason = book.reason
     if (reason?.kind === 'list') return listReason(reason.listTitle, reason.otherListCount)
     if (reason?.kind !== 'seeds') return null
@@ -136,37 +159,65 @@ export function useDiscoverLabels() {
       }
       case 'genre':
         return t('recommendations.picks.genreFit', { genre: t(`recommendations.picks.lanes.${signal.lane}`) })
+      case 'feel': {
+        const [first, second] = signal.traits.map((trait) => t(`recommendations.feel.traits.${trait}`))
+        if (!first) return null
+        const lead = first.charAt(0).toUpperCase() + first.slice(1)
+        return second
+          ? t('recommendations.feel.two', { first: lead, second, title: signal.seedTitle })
+          : t('recommendations.feel.one', { first: lead, title: signal.seedTitle })
+      }
+      case 'comparison':
+        return t(`recommendations.feel.comparison.${signal.by}`, { title: signal.seedTitle })
+      case 'shared_lists':
+        return t(`recommendations.feel.${signal.from}`, { title: signal.seedTitle, count: signal.count })
       default:
         return null
     }
   }
 
   /**
-   * A row's source tag, or '' when it would repeat the row: an award row's source is where the data was found, not news to a
-   * reader, and a tag whose brand the title or the line under it already names ("Goodreads lists" beside "Goodreads shelf:
-   * Fantasy", "Audible + Goodreads" above "From what Audible listeners and Goodreads readers...") says nothing new.
-   */
-  function rowSourceTag(header: Pick<DiscoverBrowseHeader, 'kind'>, source: string, ...shown: string[]): string {
-    if (header.kind === 'award') return ''
-    const text = shown.join(' ')
-    const named = (part: string) => {
-      const brand = part.split(' ')[0] ?? part
-      return new RegExp(`(^|[^\\p{L}\\p{N}])${brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'iu').test(text)
-    }
-    return !source || source.split(' + ').every(named) ? '' : source
-  }
-
-  /**
    * The short line under a book in a row. A reason the row's heading already gives is left out: every book in a list's row is
    * on that list, so it says only what else names the book, and under "Because you finished Dune" each "Like Dune" is dropped.
    */
+  function releaseText(book: DiscoverItem): string | null {
+    if (!book.releaseDate) return null
+    const date = new Date(`${book.releaseDate}T00:00:00`)
+    if (!Number.isFinite(date.getTime())) return null
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    return t(date > today ? 'recommendations.release.out' : 'recommendations.release.released', {
+      date: formatDate(date, { month: 'short', day: 'numeric', year: 'numeric' }),
+    })
+  }
+
   function cardReason(book: DiscoverItem, row?: CardRow): string | null {
     const reason = book.reason
-    if (!row || book.sources?.some((source) => source.trim())) return reasonText(book, true)
+    if (row?.source !== 'book_clubs' || reason?.kind !== 'list') return shortCardReason(book, row)
+
+    const club = listReason(reason.listTitle, reason.otherListCount)
+    const other = shortCardReason({ ...book, reason: null }, row)
+    return [club, other].filter(Boolean).join(' · ') || null
+  }
+
+  function shortCardReason(book: DiscoverItem, row?: CardRow): string | null {
+    const release = releaseText(book)
+    if (release) return release
+    if (book.webSiteCount) return t('recommendations.latest.siteCount', { count: book.webSiteCount })
+    const reason = book.reason
+    if (book.tierReason || book.sources?.some((source) => source.trim())) return reasonText(book, true)
+    // How the pick relates to the reader's books says more than "Like X", unless the row's heading already names that book.
+    const relation = book.signals?.find((signal) => RELATION_KINDS.has(signal.kind)) as RelationSignal | undefined
+    if (relation && !namesSeed(row, relation.seedTitle)) {
+      const text = signalText(relation)
+      if (text) return text
+    }
+    if (book.matchSeed) return t('recommendations.v14.like', { title: book.matchSeed })
+    if (!row) return reasonText(book, true)
     if (row.kind === 'list' && reason?.kind === 'list') {
       return reason.otherListCount ? t('recommendations.picks.alsoOnLists', { count: reason.otherListCount }) : null
     }
-    if (row.kind === 'because_you_read' && reason?.kind === 'seeds' && !!reason.seedTitle && row.title.endsWith(reason.seedTitle)) return null
+    if (reason?.kind === 'seeds' && namesSeed(row, reason.seedTitle)) return null
     return reasonText(book, true)
   }
 
@@ -174,14 +225,30 @@ export function useDiscoverLabels() {
   function rowGivesReason(book: DiscoverItem, row?: CardRow): boolean {
     const reason = book.reason
     if (!row || book.sources?.some((source) => source.trim())) return false
-    return (row.kind === 'list' && reason?.kind === 'list') || (row.kind === 'because_you_read' && reason?.kind === 'seeds')
+    return (row.kind === 'list' && reason?.kind === 'list') || (SEED_ROWS.has(row.kind) && reason?.kind === 'seeds')
   }
 
-  /** The panel's line under its title. A list's or award's title already names it, so only Hardcover's says what it ranks. */
-  function panelDescription(section: DiscoverSection): string {
-    if (section.kind === 'award') return ''
-    if (section.kind === 'list') return section.sources?.includes('hardcover') ? t('recommendations.picks.header.hardcover') : ''
-    return sourceDescription(section)
+  /** The book's award or list as a link into Lists and awards, worded as on the book's details. */
+  function collectionLink(book: DiscoverItem) {
+    const link = bookLink(book)
+    if (!link) return null
+    let label: string | null = null
+    if (link.kind === 'award') {
+      const award = awardMentions(book).find(({ awardId, year }) => awardId === link.awardId && year === link.year)
+      if (award) {
+        const name = awardShortTitle(award.awardId, award.title)
+        label = t(award.result === 'winner' ? 'recommendations.feed.awardWinner' : 'recommendations.feed.awardNominee', {
+          award: name,
+          year: award.year,
+        })
+      }
+    }
+    if (!label) {
+      const signal = book.signals?.find((entry) => entry.kind === 'list' && entry.link === link)
+      label = signal ? signalText(signal) : null
+    }
+    const to = linkLocation(link)
+    return label && to ? { to, label } : null
   }
 
   return {
@@ -192,10 +259,10 @@ export function useDiscoverLabels() {
     headerDescription,
     reasonText,
     signalText,
-    rowSourceTag,
     cardReason,
+    releaseText,
     rowGivesReason,
-    panelDescription,
+    collectionLink,
     authorsText: formatConjunctionList,
   }
 }

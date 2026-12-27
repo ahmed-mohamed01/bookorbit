@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { BOOK_REQUEST_FORMATS_BY_MEDIA_KIND, type ContentFilterRules } from '@bookorbit/types';
-import { and, inArray, or, sql, type SQLWrapper } from 'drizzle-orm';
+import { and, gt, inArray, or, sql, type SQLWrapper } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { canonicalIsbn13 } from '../../common/text-match/isbn-normalize';
@@ -15,12 +15,14 @@ import { normalizeDiscoverAsin } from './providers/audible-similar.client';
 const FORMATS = [...BOOK_REQUEST_FORMATS_BY_MEDIA_KIND.ebook, ...BOOK_REQUEST_FORMATS_BY_MEDIA_KIND.audiobook];
 
 /** What identifies a book to look for in the library. */
-export type WantedWork = SeedWork & { subtitle?: string | null; isbn13?: string | null };
+export type WantedWork = SeedWork & { subtitle?: string | null; isbn13?: string | null; seriesName?: string | null; seriesIndex?: string | null };
 
 export type OwnershipCandidate = {
   bookId: number;
   title: string | null;
   subtitle: string | null;
+  seriesName?: string | null;
+  seriesIndex?: string | null;
   authors: string[];
   audibleId: string | null;
   isbn13: string | null;
@@ -37,7 +39,12 @@ function authorLookupKey(name: SQLWrapper) {
 export class DiscoverOwnershipRepository {
   constructor(@Inject(DB) private readonly db: NodePgDatabase<typeof schema>) {}
 
-  async candidates(items: WantedWork[], libraryIds: number[], filters: ContentFilterRules): Promise<OwnershipCandidate[]> {
+  async candidates(
+    items: WantedWork[],
+    libraryIds: number[],
+    filters: ContentFilterRules,
+    page?: { after: number; size: number },
+  ): Promise<OwnershipCandidate[]> {
     if (libraryIds.length === 0) return [];
 
     const asins = [...new Set(items.map(({ audibleId }) => normalizeDiscoverAsin(audibleId)).filter((asin) => asin !== null))];
@@ -51,14 +58,14 @@ export class DiscoverOwnershipRepository {
     const authorKeys = authorNames.map((name) => authorLookupKey(sql`${name}::text`));
     const { rows } = await this.db.execute<OwnershipCandidate>(sql`
       with candidates as (
-        select ${bookMetadata.bookId} from ${bookMetadata} where ${or(inArray(audibleKey, asins), inArray(isbnKey, isbns))}
+        select ${bookMetadata.bookId} from ${bookMetadata} where ${and(or(inArray(audibleKey, asins), inArray(isbnKey, isbns)), page && gt(bookMetadata.bookId, page.after))}
         union
         select ${bookAuthors.bookId} from ${authors}
         inner join ${bookAuthors} on ${authors.id} = ${bookAuthors.authorId}
-        where ${and(inArray(authorKey, authorKeys), sql`${authorKey} <> ''`)}
+        where ${and(inArray(authorKey, authorKeys), sql`${authorKey} <> ''`, page && gt(bookAuthors.bookId, page.after))}
       )
       select ${books.id} as "bookId", ${bookMetadata.title} as title, ${bookMetadata.subtitle} as subtitle,
-        ${bookMetadata.audibleId} as "audibleId", ${bookMetadata.isbn13} as isbn13,
+        ${bookMetadata.seriesName} as "seriesName", ${bookMetadata.seriesIndex} as "seriesIndex", ${bookMetadata.audibleId} as "audibleId", ${bookMetadata.isbn13} as isbn13,
         array(
           select ${authors.name}
           from ${bookAuthors}
@@ -76,8 +83,9 @@ export class DiscoverOwnershipRepository {
         inArray(bookFiles.format, FORMATS),
         ...buildContentFilterClauses(filters, this.db),
       )}
-      group by ${books.id}, ${bookMetadata.title}, ${bookMetadata.subtitle}, ${bookMetadata.audibleId}, ${bookMetadata.isbn13}
+      group by ${books.id}, ${bookMetadata.title}, ${bookMetadata.subtitle}, ${bookMetadata.audibleId}, ${bookMetadata.isbn13}, ${bookMetadata.seriesName}, ${bookMetadata.seriesIndex}
       order by ${books.id}
+      ${page ? sql`limit ${page.size}` : sql.empty()}
     `);
     return rows;
   }

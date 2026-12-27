@@ -1,7 +1,26 @@
 import type { BookRequestStatus } from "./book-request";
 
 export type DiscoverPersonalState = "ready" | "building" | "needs_seeds" | "source_off";
-export type DiscoverSectionKind = "for_you" | "because_you_read" | "genre" | "list" | "award";
+/**
+ * more_like, lighter and series are personal rows named after the reader's own books. because_you_read is the "Next after" row:
+ * it keeps its kind so older clients still show it. Clients show a kind they do not know as a plain row.
+ */
+export type DiscoverSectionKind = "for_you" | "because_you_read" | "more_like" | "lighter" | "series" | "coming_soon" | "genre" | "list" | "award";
+
+/** How a book feels, read from its saved feel profile; no AI call is made to add one. */
+export type DiscoverMood = "light" | "dark" | "epic" | "quick" | "funny";
+
+/** A list that the Lists and awards view can open. */
+export type DiscoverListId = "npr" | "guardian" | "goodreads_choice" | "hardcover";
+
+/** Where an award or list name on a card leads: that award or list in the Lists and awards view, at that year. */
+export type RecommendationLink =
+  | { kind: "award"; awardId: DiscoverAwardId; year: number }
+  /**
+   * key: the entry of GET /discover/lists to open, one per list within a source (NPR has a Sci-fi & fantasy and a Nonfiction list
+   * each year). year null: the list is not split by year, so open it as a whole.
+   */
+  | { kind: "list"; list: DiscoverListId; key: string; year: number | null };
 
 export type DiscoverAwardId =
   | "hugo"
@@ -38,7 +57,8 @@ export interface DiscoverAwardMention {
 export type RecommendationReason =
   | { kind: "seeds"; seedTitle: string; otherSeedCount: number }
   | { kind: "list"; listTitle: string; otherListCount: number }
-  | { kind: "award"; result: "winner" | "nominee" };
+  | { kind: "award"; result: "winner" | "nominee" }
+  | { kind: "tier_lists"; first: string; second: string; count: number };
 
 export type DiscoverLane = "litrpg" | "science_fiction" | "fantasy" | "nonfiction" | "other";
 
@@ -46,9 +66,41 @@ export type DiscoverLane = "litrpg" | "science_fiction" | "fantasy" | "nonfictio
 export type DiscoverSignal =
   /** source goodreads: Goodreads readers of the seed also enjoyed it. Absent means Audible. */
   | { kind: "seeds"; seedTitle: string; otherSeedCount: number; source?: "goodreads" }
-  | { kind: "list"; listTitle: string; year: number | null; result: "winner" | "nominee" | null; otherListCount: number }
+  | {
+      kind: "list";
+      listTitle: string;
+      year: number | null;
+      result: "winner" | "nominee" | null;
+      otherListCount: number;
+      /** Absent from older servers and for lists the Lists and awards view does not offer. */
+      link?: RecommendationLink;
+    }
   | { kind: "rating"; source: "audible"; average: number; count: number }
-  | { kind: "genre"; lane: Exclude<DiscoverLane, "other"> };
+  | { kind: "genre"; lane: Exclude<DiscoverLane, "other"> }
+  /** The pick feels like one of the reader's books: one or two traits both share, most telling first. */
+  | { kind: "feel"; seedTitle: string; traits: DiscoverFeelTrait[] }
+  /** A critic, readers or the publisher compare the pick to one of the reader's books. */
+  | { kind: "comparison"; seedTitle: string; by: "critic" | "reader" | "publisher" }
+  /** The pick shares reader-made lists, or "books like" threads, with one of the reader's books. */
+  | { kind: "shared_lists"; seedTitle: string; count: number; from: "lists" | "threads" };
+
+export type DiscoverFeelTrait =
+  | "lighthearted"
+  | "dark"
+  | "funny"
+  | "cosy"
+  | "tense"
+  | "fast_paced"
+  | "slow_burn"
+  | "dense"
+  | "easy_read"
+  | "emotional"
+  | "wondrous"
+  | "romantic"
+  | "progression"
+  | "character_driven"
+  | "plot_driven"
+  | "gentle";
 
 export interface DiscoverFormatState {
   ownedBookId: number | null;
@@ -72,6 +124,9 @@ export interface DiscoverItem {
   language: string | null;
   /** Null when the reason would name a book the reader may no longer see. */
   reason: RecommendationReason | null;
+  matchSeed?: string;
+  tasteMatched?: true;
+  tierReason?: Extract<RecommendationReason, { kind: "tier_lists" }>;
   /** What counted most for a personal pick, strongest first, at most three. Missing on builds saved before it existed. */
   signals?: DiscoverSignal[];
   /** Every award the server knows of for this book, winners first, then newest first. */
@@ -82,10 +137,36 @@ export interface DiscoverItem {
   read?: boolean;
   /** True when the reader liked this book ("more like this"); absent otherwise and from older servers. */
   liked?: boolean;
+  saved?: true;
+  /** Audible release day in YYYY-MM-DD form. */
+  releaseDate?: string;
+  /** Distinct web sites that recommend this work. */
+  webSiteCount?: number;
   /** Why-line names for a Highly recommended book, for example "Hugo winner" or "NPR 2020". */
   sources?: string[];
   /** Sentiment from saved opinions, when available. */
   sentiment?: DiscoverItemSentiment;
+  /** What each part of the score added, out of 100, for a personal pick built while ranking by feel. */
+  score?: DiscoverScoreBreakdown;
+  /** Absent when the book has no saved feel profile yet, and from older servers. */
+  moods?: DiscoverMood[];
+}
+
+/** One part of a pick's score: the points it added and the most it can add, both out of 100. */
+export interface DiscoverScorePart {
+  points: number;
+  max: number;
+}
+
+/** The parts add up to the pick's score before penalties for repeats and turned-down authors. */
+export interface DiscoverScoreBreakdown {
+  /** Readers link it to the reader's books: also-liked lists, comparisons, shared lists and threads. */
+  readers: DiscoverScorePart;
+  taste: DiscoverScorePart;
+  reception: DiscoverScorePart;
+  critics: DiscoverScorePart;
+  awards: DiscoverScorePart;
+  lane: DiscoverScorePart;
 }
 
 export interface DiscoverSection {
@@ -99,14 +180,29 @@ export interface DiscoverSection {
   sourceUrl?: string;
   /** Where the row's books came from, main source first. Absent from older servers. */
   sources?: DiscoverSource[];
+  /** The reader's book a because_you_read or more_like row is named after. */
+  seed?: { title: string };
   items: DiscoverItem[];
+}
+
+/**
+ * One book a day for the reader, fixed for the whole day (the server's timezone) even when the picks are rebuilt. It is replaced the same day only
+ * when the reader turns it down. It stays in its row as sent: a client that shows it as a header leaves it out of the rows there.
+ */
+export interface DiscoverTodaysPick {
+  item: DiscoverItem;
+  /** The row it was taken from. */
+  sectionId: string;
+  /** YYYY-MM-DD in the server's timezone. */
+  day: string;
 }
 
 /**
  * audible: Audible listeners also enjoyed; goodreads: Goodreads readers also enjoyed; the rest name a list or award page.
  * Clients show a source they do not know by nothing, so a newer server can add one.
  */
-export type DiscoverSource = "audible" | "goodreads" | "npr" | "goodreads_choice" | "goodreads_shelf" | "guardian" | "hardcover" | "wikipedia";
+export type DiscoverSource =
+  "audible" | "goodreads" | "npr" | "goodreads_choice" | "goodreads_shelf" | "guardian" | "hardcover" | "book_clubs" | "wikipedia";
 
 /** A finished book the reader has not rated yet. */
 export interface DiscoverRateBook {
@@ -133,6 +229,8 @@ export interface RecommendationsResponse {
   rateNext?: DiscoverRateBook[];
   /** At most five. Missing or empty before the first build that knows. */
   learned?: DiscoverLearned[];
+  /** Missing when there are no personal picks, and from older servers. */
+  today?: DiscoverTodaysPick;
 }
 
 export interface DiscoverAwardYearSummary {
@@ -249,7 +347,7 @@ export interface DiscoverOpinionsResponse {
 }
 
 /** A tab on the Discover browse page. `awards` also covers each single award id. */
-export type DiscoverBrowseSource = "for_you" | "top_picks" | "npr" | "goodreads" | "guardian" | "hardcover" | "awards";
+export type DiscoverBrowseSource = "for_you" | "top_picks" | "npr" | "goodreads" | "guardian" | "hardcover" | "book_clubs" | "awards";
 
 /** newest: latest year first; oldest: earliest first; source: grouped by source. */
 export type DiscoverBrowseSort = "newest" | "oldest" | "source";
@@ -295,6 +393,8 @@ export interface DiscoverBrowseResponse {
   pinned: DiscoverBrowseHeader[];
   rateNext?: DiscoverRateBook[];
   learned?: DiscoverLearned[];
+  /** Only on page 1. Missing when there are no personal picks, and from older servers. */
+  today?: DiscoverTodaysPick;
   headers: DiscoverBrowseHeader[];
   settings: DiscoverBrowseSettings;
   /** The tabs and awards this server offers this reader. */
@@ -304,6 +404,141 @@ export interface DiscoverBrowseResponse {
 /** GET /discover/browse/headers/:id: one page of a header's books, up to 50. */
 export interface DiscoverHeaderPage {
   header: DiscoverBrowseHeader;
+  page: number;
+  pageCount: number;
+}
+
+/** One year of a list, opened with GET /discover/browse/headers/:headerId. */
+export interface DiscoverListYear {
+  year: number | null;
+  headerId: string;
+  total: number;
+}
+
+/**
+ * GET /discover/lists: the lists this reader can open in the Lists and awards view, each with its years, newest first.
+ * One entry per list within a source, for example NPR Sci-fi & fantasy and NPR Nonfiction, so each year appears once.
+ */
+export interface DiscoverListsResponse {
+  lists: {
+    /** Stable and unique, for example "npr:sff", "goodreads_choice:fantasy", "guardian" or "hardcover:<list>". */
+    key: string;
+    /** The source the list comes from; several entries can share one. */
+    id: DiscoverListId;
+    /** Names the category where the source has several, for example "NPR Books We Love: Sci-fi & fantasy". */
+    title: string;
+    about: string;
+    years: DiscoverListYear[];
+  }[];
+}
+
+/**
+ * Where a Latest card comes from. Clients show a source they do not know with `sourceName` alone, so later sources
+ * (article feeds, pasted links) need no client change. web: a list a web search found; `sourceName` is the site's
+ * own name and `articleUrl` the page, and there is no `link`, as Lists and awards does not hold these.
+ */
+export type DiscoverLatestGroup = "web" | "readers" | "critics" | "clubs" | "awards";
+
+export type DiscoverLatestSource = DiscoverListId | "award" | "made_for_you" | "web" | "book_clubs";
+
+/**
+ * list: a list or award year that came out; update: books were added to a list already seen; made: a list the
+ * taste engine built for this reader. Clients show a kind they do not know as a list.
+ */
+export type DiscoverLatestKind = "list" | "update" | "made" | "web_consensus";
+
+/** Why a made list, or a list's matches, is there: plain values for each client to word. */
+export type DiscoverLatestReason =
+  | { kind: "finished"; title: string }
+  | { kind: "rated"; title: string; rating: number }
+  | { kind: "liked"; title: string }
+  | { kind: "reading"; title: string }
+  | { kind: "seed"; title: string };
+
+export interface DiscoverLatestCover {
+  workKey: string;
+  title: string;
+  coverUrl: string | null;
+}
+
+/** One list in the Latest feed. */
+export interface DiscoverLatestCard {
+  /** Stable across loads and builds, for example "list:npr:sff:2026", "award:hugo:2026" or "made:more_like:<workKey>". */
+  id: string;
+  kind: DiscoverLatestKind;
+  source: DiscoverLatestSource;
+  /** Only when source is "award". */
+  awardId?: DiscoverAwardId;
+  /** The source's name in English, for a client that does not know the source. */
+  sourceName: string;
+  title: string;
+  /** When the card is dated, as an ISO time. */
+  datedAt: string;
+  /**
+   * published: the source's own date; first_seen: the source gives none, so when BookOrbit first saw it; year: only
+   * the year the list is for is known, so show the year alone.
+   */
+  dated: "published" | "first_seen" | "year";
+  /** Up to four, best matches first, then the list's own order. */
+  covers: DiscoverLatestCover[];
+  books?: DiscoverItem[];
+  group?: DiscoverLatestGroup;
+  /** Books on the list this reader can see; turned-down books are left out. */
+  total: number;
+  /** How many match this reader's taste. Equals total on a made list. */
+  matched: number;
+  /** How many are already in a library this reader can open. */
+  inLibrary: number;
+  /** Only on an update: books added since the reader last opened it, or since it was first seen. */
+  added?: number;
+  /** Always on a made list; on a list when one of the reader's books is behind most of its matches. */
+  reason?: DiscoverLatestReason;
+  /** Opens the same list or award year in the Lists and awards view. Absent on a made list. */
+  link?: RecommendationLink;
+  /** The source's own page. Absent on a made list. */
+  articleUrl?: string;
+  links?: { name: string; url: string }[];
+  /** Only in `opened`: when this reader last opened it. */
+  openedAt?: string;
+  saved?: true;
+}
+
+/** GET /discover/latest. The same `rankedAt` means the same cards in the same order. */
+export interface DiscoverLatestResponse {
+  rankedAt: string;
+  personal: DiscoverPersonalState;
+  restricted: boolean;
+  /** Not yet opened by this reader, best first. At most 30. */
+  cards: DiscoverLatestCard[];
+  /** Opened by this reader and still current, last opened first. At most 20. */
+  opened: DiscoverLatestCard[];
+  pick?: { item: DiscoverItem; cardId: string };
+}
+
+/** GET /discover/latest/cards/:cardId?page= */
+export interface DiscoverLatestCardPage {
+  card: DiscoverLatestCard;
+  /** The best 50 matches, best first, on page 1 only. */
+  best: DiscoverItem[];
+  /** Every other book in the list's own order, matches past the first 50 included, 50 a page. */
+  rest: DiscoverItem[];
+  page: number;
+  /** Pages of `rest`, at least 1. */
+  pageCount: number;
+  /** True when the reader has content limits, as on the feed: a saved copy should not keep a book the server now hides. */
+  restricted: boolean;
+}
+
+export interface DiscoverSavedResponse {
+  savableLists?: ("award" | "list")[];
+  books: Array<DiscoverItem & { savedAt: string }>;
+  lists: Array<DiscoverLatestCard & { savedAt: string }>;
+  page: number;
+  pageCount: number;
+}
+
+export interface DiscoverDismissalsResponse {
+  books: Array<Pick<DiscoverItem, "workKey" | "title" | "authors"> & { seriesName?: string; coverUrl?: string; hiddenAt: string }>;
   page: number;
   pageCount: number;
 }

@@ -1,15 +1,7 @@
 import { mount, RouterLinkStub } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import type { DiscoverAwardMention } from '@bookorbit/types'
 import DiscoverAwardsList from './DiscoverAwardsList.vue'
-
-const resized = vi.hoisted(() => ({ callback: null as null | ((entries: { contentRect: { width: number } }[]) => void) }))
-vi.mock('@vueuse/core', async (original) => ({
-  ...(await original<typeof import('@vueuse/core')>()),
-  useResizeObserver: (_target: unknown, callback: typeof resized.callback) => {
-    resized.callback = callback
-  },
-}))
 
 const witchKing: DiscoverAwardMention[] = [
   { awardId: 'nebula', title: 'Nebula Award', category: 'Novel', year: 2024, result: 'nominee' },
@@ -22,16 +14,17 @@ function mountList(awards: DiscoverAwardMention[]) {
 }
 
 describe('DiscoverAwardsList', () => {
-  it('shows wins first, newest first, each a medal that says its result and opens its award page', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('shows wins first, newest first, each a line that says its result and opens its award page', () => {
     const wrapper = mountList(witchKing)
     const entries = wrapper.findAll('[data-award-entry]')
-    const texts = (part: string) => entries.map((entry) => entry.get(`[data-award-${part}]`).text())
-    expect(texts('name')).toEqual(['Hugo', 'Locus', 'Nebula'])
-    expect(texts('result')).toEqual(['Winner', 'Winner', 'Nominee'])
-    expect(texts('when')).toEqual(['2025', '2024', '2024'])
-    expect(texts('category')).toEqual(['Best Novel', 'Fantasy Novel', 'Novel'])
+    expect(entries.map((entry) => entry.get('[data-award-detail]').text())).toEqual([
+      'Winner · 2025 · Best Novel',
+      'Winner · 2024 · Fantasy Novel',
+      'Nominee · 2024 · Novel',
+    ])
     expect(entries.map((entry) => entry.get('[data-award-medal]').attributes('data-award-medal'))).toEqual(['gold', 'gold', 'silver'])
-    expect(entries.map((entry) => entry.findAll(`svg[aria-hidden="true"]`).length)).toEqual([1, 1, 1])
     const links = wrapper.findAllComponents(RouterLinkStub)
     expect(links[0]!.attributes('aria-label')).toBe('Hugo Award · 2025 · Winner · Best Novel')
     expect(links[1]!.attributes('aria-label')).toBe('Locus Award: Fantasy · 2024 · Winner · Fantasy Novel')
@@ -51,54 +44,32 @@ describe('DiscoverAwardsList', () => {
   it('gives a lone award its full name', () => {
     const wrapper = mountList([{ awardId: 'locus_fantasy', title: 'Locus Award: Fantasy', category: null, year: 2024, result: 'winner' }])
     expect(wrapper.get('[data-award-name]').text()).toBe('Locus Award: Fantasy')
-    expect(wrapper.find('[data-award-category]').exists()).toBe(false)
+    expect(wrapper.get('[data-award-detail]').text()).toBe('Winner · 2024')
     wrapper.unmount()
   })
 
-  it('shows one row of awards, five until measured, until asked for the rest', async () => {
-    const many = Array.from({ length: 8 }, (_, index) => ({ ...witchKing[0]!, year: 2010 + index }))
-    const wrapper = mountList(many)
-    const toggle = wrapper.get('button')
-    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(5)
-    expect(toggle.text()).toBe('Show all 8')
-    expect(toggle.attributes('aria-expanded')).toBe('false')
-    expect(wrapper.find(`#${toggle.attributes('aria-controls')}`).element.tagName).toBe('UL')
-    await toggle.trigger('click')
-    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(8)
-    expect(toggle.text()).toBe('Less')
-    expect(toggle.attributes('aria-expanded')).toBe('true')
-    await toggle.trigger('click')
-    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(5)
-    wrapper.unmount()
-  })
-
-  it.each([
-    { width: 300, shown: 2 },
-    { width: 311, shown: 3 },
-    { width: 520, shown: 5 },
-    { width: 620, shown: 6 },
-    { width: 50, shown: 1 },
-  ])('fits $shown awards on one row $width pixels wide', async ({ width, shown }) => {
-    const wrapper = mountList(Array.from({ length: 8 }, (_, index) => ({ ...witchKing[0]!, year: 2010 + index })))
-    resized.callback!([{ contentRect: { width } }])
-    await wrapper.vm.$nextTick()
-    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(shown)
-    wrapper.unmount()
-  })
-
-  it('has no toggle when every award fits on the row', async () => {
-    const wrapper = mountList(Array.from({ length: 6 }, (_, index) => ({ ...witchKing[0]!, year: 2010 + index })))
-    resized.callback!([{ contentRect: { width: 620 } }])
-    await wrapper.vm.$nextTick()
-    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(6)
-    expect(wrapper.find('button').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('heads the list with no tally, since each medal says Winner or Nominee', () => {
+  it('closes to one line that names the top award, and stays closed for the next book', async () => {
     const wrapper = mountList(witchKing)
-    expect(wrapper.get('h3').text()).toBe('Awards')
-    expect(wrapper.text()).not.toMatch(/\d+ wins?\b|\d+ nominations?\b/)
+    const toggle = wrapper.get('[data-award-toggle]')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(toggle.text()).toBe('Awards')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.text()).toContain('Hugo Award 2025 · +2')
+    wrapper.unmount()
+    const next = mountList(witchKing)
+    expect(next.get('[data-award-toggle]').attributes('aria-expanded')).toBe('false')
+    next.unmount()
+  })
+
+  it('shows six awards until asked for the rest', async () => {
+    const wrapper = mountList(Array.from({ length: 8 }, (_, index) => ({ ...witchKing[0]!, year: 2010 + index })))
+    const more = wrapper.get('[data-award-more]')
+    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(6)
+    expect(more.text()).toBe('Show all 8')
+    await more.trigger('click')
+    expect(wrapper.findAll('[data-award-entry]')).toHaveLength(8)
+    expect(more.text()).toBe('Less')
     wrapper.unmount()
   })
 

@@ -31,10 +31,10 @@ describe('score', () => {
     expect(curatedPart([])).toBe(0);
   });
 
-  it('runs from 0 to 100 and multiplies the penalties', () => {
+  it('runs from 0 to 100 and multiplies the author penalty', () => {
     const full = { similar: 1, genre: 1, rating: 1, curated: 1 };
     expect(totalScore(full)).toBeCloseTo(100);
     expect(totalScore({ similar: 1, genre: 0, rating: 0, curated: 0 })).toBeCloseTo(45);
-    expect(totalScore(full, { exposure: 0.9, author: 0.5 })).toBeCloseTo(45);
+    expect(totalScore(full, { author: 0.5 })).toBeCloseTo(50);
   });
 });

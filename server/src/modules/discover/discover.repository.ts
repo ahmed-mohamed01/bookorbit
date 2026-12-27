@@ -37,6 +37,12 @@ const firstAuthor = sql<string | null>`(
   where ba.book_id = ${books.id} order by ba.display_order, a.id limit 1
 )`;
 
+// Fork hook: optional cleanup for a second store that mirrors reader state.
+export const discoveryStateCleanup = new WeakMap<
+  object,
+  (tx: Pick<NodePgDatabase, 'delete'>, userId: number, workHash: string, kind: 'saved' | 'hidden') => Promise<void>
+>();
+
 @Injectable()
 export class DiscoverRepository {
   constructor(@Inject(DB) private readonly db: NodePgDatabase<typeof schema>) {}
@@ -118,11 +124,12 @@ export class DiscoverRepository {
   /** Hiding a work takes it off the Saved list: a reader never sees it in both. */
   async setDismissal(userId: number, workHash: string, hide: { reason: DiscoveryHideReason; work: StoredDiscoveryWork | null } | null) {
     const mine = (table: typeof discoveryDismissals | typeof discoverySaved) => and(eq(table.userId, userId), eq(table.workHash, workHash));
-    if (!hide) {
-      await this.db.delete(discoveryDismissals).where(mine(discoveryDismissals));
-      return;
-    }
     await this.db.transaction(async (tx) => {
+      if (!hide) {
+        await tx.delete(discoveryDismissals).where(mine(discoveryDismissals));
+        await discoveryStateCleanup.get(this.db)?.(tx, userId, workHash, 'hidden'); // Fork hook
+        return;
+      }
       await tx
         .insert(discoveryDismissals)
         .values({ userId, workHash, reason: hide.reason, work: hide.work })
@@ -131,6 +138,7 @@ export class DiscoverRepository {
           set: { reason: hide.reason, work: sql`coalesce(excluded.work, ${discoveryDismissals.work})`, createdAt: sql`now()` },
         });
       await tx.delete(discoverySaved).where(mine(discoverySaved));
+      await discoveryStateCleanup.get(this.db)?.(tx, userId, workHash, 'saved'); // Fork hook
     });
   }
 
@@ -183,16 +191,18 @@ export class DiscoverRepository {
   /** Saving a work takes it off the Hidden list: a reader never sees it in both. */
   async setSaved(userId: number, workHash: string, work: StoredDiscoveryWork | null) {
     const mine = (table: typeof discoveryDismissals | typeof discoverySaved) => and(eq(table.userId, userId), eq(table.workHash, workHash));
-    if (!work) {
-      await this.db.delete(discoverySaved).where(mine(discoverySaved));
-      return;
-    }
     await this.db.transaction(async (tx) => {
+      if (!work) {
+        await tx.delete(discoverySaved).where(mine(discoverySaved));
+        await discoveryStateCleanup.get(this.db)?.(tx, userId, workHash, 'saved'); // Fork hook
+        return;
+      }
       await tx
         .insert(discoverySaved)
         .values({ userId, workHash, work })
         .onConflictDoUpdate({ target: [discoverySaved.userId, discoverySaved.workHash], set: { work, createdAt: sql`now()` } });
       await tx.delete(discoveryDismissals).where(mine(discoveryDismissals));
+      await discoveryStateCleanup.get(this.db)?.(tx, userId, workHash, 'hidden'); // Fork hook
     });
   }
 

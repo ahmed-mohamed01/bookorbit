@@ -11,7 +11,7 @@ import type { ListBook } from '../lists/list-book';
 import { EXCLUDED_PICK_TITLE_PATTERN } from '../discover.constants';
 import { knownYear } from '../pipeline/listed-year';
 import type { BuiltItem } from '../pipeline/pick-scoring';
-import { sameWork, workKey, workTitleParts, type WorkRef } from '../pipeline/work-identity';
+import { authorToken, sameWork, seriesToken, workKey, workTitleParts, type WorkRef } from '../pipeline/work-identity';
 import { normalizeDiscoverAsin } from '../providers/audible-similar.client';
 import { coverSearched, DiscoverCoverCheck } from '../pipeline/cover-check';
 import type { AwardBook } from './award-parser';
@@ -84,6 +84,7 @@ export interface MatchResult {
   matched: boolean;
   failed: boolean;
   coverChecked?: 3;
+  candidate?: { title: string; authors: string[]; exact: boolean };
 }
 
 @Injectable()
@@ -99,6 +100,30 @@ export class AwardMatcherService {
 
   match(book: AwardBook, rejectedCovers: string[] = []): Promise<MatchResult> {
     return this.matchTitle(book, unmatchedAwardItem(book), rejectedCovers);
+  }
+
+  /**
+   * The title of a series' first book, as the fast providers number it, when a page names only the series. The
+   * candidate must be volume 1 of a series of that name by one of the authors, so a later volume never stands in.
+   */
+  async firstInSeries(series: string, authors: string[]): Promise<string | null> {
+    const keys = this.providers
+      ?.all()
+      .map(({ key }) => key)
+      .filter((key) => key !== MetadataProviderKey.GOODREADS && !SLOW_PROVIDERS.has(key));
+    const params = { title: series, author: authors[0], mediaKind: 'ebook' as const, includeAudiobookProviders: true };
+    const events = await firstValueFrom((keys ? this.metadata.search(params, keys) : this.metadata.search(params)).pipe(toArray()));
+    const wanted = seriesToken(series);
+    const people = new Set(authors.map(authorToken).filter(Boolean));
+    const first = events.find(
+      (event) =>
+        event.kind === 'candidate' &&
+        !!event.candidate.title &&
+        seriesToken(event.candidate.seriesName ?? '') === wanted &&
+        Number(parseSeriesIndex(event.candidate.seriesIndex)) === 1 &&
+        (!people.size || (event.candidate.authors ?? []).some((author) => people.has(authorToken(author)))),
+    );
+    return first?.kind === 'candidate' ? (first.candidate.title ?? null) : null;
   }
 
   async matchTitle(book: WorkRef, fallback: BuiltItem, rejectedCovers: string[] = []): Promise<MatchResult> {
@@ -188,6 +213,13 @@ export class AwardMatcherService {
     const matched = accepted.length > 0;
     // Once the others gave a cover and an ID, a failed provider is no reason to search the book again.
     const complete = matched && !!item.coverUrl && !!(item.audibleId || item.isbn13);
-    return { item, matched, failed: !complete && events.some((event) => event.kind === 'status'), ...(coverChecked ? { coverChecked } : {}) };
+    const titleMatch = ranking('title')[0];
+    return {
+      item,
+      matched,
+      failed: !complete && events.some((event) => event.kind === 'status'),
+      ...(coverChecked ? { coverChecked } : {}),
+      ...(titleMatch?.title ? { candidate: { title: titleMatch.title, authors: titleMatch.authors ?? [], exact: exact.has(titleMatch) } } : {}),
+    };
   }
 }

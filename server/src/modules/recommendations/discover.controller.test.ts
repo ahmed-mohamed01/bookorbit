@@ -1,13 +1,18 @@
+import { Permission } from '@bookorbit/types';
 import { NotFoundException, ValidationPipe } from '@nestjs/common';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { PERMISSION_KEY } from '../../common/decorators/require-permission.decorator';
 import { LibraryAwardsService } from './awards/library-awards.service';
 import { normalizeSettings } from './browse/browse-settings';
 import { DiscoverBrowseService } from './browse/discover-browse.service';
 import { RecommendationsController } from './discover.controller';
 import { RecommendationsService } from './discover.service';
+import { ReaderStateService } from './reader-state/reader-state.service';
+import { LatestFeedService } from './latest/latest-feed.service';
+import { WebListsService } from './web/web-lists.service';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
 
 describe('RecommendationsController', () => {
@@ -25,7 +30,31 @@ describe('RecommendationsController', () => {
   };
   const opinions = { get: vi.fn() };
   const libraryAwards = { get: vi.fn() };
-  const browse = { browse: vi.fn(), header: vi.fn(), getSettings: settings.get, saveSettings: settings.save };
+  const latest = { latest: vi.fn(), card: vi.fn(), markOpened: vi.fn() };
+  const webLists = {
+    settings: vi.fn(),
+    saveSettings: vi.fn((raw: object) => Promise.resolve({ enabled: false, ...raw })),
+    status: vi.fn(() =>
+      Promise.resolve({
+        running: false,
+        nextRunAt: null,
+        last: null,
+        reddit: { enabled: true, month: '2026-12', reads: 12, cap: 1000, stopped: 'credit' },
+      }),
+    ),
+    start: vi.fn(() => Promise.resolve({ started: true })),
+  };
+  const browse = { browse: vi.fn(), header: vi.fn(), listCatalog: vi.fn(), getSettings: settings.get, saveSettings: settings.save };
+  const readerState = {
+    saved: vi.fn().mockResolvedValue({ books: [], lists: [], page: 2, pageCount: 2 }),
+    saveBook: vi.fn().mockResolvedValue({ workKey: 'a'.repeat(32) }),
+    removeBook: vi.fn(),
+    saveList: vi.fn(),
+    removeList: vi.fn(),
+    hidden: vi.fn().mockResolvedValue({ books: [], page: 1, pageCount: 1 }),
+    mutes: vi.fn().mockResolvedValue([{ kind: 'author', name: 'A Writer' }]),
+    unmute: vi.fn(),
+  };
   const service = {
     get: vi.fn(),
     getAwards: vi.fn(),
@@ -34,6 +63,7 @@ describe('RecommendationsController', () => {
     undoDismissal: vi.fn(),
     like: vi.fn(),
     undoLike: vi.fn(),
+    setFeelRanking: vi.fn((enabled: boolean) => Promise.resolve({ enabled })),
   };
 
   beforeAll(async () => {
@@ -44,9 +74,12 @@ describe('RecommendationsController', () => {
         { provide: DiscoverOpinionsService, useValue: opinions },
         { provide: DiscoverBrowseService, useValue: browse },
         { provide: LibraryAwardsService, useValue: libraryAwards },
+        { provide: LatestFeedService, useValue: latest },
+        { provide: WebListsService, useValue: webLists },
+        { provide: ReaderStateService, useValue: readerState },
       ],
     }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter({ maxParamLength: 1000 }));
     app.useGlobalGuards({
       canActivate: (context) => {
         const request = context.switchToHttp().getRequest<{ user: typeof user; headers: Record<string, unknown> }>();
@@ -60,6 +93,69 @@ describe('RecommendationsController', () => {
   });
 
   afterAll(async () => app?.close());
+
+  it('serves saved and hidden pages and mutes for the current reader', async () => {
+    const headers = { 'x-test-reader': 'other' };
+    const saved = await app.inject({ method: 'GET', url: '/recommendations/saved?page=2', headers });
+    const hidden = await app.inject({ method: 'GET', url: '/recommendations/dismissals', headers });
+    const mutes = await app.inject({ method: 'GET', url: '/recommendations/mutes', headers });
+    expect(saved.json()).toEqual({ books: [], lists: [], page: 2, pageCount: 2 });
+    expect(hidden.json()).toEqual({ books: [], page: 1, pageCount: 1 });
+    expect(mutes.json()).toEqual([{ kind: 'author', name: 'A Writer' }]);
+    expect(readerState.saved).toHaveBeenCalledWith(otherUser, 2);
+    expect(readerState.hidden).toHaveBeenCalledWith(otherUser, 1);
+    expect(readerState.mutes).toHaveBeenCalledWith(otherUser);
+  });
+
+  it('saves an Audible book and accepts merged work hashes when removing books', async () => {
+    const payload = { title: 'A book', authors: ['A Writer'], audibleId: 'B08G9PRS1K', seriesIndex: '2.5' };
+    const saved = await app.inject({ method: 'PUT', url: '/recommendations/saved/books', payload });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toEqual({ workKey: 'a'.repeat(32) });
+    expect(readerState.saveBook).toHaveBeenCalledWith(user, expect.objectContaining(payload));
+    const hash = 'A'.repeat(64);
+    expect((await app.inject({ method: 'DELETE', url: `/recommendations/saved/books/${hash}` })).statusCode).toBe(204);
+    expect((await app.inject({ method: 'DELETE', url: `/recommendations/dismissals/${hash}` })).statusCode).toBe(204);
+    expect(readerState.removeBook).toHaveBeenCalledWith(user, hash.toLowerCase());
+    expect(service.undoDismissal).toHaveBeenCalledWith(user, hash.toLowerCase());
+  });
+
+  it('saves and removes a list and removes mutes for the current reader', async () => {
+    const url = '/recommendations/saved/lists/list:npr:2026';
+    expect((await app.inject({ method: 'PUT', url })).statusCode).toBe(204);
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(204);
+    expect((await app.inject({ method: 'DELETE', url: '/recommendations/mutes?kind=author&name=A%20Writer' })).statusCode).toBe(204);
+    expect(readerState.saveList).toHaveBeenCalledWith(user, 'list:npr:2026');
+    expect(readerState.removeList).toHaveBeenCalledWith(user, 'list:npr:2026');
+    expect(readerState.unmute).toHaveBeenCalledWith(user, 'author', 'A Writer');
+    readerState.saveList.mockRejectedValueOnce(new NotFoundException());
+    expect((await app.inject({ method: 'PUT', url })).statusCode).toBe(404);
+  });
+
+  it.each([
+    { method: 'GET', path: 'latest/cards/web%3Aconsensus?page=2', status: 200, handler: latest.card, args: [user, 'web:consensus', 2] },
+    { method: 'POST', path: 'latest/cards/web%3Aconsensus/opened', status: 204, handler: latest.markOpened, args: [user, 'web:consensus'] },
+    { method: 'PUT', path: 'saved/lists/web%3Aconsensus', status: 204, handler: readerState.saveList, args: [user, 'web:consensus'] },
+    { method: 'DELETE', path: 'saved/lists/web%3Aconsensus', status: 204, handler: readerState.removeList, args: [user, 'web:consensus'] },
+  ] as const)('accepts the web consensus card ID for $method $path', async ({ method, path, status, handler, args }) => {
+    const response = await app.inject({ method, url: `/recommendations/${path}` });
+    expect(response.statusCode).toBe(status);
+    expect(handler).toHaveBeenLastCalledWith(...args);
+  });
+
+  it.each(['unknown:consensus', 'web:', 'web:bad id', `web:${'a'.repeat(301)}`])('rejects the invalid card ID %s', async (id) => {
+    const response = await app.inject({ method: 'GET', url: `/recommendations/latest/cards/${encodeURIComponent(id)}` });
+    expect(response.statusCode).toBe(400);
+  });
+
+  it('validates saved metadata, card ids, pages and mute queries', async () => {
+    const invalid = { title: 'Book', authors: [], audibleId: 'invalid' };
+    expect((await app.inject({ method: 'PUT', url: '/recommendations/saved/books', payload: invalid })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/recommendations/saved/lists/bad' })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'DELETE', url: '/recommendations/mutes?kind=book&name=Test' })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/recommendations/saved?page=0' })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/recommendations/dismissals?page=invalid' })).statusCode).toBe(400);
+  });
 
   it('reads picks for the current user', async () => {
     service.get.mockResolvedValue({ generatedAt: null, personal: 'building', sections: [] });
@@ -178,6 +274,17 @@ describe('RecommendationsController', () => {
     expect(service.getAwardYears).not.toHaveBeenCalled();
   });
 
+  it('returns the lists catalog for the authenticated reader', async () => {
+    const result = {
+      lists: [{ id: 'npr', title: 'NPR Books We Love', about: 'NPR selections.', years: [{ year: 2025, headerId: 'npr:2025:sff', total: 4 }] }],
+    };
+    browse.listCatalog.mockResolvedValue(result);
+    const response = await app.inject({ method: 'GET', url: '/recommendations/lists', headers: { 'x-test-reader': 'other' } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(result);
+    expect(browse.listCatalog).toHaveBeenCalledWith(otherUser);
+  });
+
   it('returns the awards of the current reader’s own library books', async () => {
     const books = { 12: [{ awardId: 'hugo', title: 'Hugo Award', category: 'Best Novel', year: 2026, result: 'winner' }] };
     libraryAwards.get.mockResolvedValue({ books });
@@ -292,6 +399,92 @@ describe('RecommendationsController', () => {
 
   it('rejects a malformed liked work key with 400', async () => {
     const response = await app.inject({ method: 'DELETE', url: '/recommendations/likes/not-a-work-key' });
+    expect(response.statusCode).toBe(400);
+  });
+
+  it('turns feel ranking on and rejects a non-boolean', async () => {
+    const saved = await app.inject({ method: 'PUT', url: '/recommendations/feel-ranking', payload: { enabled: true } });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toEqual({ enabled: true });
+    expect(service.setFeelRanking).toHaveBeenCalledExactlyOnceWith(true);
+    const bad = await app.inject({ method: 'PUT', url: '/recommendations/feel-ranking', payload: { enabled: 'yes' } });
+    expect(bad.statusCode).toBe(400);
+  });
+  it('saves web list settings, validating each field, and starts a run', async () => {
+    const saved = await app.inject({
+      method: 'PUT',
+      url: '/recommendations/web-lists/settings',
+      payload: { enabled: true, searchUrl: 'http://192.168.1.10:8082', modelUrl: null, queriesPerRun: 5 },
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(webLists.saveSettings).toHaveBeenCalledExactlyOnceWith({
+      enabled: true,
+      searchUrl: 'http://192.168.1.10:8082',
+      modelUrl: null,
+      queriesPerRun: 5,
+    });
+    for (const payload of [{ queriesPerRun: 11 }, { intervalHours: 1 }, { enabled: 'yes' }, { model: 'qwen3; rm -rf /' }, { apiKey: 'x' }]) {
+      expect((await app.inject({ method: 'PUT', url: '/recommendations/web-lists/settings', payload })).statusCode).toBe(400);
+    }
+    expect((await app.inject({ method: 'GET', url: '/recommendations/web-lists/status' })).json()).toMatchObject({
+      running: false,
+      reddit: { enabled: true, month: '2026-12', reads: 12, cap: 1000, stopped: 'credit' },
+    });
+    const run = await app.inject({ method: 'POST', url: '/recommendations/web-lists/run' });
+    expect(run.statusCode).toBe(202);
+    expect(run.json()).toEqual({ started: true });
+  });
+
+  it('keeps every web list route for admins who manage app settings', () => {
+    const routes = ['webListsSettings', 'saveWebListsSettings', 'webListsStatus', 'runWebLists'] as const;
+    for (const route of routes) {
+      expect(Reflect.getMetadata(PERMISSION_KEY, RecommendationsController.prototype[route])).toBe(Permission.ManageAppSettings);
+    }
+  });
+
+  it('serves the Latest feed, an encoded card with its page, and records an open for the current reader only', async () => {
+    latest.latest.mockResolvedValue({ cards: [], opened: [] });
+    expect((await app.inject({ method: 'GET', url: '/recommendations/latest' })).statusCode).toBe(200);
+    expect(latest.latest).toHaveBeenCalledWith(user);
+
+    latest.card.mockResolvedValue({ card: {}, best: [], rest: [], page: 2, pageCount: 2 });
+    const id = 'list:guardian:books/2026/dec/11/the-best-recent-science-fiction';
+    const card = await app.inject({ method: 'GET', url: `/recommendations/latest/cards/${encodeURIComponent(id)}?page=2` });
+    expect(card.statusCode).toBe(200);
+    expect(latest.card).toHaveBeenCalledWith(user, id, 2);
+
+    const opened = await app.inject({
+      method: 'POST',
+      url: `/recommendations/latest/cards/${encodeURIComponent('made:more_like:abc')}/opened`,
+      headers: { 'x-test-reader': 'other' },
+    });
+    expect(opened.statusCode).toBe(204);
+    expect(latest.markOpened).toHaveBeenCalledExactlyOnceWith(otherUser, 'made:more_like:abc');
+  });
+
+  it('validates the preview query on Latest and Saved without changing the default calls', async () => {
+    latest.latest.mockResolvedValue({ cards: [], opened: [] });
+    expect((await app.inject({ method: 'GET', url: '/recommendations/latest?books=1' })).statusCode).toBe(200);
+    expect(latest.latest).toHaveBeenLastCalledWith(user, undefined, true);
+    expect((await app.inject({ method: 'GET', url: '/recommendations/saved?page=2&books=1' })).statusCode).toBe(200);
+    expect(readerState.saved).toHaveBeenLastCalledWith(user, 2, true);
+    for (const route of ['latest', 'saved']) {
+      expect((await app.inject({ method: 'GET', url: `/recommendations/${route}?books=yes` })).statusCode).toBe(400);
+      expect((await app.inject({ method: 'GET', url: `/recommendations/${route}?books=1&books=0` })).statusCode).toBe(400);
+    }
+    expect((await app.inject({ method: 'GET', url: '/recommendations/latest?books=0' })).statusCode).toBe(200);
+    expect(latest.latest).toHaveBeenLastCalledWith(user);
+  });
+
+  it.each(['not-a-card', 'list:', `list:${'a'.repeat(301)}`, 'list:bad%20id'])('rejects the malformed Latest card id %s', async (id) => {
+    latest.card.mockClear();
+    const response = await app.inject({ method: 'GET', url: `/recommendations/latest/cards/${encodeURIComponent(id)}` });
+    expect(response.statusCode).toBe(400);
+    expect(latest.card).not.toHaveBeenCalled();
+  });
+
+  it('rejects a Latest page below 1', async () => {
+    const response = await app.inject({ method: 'GET', url: '/recommendations/latest/cards/list%3Anpr%3A2026%3Asff?page=0' });
     expect(response.statusCode).toBe(400);
   });
 });

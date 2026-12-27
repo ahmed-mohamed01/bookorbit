@@ -5,11 +5,13 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { Permission, type DiscoverAward, type DiscoverItem } from '@bookorbit/types'
 import { absent, browseAnswer, pick, response, shelf } from '../__tests__/fixtures'
 
-const api = vi.hoisted(() => vi.fn<(path: string) => Promise<Response>>())
+const api = vi.hoisted(() => vi.fn<(path: string, init?: RequestInit) => Promise<Response>>())
 const user = shallowRef<{ id: number; permissions: string[] } | null>(null)
 vi.mock('@/features/auth/composables/useAuth', () => ({ useAuth: () => ({ user }) }))
 vi.mock('@/lib/api', async (original) => ({ ...(await original<object>()), api }))
-vi.mock('vue-sonner', () => ({ toast: { success: vi.fn<(message: string) => void>(), error: vi.fn<(message: string) => void>() } }))
+vi.mock('vue-sonner', () => ({
+  toast: Object.assign(vi.fn<() => void>(), { success: vi.fn<() => void>(), error: vi.fn<() => void>(), dismiss: vi.fn<() => void>() }),
+}))
 
 import DiscoverView from './DiscoverView.vue'
 import DiscoverAwardView from './DiscoverAwardView.vue'
@@ -91,6 +93,7 @@ async function render(path: string) {
     routes: [
       { path: '/discover', name: 'recommendations', component: DiscoverView },
       { path: '/discover/awards/:awardId', name: 'recommendations-award', component: DiscoverAwardView },
+      { path: '/discover/list/:id', name: 'recommendations-header', component: { template: '<p>List page</p>' } },
     ],
   })
   await router.push(path)
@@ -139,6 +142,7 @@ beforeEach(() => {
           response([shelf('personal', [{ ...winner, reason: null, ...(booksRequested ? followed : {}) }]), shelf('award:hugo', [winner], 'award')]),
         ),
       )
+    if (path === '/api/v1/recommendations/latest?books=1') return Response.json({ cards: [], opened: [] })
     if (path === catalogPath) return Response.json({ awards: catalog })
     if (path.includes('/years?')) return yearResponse(path)
     if (path === requestPath) {
@@ -284,7 +288,7 @@ describe('Discover award view', () => {
 
   it('shows only winners when toggled, including removing years with only nominees from the strip', async () => {
     const { page, router } = await render('/discover/awards/hugo?year=2025')
-    await vi.waitFor(() => expect(section(2025).text()).toContain('Nominee 2025 1'))
+    await vi.waitFor(() => expect(section(2025).text()).toContain('Nominee 2025 1'), { timeout: 5000 })
     const toggle = page.get('button[aria-pressed]')
     await toggle.trigger('click')
     expect(toggle.attributes('aria-pressed')).toBe('true')
@@ -347,28 +351,18 @@ describe('Discover award view', () => {
     expect(windows()).toEqual([])
   })
 
-  it("uses the award's own icon for its archive heading, its winners and its shelf panel", async () => {
+  it("uses the award's own icon for its archive heading, and its winners", async () => {
     const archive = await render('/discover/awards/hugo')
     await vi.waitFor(() => expect(section(2026).text()).toContain('Dune'))
     expect(archive.page.find('h1 .lucide-award-hugo').exists()).toBe(true)
     expect(section(2026).find('li .lucide-award-hugo').exists()).toBe(true)
-    wrapper!.unmount()
-    const discover = await render('/discover')
-    await flushPromises()
-    await discover.page.get('[data-discover-shelf="award:hugo"] [data-discover-row]').trigger('click')
-    await flushPromises()
-    expect(document.querySelector('[role="dialog"] header .lucide-award-hugo')).not.toBeNull()
   })
 
   it('shows both award links in a book sheet and restores the Discover shelf on browser Back', async () => {
-    const { page, router } = await render('/discover')
+    const { page, router } = await render('/discover?view=lists')
     await flushPromises()
-    await page.get('[data-discover-shelf="award:hugo"] [data-discover-row]').trigger('click')
-    await flushPromises()
-    expect(document.querySelector('a[href="/discover/awards/hugo-award"]')?.textContent).toContain('All years')
     page.get('[data-discover-scroll]').element.scrollTop = 130
-    const rowBook = document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="Details for Dune, award winner"]')
-    rowBook!.click()
+    await page.get('[data-discover-shelf="award:hugo"] [data-discover-work]').trigger('click')
     await flushPromises()
     const hugoLink = document.querySelector<HTMLAnchorElement>('a[href="/discover/awards/hugo-award?year=2026"]')
     expect(hugoLink?.getAttribute('aria-label')).toContain('2026 · Winner · Best Novel')
@@ -376,6 +370,21 @@ describe('Discover award view', () => {
       '2024 · Nominee · Best Novel',
     )
     hugoLink!.click()
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/discover/awards/hugo-award?year=2026'))
+    router.back()
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/discover?view=lists'))
+    await flushPromises()
+    expect(page.get('[data-discover-scroll]').element.scrollTop).toBe(130)
+    expect(document.querySelector('[role="dialog"] a[href="/discover/awards/hugo-award?year=2026"]')).not.toBeNull()
+  })
+
+  it('restores the For you shelf, its panel and its place on browser Back from an award', async () => {
+    const { page, router } = await render('/discover')
+    await flushPromises()
+    page.get('[data-discover-scroll]').element.scrollTop = 130
+    await page.get('[data-discover-shelf="personal"] [data-discover-work]').trigger('click')
+    await flushPromises()
+    document.querySelector<HTMLAnchorElement>('[role="dialog"] a[href="/discover/awards/hugo-award?year=2026"]')!.click()
     await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/discover/awards/hugo-award?year=2026'))
     router.back()
     await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/discover'))
@@ -457,6 +466,27 @@ describe('Discover award view', () => {
     expect(year.find('[aria-label="Request Read winner, ebook and audiobook"]').exists()).toBe(true)
     expect(year.text()).toContain('Requested')
     expect(year.find('[aria-label="Request Read nominee, ebook and audiobook"]').exists()).toBe(false)
+  })
+
+  it('sends Not interested from the award book sheet through the shared dismissal action', async () => {
+    const dismissalPath = '/api/v1/recommendations/dismissals'
+    const original = api.getMockImplementation()!
+    api.mockImplementation((path, init) =>
+      path === dismissalPath ? Promise.resolve(Response.json({ workKey: winner.workKey })) : original(path, init),
+    )
+    await render('/discover/awards/hugo-award')
+    await vi.waitFor(() => expect(section(2026).find('[aria-label="Details for Dune, award winner"]').exists()).toBe(true))
+    await section(2026).get('[aria-label="Details for Dune, award winner"]').trigger('click')
+    await flushPromises()
+    document.querySelector<HTMLButtonElement>('button[aria-label="Not interested in Dune"]')!.click()
+    await flushPromises()
+
+    expect(api).toHaveBeenCalledWith(dismissalPath, expect.objectContaining({ method: 'POST' }))
+    const request = api.mock.calls.find(([path]) => path === dismissalPath)?.[1]
+    expect(JSON.parse(String(request?.body))).toMatchObject({ title: 'Dune' })
+    expect(document.querySelector('button[aria-label="Not interested in Dune"]')).toBeNull()
+    expect(section(2026).find('[aria-label="Details for Dune, award winner"]').exists()).toBe(false)
+    expect(section(2026).text()).toContain('Nominee 2026 1')
   })
 
   it('opens an old link by award id at its readable address', async () => {

@@ -234,35 +234,78 @@ describe('useDiscoverBrowse', () => {
     const refetch = pendingResponse()
     api
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json(defaults))
       .mockReturnValueOnce(save.promise)
       .mockReturnValueOnce(refetch.promise)
 
     const failedSave = browse.toggleSource('guardian')
-    const nextSave = browse.setPageSize(50)
+    const nextSave = browse.setLibrary(8)
     await failedSave
     expect(browse.error.value).toBe(true)
 
-    save.resolve(Response.json({ ...defaults, pageSize: 50 }))
+    save.resolve(Response.json({ ...defaults, libraryId: 8 }))
     await expect(nextSave).resolves.toBe(true)
 
     expect(browse.error.value).toBe(false)
   })
 
-  it('hydrates route filters and saves awards, page size and library', async () => {
+  it('hydrates route filters and saves awards and library', async () => {
     const { browse, router } = await openBrowse('/discover?page=3&sort=oldest&q=dune&library=7')
     expect(browseRequests()[0]).toEqual({ page: '3', sort: 'oldest', q: 'dune', library: '7' })
 
-    await Promise.all([browse.toggleAward('hugo'), browse.setPageSize(50), browse.setLibrary(8)])
+    await Promise.all([browse.toggleAward('hugo'), browse.setLibrary(8)])
     await flushPromises()
 
     expect(savedSettings()).toEqual([
       { ...defaults, awardsOff: ['hugo'] },
-      { ...defaults, awardsOff: ['hugo'], pageSize: 50 },
-      { ...defaults, awardsOff: ['hugo'], pageSize: 50, libraryId: 8 },
+      { ...defaults, awardsOff: ['hugo'], libraryId: 8 },
     ])
     expect(router.currentRoute.value.query).toEqual({ sort: 'oldest', q: 'dune', library: '8' })
     expect(browseRequests().at(-1)).toMatchObject({ sort: 'oldest', q: 'dune', library: '8' })
     expect(browse.settings.value).toEqual(savedSettings().at(-1))
+  })
+
+  it('keeps NPR off after Back and a second toggle, even before the feed refresh returns', async () => {
+    const pages = new Map<string, ReturnType<typeof useDiscoverBrowse>>()
+    const page = (name: string) =>
+      defineComponent({
+        name,
+        setup() {
+          pages.set(name, useDiscoverBrowse(undefined, true))
+          return () => null
+        },
+      })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/discover', name: 'recommendations', component: page('Feed') },
+        { path: '/discover/list/:id', name: 'recommendations-header', component: page('List') },
+      ],
+    })
+    await router.push('/discover?view=lists')
+    wrapper = mount(
+      { template: '<RouterView v-slot="{ Component }"><KeepAlive><component :is="Component" /></KeepAlive></RouterView>' },
+      { global: { plugins: [router] } },
+    )
+    await flushPromises()
+    const feed = pages.get('Feed')!
+    await router.push('/discover/list/npr')
+    await flushPromises()
+    await expect(pages.get('List')!.toggleSource('npr')).resolves.toBe(true)
+    expect(browseRequests()).toHaveLength(1)
+
+    const original = api.getMockImplementation()!
+    const refresh = pendingResponse()
+    api.mockImplementation((path, init) => (path.startsWith(`${browsePath}?`) ? refresh.promise : original(path, init)))
+    router.back()
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('recommendations')
+    expect(feed.settings.value?.sourcesOff).toEqual([])
+    expect(browseRequests()).toHaveLength(2)
+    await expect(feed.toggleSource('guardian')).resolves.toBe(true)
+    expect(savedSettings().at(-1)).toEqual({ ...defaults, sourcesOff: ['npr', 'guardian'] })
+    refresh.resolve(Response.json(browseResponse(1, savedSettings().at(-1))))
+    await flushPromises()
   })
 
   it('ignores an older request that finishes after the latest page', async () => {

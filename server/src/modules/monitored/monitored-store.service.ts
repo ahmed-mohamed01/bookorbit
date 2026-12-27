@@ -508,6 +508,38 @@ export class MonitoredStoreService implements OnModuleDestroy {
     };
   }
 
+  async watchedAudiobooks(userId: number, works: readonly { title: string; authors: string[] }[]): Promise<Set<number>> {
+    if (!works.length) return new Set();
+    const { monitoredAuthors: authors, monitoredBooks: books, authorCatalogWorks: catalog } = schema;
+    const normalized = (value: SQL) => sql`regexp_replace(lower(public.bookorbit_unaccent(${value})), '[^[:alnum:]]', '', 'g')`;
+    const { rows } = await this.db.execute<{ position: number }>(sql`
+      select candidate.position
+      from jsonb_to_recordset(${JSON.stringify(works.map(({ title, authors }, position) => ({ title, authors, position })))}::jsonb)
+        as candidate(title text, authors text[], position integer)
+      where exists (
+        select 1 from ${authors}
+        where ${authors.ownerUserId} = ${userId}
+          and exists (
+            select 1 from unnest(candidate.authors) as credit(name)
+            where ${normalized(sql`credit.name`)} = ${normalized(sql`${authors.authorName}`)}
+          )
+          and (
+            (not ${authors.paused} and ${authors.audiobookMode} <> 'off')
+            or exists (
+              select 1 from ${books}
+              inner join ${catalog} on ${catalog.id} = ${books.workId} and ${catalog.monitorAuthorId} = ${books.monitorAuthorId}
+              where ${books.ownerUserId} = ${userId}
+                and ${books.monitorAuthorId} = ${authors.id}
+                and not ${books.paused}
+                and ${books.formats} @> '["audiobook"]'::jsonb
+                and ${normalized(sql`${catalog.title}`)} = ${normalized(sql`candidate.title`)}
+            )
+          )
+      )
+    `);
+    return new Set(rows.map(({ position }) => position));
+  }
+
   /**
    * Watchlist works for the command palette: the caller's monitored authors' catalog works the
    * caller does not own in any format, title-prefix matches first. The watchlist is a read of the

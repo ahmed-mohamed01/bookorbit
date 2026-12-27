@@ -1,39 +1,40 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { computed, ref, watch } from 'vue'
-import { ChevronDown, ThumbsDown, ThumbsUp } from '@lucide/vue'
+import { ChevronDown } from '@lucide/vue'
 import type { DiscoverItem, DiscoverSection } from '@bookorbit/types'
 import { SheetTitle } from '@/components/ui/sheet'
 import { useDiscoverLabels } from '../composables/useDiscoverLabels'
 import { useDiscoverLikes } from '../composables/useDiscoverLikes'
 import { awardMentions } from '../lib/discover-awards'
-import { canDismiss, usesSquareCover } from '../lib/discover-books'
+import { usesSquareCover } from '../lib/discover-books'
 import { isLongDescription } from '../lib/discover-description'
 import DiscoverCover from './DiscoverCover.vue'
-import DiscoverBookAction from './DiscoverBookAction.vue'
+import DiscoverActions from './DiscoverActions.vue'
 import DiscoverAwardsList from './DiscoverAwardsList.vue'
 import DiscoverOpinions from './DiscoverOpinions.vue'
+import DiscoverScoreBreakdown from './DiscoverScoreBreakdown.vue'
 
 const AWARD_SOURCE = / (winner|nominee) \d{4}$/
 
 const props = defineProps<{ book: DiscoverItem; section: DiscoverSection; canRequest: boolean; busy: boolean; pending: string | null }>()
 const emit = defineEmits<{ request: [book: DiscoverItem]; dismiss: [book: DiscoverItem]; awardLink: [] }>()
 const { t } = useI18n()
-const { authorsText, reasonText, signalText } = useDiscoverLabels()
+const { authorsText, reasonText, signalText, releaseText } = useDiscoverLabels()
 const { isLiked, toggleLike } = useDiscoverLikes()
 const liked = computed(() => isLiked(props.book))
 const liking = ref(false)
 
 const authors = computed(() => authorsText(props.book.authors))
 // The Audible rating leads What readers say below, so Why this pick leaves it out.
-const signals = computed(
-  () =>
-    props.book.signals
-      ?.filter((signal) => signal.kind !== 'rating')
-      .slice(0, 3)
-      .map(signalText)
-      .filter(Boolean) ?? [],
-)
+const signals = computed(() => {
+  const { signals = [], matchSeed } = props.book
+  const lines = signals.filter((signal) => signal.kind !== 'rating')
+  if (matchSeed && !lines.some((signal) => 'seedTitle' in signal && signal.seedTitle === matchSeed)) {
+    lines.push({ kind: 'seeds', seedTitle: matchSeed, otherSeedCount: 0 })
+  }
+  return lines.slice(0, 3).map(signalText).filter(Boolean)
+})
 const awards = computed(() => awardMentions(props.book))
 // Left out when Why this pick already names the same book or list; the medals below name every award, so it keeps only the lists.
 const reason = computed(() => {
@@ -46,7 +47,6 @@ const reason = computed(() => {
   if (told && !props.book.sources?.some((source) => source.trim())) return null
   return reasonText(awards.value.length ? { ...props.book, sources: props.book.sources?.filter((source) => !AWARD_SOURCE.test(source)) } : props.book)
 })
-const dismissible = computed(() => canDismiss(props.section, props.book))
 const longDescription = computed(() => isLongDescription(props.book.description))
 const descriptionOpen = ref(false)
 watch(
@@ -63,6 +63,10 @@ const series = computed(() => {
 
 function handleRequest(book: DiscoverItem) {
   emit('request', book)
+}
+
+function toggleDescription() {
+  descriptionOpen.value = !descriptionOpen.value
 }
 
 function handleDismiss() {
@@ -109,7 +113,10 @@ function handleAwardLink() {
           <li v-for="(signal, index) in signals" :key="index" class="wrap-anywhere">{{ signal }}</li>
         </ul>
       </div>
+      <DiscoverScoreBreakdown v-if="book.score" :key="`score:${book.workKey}`" :score="book.score" />
       <DiscoverAwardsList :key="`awards:${book.workKey}`" :awards="awards" @award-link="handleAwardLink" />
+      <p v-if="book.releaseDate" class="mt-3 text-sm text-muted-foreground">{{ releaseText(book) }}</p>
+
       <section v-if="book.description" class="mt-5 rounded-lg border border-border bg-card px-3 py-3" :aria-label="t('recommendations.about')">
         <h3 class="text-sm font-medium">{{ t('recommendations.about') }}</h3>
         <p
@@ -124,7 +131,7 @@ function handleAwardLink() {
           class="mt-1 inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-md text-[13px] font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [@media(pointer:coarse)]:min-h-11"
           aria-controls="discover-book-description"
           :aria-expanded="descriptionOpen"
-          @click="descriptionOpen = !descriptionOpen"
+          @click="toggleDescription"
         >
           {{ descriptionOpen ? t('recommendations.showLess') : t('recommendations.readMore') }}
           <ChevronDown :size="14" :class="{ 'rotate-180': descriptionOpen }" aria-hidden="true" />
@@ -134,35 +141,19 @@ function handleAwardLink() {
     </div>
     <!-- The book's actions stay in reach at the foot of the panel, as in the Requests panel, however long the page above runs. -->
     <footer class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-background px-5 py-3">
-      <DiscoverBookAction
+      <DiscoverActions
         :book="book"
         :can-request="canRequest"
         :busy="busy"
         :submitting="pending === book.workKey"
-        class="h-9 px-4 text-[13px]"
+        show-like
+        :liked="liked"
+        :liking="liking"
+        class="w-full"
         @request="handleRequest"
+        @dismiss="handleDismiss"
+        @like="handleLike"
       />
-      <button
-        v-if="dismissible"
-        type="button"
-        class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md px-3 text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60 [@media(pointer:coarse)]:min-h-11"
-        :aria-label="t('recommendations.dismissBook', { title: book.title })"
-        :disabled="pending === book.workKey"
-        @click="handleDismiss"
-      >
-        <ThumbsDown :size="14" aria-hidden="true" />{{ t('recommendations.notInterested') }}
-      </button>
-      <button
-        type="button"
-        class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md px-3 text-[13px] hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60 [@media(pointer:coarse)]:min-h-11"
-        :class="liked ? 'text-primary' : 'text-muted-foreground'"
-        :aria-label="t('recommendations.likeBook', { title: book.title })"
-        :aria-pressed="liked"
-        :disabled="liking"
-        @click="handleLike"
-      >
-        <ThumbsUp :size="14" aria-hidden="true" :fill="liked ? 'currentColor' : 'none'" />{{ t('recommendations.moreLikeThis') }}
-      </button>
     </footer>
   </div>
 </template>

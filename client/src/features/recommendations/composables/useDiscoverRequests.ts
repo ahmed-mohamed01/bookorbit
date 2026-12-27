@@ -108,7 +108,7 @@ export function useDiscoverRequests(options?: { latestBook: (book: DiscoverItem)
       for (const [index, book] of books.entries()) {
         if (!maySubmit(current) || consecutiveFailures >= 3) break
         const latest = latestBook(current, book)
-        if (bookState(latest) !== 'available' || (section.kind !== 'award' && isDismissed(current.dismissals.value, book))) continue
+        if (bookState(latest) !== 'available' || isDismissed(current.dismissals.value, book)) continue
 
         current.progress.value = { index: index + 1, total: books.length }
         const outcome = await submitBook(current, latest)

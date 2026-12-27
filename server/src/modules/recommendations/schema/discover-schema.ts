@@ -1,4 +1,35 @@
 export const DISCOVER_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS "discover_tier_import" (
+  "singleton" boolean PRIMARY KEY CHECK ("singleton"),
+  "version" uuid NOT NULL,
+  "uploaded" boolean NOT NULL,
+  "imported_at" timestamp with time zone NOT NULL,
+  "series" integer NOT NULL,
+  "lists" integer NOT NULL,
+  "ratings" integer NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_tier_series" (
+  "id" text PRIMARY KEY,
+  "title" text NOT NULL,
+  "author" text NOT NULL,
+  "slug" text NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_tier_ratings" (
+  "list_number" integer NOT NULL,
+  "series_id" text NOT NULL REFERENCES "discover_tier_series"("id"),
+  "letter" text NOT NULL CHECK ("letter" IN ('S', 'A', 'B', 'C', 'D', 'E', 'F', 'DNF')),
+  PRIMARY KEY ("list_number", "series_id")
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_reddit_reads" (
+  "month" text PRIMARY KEY,
+  "reads" integer NOT NULL DEFAULT 0,
+  "stopped_reason" text,
+  "updated_at" timestamp with time zone DEFAULT now()
+);
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "discover_provider_cache" (
   "kind" text NOT NULL,
   "domain" text NOT NULL,
@@ -27,10 +58,42 @@ CREATE TABLE IF NOT EXISTS "discover_dismissals" (
   "title" text NOT NULL,
   "authors" jsonb NOT NULL,
   "series_name" text,
+  "cover_url" text,
+  "upstream_hash" text,
   "created_at" timestamp with time zone NOT NULL DEFAULT now(),
   PRIMARY KEY ("user_id", "work_key")
 );
 --> statement-breakpoint
+
+CREATE TABLE IF NOT EXISTS "discover_saved_books" (
+  "user_id" integer NOT NULL REFERENCES "public"."users"("id") ON DELETE CASCADE,
+  "work_key" text NOT NULL,
+  "title" text NOT NULL,
+  "authors" jsonb NOT NULL,
+  "series_name" text,
+  "series_index" text,
+  "cover_url" text,
+  "audible_id" text,
+  "upstream_hash" text NOT NULL,
+  "saved_at" timestamp with time zone NOT NULL DEFAULT now(),
+  PRIMARY KEY ("user_id", "work_key")
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "discover_saved_books_user_hash_idx" ON "discover_saved_books" ("user_id", "upstream_hash");
+--> statement-breakpoint
+
+CREATE TABLE IF NOT EXISTS "discover_saved_lists" (
+  "user_id" integer NOT NULL REFERENCES "public"."users"("id") ON DELETE CASCADE,
+  "card_id" text NOT NULL,
+  "snapshot" jsonb NOT NULL,
+  "saved_at" timestamp with time zone NOT NULL DEFAULT now(),
+  PRIMARY KEY ("user_id", "card_id")
+);
+--> statement-breakpoint
+
+CREATE INDEX IF NOT EXISTS "discover_saved_lists_user_saved_idx" ON "discover_saved_lists" ("user_id", "saved_at" DESC, "card_id");
+--> statement-breakpoint
+
 CREATE TABLE IF NOT EXISTS "discover_browse_settings" (
   "user_id" integer PRIMARY KEY REFERENCES "public"."users"("id") ON DELETE CASCADE,
   "sources_off" text[] NOT NULL DEFAULT '{}',
@@ -84,6 +147,12 @@ CREATE INDEX IF NOT EXISTS "discover_award_years_pending_idx" ON "discover_award
 --> statement-breakpoint
 ALTER TABLE "discover_dismissals" ADD COLUMN IF NOT EXISTS "series_name" text;
 --> statement-breakpoint
+ALTER TABLE "discover_dismissals" ADD COLUMN IF NOT EXISTS "cover_url" text;
+--> statement-breakpoint
+ALTER TABLE "discover_dismissals" ADD COLUMN IF NOT EXISTS "upstream_hash" text;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "discover_dismissals_user_hash_idx" ON "discover_dismissals" ("user_id", "upstream_hash");
+--> statement-breakpoint
 ALTER TABLE "discover_user_state" ADD COLUMN IF NOT EXISTS "summary" jsonb;
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "discover_lists" (
@@ -130,6 +199,28 @@ CREATE TABLE IF NOT EXISTS "discover_likes" (
   "audible_id" text,
   "created_at" timestamp with time zone NOT NULL DEFAULT now(),
   PRIMARY KEY ("user_id", "work_key")
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_latest_seen" (
+  "card_id" text PRIMARY KEY,
+  "first_seen_at" timestamp with time zone NOT NULL,
+  "baseline" boolean NOT NULL,
+  "entries" jsonb NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_latest_state" (
+  "user_id" integer PRIMARY KEY REFERENCES "public"."users"("id") ON DELETE CASCADE,
+  "ranked_at" timestamp with time zone NOT NULL,
+  "fingerprint" text NOT NULL,
+  "cards" jsonb NOT NULL,
+  "made_seen" jsonb NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_latest_opens" (
+  "user_id" integer NOT NULL REFERENCES "public"."users"("id") ON DELETE CASCADE,
+  "card_id" text NOT NULL,
+  "opened_at" timestamp with time zone NOT NULL,
+  PRIMARY KEY ("user_id", "card_id")
 );
 --> statement-breakpoint
 -- Discover finds owned books by the same normalized keys discover-ownership.repository.ts compares, so each page

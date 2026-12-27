@@ -7,7 +7,7 @@ import type { DiscoverHeaderPage, DiscoverItem } from '@bookorbit/types'
 import LoadErrorPanel from '@/components/LoadErrorPanel.vue'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
 import { forkLibraryRoutes } from '@/router/fork-routes'
-import { pick } from '../__tests__/fixtures'
+import { browseAnswer, pick, response } from '../__tests__/fixtures'
 import DiscoverCard from '../components/DiscoverCard.vue'
 import DiscoverIndexRow from '../components/DiscoverIndexRow.vue'
 import DiscoverPager from '../components/DiscoverPager.vue'
@@ -30,7 +30,15 @@ const account = { id: 1, permissions: [] }
 const user = shallowRef<typeof account | null>(account)
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn<(message: string) => void>() } }))
 vi.mock('@/features/auth/composables/useAuth', () => ({ useAuth: () => ({ user }) }))
-vi.mock('@/lib/api', async (original) => ({ ...(await original<object>()), api }))
+vi.mock('@/lib/api', async (original) => ({
+  ...(await original<object>()),
+  api: (url: string) =>
+    url.startsWith('/api/v1/recommendations/browse/headers/')
+      ? api(url)
+      : Promise.resolve(
+          Response.json(url === '/api/v1/libraries' ? [] : url.includes('/browse?') ? browseAnswer(response()) : { lists: [], awards: [] }),
+        ),
+}))
 
 const id = 'npr:2025:sff'
 const path = '/discover/list/npr%3A2025%3Asff'
@@ -84,7 +92,8 @@ describe('DiscoverHeaderView', () => {
   it('loads page one of the selected header with all 38 items and uses the saved view choice', async () => {
     const { view } = await render()
     expect(api).toHaveBeenCalledWith(`${endpoint}?page=1`)
-    expect(view.get('h1').text()).toBe(title)
+    expect(view.get('h1').text()).toBe('Discover')
+    expect(view.get('[data-discover-shelf] h2').text()).toBe(title)
     expect(view.findAllComponents(DiscoverIndexRow)).toHaveLength(38)
     expect(view.find('[aria-label="Lists per page"]').exists()).toBe(false)
     expect(view.find('[data-discover-sources]').exists()).toBe(false)
@@ -122,7 +131,7 @@ describe('DiscoverHeaderView', () => {
       } satisfies DiscoverHeaderPage),
     )
     const award = (await render()).view.get('[data-discover-about]')
-    expect(award.text()).toBe(`${summary} More`)
+    expect(award.get('[data-discover-about-text]').text()).toBe(summary)
     expect(award.get('a').attributes('href')).toBe('/discover/awards/nebula-award?year=2025')
     expect(award.get('a').attributes('aria-label')).toBe('More about Nebula Award 2025')
   })
@@ -171,7 +180,7 @@ describe('DiscoverHeaderView', () => {
     api.mockResolvedValueOnce(new Response(null, { status: 404 }))
     const { view } = await render('/discover/list/unknown')
     expect(view.get('[role="alert"]').text()).toContain('Discover list not found')
-    expect(view.get('[role="alert"] a').attributes('href')).toBe('/discover')
+    expect(view.get('[data-discover-list-back]').attributes('href')).toBe('/discover?view=lists')
     expect(view.findAllComponents(DiscoverIndexRow)).toHaveLength(0)
   })
 
@@ -215,7 +224,7 @@ describe('DiscoverHeaderView', () => {
 
     expect(toast.error).not.toHaveBeenCalled()
     expect(view.getComponent(LoadErrorPanel).get('button').text()).toBe('Retry')
-    expect(view.find('h2').exists()).toBe(false)
+    expect(view.find('[data-discover-shelf]').exists()).toBe(false)
   })
 
   it('waits without showing a loading indicator when there is no session', async () => {
@@ -263,7 +272,7 @@ describe('DiscoverHeaderView', () => {
   it('names an empty search and can clear it', async () => {
     api.mockResolvedValueOnce(answer([], 1, 0))
     const { router, view } = await render(`${path}?q=missing`)
-    expect(view.get('h2').text()).toBe('No books match “missing”.')
+    expect(view.text()).toContain('No books match “missing”.')
     expect(view.findAllComponents(DiscoverIndexRow)).toHaveLength(0)
 
     vi.useFakeTimers()

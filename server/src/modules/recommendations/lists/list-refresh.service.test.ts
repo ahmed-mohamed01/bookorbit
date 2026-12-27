@@ -1,6 +1,12 @@
+import { Logger } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { unmatchedItem } from '../awards/award-matcher.service';
+import type { GoodreadsProvider } from '../../metadata-fetch/providers/goodreads/goodreads.provider';
+import { DiscoverSourceError } from '../providers/discover-source';
+import { GoodreadsBudget, type GoodreadsBudgetState } from './goodreads-budget';
+import { GoodreadsPagesClient } from './goodreads-pages.client';
+import { GoodreadsRobots } from './goodreads-robots';
 import type { ListBook, ParsedList } from './list-book';
 import { COVER_CHECKS_PER_TICK, ListRefreshService, LOOKUPS_PER_TICK, TICK_BUDGET_MS, withSourceCover } from './list-refresh.service';
 import type { StoredList } from './list-store.repository';
@@ -36,6 +42,8 @@ describe('ListRefreshService', () => {
     saveDetails: vi.fn(),
   };
   const npr = { year: vi.fn() };
+  const goodreads = { group: vi.fn() };
+  const threads = { clubsEnabled: false, clubPicks: vi.fn() };
   const matcher = { matchTitle: vi.fn() };
   const titles = { readerTitles: vi.fn() };
   const providers = { getConfig: vi.fn() };
@@ -45,6 +53,7 @@ describe('ListRefreshService', () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: NOW });
     vi.resetAllMocks();
+    threads.clubsEnabled = false;
     store.goodreadsEnabled.mockResolvedValue(false);
     store.claim.mockResolvedValue(null);
     store.saved.mockResolvedValue([]);
@@ -55,16 +64,22 @@ describe('ListRefreshService', () => {
     service = new ListRefreshService(
       store as never,
       npr as never,
-      {} as never,
+      goodreads as never,
       { enabled: false } as never,
       matcher as never,
       titles as never,
       providers as never,
       { nodeEnv: 'production' },
       covers as never,
+      undefined,
+      threads as never,
     );
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   /** Serves [lists] as the real store does: the first not passed over this tick, with saved details written back. */
   const serve = (...lists: StoredList[]) => {
@@ -76,6 +91,171 @@ describe('ListRefreshService', () => {
     });
     return lists;
   };
+
+  it('offers all three Goodreads groups, stores monthly and shelf picks, and reschedules them a week later', async () => {
+    store.goodreadsEnabled.mockResolvedValue(true);
+    store.claim.mockResolvedValue({ listId: 'refresh:club:4170', source: 'book_clubs', at: NOW });
+    goodreads.group.mockResolvedValue({ current: [book('December pick')], past: [book('Shelf pick')] });
+    await service.tick();
+    expect(
+      store.claim.mock.calls[0][0].filter(({ source }: { source: string }) => source === 'book_clubs').map(({ id }: { id: string }) => id),
+    ).toEqual(['refresh:club:4170', 'refresh:club:1865', 'refresh:club:106876']);
+    expect(goodreads.group).toHaveBeenCalledExactlyOnceWith('4170');
+    expect(store.finish).toHaveBeenCalledWith(
+      expect.anything(),
+      [
+        expect.objectContaining({ listId: 'club:4170:2026-12', title: 'Sword & Laser', books: [book('December pick')] }),
+        expect.objectContaining({ listId: 'club:4170:shelf', books: [book('Shelf pick')] }),
+      ],
+      [],
+      new Date('2026-12-20T10:00:00Z'),
+    );
+    expect(threads.clubPicks).not.toHaveBeenCalled();
+  });
+
+  it('schedules the paid club first and independently of the Goodreads pause', async () => {
+    threads.clubsEnabled = true;
+    threads.clubPicks.mockResolvedValue(null);
+    store.claim.mockResolvedValue({ listId: 'refresh:club:fantasy', source: 'book_clubs', at: NOW });
+    await service.tick();
+    expect(store.claim.mock.calls[0][0][0]).toMatchObject({ id: 'refresh:club:fantasy' });
+    expect(store.claim.mock.calls[0][0].filter(({ source }: { source: string }) => source === 'book_clubs')).toHaveLength(1);
+    expect(threads.clubPicks).toHaveBeenCalledExactlyOnceWith(NOW);
+    expect(goodreads.group).not.toHaveBeenCalled();
+    expect(store.finish).toHaveBeenCalledWith(expect.anything(), [], [], new Date('2026-12-20T10:00:00Z'));
+  });
+
+  it.each(['current', 'past'] as const)('updates only the nonempty Goodreads group list (%s)', async (part) => {
+    store.goodreadsEnabled.mockResolvedValue(true);
+    const claim = { listId: 'refresh:club:4170', source: 'book_clubs', at: NOW };
+    store.claim.mockResolvedValue(claim);
+    const picks = [book('Group pick')];
+    goodreads.group.mockResolvedValue({ current: [], past: [], [part]: picks });
+    await service.tick();
+
+    const listId = part === 'current' ? 'club:4170:2026-12' : 'club:4170:shelf';
+    expect(store.saved).toHaveBeenCalledExactlyOnceWith([listId]);
+    expect(store.finish).toHaveBeenCalledExactlyOnceWith(
+      claim,
+      [expect.objectContaining({ listId, books: picks })],
+      [],
+      new Date('2026-12-20T10:00:00Z'),
+    );
+  });
+
+  it('fails an empty Goodreads group refresh and keeps both saved lists', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    store.goodreadsEnabled.mockResolvedValue(true);
+    const claim = { listId: 'refresh:club:4170', source: 'book_clubs', at: NOW };
+    store.claim.mockResolvedValue(claim);
+    goodreads.group.mockResolvedValue({ current: [], past: [] });
+    await service.tick();
+
+    expect(store.saved).not.toHaveBeenCalled();
+    expect(store.finish).toHaveBeenCalledExactlyOnceWith(claim, [], [], new Date('2026-12-20T10:00:00Z'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Goodreads group has no book picks'));
+  });
+
+  it.each(['stoppedUntil', 'disabledUntil'] as const)(
+    'fails three already selected group jobs immediately when %s blocks the budget',
+    async (field) => {
+      const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const fetch = vi.fn();
+      vi.stubGlobal('fetch', fetch);
+      const fetchHtml = vi.fn();
+      let saved: GoodreadsBudgetState = {
+        sentAt: [],
+        stoppedUntil: 0,
+        nextAt: NOW.getTime() + MINUTE,
+        [field]: NOW.getTime() + 24 * 60 * MINUTE,
+      };
+      const budget = new GoodreadsBudget(undefined, undefined, {
+        withBudget: (update) =>
+          Promise.resolve().then(() => {
+            const next = update(saved);
+            saved = next.state;
+            return next.result;
+          }),
+      });
+      const client = new GoodreadsPagesClient({ fetchHtml } as unknown as GoodreadsProvider, budget, new GoodreadsRobots(budget));
+      goodreads.group.mockImplementation((id: string) => client.group(id));
+      store.goodreadsEnabled.mockResolvedValue(true);
+
+      for (const id of ['4170', '1865', '106876']) {
+        const claim = { listId: `refresh:club:${id}`, source: 'book_clubs', at: new Date(NOW.getTime() - 8_233) };
+        store.claim.mockResolvedValueOnce(claim);
+        const tick = service.tick();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(store.finish).toHaveBeenLastCalledWith(claim, [], [], new Date(claim.at.getTime() + 7 * 24 * 60 * MINUTE));
+        await tick;
+      }
+
+      expect(warn).toHaveBeenCalledTimes(3);
+      for (const id of ['4170', '1865', '106876']) {
+        expect(warn).toHaveBeenCalledWith(
+          `[discover.book_clubs] [fail] source=book_clubs job=refresh:club:${id} durationMs=0 errorClass="DiscoverSourceError" error="Goodreads is paused after it refused a request" - list refresh failed`,
+        );
+      }
+      expect(Date.now()).toBe(NOW.getTime());
+      expect(fetch).not.toHaveBeenCalled();
+      expect(fetchHtml).not.toHaveBeenCalled();
+    },
+    1_000,
+  );
+
+  it('stores each Reddit club pick under its scheduled month', async () => {
+    threads.clubsEnabled = true;
+    store.claim.mockResolvedValue({ listId: 'refresh:club:fantasy', source: 'book_clubs', at: NOW });
+    threads.clubPicks.mockResolvedValue(
+      new Map([
+        ['2026-12', [book('December pick')]],
+        ['2027-01', [book('January pick')]],
+      ]),
+    );
+
+    await service.tick();
+
+    expect(store.finish.mock.calls[0][1]).toEqual([
+      expect.objectContaining({ listId: 'club:fantasy:2026-12', books: [book('December pick')] }),
+      expect.objectContaining({ listId: 'club:fantasy:2027-01', books: [book('January pick')] }),
+    ]);
+  });
+
+  it('logs refresh duration from when the job starts and keeps unexpected error details private', async () => {
+    const debug = vi.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    store.claim.mockResolvedValue({ listId: 'refresh:npr:2026', source: 'npr', at: new Date(NOW.getTime() - 8_233) });
+    npr.year
+      .mockImplementationOnce(() => {
+        vi.advanceTimersByTime(25);
+        return Promise.resolve([]);
+      })
+      .mockImplementationOnce(() => {
+        vi.advanceTimersByTime(30);
+        return Promise.reject(new Error('Private page content'));
+      });
+
+    await service.tick();
+    await service.tick();
+
+    expect(debug).toHaveBeenCalledWith(
+      '[discover.list_refresh] [end] source=npr job=refresh:npr:2026 durationMs=25 lists=0 - list refresh completed',
+    );
+    expect(warn).toHaveBeenCalledWith(
+      '[discover.list_refresh] [fail] source=npr job=refresh:npr:2026 durationMs=30 errorClass="Error" error="Could not refresh list" - list refresh failed',
+    );
+  });
+
+  it('sanitizes a book club source error before logging it', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    store.goodreadsEnabled.mockResolvedValue(true);
+    store.claim.mockResolvedValue({ listId: 'refresh:club:4170', source: 'book_clubs', at: NOW });
+    goodreads.group.mockRejectedValue(new DiscoverSourceError('Budget "paused"\nTry later', 'source'));
+
+    await service.tick();
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(String.raw`error="Budget \"paused\" Try later"`));
+  });
 
   it('saves a refreshed list at once and keeps what earlier lookups found, wherever the book now stands', async () => {
     const known = matchedItem('Known');

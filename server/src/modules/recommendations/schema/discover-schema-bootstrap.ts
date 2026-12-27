@@ -27,8 +27,17 @@ export class DiscoverSchemaBootstrap implements OnApplicationBootstrap {
           'discover_award_years',
           'discover_lists',
           'discover_list_budget',
+          'discover_reddit_reads',
+          'discover_tier_import',
+          'discover_tier_series',
+          'discover_tier_ratings',
           'discover_exposures',
           'discover_likes',
+          'discover_latest_seen',
+          'discover_latest_state',
+          'discover_latest_opens',
+          'discover_saved_books',
+          'discover_saved_lists',
         ]);
         await applySchemaStatements(tx, splitSchemaStatements(DISCOVER_SCHEMA_SQL));
         return tables;

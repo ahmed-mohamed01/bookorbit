@@ -62,7 +62,12 @@ describe('DiscoverReadingRepository', () => {
     for (const table of ['user_book_status', 'user_book_ratings']) {
       expect(query).toMatch(new RegExp(String.raw`left join "${table}" on "${table}"\."book_id" = "books"\."id" and "${table}"\."user_id" = \$\d+`));
     }
-    expect(params).toEqual([42, 42, 42, 42, 42]);
+    expect(params).toEqual([42, 42, 42, 42, 42, 42, 42]);
+    expect(query).toMatch(
+      /from "reading_progress" inner join "book_files" on "book_files"\."id" = "reading_progress"\."book_file_id" where "reading_progress"\."user_id" = \$\d+/,
+    );
+    expect(query).toMatch(/from "audiobook_progress" where "audiobook_progress"\."user_id" = \$\d+/);
+    expect(query).toContain('furthest.percentage as "progress"');
     expect(query).toMatch(/case when "user_book_ratings"\."rating" is not null then "user_book_ratings"\."updated_at"::text end as "ratedAt"/);
     expect(query).toMatch(/from "reading_sessions" where "reading_sessions"\."user_id" = \$\d+ group by "reading_sessions"\."book_id"/);
     expect(query).toContain('order by "book_authors"."display_order"');

@@ -1,11 +1,19 @@
+import { Logger } from '@nestjs/common';
 import type { DiscoverAwardMention } from '@bookorbit/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DiscoverBuilderService } from './discover-builder.service';
+import { DiscoverBuilderService, type ItemWithSignalSeeds, startedAnchors } from './discover-builder.service';
+import { DISCOVER_DISMISSAL_GRACE_PERIOD_MS, DISMISSED_AUTHOR_PENALTY } from './discover.constants';
+import { totalScore } from './pipeline/score';
 import type { ReadingRow, Seed } from './pipeline/seed-selection';
-import type { WorkRef } from './pipeline/work-identity';
+import { shownWorkKey, workKey, type WorkRef } from './pipeline/work-identity';
+import type { FeelProfile } from './pipeline/feel';
+import { tasteRatingScale } from './pipeline/taste-rating';
+import type { PoolMember } from './pipeline/taste-pool';
+import type { StoredList } from './lists/list-store.repository';
 import type { ListBook } from './lists/list-book';
 import type { DiscoverTitle } from './providers/audible-similar.client';
 import { DiscoverSourceError } from './providers/discover-source';
+import type { TierSuggestionsService } from './tiers/tier-suggestions.service';
 
 const domain = 'co.uk';
 const umbrella = { asin: 'B000000100', name: 'The Cosmere', index: null };
@@ -75,6 +83,428 @@ describe('DiscoverBuilderService', () => {
     awards.lookup.mockResolvedValue(() => []);
   });
 
+  const feelProfile: FeelProfile = {
+    version: 1,
+    themes: [],
+    axes: {
+      tone: { value: 0.9, confidence: 1 },
+      pace: { value: 0.9, confidence: 1 },
+      wonder: { value: 0.9, confidence: 1 },
+    },
+  };
+  function feelMocks() {
+    return {
+      rankingEnabled: vi.fn().mockResolvedValue(true),
+      profiles: vi.fn<(works: WorkRef[]) => Promise<Map<string, FeelProfile>>>().mockResolvedValue(new Map()),
+      ratings: vi.fn<(works: WorkRef[]) => Promise<Map<string, { rating: number; count: number }>>>().mockResolvedValue(new Map()),
+      queue: vi.fn().mockResolvedValue(undefined),
+    };
+  }
+
+  it('builds Something lighter from one saved-profile batch while ranking is off and keeps the scored picks identical', async () => {
+    const now = new Date();
+    const seed = book('Seed');
+    const candidates = Array.from({ length: 10 }, (_, i) => book(`Suggestion ${i}`, { rating: 4.9, ratingCount: 2000 }));
+    reading.readingRows.mockResolvedValue([row(seed, { rating: 4, ratedAt: now })]);
+    titles.matchSeed.mockResolvedValue(seed);
+    titles.similarTo.mockResolvedValue(candidates);
+    const baseline = await builder.build(7, [], undefined, now);
+    const feel = feelMocks();
+    feel.rankingEnabled.mockResolvedValue(false);
+    feel.profiles.mockResolvedValue(new Map(candidates.map((candidate) => [workKey(candidate), feelProfile])));
+    const result = await new DiscoverBuilderService(reading, titles, config, awards, undefined, undefined, undefined, feel).build(
+      7,
+      [],
+      undefined,
+      now,
+    );
+    if (baseline.state !== 'ready' || result.state !== 'ready') throw new Error('Expected ready builds');
+    expect(result.picks).toEqual(baseline.picks);
+    expect(result.sections[0]).toEqual(baseline.sections[0]);
+    expect(result.sections.find(({ kind }) => kind === 'lighter')?.items.map(({ title }) => title)).toEqual(
+      candidates.slice(5).map(({ title }) => title),
+    );
+    expect(feel.profiles).toHaveBeenCalledExactlyOnceWith(candidates);
+    expect(feel.ratings).not.toHaveBeenCalled();
+  });
+
+  it('adds a modest tier signal to the resolved first book even with feel ranking off', async () => {
+    const now = new Date();
+    const seed = book('Seed');
+    const series = { asin: 'B000000102', name: 'Glass Road', index: '1' };
+    const first = book('The Glass Bridge', { authors: ['A Writer'], series: [series], rating: 4.9, ratingCount: 4000 });
+    const second = book('The Glass Tower', { authors: first.authors, series: [{ ...series, index: '2' }] });
+    const muted = book('Moonrise', { authors: ['Other Writer'], rating: 4.9, ratingCount: 4000 });
+    const matchSeries = vi.fn().mockResolvedValueOnce(second).mockResolvedValueOnce(muted);
+    titles.firstInSeries.mockResolvedValue([first]);
+    reading.readingRows.mockResolvedValue([row(seed, { rating: 5, ratedAt: now })]);
+    titles.matchSeed.mockResolvedValue(seed);
+    titles.similarTo.mockResolvedValue([
+      first,
+      ...Array.from({ length: 8 }, (_, i) => book(`Another book ${i}`, { rating: 4.8, ratingCount: 2000 })),
+    ]);
+    const baseline = await builder.build(7, [], undefined, now);
+    const reason = { kind: 'tier_lists' as const, first: 'Copper', second: 'Tin', count: 4 };
+    const tiers: Pick<TierSuggestionsService, 'forReader'> = {
+      forReader: vi.fn().mockResolvedValue({
+        matchedRatedSeries: 3,
+        agreeingReaders: 4,
+        suggestions: [
+          { series: { id: '01', title: series.name, author: 'A Writer', slug: 'glass-road' }, evidence: { weight: 0.2, reason, seeds: [seed] } },
+          { series: { id: '02', title: muted.title, author: 'Other Writer', slug: 'moonrise' }, evidence: { weight: 0.1 } },
+        ],
+        excludeOwned: (works: WorkRef[]) => Promise.resolve(works.filter(({ title }) => title !== muted.title)),
+      }),
+    };
+    const tierBuilder = new DiscoverBuilderService(
+      reading,
+      { ...titles, matchSeries },
+      config,
+      awards,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      tiers,
+    );
+    const result = await tierBuilder.build(7, [], undefined, now);
+    if (baseline.state !== 'ready' || result.state !== 'ready') throw new Error('Expected ready builds');
+    expect(titles.firstInSeries).toHaveBeenCalledExactlyOnceWith(series.asin, domain);
+    expect(result.picks.filter(({ title }) => title.asin === first.asin)).toHaveLength(1);
+    expect(result.picks.some(({ title }) => title.asin === muted.asin || title.asin === second.asin)).toBe(false);
+    expect(result.picks.find(({ title }) => title.asin === first.asin)?.score).toBeGreaterThan(
+      baseline.picks.find(({ title }) => title.asin === first.asin)!.score,
+    );
+    expect(result.sections.find(({ kind }) => kind === 'for_you')?.items.find(({ audibleId }) => audibleId === first.asin)?.tierReason).toEqual(
+      reason,
+    );
+  });
+
+  it('offers the next volume without skipping owned, dismissed, or missing volumes or continuing low-rated series', async () => {
+    const writer = ['Writer'];
+    const other = { ...newSeries, name: 'More recent' };
+    const unread = { ...newSeries, name: 'Unfinished', asin: 'B000000103' };
+    const disliked = { ...newSeries, name: 'Disliked', asin: 'B000000104' };
+    const gap = { ...newSeries, name: 'With a gap', asin: 'B000000105' };
+    const turnedDown = { ...newSeries, name: 'Turned down', asin: 'B000000106' };
+    const [gapSecond, gapFifth] = ['2', '5'].map((index) => book(`Gap volume ${index}`, { authors: ['Gap writer'], series: [{ ...gap, index }] }));
+    const volume = (series: typeof started, index: string) =>
+      book(`${series.name} volume ${index}`, { authors: writer, series: [{ ...series, index }] });
+    const [first, third, owned, fifth] = ['1', '3', '4', '5'].map((index) => volume(started, index));
+    const [otherFirst, otherSecond] = ['1', '2'].map((index) => volume(other, index));
+    const [unreadFirst, unreadSecond] = ['1', '2'].map((index) => volume(unread, index));
+    const [dislikedFirst, dislikedSecond] = ['1', '2'].map((index) => volume(disliked, index));
+    const [turnedDownFirst, dismissed, afterDismissed] = ['1', '2', '3'].map((index) => volume(turnedDown, index));
+    const now = new Date('2026-12-20');
+    reading.readingRows.mockResolvedValue([
+      row(first, { seriesName: started.name, seriesIndex: '1', finishedAt: new Date('2026-12-10') }),
+      row(third, { seriesName: started.name, seriesIndex: '3', finishedAt: new Date('2026-12-05') }),
+      row(otherFirst, { seriesName: other.name, seriesIndex: '1', finishedAt: new Date('2026-12-18') }),
+      row(unreadFirst, { seriesName: unread.name, seriesIndex: '1', status: 'reading' }),
+      row(dislikedFirst, { seriesName: disliked.name, seriesIndex: '1' }),
+      row(dislikedFirst, { audibleId: null, seriesName: disliked.name, seriesIndex: '1', status: 'unread', rating: 1 }),
+      row(gapSecond, { seriesName: gap.name, seriesIndex: '2', finishedAt: now }),
+      row(turnedDownFirst, { seriesName: turnedDown.name, seriesIndex: '1' }),
+    ]);
+    const earlier = [first, third, otherFirst, gapSecond];
+    titles.matchSeed.mockImplementation((seed) => Promise.resolve(earlier.find(({ title }) => title === seed.title) ?? null));
+    titles.similarTo.mockResolvedValue([
+      volume(started, '2'),
+      owned,
+      fifth,
+      dismissed,
+      afterDismissed,
+      otherSecond,
+      unreadSecond,
+      dislikedSecond,
+      gapFifth,
+      book('Standalone'),
+    ]);
+    const owner = { id: 7 } as import('../../common/types/request-user').RequestUser;
+    const users = { findByIdWithPermissions: vi.fn().mockResolvedValue(owner) };
+    const ownership = {
+      visibleWorks: vi.fn().mockImplementation((items) => Promise.resolve(items.filter(({ title }: WorkRef) => title === owned.title))),
+    };
+    const service = new DiscoverBuilderService(
+      reading,
+      titles,
+      config,
+      awards,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      users,
+      ownership,
+    );
+    const result = await service.build(7, [{ ...dismissed, createdAt: now }], undefined, now);
+    if (result.state !== 'ready') throw new Error('Expected a ready build');
+    expect(result.picks.map(({ title }) => title.title)).toEqual(['Standalone']);
+    expect(result.sections).toMatchObject([
+      {
+        kind: 'series',
+        title: 'Finish a series you started',
+        subtitle: "The next book in a series you've read",
+        items: [{ title: otherSecond.title, seriesIndex: '2' }],
+      },
+    ]);
+    expect(ownership.visibleWorks).toHaveBeenCalledExactlyOnceWith(expect.arrayContaining([expect.objectContaining({ title: owned.title })]), owner);
+  });
+
+  it('reads and queues an unmatched list pick by work identity with no Audible ID', async () => {
+    const title = book('A list title (Deluxe Edition)');
+    const list: StoredList = {
+      listId: 'npr:2025:sff',
+      source: 'npr',
+      lane: 'science_fiction',
+      title: 'NPR',
+      year: 2025,
+      publishedAt: null,
+      url: 'https://example.com',
+      books: [{ title: title.title, authors: title.authors, seriesName: null, seriesIndex: null }],
+      details: [],
+      refreshedAt: new Date(),
+    };
+    const feel = feelMocks();
+    const forItems = vi.fn().mockResolvedValue(new Map([[shownWorkKey(title), { readersPositive: null, critics: 'positive' }]]));
+    reading.readingRows.mockResolvedValue([]);
+    titles.matchSeed.mockResolvedValue(null);
+    const result = await new DiscoverBuilderService(
+      reading,
+      titles,
+      config,
+      awards,
+      { current: vi.fn().mockResolvedValue([list]) },
+      undefined,
+      undefined,
+      feel,
+      undefined,
+      undefined,
+      { forItems },
+    ).build(7, []);
+    expect(result.state).toBe('ready');
+    expect(forItems).toHaveBeenCalledExactlyOnceWith([
+      {
+        workKey: shownWorkKey(title),
+        title: 'A list title',
+        authors: title.authors,
+        audibleId: null,
+      },
+    ]);
+    expect(feel.queue).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ title: title.title, audibleId: null })]);
+    if (result.state === 'ready') expect(result.picks[0].parts.critics).toBe(0.75);
+  });
+
+  it('loads related and re-keyed picks in final batches and carries the comparison seed identity', async () => {
+    const seed = book('Seed');
+    const related = book('Related as named');
+    const matched = book('Resolved catalog title', { authors: related.authors });
+    const now = new Date();
+    reading.readingRows.mockResolvedValue([row(seed, { rating: 5, finishedAt: now })]);
+    titles.matchSeed.mockResolvedValue(seed);
+    titles.similarTo.mockResolvedValue(Array.from({ length: 6 }, (_, index) => book(`Candidate ${index}`)));
+    const feel = feelMocks();
+    feel.profiles.mockImplementation((works) =>
+      Promise.resolve(
+        new Map(
+          works.flatMap((work) => {
+            if (work.title === seed.title)
+              return [
+                [
+                  workKey(work),
+                  {
+                    ...feelProfile,
+                    comparisons: [{ ...related, author: related.authors[0], by: 'critic' as const, quote: 'A comparison', count: 1 }],
+                  },
+                ],
+              ];
+            return work.title === matched.title ? [[workKey(work), feelProfile]] : [];
+          }),
+        ),
+      ),
+    );
+    const forItems = vi.fn().mockResolvedValue(new Map([[shownWorkKey(matched), { readersPositive: null, critics: 'positive' }]]));
+    const result = await new DiscoverBuilderService(
+      reading,
+      { ...titles, matchTitle: vi.fn().mockResolvedValue(matched) },
+      config,
+      awards,
+      undefined,
+      undefined,
+      undefined,
+      feel,
+      undefined,
+      undefined,
+      { forItems },
+    ).build(7, [], undefined, now);
+    expect(result.state).toBe('ready');
+    if (result.state !== 'ready') return;
+    expect(feel.profiles).toHaveBeenCalledTimes(2);
+    expect(feel.profiles).toHaveBeenLastCalledWith([matched]);
+    expect(feel.ratings).toHaveBeenCalledExactlyOnceWith(expect.arrayContaining([matched]));
+    expect(forItems).toHaveBeenCalledExactlyOnceWith(
+      expect.arrayContaining([expect.objectContaining({ workKey: shownWorkKey(matched), audibleId: matched.asin })]),
+    );
+    expect(result.picks.find(({ title }) => title.asin === matched.asin)).toMatchObject({ feelProfile, parts: { critics: 0.75 } });
+    const pick = result.sections.flatMap(({ items }) => items as ItemWithSignalSeeds[]).find(({ audibleId }) => audibleId === matched.asin);
+    expect(pick?.signals).toContainEqual({ kind: 'comparison', seedTitle: seed.title, by: 'critic' });
+    expect(pick?.signalSeeds).toEqual([{ title: seed.title, authors: seed.authors, audibleId: seed.asin }]);
+  });
+
+  it('centres lane ratings on the same liked books that provide the neighbours', async () => {
+    const feel = feelMocks();
+    const sample = Array.from({ length: 20 }, (_, index) => ({
+      member: {
+        ...book(`Pool ${index}`),
+        audibleId: null,
+        seriesName: null,
+        verdict: index < 10 ? -0.8 : index < 15 ? 0.4 : 1,
+        weight: 1,
+      } satisfies PoolMember,
+      rating: index < 10 ? 2 : index < 15 ? 4 : 5,
+    }));
+    const candidate = book('New pick');
+    feel.ratings.mockResolvedValue(
+      new Map([
+        ...sample.map(({ member, rating }) => [workKey(member), { rating, count: 100 }] as const),
+        [workKey(candidate), { rating: 4.5, count: 100 }],
+      ]),
+    );
+    const service = new DiscoverBuilderService(reading, titles, config, awards, undefined, undefined, undefined, feel);
+    const rate = await service['tasteRating'](
+      sample.map(({ member }) => member),
+      [{ title: candidate, votes: [], against: [] }],
+      () => feelProfile,
+    );
+    const scale = tasteRatingScale(sample.map(({ member, rating }) => ({ rating, verdict: member.verdict, weight: member.weight })))!;
+    expect(rate?.(candidate)?.part).toBeCloseTo(scale(4.5));
+  });
+
+  it('removes a dismissed four-star volume from seeds, anchors and Because you read while keeping it known', async () => {
+    const now = new Date('2026-12-20');
+    const first = book('The First Volume', { series: [started] });
+    const dismissed = book('The Second Volume', { authors: first.authors, series: [{ ...started, index: '2' }] });
+    reading.readingRows.mockResolvedValue([
+      row(first, { seriesName: started.name, seriesIndex: '1', rating: 4, finishedAt: new Date('2026-12-19') }),
+      row(dismissed, { seriesName: started.name, seriesIndex: '2', rating: 4, finishedAt: now }),
+    ]);
+    titles.matchSeed.mockImplementation((seed) => Promise.resolve([first, dismissed].find(({ title }) => title === seed.title) ?? null));
+    const suggestions = Array.from({ length: 10 }, (_, index) => book(`Suggestion ${index}`, { rating: 4.9, ratingCount: 2000 }));
+    titles.similarTo.mockResolvedValue([...suggestions, dismissed]);
+    const forAnchors = vi.fn().mockResolvedValue(new Map());
+    const service = new DiscoverBuilderService(reading, titles, config, awards, undefined, undefined, undefined, feelMocks(), undefined, {
+      forAnchors,
+    });
+    const baseline = await service.build(7, [], undefined, now);
+    if (baseline.state !== 'ready') throw new Error('Expected a ready build');
+    expect(baseline.sections.find(({ kind }) => kind === 'because_you_read')?.seed?.title).toBe(dismissed.title);
+
+    titles.matchSeed.mockClear();
+    forAnchors.mockClear();
+    const onSuggestion = vi.fn();
+    const result = await service.build(7, [{ ...dismissed, createdAt: now }], { onSuggestion }, now);
+    if (result.state !== 'ready') throw new Error('Expected a ready build');
+    expect(titles.matchSeed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: first.title }), domain);
+    expect(result.seeds.map(({ seed }) => seed.title)).toEqual([first.title]);
+    expect(forAnchors).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ title: first.title })]);
+    expect(result.sections.find(({ kind }) => kind === 'because_you_read')?.seed?.title).toBe(first.title);
+    expect(onSuggestion).toHaveBeenCalledWith(dismissed, 'known');
+    expect(result.picks.map(({ title }) => title.asin)).not.toContain(dismissed.asin);
+  });
+
+  it.each([
+    ['abandoned', null, -0.8],
+    ['read', 1, -1],
+  ] as const)('uses the %s shelf verdict with rating %s after a like', async (status, rating, verdict) => {
+    const now = new Date('2026-12-20');
+    const liked = book('Previously liked');
+    const seed = book('Seed');
+    reading.readingRows.mockResolvedValue([
+      row(seed, { rating: 5, finishedAt: now }),
+      row(liked, { status, rating, statusChangedAt: now, ratedAt: rating === null ? null : now }),
+    ]);
+    titles.matchSeed.mockImplementation((work) => Promise.resolve([seed, liked].find(({ title }) => title === work.title) ?? null));
+    titles.similarTo.mockResolvedValue([book('Suggestion')]);
+    const feel = feelMocks();
+    const service = new DiscoverBuilderService(reading, titles, config, awards, undefined, undefined, undefined, feel);
+    const result = await service.build(7, [], undefined, now, [
+      {
+        title: liked.title,
+        authors: liked.authors,
+        workKey: shownWorkKey(liked),
+        audibleId: liked.asin,
+        seriesName: null,
+        createdAt: new Date('2026-12-19'),
+      },
+    ]);
+    expect(result.state).toBe('ready');
+    expect(feel.ratings.mock.calls[0][0]).toContainEqual(expect.objectContaining({ title: liked.title, verdict }));
+  });
+
+  it('applies dismissal taste and author penalties immediately and hides the pick after Undo grace', async () => {
+    const now = new Date('2026-12-20T12:00:00Z');
+    const seed = book('Seed');
+    const dismissed = book('Dismissed');
+    const sameAuthor = book('Same author', { authors: dismissed.authors });
+    reading.readingRows.mockResolvedValue([row(seed, { rating: 5, finishedAt: now })]);
+    titles.matchSeed.mockResolvedValue(seed);
+    titles.similarTo.mockResolvedValue([dismissed, sameAuthor]);
+    const feel = feelMocks();
+    const service = new DiscoverBuilderService(reading, titles, config, awards, undefined, undefined, undefined, feel);
+    const createdAt = new Date(now.getTime() - 60_000);
+    const fresh = await service.build(7, [{ ...dismissed, createdAt }], undefined, now);
+    expect(feel.ratings.mock.calls[0][0]).toContainEqual(expect.objectContaining({ title: dismissed.title, verdict: -0.8 }));
+    const afterGrace = new Date(createdAt.getTime() + DISCOVER_DISMISSAL_GRACE_PERIOD_MS + 1);
+    const old = await service.build(7, [{ ...dismissed, createdAt }], undefined, afterGrace);
+    if (fresh.state !== 'ready' || old.state !== 'ready') throw new Error('Expected ready builds');
+    expect(fresh.picks.map(({ title }) => title.asin)).toContain(dismissed.asin);
+    expect(old.picks.map(({ title }) => title.asin)).not.toContain(dismissed.asin);
+    const freshPick = fresh.picks.find(({ title }) => title.asin === sameAuthor.asin)!;
+    expect(freshPick.score).toBeCloseTo(totalScore(freshPick.parts, { author: DISMISSED_AUTHOR_PENALTY }));
+  });
+
+  it('warns once per failed optional feel step and still builds', async () => {
+    const seed = book('Seed');
+    reading.readingRows.mockResolvedValue([row(seed, { goodreadsId: '1' })]);
+    titles.matchSeed.mockResolvedValue(seed);
+    titles.similarTo.mockResolvedValue([book('Pick')]);
+    const feel = feelMocks();
+    const fail = () => new Error('Optional step timed out');
+    feel.rankingEnabled.mockRejectedValueOnce(fail());
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const service = new DiscoverBuilderService(
+        reading,
+        titles,
+        config,
+        awards,
+        undefined,
+        undefined,
+        undefined,
+        feel,
+        { forSeeds: vi.fn().mockRejectedValue(fail()) },
+        { forAnchors: vi.fn().mockRejectedValue(fail()) },
+        { forItems: vi.fn().mockRejectedValue(fail()) },
+      );
+      expect((await service.build(7, [])).state).toBe('ready');
+      expect((await service.build(7, [])).state).toBe('ready');
+      expect(warn).toHaveBeenCalledTimes(4);
+      for (const step of ['feel.rankingEnabled', 'readerLists.forSeeds', 'threads.forAnchors', 'opinions.forItems']) {
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`[discover.build] [fail] userId=7 step=${step} durationMs=`));
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('builds the same picks when Goodreads is off, unavailable or has no seed IDs', async () => {
     const seed = book('Seed');
     const audible = book('Audible');
@@ -93,6 +523,63 @@ describe('DiscoverBuilderService', () => {
     reading.readingRows.mockResolvedValue([row(seed)]);
     expect(await withGoodreads.build(7, [])).toEqual(await builder.build(7, []));
     expect(forSeeds).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('raises and lowers unread picks using stored lists with Goodreads enabled=%s', async (enabled) => {
+    const now = new Date('2026-12-20');
+    const liked = book('Liked book');
+    const disliked = [book('Disliked book'), book('Another disliked book')];
+    const raised = book('Raised pick', { rating: 4.5, ratingCount: 300 });
+    const lowered = book('Lowered pick', { rating: 4.5, ratingCount: 300 });
+    const storedList = (listId: string, ...works: DiscoverTitle[]): StoredList => ({
+      listId,
+      source: 'web',
+      title: listId,
+      lane: null,
+      year: null,
+      publishedAt: null,
+      url: 'https://example.com',
+      books: works.map(({ title, authors }) => ({ title, authors, seriesName: null, seriesIndex: null })),
+      details: [],
+      refreshedAt: now,
+    });
+    // As the real store: only named sources come from current(), web and club lists have their own reads.
+    const current = vi.fn().mockResolvedValue([]);
+    const webLists = vi.fn().mockResolvedValue([storedList('web:positive', raised)]);
+    const bookClubLists = vi.fn().mockResolvedValue([storedList('club:negative', lowered)]);
+    config.getConfig.mockResolvedValue({ audible: { enabled: true, domain }, goodreads: { enabled } });
+    reading.readingRows.mockResolvedValue([
+      row(liked, { rating: 5, finishedAt: now, goodreadsId: '1' }),
+      ...disliked.map((work, index) => row(work, { rating: 1, finishedAt: now, goodreadsId: String(index + 2) })),
+    ]);
+    titles.matchSeed.mockImplementation((seed) => Promise.resolve([liked, ...disliked].find(({ title }) => title === seed.title) ?? null));
+    titles.similarTo.mockImplementation((asin) => Promise.resolve(asin === liked.asin ? [raised, lowered] : []));
+    const forSeeds = vi.fn().mockResolvedValue(new Map());
+    const learning = { requests: vi.fn().mockResolvedValue([]), dismissals: vi.fn().mockResolvedValue([]) };
+    const service = new DiscoverBuilderService(
+      reading,
+      titles,
+      config,
+      awards,
+      { current, webLists, bookClubLists },
+      learning,
+      undefined,
+      feelMocks(),
+      { forSeeds },
+    );
+    const baseline = await service.build(7, [], undefined, now);
+    current.mockResolvedValue([storedList('hardcover:trending', liked, book('Trending elsewhere'))]);
+    webLists.mockResolvedValue([storedList('web:positive', liked, raised)]);
+    bookClubLists.mockResolvedValue([storedList('club:negative', ...disliked, lowered)]);
+    const result = await service.build(7, [], undefined, now);
+    if (baseline.state !== 'ready' || result.state !== 'ready') throw new Error('Expected ready builds');
+    const score = (picks: typeof result.picks, work: DiscoverTitle) => picks.find(({ title }) => title.asin === work.asin)!.score;
+    expect(score(result.picks, raised)).toBeGreaterThan(score(baseline.picks, raised));
+    expect(score(result.picks, lowered)).toBeLessThan(score(baseline.picks, lowered));
+    expect(result.summary?.fit?.lists?.['web:positive']).toBeGreaterThan(0);
+    expect(result.summary?.fit?.lists?.['club:negative']).toBeLessThan(0);
+    expect(result.summary?.fit?.lists).not.toHaveProperty('hardcover:trending');
+    expect(forSeeds).toHaveBeenCalledTimes(enabled ? 2 : 0);
   });
 
   it('merges Goodreads votes by work and resolves only eligible Goodreads-only books in the top 60', async () => {
@@ -695,6 +1182,30 @@ describe('DiscoverBuilderService', () => {
     await expect(builder.build(7, [])).resolves.toMatchObject({ state: 'ready', picks: [{ title: suggestion }] });
   });
 
+  it('looks up first volumes four at a time across multiple groups', async () => {
+    const seed = book('Seed');
+    const series = Array.from({ length: 9 }, (_, index) => ({ asin: `B00000020${index}`, name: `Series ${index}`, index: '1' }));
+    const firsts = series.map((entry) => book(`${entry.name} first`, { series: [entry] }));
+    reading.readingRows.mockResolvedValue([row(seed)]);
+    titles.matchSeed.mockResolvedValue(seed);
+    titles.similarTo.mockResolvedValue(series.map((entry) => book(`${entry.name} sequel`, { series: [{ ...entry, index: '2' }] })));
+    let active = 0;
+    let peak = 0;
+    titles.firstInSeries.mockImplementation(async (asin) => {
+      active++;
+      peak = Math.max(peak, active);
+      await Promise.resolve();
+      active--;
+      return [firsts[series.findIndex((entry) => entry.asin === asin)]];
+    });
+
+    const result = await builder.build(7, []);
+    if (result.state !== 'ready') throw new Error('Expected a ready build');
+    expect(titles.firstInSeries.mock.calls).toEqual(series.map(({ asin }) => [asin, domain]));
+    expect(peak).toBe(4);
+    expect(result.picks.map(({ title }) => title.asin).sort()).toEqual(firsts.map(({ asin }) => asin).sort());
+  });
+
   it('ends the build immediately on a source-wide seed failure', async () => {
     reading.readingRows.mockResolvedValue([row(book('One')), row(book('Two'))]);
     const error = new DiscoverSourceError('Too many requests', 'source', true);
@@ -743,7 +1254,7 @@ describe('DiscoverBuilderService', () => {
             listId: 'npr:2025:sff',
             source: 'npr' as const,
             title: 'NPR Sci-fi',
-            lane: 'sff' as const,
+            lane: 'science_fiction' as const,
             year: 2025,
             publishedAt: null,
             refreshedAt: new Date(),
@@ -792,5 +1303,44 @@ describe('DiscoverBuilderService', () => {
 
     titles.firstInSeries.mockReset().mockRejectedValueOnce(error).mockResolvedValueOnce([]);
     await expect(builder.build(7, [])).resolves.toMatchObject({ state: 'ready', picks: [{ title: { title: 'Suggestion' } }] });
+  });
+
+  it('stops first-volume lookups after consecutive source failures across groups', async () => {
+    const seed = book('Seed');
+    const series = Array.from({ length: 9 }, (_, index) => ({ asin: `B00000020${index}`, name: `Series ${index}`, index: '2' }));
+    const unavailable = new DiscoverSourceError('Audible returned HTTP 503', 'source');
+    reading.readingRows.mockResolvedValue([row(seed)]);
+    titles.matchSeed.mockResolvedValue(seed);
+    titles.similarTo.mockResolvedValue(series.map((entry) => book(`${entry.name} sequel`, { series: [entry] })));
+    titles.firstInSeries.mockImplementation((asin) =>
+      asin === series[3].asin || asin === series[4].asin ? Promise.reject(unavailable) : Promise.resolve([]),
+    );
+
+    await expect(builder.build(7, [])).rejects.toBe(unavailable);
+    expect(titles.firstInSeries.mock.calls).toEqual(series.slice(0, 8).map(({ asin }) => [asin, domain]));
+  });
+});
+
+describe('startedAnchors', () => {
+  const anchor = (title: string, seriesName: string | null) => ({
+    title,
+    authors: ['A. Writer'],
+    seriesName,
+    audibleId: null,
+    weight: 1,
+    readingNow: false,
+    activityAt: 0,
+  });
+  const row = (title: string, seriesName: string | null, status: 'read' | 'want_to_read') =>
+    ({ title, authors: ['A. Writer'], seriesName, status }) as Parameters<typeof startedAnchors>[1][number];
+
+  it('keeps books and series the reader opened, and drops a liked book never started', () => {
+    const anchors = [anchor('The Wandering Inn', 'The Wandering Inn'), anchor('Book Two', 'Read Series'), anchor('Lone Book', null)];
+    const rows = [
+      row('Book One', 'Read Series', 'read'),
+      row('Lone Book', null, 'read'),
+      row('The Wandering Inn', 'The Wandering Inn', 'want_to_read'),
+    ];
+    expect(startedAnchors(anchors, rows).map(({ title }) => title)).toEqual(['Book Two', 'Lone Book']);
   });
 });

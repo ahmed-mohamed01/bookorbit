@@ -26,6 +26,12 @@ export const LANE_HALF_LIFE_DAYS = 120;
 export const MIN_LANE_RECENCY = 0.05;
 
 export const SCORE_WEIGHTS = { similar: 0.45, genre: 0.2, rating: 0.15, curated: 0.2 } as const;
+/**
+ * With ranking by feel on, the six parts of `2026-12-19-discover-scoring-design.md`: readers linking the pick to the
+ * reader's books (similar), taste match (feel), reader reception (rating), critics, awards and lists (curated) and lane
+ * fit (genre). Starting values, to tune with the reader.
+ */
+export const FEEL_SCORE_WEIGHTS = { similar: 0.3, feel: 0.2, rating: 0.18, critics: 0.1, curated: 0.12, genre: 0.1 } as const;
 export const DISLIKED_VOTE_FACTOR = 0.5;
 export const SIMILAR_SATURATION = 1.2;
 export const CURATED_SATURATION = 1.5;
@@ -86,10 +92,13 @@ export const MAX_PICKS_PER_SECTION = 20;
 export const MAX_FOR_YOU_PER_AUTHOR = 2;
 export const MIN_FOR_YOU_PICKS = 4;
 export const MIN_BECAUSE_PICKS = 5;
+export const MIN_LIGHTER_PICKS = 3;
 export const BECAUSE_POSITION_LIMIT = 10;
 
 export const CURATED_LIST_WEIGHTS = { winner: 0.8, nominee: 0.4, npr: 0.6, guardian: 0.7, shelf: 0.5, hardcover: 0.5 } as const;
 export const BROWSE_HEADER_CAP = 8;
+/** For you drops owned and read books from this row, so it gets enough to still fill one. */
+export const HIGHLY_RECOMMENDED_FULL_CAP = 40;
 export const BROWSE_SHOW_ALL_PAGE_SIZE = 50;
 export const HIGHLY_RECOMMENDED_MIN_SOURCES = 3;
 export const MIN_LANE_PICKS = 6;
@@ -103,11 +112,11 @@ export const GOODREADS_VOTE_WEIGHT = 0.7;
 export const VOTE_AGREEMENT_WEIGHT = 0.3;
 export const BECAUSE_FINISHED_DAYS = 30;
 export const DAY_MS = 86_400_000;
-export const EXPOSURE_HEAD = 8;
-export const EXPOSURE_GRACE_DAYS = 2;
-export const EXPOSURE_DECAY = 0.9;
-export const EXPOSURE_REST_AT = 10;
-export const EXPOSURE_REST_DAYS = 45;
+export const EXPOSURE_ROTATION_HEAD = 4;
+export const EXPOSURE_ROTATION_WINDOW = 8;
+// A recent appearance discounts a match by at most 65%. Recovery takes 2 to 6 days by strength.
+export const EXPOSURE_ROTATION_FLOOR = 0.35;
+export const EXPOSURE_RECOVERY_DAYS = 3;
 export const REQUEST_SEED_LIMIT = 5;
 export const REQUEST_SEED_DAYS = 90;
 export const REQUEST_SEED_WEIGHT = 0.5;

@@ -88,6 +88,17 @@ describe('ListStoreRepository windows', () => {
     expect(years?.params).toContain('hardcover:trending');
   });
 
+  it('reads a bounded set of club snapshots including undated shelves, outside the regular Browse catalog', async () => {
+    const { store, statements } = setup();
+    await store.bookClubLists(now);
+    expect(statements()[0]).toMatchObject({
+      sql: expect.stringContaining('"published_at" desc nulls first'),
+      params: ['book_clubs', now.toISOString(), 57],
+    });
+    await store.browse(now);
+    expect(statements().at(-1)?.params).not.toContain('book_clubs');
+  });
+
   it('looks up the books on a Hardcover list refreshed in the last 30 days', async () => {
     const { store, statements } = setup();
     await store.nextUnmatched([], now);

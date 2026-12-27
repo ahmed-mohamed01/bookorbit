@@ -102,6 +102,100 @@ describe('DiscoverOwnershipService', () => {
     expect(picks.map(({ ebook }) => ebook.ownedBookId)).toEqual([null, 7]);
   });
 
+  it('opens a list entry named after a series at the first book of it the reader has, by series and author', async () => {
+    const book = (bookId: number, title: string, seriesIndex: string, author = 'Will Wight') => ({
+      bookId,
+      title,
+      subtitle: null,
+      seriesName: 'Cradle',
+      seriesIndex,
+      isbn13: null,
+      authors: [author],
+      audibleId: null,
+      formats: ['m4b'],
+    });
+    const cradle = { ...item, workKey: 'cradle', title: 'Cradle', authors: ['Will Wight'], audibleId: null, seriesName: 'Cradle', seriesIndex: '1' };
+    const { service } = setup([
+      book(32, 'Blackflame', '3'),
+      book(29, 'Unsouled', '1'),
+      book(30, 'Soulsmith', '2'),
+      book(40, 'Cradle Song', '1', 'Someone Else'),
+    ]);
+    const select = vi.fn((items) => Promise.resolve(items));
+    const [entry] = await service.annotate([cradle], viewer, select);
+    expect(entry.audiobook.ownedBookId).toBe(29);
+    expect(select.mock.calls[0][0][0].seriesBookIds).toEqual([29, 30, 32]);
+    expect(entry).not.toHaveProperty('seriesBookIds');
+  });
+
+  it('keeps a series-named entry requestable when the reader only has a later volume, and still checks it for read', async () => {
+    const later = {
+      bookId: 30,
+      title: 'Dune Messiah',
+      subtitle: null,
+      seriesName: 'Dune',
+      seriesIndex: '2',
+      isbn13: null,
+      authors: ['Frank Herbert'],
+      audibleId: null,
+      formats: ['m4b'],
+    };
+    const { service } = setup([later]);
+    const dune = { ...item, workKey: 'dune', title: 'Dune', authors: ['Frank Herbert'], audibleId: null, seriesName: 'Dune', seriesIndex: '1' };
+    const select = vi.fn((items) => Promise.resolve(items));
+    const [entry] = await service.annotate([dune], viewer, select);
+    expect(entry.audiobook.ownedBookId).toBeNull();
+    expect(select.mock.calls[0][0][0].seriesBookIds).toEqual([30]);
+  });
+
+  it('opens volume 1 past an owned prequel, and does not take the prequel alone for the first book', async () => {
+    const volume = (bookId: number, title: string, seriesIndex: string) => ({
+      bookId,
+      title,
+      subtitle: null,
+      seriesName: 'The Hunger Games',
+      seriesIndex,
+      isbn13: null,
+      authors: ['Suzanne Collins'],
+      audibleId: null,
+      formats: ['m4b'],
+    });
+    const prequel = volume(40, 'Sunrise on the Reaping', '0.5');
+    const entry = { ...item, workKey: 'thg', title: 'The Hunger Games', authors: ['Suzanne Collins'], audibleId: null };
+    const alone = await setup([prequel]).service.annotate([entry], viewer);
+    expect(alone[0].audiobook.ownedBookId).toBeNull();
+    const both = await setup([prequel, volume(41, 'Hunger Games Book One', '1')]).service.annotate([entry], viewer);
+    expect(both[0].audiobook.ownedBookId).toBe(41);
+  });
+
+  it("does not own an untouched first book through the reader's later volumes", async () => {
+    const later = {
+      bookId: 31,
+      title: 'Reaper',
+      subtitle: null,
+      seriesName: 'Cradle',
+      seriesIndex: '10',
+      isbn13: null,
+      authors: ['Will Wight'],
+      audibleId: null,
+      formats: ['m4b'],
+    };
+    const { service } = setup([later]);
+    const unsouled = {
+      ...item,
+      workKey: 'unsouled',
+      title: 'Unsouled',
+      authors: ['Will Wight'],
+      audibleId: null,
+      seriesName: 'Cradle',
+      seriesIndex: '1',
+    };
+    const select = vi.fn((items) => Promise.resolve(items));
+    const [entry] = await service.annotate([unsouled], viewer, select);
+    expect(entry.audiobook.ownedBookId).toBeNull();
+    expect(select.mock.calls[0][0][0].seriesBookIds).toEqual([31]);
+  });
+
   it('matches an owned book by ISBN-13 however it is written', async () => {
     const { service, query } = setup([{ ...owned, title: 'Translated title', audibleId: null, isbn13: '9780306406157' }]);
     const [pick, other] = await service.annotate(

@@ -1,6 +1,6 @@
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
-import type { DiscoverItemSentiment } from '@bookorbit/types'
+import type { DiscoverItem, DiscoverItemSentiment } from '@bookorbit/types'
 import { absent, pick } from '../__tests__/fixtures'
 import DiscoverIndexRow from './DiscoverIndexRow.vue'
 
@@ -27,6 +27,31 @@ describe('DiscoverIndexRow', () => {
     expect(wrapper.text()).toBe(`NovaSamuel DelanyLike Dune${text}Request`)
     await wrapper.setProps({ showSentiment: false })
     expect(wrapper.text()).toBe('NovaSamuel DelanyLike DuneRequest')
+    wrapper.unmount()
+  })
+
+  it.each<{ signal: NonNullable<DiscoverItem['signals']>[number]; text: string }>([
+    {
+      signal: { kind: 'feel', seedTitle: 'Beware of Chicken', traits: ['lighthearted', 'funny'] },
+      text: 'Lighthearted and funny, like Beware of Chicken',
+    },
+    { signal: { kind: 'feel', seedTitle: 'Anathem', traits: ['dense'] }, text: 'Dense, like Anathem' },
+    { signal: { kind: 'comparison', seedTitle: 'Anathem', by: 'critic' }, text: 'Critics compare it to Anathem' },
+    { signal: { kind: 'shared_lists', seedTitle: 'Mistborn', count: 12, from: 'lists' }, text: 'On 12 reader lists with Mistborn' },
+    { signal: { kind: 'shared_lists', seedTitle: 'Anathem', count: 1, from: 'threads' }, text: 'Recommended in a thread about Anathem' },
+  ])("says how a pick relates to the reader's books ($text)", ({ signal, text }) => {
+    const wrapper = mount(DiscoverIndexRow, {
+      props: {
+        book: pick('Nova', { authors: ['Samuel Delany'], signals: [signal], reason: { kind: 'seeds', seedTitle: 'Dune', otherSeedCount: 0 } }),
+        density: 'compact',
+        square: true,
+        canRequest: true,
+        busy: false,
+        pending: null,
+      },
+      global: { stubs: { BookCoverPlaceholder: true, RouterLink: RouterLinkStub } },
+    })
+    expect(wrapper.text()).toBe(`NovaSamuel Delany${text}Request`)
     wrapper.unmount()
   })
 
@@ -63,7 +88,7 @@ describe('DiscoverIndexRow', () => {
       global: { stubs: { BookCoverPlaceholder: true, RouterLink: RouterLinkStub } },
     })
     expect(wrapper.get('[data-discover-read]').text()).toBe('Read')
-    expect(wrapper.getComponent(RouterLinkStub).text()).toBe('In library')
+    expect(wrapper.getComponent(RouterLinkStub).text()).toBe('Open')
     expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({ name: 'book-detail', params: { bookId: 8 } })
     wrapper.unmount()
   })
@@ -76,7 +101,7 @@ describe('DiscoverIndexRow', () => {
         global: { stubs: { BookCoverPlaceholder: true, RouterLink: RouterLinkStub } },
       })
       const action = wrapper.find('button:not([data-discover-work]), a')
-      expect((action.exists() ? action : wrapper.getComponent(RouterLinkStub)).classes()).toContain('w-28')
+      expect((action.exists() ? action : wrapper.getComponent(RouterLinkStub)).classes()).toContain('w-[clamp(4.5rem,24vw,7rem)]')
       wrapper.unmount()
     }
   })

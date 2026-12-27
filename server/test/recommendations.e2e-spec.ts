@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hash } from 'bcryptjs';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import type { DiscoverAwardsResponse, DiscoverAwardYearsResponse, RecommendationsResponse } from '@bookorbit/types';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -11,8 +11,10 @@ import { AwardMentionsService } from '../src/modules/recommendations/awards/awar
 import { AwardStoreRepository, HISTORY_RECLAIM_MS, type StoredAward } from '../src/modules/recommendations/awards/award-store.repository';
 import { bookDetail, yearFromLatest, yearItems } from '../src/modules/recommendations/awards/award-year';
 import { AWARDS } from '../src/modules/recommendations/awards/award.config';
+import { DiscoverLearningRepository } from '../src/modules/recommendations/discover-learning.repository';
 import { DiscoverRefreshService } from '../src/modules/recommendations/discover-refresh.service';
 import { DiscoverStoreRepository } from '../src/modules/recommendations/discover-store.repository';
+import { OpinionWarmRepository } from '../src/modules/recommendations/opinions/opinion-warm.repository';
 import type { DiscoverTitle } from '../src/modules/recommendations/providers/audible-similar.client';
 import { DiscoverSchemaBootstrap } from '../src/modules/recommendations/schema/discover-schema-bootstrap';
 import {
@@ -74,7 +76,8 @@ const pick = suggestions[0];
 const replacement = suggestions[4];
 
 const auth = (token: string) => ({ authorization: `Bearer ${token}` });
-const findPick = (response: RecommendationsResponse) => response.sections.flatMap(({ items }) => items).find(({ title }) => title === pick.title);
+const findPick = (response: RecommendationsResponse) =>
+  [response.today?.item, ...response.sections.flatMap(({ items }) => items)].find((item) => item?.title === pick.title);
 
 describe('Discover (e2e)', { timeout: 60_000 }, () => {
   let ctx: E2EContext;
@@ -173,10 +176,45 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     await expect(findMissingTables(ctx.db, tables)).resolves.toEqual([]);
   });
 
+  it('projects only opinion fields from saved pages and keeps reader, section and item order', async () => {
+    const passwordHash = await hash(randomUUID(), 4);
+    const [latest, invalid, earlier, outside] = await ctx.db
+      .insert(schema.users)
+      .values(Array.from({ length: 4 }, () => ({ username: `warm-${randomUUID()}`, name: 'Warm reader', passwordHash })))
+      .returning({ id: schema.users.id });
+    const books = [
+      { title: 'Second book', authors: ['One author', 'Another author'], audibleId: 'B012345678' },
+      { title: 'First book', authors: ['The author'], audibleId: null },
+    ];
+    const sections = [
+      { kind: 'list', items: books.map((book) => ({ ...book, reason: { kind: 'list' }, description: 'A full description' })) },
+      { kind: 'for_you', items: [], title: 'For you' },
+    ];
+    const viewedAt = (offset: number) => new Date(Date.UTC(2090, 0, 1, 0, offset));
+    try {
+      await ctx.db.insert(discoverUserState).values([
+        { userId: earlier.id, state: 'ready', lastViewedAt: viewedAt(1), sections: '[]' },
+        { userId: invalid.id, state: 'ready', lastViewedAt: viewedAt(2), sections: '{broken' },
+        { userId: latest.id, state: 'ready', lastViewedAt: viewedAt(3), sections: JSON.stringify(sections) },
+        { userId: outside.id, state: 'ready', lastViewedAt: viewedAt(0), sections: '[]' },
+      ]);
+      const repository = ctx.app.get(OpinionWarmRepository);
+      const latestPage = [
+        { kind: 'list', items: books },
+        { kind: 'for_you', items: [] },
+      ];
+      await expect(repository.savedPages(viewedAt(0), 2)).resolves.toEqual([latestPage]);
+      await expect(repository.savedPages(viewedAt(0), 5)).resolves.toEqual([latestPage, []]);
+    } finally {
+      await ctx.db.delete(schema.users).where(inArray(schema.users.id, [latest.id, invalid.id, earlier.id, outside.id]));
+    }
+  });
+
   it('requires a signed-in user for all Discover routes', async () => {
     const responses = await Promise.all([
       ctx.app.inject({ method: 'GET', url: route }),
       ctx.app.inject({ method: 'GET', url: `${route}/awards` }),
+      ctx.app.inject({ method: 'GET', url: `${route}/lists` }),
       ctx.app.inject({ method: 'GET', url: `${route}/awards/hugo/years` }),
       ctx.app.inject({ method: 'POST', url: `${route}/dismissals`, payload: { title: pick.title, authors: pick.authors } }),
       ctx.app.inject({ method: 'DELETE', url: `${route}/dismissals/${'a'.repeat(32)}` }),
@@ -186,7 +224,7 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
         url: `${route}/opinions?title=${encodeURIComponent(pick.title)}&author=${encodeURIComponent(pick.authors[0])}`,
       }),
     ]);
-    expect(responses.map(({ statusCode }) => statusCode)).toEqual([401, 401, 401, 401, 401, 401, 401]);
+    expect(responses.map(({ statusCode }) => statusCode)).toEqual(Array.from({ length: 8 }, () => 401));
   });
 
   it('serves, hides, restores and refreshes personal picks with user-scoped state', async () => {
@@ -222,13 +260,16 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
 
     const dismiss = () =>
       ctx.app.inject({ method: 'POST', url: `${route}/dismissals`, headers: readerA.headers, payload: { title: pick.title, authors: pick.authors } });
-    const dailyDueAt = (await store.getState(readerA.id))?.dueAt;
+    const dismissedAt = Date.now();
     const dismissed = await dismiss();
     expect(dismissed.statusCode, dismissed.body).toBe(201);
     const { workKey } = dismissed.json<{ workKey: string }>();
     expect(workKey).toBe(findPick(first)?.workKey);
     expect(findPick(await getPicks(readerA.headers))).toBeUndefined();
-    expect((await store.getState(readerA.id))?.dueAt).toEqual(dailyDueAt);
+    // The next build is brought forward to about two minutes away, not run at once.
+    const dueAt = (await store.getState(readerA.id))?.dueAt?.getTime();
+    expect(dueAt).toBeGreaterThanOrEqual(dismissedAt + 119_000);
+    expect(dueAt).toBeLessThanOrEqual(Date.now() + 121_000);
     await refresh.refreshDue();
     const hidden = await getPicks(readerA.headers);
     expect(hidden.personal).toBe('ready');
@@ -299,6 +340,42 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     expect(await store.getState(readerA.id)).toBeNull();
     expect(await store.dismissals(readerA.id)).toEqual([]);
     expect(findPick(await getPicks(readerB.headers))?.workKey).toBe(workKey);
+  });
+
+  it('detects reader opinion changes after the cutoff and ignores automatic status updates', async () => {
+    const library = await seedLibrary(ctx.db, { rootPath: `${root}/opinion-changes`, mode: 'book_per_folder' });
+    const reader = await createReader([library]);
+    const other = await createReader([library]);
+    const bookId = await createBook(library, 'An Opinion Change', 'Opinion Change Author');
+    const since = new Date('2026-12-13T12:00:00Z');
+    const later = new Date(since.getTime() + 1);
+    const learning = ctx.app.get(DiscoverLearningRepository);
+    const changed = () => learning.opinionsChangedSince(reader.id, since);
+    const work = { userId: reader.id, bookId };
+
+    await ctx.db.insert(schema.userBookRatings).values([
+      { ...work, rating: 4, updatedAt: since },
+      { userId: other.id, bookId, rating: 5, updatedAt: later },
+    ]);
+    await ctx.db.insert(schema.userBookStatus).values({ ...work, status: 'reading', source: 'auto', updatedAt: later });
+    expect(await changed()).toBe(false);
+
+    const [attempt] = await ctx.db
+      .insert(schema.readingAttempts)
+      .values({ ...work, origin: 'manual', createdAt: later, updatedAt: since })
+      .returning({ id: schema.readingAttempts.id });
+    expect(await changed()).toBe(true);
+    const attemptRow = eq(schema.readingAttempts.id, attempt.id);
+    await ctx.db.update(schema.readingAttempts).set({ createdAt: since, updatedAt: later }).where(attemptRow);
+    expect(await changed()).toBe(true);
+    await ctx.db.delete(schema.readingAttempts).where(attemptRow);
+
+    await ctx.db.update(schema.userBookStatus).set({ source: 'manual', updatedAt: later }).where(eq(schema.userBookStatus.userId, reader.id));
+    expect(await changed()).toBe(true);
+    await ctx.db.update(schema.userBookStatus).set({ updatedAt: since }).where(eq(schema.userBookStatus.userId, reader.id));
+    expect(await changed()).toBe(false);
+    await ctx.db.update(schema.userBookRatings).set({ updatedAt: later }).where(eq(schema.userBookRatings.userId, reader.id));
+    expect(await changed()).toBe(true);
   });
 
   it('offers recent unrated finishes once per work and scopes rating skips to the reader', async () => {
@@ -372,7 +449,7 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     });
   });
 
-  it('builds a fiction lane and one recent Because row, and records repeat visits once per day', async () => {
+  it('builds Next after before the fiction lane and records the daily pick once per day', async () => {
     const readerSeed = { ...catalogTitle(101, 'A Finished Fantasy', 'Fantasy Reader Author'), genres: fantasy };
     const secondSeed = { ...catalogTitle(151, 'An Earlier Fantasy', 'Second Fantasy Reader Author'), genres: fantasy };
     const exclusive = Array.from({ length: 10 }, (_, index) => ({
@@ -414,16 +491,17 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
       await getPicks(reader.headers);
       await refresh.refreshDue();
 
-      const { sections, learned } = await getPicks(reader.headers);
+      const { sections, learned, today } = await getPicks(reader.headers);
       expect(sections.slice(0, 3)).toMatchObject([
-        { kind: 'for_you', title: 'For you' },
+        { kind: 'for_you', title: 'Picked for you' },
+        { kind: 'because_you_read', title: `Next after ${readerSeed.title}`, seed: { title: readerSeed.title } },
         { kind: 'genre', lane: 'fantasy', title: 'Fantasy' },
-        { kind: 'because_you_read', title: `Because you finished ${readerSeed.title}` },
       ]);
       expect(sections.filter(({ kind }) => kind === 'because_you_read')).toHaveLength(1);
       expect(learned).toContainEqual({ kind: 'finished', title: readerSeed.title });
-      const firstPick = sections[0].items[0];
-      expect(sections[1].items.some(({ workKey }) => workKey === firstPick.workKey)).toBe(false);
+      expect(today).toMatchObject({ sectionId: 'for_you' });
+      const firstPick = today!.item;
+      expect(sections.find(({ id }) => id === today!.sectionId)?.items).toContainEqual(expect.objectContaining({ workKey: firstPick.workKey }));
       await getPicks(reader.headers);
       const exposures = await ctx.db.select().from(discoverExposures).where(eq(discoverExposures.userId, reader.id));
       expect(exposures.find(({ workKey }) => workKey === firstPick.workKey)).toMatchObject({ shownDays: 1 });
@@ -543,10 +621,12 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     const { title, authors } = nominee;
     const dismissed = await ctx.app.inject({ method: 'POST', url: `${route}/dismissals`, headers: reader.headers, payload: { title, authors } });
     expect(dismissed.statusCode, dismissed.body).toBe(201);
-    expect((await getAwards()).rows).toEqual(first.rows);
+    // Only the dismissed nominee leaves; the winner the reader owns stays.
+    const withoutNominee = first.rows.map((row) => ({ ...row, items: row.items.filter((item) => item.title !== nominee.title) }));
+    expect((await getAwards()).rows).toEqual(withoutNominee);
 
     await config.updateConfig({ audible: { enabled: false } });
-    expect(await getAwards()).toEqual({ personal: 'source_off', rows: first.rows });
+    expect(await getAwards()).toEqual({ personal: 'source_off', rows: withoutNominee });
     await config.updateConfig({ audible: { enabled: true } });
   });
 
@@ -582,13 +662,20 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
       new Date(refreshedAt.getTime() + 60 * 60 * 1000),
     );
     const read = async ({ headers }: typeof reader) => {
-      const { personal, restricted, sections } = await getPicks(headers);
-      const titles = (kind: string) =>
-        sections
-          .filter((section) => section.kind === kind)
-          .flatMap(({ items }) => items.map(({ title }) => title))
-          .sort();
-      return { personal, restricted, sections, forYou: titles('for_you'), awards: titles('award') };
+      const { personal, restricted, sections, today } = await getPicks(headers);
+      const items = (kind: string) => sections.filter((section) => section.kind === kind).flatMap(({ items }) => items);
+      return {
+        personal,
+        restricted,
+        sections,
+        today,
+        forYou: items('for_you')
+          .map(({ title }) => title)
+          .sort(),
+        awards: items('award')
+          .map(({ title }) => title)
+          .sort(),
+      };
     };
     const hide = (bookId: number) => ctx.db.insert(schema.bookTags).values({ bookId, tagId: tag.id });
 
@@ -609,6 +696,7 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     await hide(seedBookId);
     const unnamed = await read(reader);
     expect(unnamed.forYou).toEqual(before.forYou);
+    expect(unnamed.today?.item.reason).toBeNull();
     expect(unnamed.sections.filter(({ kind }) => kind === 'for_you').flatMap(({ items }) => items.map(({ reason }) => reason))).toEqual([
       null,
       null,

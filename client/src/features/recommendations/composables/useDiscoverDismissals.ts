@@ -65,11 +65,16 @@ export function restoreDismissedBooks<T extends RecommendationsResponse>(current
   return restoreBooks(current, previous, (book) => book.workKey === dismissed.workKey || inSeries(series, book))
 }
 
-function restore(current: DiscoverSession, book: DiscoverItem, previous: RecommendationsResponse) {
-  current.change.value = { book, previous }
+export function clearDiscoverDismissal(current: DiscoverSession, workKey: string) {
+  if (current.dismissals.value.has(workKey)) update(current, workKey, undefined)
 }
 
-export async function dismissBook(current: DiscoverSession, book: DiscoverItem, previous: RecommendationsResponse): Promise<void> {
+function restore(current: DiscoverSession, book: DiscoverItem, previous: RecommendationsResponse | undefined) {
+  if (previous) current.change.value = { book, previous }
+}
+
+/** [previous] is the browse page to put the book back into on undo; Latest may have none loaded. */
+export async function dismissBook(current: DiscoverSession, book: DiscoverItem, previous?: RecommendationsResponse): Promise<void> {
   const key = book.workKey
   if (current.dismissals.value.has(key) || current.pending.value === key) return
 

@@ -1,17 +1,56 @@
 import { sql } from 'drizzle-orm';
-import { boolean, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core';
+import { boolean, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 import { users } from '../../../db/schema';
 import type { AwardBookDetail, AwardCatalogBook } from '../awards/award-year';
 import type { AwardBook } from '../awards/award-parser';
 import type { AwardId } from '../awards/award.config';
-import type { DiscoverLane } from '@bookorbit/types';
+import type { DiscoverItem, DiscoverLane, DiscoverLatestCard } from '@bookorbit/types';
 import type { LearnedEvent } from '../discover-learning.repository';
 import type { ListDetail } from '../lists/list-store.repository';
 import type { GoodreadsBudgetState } from '../lists/goodreads-budget';
 import type { ListBook, ListLane, ListSource } from '../lists/list-book';
 import type { BuildResult } from '../discover-builder.service';
 import type { DiscoverCacheKind } from '../discover-cache';
+import type { LatestStoredCard } from '../latest/latest-cards';
+import type { TierLetter } from '../tiers/tier-data';
+import type { TasteFit } from '../latest/taste-fit';
+
+export const discoverTierImport = pgTable('discover_tier_import', {
+  singleton: boolean('singleton').primaryKey(),
+  version: uuid('version').notNull(),
+  uploaded: boolean('uploaded').notNull(),
+  importedAt: timestamp('imported_at', { withTimezone: true }).notNull(),
+  series: integer('series').notNull(),
+  lists: integer('lists').notNull(),
+  ratings: integer('ratings').notNull(),
+});
+
+export const discoverTierSeries = pgTable('discover_tier_series', {
+  id: text('id').primaryKey(),
+  title: text('title').notNull(),
+  author: text('author').notNull(),
+  slug: text('slug').notNull(),
+});
+
+export const discoverTierRatings = pgTable(
+  'discover_tier_ratings',
+  {
+    listNumber: integer('list_number').notNull(),
+    seriesId: text('series_id')
+      .notNull()
+      .references(() => discoverTierSeries.id),
+    letter: text('letter').$type<TierLetter>().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.listNumber, table.seriesId] })],
+);
+
+export const discoverRedditReads = pgTable('discover_reddit_reads', {
+  month: text('month').primaryKey(),
+  reads: integer('reads').notNull().default(0),
+  stoppedReason: text('stopped_reason').$type<'credit'>(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+});
 
 export const discoverProviderCache = pgTable(
   'discover_provider_cache',
@@ -33,7 +72,7 @@ export const discoverUserState = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     state: text('state').$type<BuildResult['state']>().notNull(),
     sections: text('sections'),
-    summary: jsonb('summary').$type<{ weights: Partial<Record<DiscoverLane, number>>; events: LearnedEvent[] }>(),
+    summary: jsonb('summary').$type<{ weights: Partial<Record<DiscoverLane, number>>; events: LearnedEvent[]; fit?: TasteFit }>(),
     generatedAt: timestamp('generated_at', { withTimezone: true }),
     attemptedAt: timestamp('attempted_at', { withTimezone: true }),
     dueAt: timestamp('due_at', { withTimezone: true }),
@@ -52,9 +91,14 @@ export const discoverDismissals = pgTable(
     title: text('title').notNull(),
     authors: jsonb('authors').$type<string[]>().notNull(),
     seriesName: text('series_name'),
+    coverUrl: text('cover_url'),
+    upstreamHash: text('upstream_hash'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [primaryKey({ columns: [table.userId, table.workKey] })],
+  (table) => [
+    primaryKey({ columns: [table.userId, table.workKey] }),
+    index('discover_dismissals_user_hash_idx').on(table.userId, table.upstreamHash),
+  ],
 );
 
 /** Books a reader marked "more like this": each seeds the next build and lifts its author a little. */
@@ -158,4 +202,79 @@ export const discoverExposures = pgTable(
     skipped: boolean('skipped').notNull().default(false),
   },
   (table) => [primaryKey({ columns: [table.userId, table.workKey] })],
+);
+
+/** When the Latest feed first saw each list, and each of its books, across all readers. */
+export const discoverLatestSeen = pgTable('discover_latest_seen', {
+  cardId: text('card_id').primaryKey(),
+  firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull(),
+  /** Seen on the feed's first run, so it may have come out long before: dated by its year, never as new. */
+  baseline: boolean('baseline').notNull(),
+  /** Work key to when it was first seen on the list. */
+  entries: jsonb('entries').$type<Record<string, string>>().notNull(),
+});
+
+/** One reader's Latest feed as last ranked, kept until something it depends on changes. */
+export const discoverLatestState = pgTable('discover_latest_state', {
+  userId: integer('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  rankedAt: timestamp('ranked_at', { withTimezone: true }).notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  /** Ranked best first. */
+  cards: jsonb('cards').$type<LatestStoredCard[]>().notNull(),
+  /** Made list id to when this reader first got it. */
+  madeSeen: jsonb('made_seen').$type<Record<string, string>>().notNull(),
+});
+
+export const discoverLatestOpens = pgTable(
+  'discover_latest_opens',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    cardId: text('card_id').notNull(),
+    openedAt: timestamp('opened_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.cardId] })],
+);
+
+export const discoverSavedBooks = pgTable(
+  'discover_saved_books',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    workKey: text('work_key').notNull(),
+    title: text('title').notNull(),
+    authors: jsonb('authors').$type<string[]>().notNull(),
+    seriesName: text('series_name'),
+    seriesIndex: text('series_index'),
+    coverUrl: text('cover_url'),
+    audibleId: text('audible_id'),
+    upstreamHash: text('upstream_hash').notNull(),
+    savedAt: timestamp('saved_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.workKey] }),
+    index('discover_saved_books_user_hash_idx').on(table.userId, table.upstreamHash),
+  ],
+);
+
+export type SavedListSnapshot = { card: DiscoverLatestCard; best: DiscoverItem[]; rest: DiscoverItem[]; matchedKeys: string[] };
+
+export const discoverSavedLists = pgTable(
+  'discover_saved_lists',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    cardId: text('card_id').notNull(),
+    snapshot: jsonb('snapshot').$type<SavedListSnapshot>().notNull(),
+    savedAt: timestamp('saved_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.cardId] }),
+    index('discover_saved_lists_user_saved_idx').on(table.userId, table.savedAt.desc(), table.cardId),
+  ],
 );

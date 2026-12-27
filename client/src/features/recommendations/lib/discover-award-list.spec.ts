@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DiscoverAwardMention } from '@bookorbit/types'
-import { briefAwardName, sortAwardMentions } from './discover-award-list'
+import { sortAwardMentions } from './discover-award-list'
 
 function mention(year: number, result: DiscoverAwardMention['result'], awardId: DiscoverAwardMention['awardId'] = 'hugo'): DiscoverAwardMention {
   return { awardId, title: awardId, category: null, year, result }
@@ -16,17 +16,5 @@ describe('sortAwardMentions', () => {
     const input = [mention(2024, 'nominee', 'hugo'), mention(2024, 'nominee', 'nebula')]
     expect(sortAwardMentions(input).map(({ awardId }) => awardId)).toEqual(['hugo', 'nebula'])
     expect(input.map(({ awardId }) => awardId)).toEqual(['hugo', 'nebula'])
-  })
-})
-
-describe('briefAwardName', () => {
-  it.each([
-    ['Hugo Award', 'Hugo'],
-    ['Locus Award: Science Fiction', 'Locus'],
-    ['Booker Prize', 'Booker'],
-    ["Women's Prize for Fiction", "Women's Prize"],
-    ['Arthur C. Clarke Award', 'Arthur C. Clarke'],
-  ])('shortens %s to %s', (title, name) => {
-    expect(briefAwardName(title)).toBe(name)
   })
 })

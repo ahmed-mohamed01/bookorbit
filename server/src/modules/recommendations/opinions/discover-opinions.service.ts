@@ -206,6 +206,13 @@ export class DiscoverOpinionsService {
     );
   }
 
+  /** The book's saved review sources, or undefined when none are saved. Saved data only, never a fetch. */
+  async savedSources(book: OpinionBook): Promise<OpinionSources | undefined> {
+    const { domain } = await this.scope();
+    const saved = await this.readCache<OpinionSources>('opinion-sources', domain, opinionKey(book));
+    return usable(saved) ? saved : undefined;
+  }
+
   /** What each card shows about its book's reviews, by work key: saved data only, one cache read, no request to any source. */
   async forItems(items: Pick<DiscoverItem, 'workKey' | 'title' | 'authors' | 'audibleId'>[]): Promise<Map<string, DiscoverItemSentiment>> {
     const found = new Map<string, DiscoverItemSentiment>();

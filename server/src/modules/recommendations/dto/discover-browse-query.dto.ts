@@ -30,4 +30,8 @@ export class DiscoverBrowseQueryDto extends DiscoverHeaderQueryDto {
   @Min(1)
   @Max(2_147_483_647)
   library?: number;
+
+  @IsOptional()
+  @IsIn(['1'])
+  fullPersonal?: '1';
 }

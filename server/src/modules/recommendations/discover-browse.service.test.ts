@@ -1,4 +1,5 @@
 import { EMPTY_CONTENT_FILTER_RULES, type DiscoverItem, type DiscoverItemSentiment } from '@bookorbit/types';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -14,8 +15,16 @@ import type { DiscoverOwnershipRepository } from './discover-ownership.repositor
 import { DiscoverOwnershipService } from './discover-ownership.service';
 import type { DiscoverLearningRepository } from './discover-learning.repository';
 import type { DiscoverStoreRepository } from './discover-store.repository';
+import { MemoryDiscoverCache } from './discover-cache';
+import { TodaysPickService } from './todays-pick';
 import { RecommendationsService } from './discover.service';
+import { LatestFeedService } from './latest/latest-feed.service';
+import { ReaderStateService } from './reader-state/reader-state.service';
+import { ReaderStateRepository } from './reader-state/reader-state.repository';
+import { upstreamHash } from './reader-state/reader-work';
+import { clubList } from './lists/book-clubs';
 import { rawItem } from './lists/list-ranking';
+import type { ComingSoonService } from './releases/coming-soon.service';
 import type { StoredList } from './lists/list-store.repository';
 
 const user = { id: 42, contentFilters: EMPTY_CONTENT_FILTER_RULES } as RequestUser;
@@ -37,10 +46,11 @@ const list = (count: number): StoredList => ({
   refreshedAt: new Date(),
 });
 
-function setup(count = 38) {
+function setup(count = 38, daily?: TodaysPickService, comingSoon?: Pick<ComingSoonService, 'section'>) {
   const saved = list(count);
-  const settings = { get: vi.fn().mockResolvedValue(normalizeSettings(null)) };
+  const settings = { get: vi.fn().mockResolvedValue(normalizeSettings(null)), save: vi.fn() };
   const lists = {
+    bookClubLists: vi.fn().mockResolvedValue([]),
     browse: vi.fn().mockResolvedValue([saved]),
     current: vi.fn().mockResolvedValue([]),
     goodreadsEnabled: vi.fn().mockResolvedValue(true),
@@ -69,17 +79,16 @@ function setup(count = 38) {
   const store = {
     getState: vi.fn().mockResolvedValue(null),
     markViewed: vi.fn(),
+    markAllDue: vi.fn(),
     markDue: vi.fn(),
     requestBuild: vi.fn(),
     dismissals: vi.fn().mockResolvedValue([]),
-    addDismissal: vi.fn(),
-    removeDismissal: vi.fn(),
     likes: vi.fn().mockResolvedValue([]),
     addLike: vi.fn(),
     removeLike: vi.fn(),
   } satisfies Pick<
     DiscoverStoreRepository,
-    'getState' | 'markViewed' | 'markDue' | 'requestBuild' | 'dismissals' | 'addDismissal' | 'removeDismissal' | 'likes' | 'addLike' | 'removeLike'
+    'getState' | 'markViewed' | 'markAllDue' | 'markDue' | 'requestBuild' | 'dismissals' | 'likes' | 'addLike' | 'removeLike'
   >;
   const awards = { current: vi.fn<AwardStoreRepository['current']>().mockResolvedValue([]) };
   const catalog = { list: vi.fn<AwardCatalogService['list']>(), years: vi.fn<AwardCatalogService['years']>() };
@@ -91,7 +100,11 @@ function setup(count = 38) {
     recordServed: vi.fn(),
     skipRate: vi.fn(),
     clearExposure: vi.fn(),
+    opinionsChangedSince: vi.fn().mockResolvedValue(false),
   };
+  const feel = { rankingEnabled: vi.fn(), setRankingEnabled: vi.fn(), profiles: vi.fn().mockResolvedValue(new Map()) };
+  const upstream = vi.fn().mockResolvedValue({ rows: [] });
+  const readerState = new ReaderStateRepository(drizzle({ client: { query: upstream } as never }));
   const discover = new RecommendationsService(
     store,
     { getConfig: () => Promise.resolve({ audible: { enabled: true } }) },
@@ -99,8 +112,13 @@ function setup(count = 38) {
     awards,
     catalog,
     mentions,
+    feel,
+    readerState,
     learning,
     lists,
+    undefined,
+    daily,
+    comingSoon,
   );
   const forItems = vi.fn((items: Pick<DiscoverItem, 'workKey' | 'title'>[]) =>
     Promise.resolve(
@@ -110,18 +128,483 @@ function setup(count = 38) {
     ),
   );
   const service = new DiscoverBrowseService(discover, settings, lists, mentions, guardian, libraries, { forItems });
-  return { service, settings, saved, lists, mentions, guardian, store, candidates, forItems, awards, learning };
+  return {
+    service,
+    discover,
+    settings,
+    saved,
+    lists,
+    mentions,
+    guardian,
+    store,
+    candidates,
+    forItems,
+    awards,
+    catalog,
+    learning,
+    feel,
+    upstream,
+    readerState,
+    ownership,
+  };
 }
 
 describe('DiscoverBrowseService', () => {
   const browseQuery = { page: 1, sort: 'newest', q: '' } as const;
+
+  it('serves the release date in For you and in the matching pinned Browse row', async () => {
+    const source = list(1);
+    const book = { ...source.books[0], title: 'New audiobook' };
+    const item = { ...rawItem(source, book, 0), releaseDate: '2027-01-02' };
+    const section = vi.fn<ComingSoonService['section']>().mockResolvedValue({
+      id: 'coming_soon',
+      kind: 'coming_soon',
+      title: 'Coming soon',
+      items: [item],
+    });
+    const { discover, service } = setup(3, undefined, { section });
+    const response = await discover.get(user);
+    const browse = await service.browse(user, browseQuery);
+    const expected = { kind: 'coming_soon', items: [{ workKey: item.workKey, releaseDate: item.releaseDate }] };
+    expect(response.sections.find(({ kind }) => kind === 'coming_soon')).toMatchObject(expected);
+    expect(browse.pinned.find(({ kind }) => kind === 'coming_soon')).toMatchObject(expected);
+    expect(browse.headers.some(({ kind }) => kind === 'coming_soon')).toBe(false);
+  });
+
+  it('filters upstream dismissals and author mutes from For you, browse and opened Latest cards', async () => {
+    const { service, discover, store, saved, upstream, readerState, forItems } = setup(8);
+    saved.books[1].authors = ['First author', 'Mútéd Author'];
+    const items = saved.books.map((book, i) => rawItem(saved, book, i));
+    const hash = upstreamHash(items[0]);
+    const savedHash = upstreamHash(items[2]);
+    upstream.mockImplementation(({ text }: { text: string }) =>
+      Promise.resolve({
+        rows: text.includes('discovery_dismissals')
+          ? [
+              { kind: 'hidden', key: hash },
+              { kind: 'author', key: 'muted author' },
+            ]
+          : text.includes('discovery_saved')
+            ? [{ workKey: null, hash: savedHash }]
+            : [],
+      }),
+    );
+    store.getState.mockResolvedValue({
+      generatedAt: new Date(),
+      state: 'ready',
+      sections: [{ id: 'for_you', kind: 'for_you', title: 'For you', items }],
+    });
+    const [forYou] = (await discover.get(user)).sections;
+    expect(forYou.items.map(({ title }) => title)).toEqual(items.slice(2).map(({ title }) => title));
+    expect(forYou.items[0].saved).toBe(true);
+    expect(forYou.items[1]).not.toHaveProperty('saved');
+    const [pinned] = (await service.browse(user, browseQuery)).pinned;
+    expect(pinned.items.map(({ title }) => title)).toEqual(items.slice(2).map(({ title }) => title));
+    expect(pinned.items[0].saved).toBe(true);
+
+    const latestState = {
+      state: vi.fn(),
+      saveState: vi.fn(),
+      opens: vi.fn().mockResolvedValue(new Map()),
+      markOpened: vi.fn(),
+      see: vi.fn().mockResolvedValue(new Map()),
+    };
+    const latest = new LatestFeedService(service, discover, { forItems }, latestState, readerState);
+    upstream.mockClear();
+    const card = await latest.card(user, `list:${saved.listId}`, 1);
+    expect(card.rest.map(({ title }) => title)).toEqual(items.slice(2).map(({ title }) => title));
+    expect(card.card.total).toBe(6);
+    expect(upstream.mock.calls.filter(([query]) => query.text.includes('discovery_dismissals'))).toHaveLength(1);
+  });
+
+  it('filters the club cards with the same reader rules and honors the source switch', async () => {
+    const { service, discover, store, settings, lists, saved, upstream, readerState, forItems } = setup(4);
+    const now = new Date('2026-12-26T12:00:00Z');
+    saved.books[3].authors = ['Muted Author'];
+    lists.bookClubLists.mockResolvedValue([
+      {
+        ...clubList('4170', '2026-12', 'Sword & Laser', 'https://example.com', saved.books),
+        details: [],
+        refreshedAt: now,
+      },
+    ]);
+    store.dismissals.mockResolvedValue([saved.books[1]]);
+    upstream.mockImplementation(({ text }: { text: string }) =>
+      Promise.resolve({
+        rows: text.includes('discovery_dismissals')
+          ? [
+              { kind: 'hidden', key: upstreamHash(saved.books[2]) },
+              { kind: 'author', key: 'muted author' },
+            ]
+          : [],
+      }),
+    );
+    const latest = new LatestFeedService(
+      service,
+      discover,
+      { forItems },
+      {
+        state: vi.fn(),
+        saveState: vi.fn(),
+        opens: vi.fn().mockResolvedValue(new Map()),
+        markOpened: vi.fn(),
+        see: vi.fn().mockResolvedValue(new Map()),
+      },
+      readerState,
+    );
+    const id = 'list:book_clubs:2026-12';
+    const result = await latest.card(user, id, 1, now);
+    expect(result.card.total).toBe(1);
+    expect(result.rest).toMatchObject([{ title: 'Book 1', ebook: { ownedBookId: 11 }, reason: { listTitle: 'Sword & Laser pick' } }]);
+    const restricted = { ...user, contentFilters: { ...user.contentFilters, excludeGenreIds: [1] } };
+    expect((await latest.card(restricted, id, 1, now)).rest.map(({ title }) => title)).toEqual(['Book 1']);
+    settings.get.mockResolvedValue(normalizeSettings({ sourcesOff: ['book_clubs'] }));
+    expect((await latest.latest(user, now)).cards.some((card) => card.id === id)).toBe(false);
+    expect(lists.bookClubLists).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens, saves and deletes catalogue cards with their canonical IDs', async () => {
+    const { service, discover, forItems, readerState, ownership, saved, lists, guardian, catalog } = setup(4);
+    guardian.enabled = true;
+    lists.browse.mockResolvedValue([
+      saved,
+      { ...saved, source: 'guardian', listId: 'guardian:issue', year: null, publishedAt: '2025-04-12T00:00:00Z' },
+    ]);
+    const awardItem = {
+      ...rawItem(saved, saved.books[0], 0),
+      reason: { kind: 'award' as const, result: 'winner' as const },
+      awards: [],
+      ebook: { ownedBookId: null, requestId: null, requestStatus: null },
+      audiobook: { ownedBookId: null, requestId: null, requestStatus: null },
+    };
+    catalog.years.mockResolvedValue({ years: [{ year: 2024, items: [awardItem] }] });
+    type Snapshot = Parameters<ReaderStateRepository['saveList']>[1];
+    const retained = new Map<string, Snapshot>();
+    vi.spyOn(readerState, 'savedPage').mockResolvedValue({ books: [], page: 1, pageCount: 1 });
+    vi.spyOn(readerState, 'saveList').mockImplementation((_userId, snapshot) => {
+      retained.set(snapshot.card.id, snapshot);
+      return Promise.resolve();
+    });
+    vi.spyOn(readerState, 'savedList').mockImplementation((_userId, id) => Promise.resolve(retained.get(id)));
+    vi.spyOn(readerState, 'savedCardIds').mockImplementation((_userId, ids) => Promise.resolve(new Set(ids.filter((id) => retained.has(id)))));
+    vi.spyOn(readerState, 'savedLists').mockImplementation((_userId, after) =>
+      Promise.resolve(
+        after ? [] : [...retained.values()].map((snapshot) => ({ cardId: snapshot.card.id, snapshot, savedAt: new Date(), savedAtCursor: '' })),
+      ),
+    );
+    vi.spyOn(readerState, 'removeList').mockImplementation((_userId, id) => {
+      retained.delete(id);
+      return Promise.resolve();
+    });
+    const latest = new LatestFeedService(
+      service,
+      discover,
+      { forItems },
+      {
+        state: vi.fn().mockResolvedValue(undefined),
+        saveState: vi.fn(),
+        opens: vi.fn().mockResolvedValue(new Map()),
+        markOpened: vi.fn(),
+        see: vi.fn().mockResolvedValue(new Map()),
+      },
+      readerState,
+    );
+    const reader = new ReaderStateService(readerState, discover, ownership, latest, service);
+    const awardId = 'award:hugo:2024';
+    const guardianId = 'list:guardian:2025';
+    const currentId = `list:${saved.listId}`;
+    await expect(latest.card(user, awardId, 1)).resolves.toMatchObject({ card: { id: awardId, total: 1, group: 'awards' } });
+    await expect(latest.card(user, guardianId, 1)).resolves.toMatchObject({ card: { id: guardianId, total: 4, group: 'critics' } });
+    for (const id of [awardId, guardianId, currentId]) await reader.saveList(user, id);
+    await expect(reader.saveList(user, 'list:npr:1900:sff')).rejects.toThrow('Unknown Latest card');
+    const legacy = await reader.saved(user, 1);
+    expect(legacy.savableLists).toEqual(['award', 'list']);
+    expect(legacy.lists.every((card) => !('books' in card))).toBe(true);
+    const expanded = await reader.saved(user, 1, true);
+    expect(expanded.lists.map(({ id, group, books }) => [id, group, books?.length])).toEqual([
+      [awardId, 'awards', 1],
+      [guardianId, 'critics', 4],
+      [currentId, 'critics', 4],
+    ]);
+    const { settings } = await service.latestRows(user, new Date());
+    for (const hidden of [
+      { ...settings, awardsOff: ['hugo' as const] },
+      { ...settings, sourcesOff: ['awards' as const] },
+    ]) {
+      vi.spyOn(service, 'librarySettings').mockResolvedValueOnce({ settings: hidden, libraryId: null });
+      await expect(latest.card(user, awardId, 1)).rejects.toThrow('Unknown Latest card');
+      vi.spyOn(service, 'librarySettings').mockResolvedValueOnce({ settings: hidden, libraryId: null });
+      await expect(reader.saveList(user, awardId)).rejects.toThrow('Unknown Latest card');
+    }
+    await reader.removeList(user, awardId);
+    await reader.removeList(user, guardianId);
+    expect((await reader.saved(user, 1)).lists.map(({ id }) => id)).toEqual([currentId]);
+  });
+
+  it('keeps a saved book on a later merged page after it enters the library', async () => {
+    const { service, discover, forItems, readerState, ownership, upstream } = setup();
+    const latest = new LatestFeedService(
+      service,
+      discover,
+      { forItems },
+      {
+        state: vi.fn(),
+        saveState: vi.fn(),
+        opens: vi.fn(),
+        markOpened: vi.fn(),
+        see: vi.fn(),
+      },
+      readerState,
+    );
+    const saved = new ReaderStateService(readerState, discover, ownership, latest, service);
+    const row = {
+      title: 'Book 1',
+      authors: ['Author'],
+      workKey: 'b'.repeat(64),
+      at: '2026-12-26T12:00:00Z',
+      coverUrl: null,
+      seriesIndex: null,
+      seriesName: null,
+      audibleId: null,
+    };
+    upstream.mockResolvedValueOnce({ rows: [{ page: 2, pageCount: 3, books: [row] }] });
+    await expect(saved.saved(user, 2)).resolves.toMatchObject({
+      page: 2,
+      pageCount: 3,
+      lists: [],
+      books: [
+        {
+          title: row.title,
+          workKey: row.workKey,
+          savedAt: '2026-12-26T12:00:00.000Z',
+          saved: true,
+          ebook: { ownedBookId: 11, requestId: null, requestStatus: null },
+          audiobook: { ownedBookId: null },
+        },
+      ],
+    });
+    expect(upstream).toHaveBeenCalledOnce();
+  });
+
+  it('returns the daily pick only on browse page one, with one mood batch and no duplicate cards', async () => {
+    const { service, store, saved, lists, feel, learning } = setup(12, new TodaysPickService(new MemoryDiscoverCache()));
+    const items = saved.books.map((book, i) => rawItem(saved, book, i));
+    lists.browse.mockResolvedValue(Array.from({ length: 22 }, (_, i) => ({ ...saved, listId: `npr:${2025 - i}:sff`, year: 2025 - i })));
+    store.getState.mockResolvedValue({
+      generatedAt: new Date(),
+      state: 'ready',
+      sections: [{ id: 'more_like:seed', kind: 'more_like', title: 'More like Seed', seed: { title: 'Seed' }, items }],
+    });
+    feel.profiles.mockResolvedValue(new Map([[items[0].workKey, { version: 1, themes: [], axes: { pace: { value: 0.9, confidence: 1 } } }]]));
+    const first = await service.browse(user, browseQuery);
+    expect(first.today).toMatchObject({ sectionId: 'more_like:seed', item: { workKey: items[0].workKey, moods: ['quick'] } });
+    expect(first.pinned[0]).toMatchObject({ kind: 'more_like', seed: { title: 'Seed' } });
+    expect(first.pinned[0].items.map(({ workKey }) => workKey)).toContain(items[0].workKey);
+    expect(feel.profiles).toHaveBeenCalledOnce();
+    expect(learning.recordServed.mock.calls[0][1][0].items[0].workKey).toBe(items[0].workKey);
+    expect((await service.browse(user, { ...browseQuery, page: 2 })).today).toBeUndefined();
+  });
+
+  it('keeps series continuations out of other personal, list and Highly recommended rows', async () => {
+    const { service, store, saved, lists, guardian } = setup(6);
+    guardian.enabled = true;
+    lists.browse.mockResolvedValue([
+      saved,
+      { ...saved, source: 'goodreads_choice', listId: 'goodreads-choice:2025:fantasy' },
+      { ...saved, source: 'guardian', listId: 'guardian:roundup', publishedAt: new Date().toISOString() },
+    ]);
+    const items = saved.books.map((book, i) => rawItem(saved, book, i));
+    const continuation = items[1];
+    store.getState.mockResolvedValue({
+      generatedAt: new Date(),
+      state: 'ready',
+      sections: [
+        { id: 'for_you', kind: 'for_you', title: 'For you', items },
+        { id: 'series', kind: 'series', title: 'Finish a series you started', items: [continuation] },
+      ],
+    });
+    const response = await service.browse(user, browseQuery);
+    expect(
+      [...response.pinned, ...response.headers]
+        .filter(({ items }) => items.some(({ workKey }) => workKey === continuation.workKey))
+        .map(({ kind }) => kind),
+    ).toEqual(['series']);
+  });
+
+  it('keeps the NPR continuation when the For you source is disabled', async () => {
+    const { service, store, settings, saved } = setup(4);
+    const sequel = rawItem(saved, saved.books[1], 1);
+    store.getState.mockResolvedValue({
+      generatedAt: new Date(),
+      state: 'ready',
+      sections: [{ id: 'series', kind: 'series', title: 'Series', items: [sequel] }],
+    });
+    settings.get.mockResolvedValue(normalizeSettings({ sourcesOff: ['for_you'] }));
+
+    const response = await service.browse(user, browseQuery);
+    expect(response.pinned).toEqual([]);
+    expect(response.headers[0].items).toEqual(expect.arrayContaining([expect.objectContaining({ workKey: sequel.workKey })]));
+    expect((await service.header(user, saved.listId, { page: 1 })).header.total).toBe(4);
+  });
+
+  it('returns a newly owned continuation to NPR and keeps catalog totals equal to Show all after dismissals', async () => {
+    const { service, store, saved, candidates } = setup(4);
+    const sequel = rawItem(saved, saved.books[0], 0);
+    store.getState.mockResolvedValue({
+      generatedAt: new Date(),
+      state: 'ready',
+      sections: [{ id: 'series', kind: 'series', title: 'Series', items: [sequel] }],
+    });
+    store.dismissals.mockResolvedValue([saved.books[1]]);
+    candidates.mockResolvedValue([]);
+    const [catalog] = (await service.listCatalog(user)).lists;
+    const [year] = catalog.years;
+    const showAll = await service.header(user, year.headerId, { page: 1 });
+    expect(year.total).toBe(2);
+    expect(showAll.header.total).toBe(year.total);
+    expect(showAll.header.items.map(({ title }) => title)).toEqual(['Book 3', 'Book 4']);
+
+    candidates.mockResolvedValue([
+      { bookId: 11, title: 'Book 1', subtitle: null, authors: ['Author'], isbn13: null, audibleId: null, formats: ['epub'] },
+    ]);
+    const response = await service.browse(user, browseQuery);
+    expect(response.pinned).toEqual([]);
+    expect(response.headers[0].items.map(({ title }) => title)).toEqual(['Book 1', 'Book 3', 'Book 4']);
+    expect((await service.listCatalog(user)).lists[0].years[0].total).toBe(3);
+  });
+
+  it('opens distinct same-year NPR categories and Goodreads Fantasy through their catalog keys', async () => {
+    const { service, saved, lists } = setup(2);
+    lists.browse.mockResolvedValue([
+      saved,
+      { ...saved, listId: 'npr:2025:nonfiction' },
+      { ...saved, source: 'goodreads_choice', listId: 'goodreads-choice:2025:fantasy' },
+      { ...saved, source: 'goodreads_choice', listId: 'goodreads-choice:2024:fantasy', year: 2024 },
+    ]);
+    const catalog = (await service.listCatalog(user)).lists;
+    expect(catalog).toMatchObject([
+      { key: 'npr:nonfiction', id: 'npr', title: 'NPR Books We Love: Nonfiction', years: [{ year: 2025 }] },
+      { key: 'npr:sff', id: 'npr', title: 'NPR Books We Love: Sci-fi & fantasy', years: [{ year: 2025 }] },
+      { key: 'goodreads_choice:fantasy', id: 'goodreads_choice', title: 'Goodreads Choice: Fantasy', years: [{ year: 2025 }, { year: 2024 }] },
+    ]);
+    for (const { key, id, years } of catalog) {
+      for (const { year, headerId } of years) {
+        const { header } = await service.header(user, headerId, { page: 1 });
+        expect(header.items[0].signals).toMatchObject([{ kind: 'list', link: { kind: 'list', list: id, key, year } }]);
+      }
+    }
+  });
+
+  it('keeps today in its shelves on browse page one and in personal Show all totals', async () => {
+    const { service, store, saved, awards } = setup(6, new TodaysPickService(new MemoryDiscoverCache()));
+    const items = saved.books.map((book, i) => rawItem(saved, book, i));
+    const today = items[1];
+    store.getState.mockResolvedValue({
+      generatedAt: new Date(),
+      state: 'ready',
+      sections: [{ id: 'series', kind: 'series', title: 'Series', items: [today] }],
+    });
+    awards.current.mockResolvedValue([
+      { awardId: 'hugo', year: new Date().getUTCFullYear() - 1, items: [{ item: today, matched: true }], refreshedAt: new Date() },
+    ]);
+    const first = await service.browse(user, browseQuery);
+    expect(first.today?.item.workKey).toBe(today.workKey);
+    expect(first.pinned.map(({ id, items }) => [id, items.map(({ workKey }) => workKey)])).toEqual([['series', [today.workKey]]]);
+    expect(await service.header(user, 'series', { page: 1 })).toMatchObject({ header: { total: 1 }, pageCount: 1 });
+
+    store.getState.mockResolvedValue({
+      generatedAt: new Date(),
+      state: 'ready',
+      sections: [{ id: 'for-you', kind: 'for_you', title: 'For you', items }],
+    });
+    const refreshed = await service.browse(user, browseQuery);
+    expect(refreshed.headers.map(({ id }) => id)).toContain('award:hugo');
+    expect((await service.header(user, 'award:hugo', { page: 1 })).header.total).toBe(1);
+    const all = await service.header(user, 'for-you', { page: 1 });
+    expect(all.header.total).toBe(items.length);
+    expect(all.header.items.map(({ workKey }) => workKey)).toContain(today.workKey);
+    expect(all.header.items).toHaveLength(all.header.total);
+  });
+
+  it('keeps a dark comedy out of a saved Something lighter row and its Show all page', async () => {
+    const { service, store, saved, feel } = setup(5);
+    const items = saved.books.map((book, i) => rawItem(saved, book, i));
+    store.getState.mockResolvedValue({
+      generatedAt: new Date(),
+      state: 'ready',
+      sections: [{ id: 'lighter', kind: 'lighter', title: 'Something lighter', items }],
+    });
+    feel.profiles.mockResolvedValue(
+      new Map([
+        [
+          items[0].workKey,
+          {
+            version: 1,
+            themes: [],
+            axes: {
+              tone: { value: 0.1, confidence: 1 },
+              violence: { value: 0.1, confidence: 1 },
+              humour: { value: 0.9, confidence: 1 },
+            },
+          },
+        ],
+      ]),
+    );
+    const { pinned } = await service.browse(user, browseQuery);
+    expect(pinned[0].items.map(({ workKey }) => workKey)).not.toContain(items[0].workKey);
+    const { header } = await service.header(user, 'lighter', { page: 1 });
+    expect(header.items.map(({ workKey }) => workKey)).not.toContain(items[0].workKey);
+    expect(header.total).toBe(4);
+  });
+
+  it('lists enabled sources and their existing headers newest first, with dismissed works removed and no build scheduled', async () => {
+    const { service, saved, store, settings, lists, guardian } = setup(4);
+    guardian.enabled = true;
+    lists.browse.mockResolvedValue([
+      { ...saved, listId: 'npr:2024:sff', year: 2024 },
+      saved,
+      { ...saved, source: 'guardian', listId: 'guardian:issue', year: null, publishedAt: '2025-04-12T00:00:00Z' },
+      { ...saved, source: 'goodreads_choice', listId: 'goodreads-choice:2025:fantasy' },
+      { ...saved, source: 'hardcover', listId: 'hardcover:trending', title: 'Hardcover: trending this month', year: null },
+    ]);
+    settings.get.mockResolvedValue(normalizeSettings({ sourcesOff: ['goodreads'] }));
+    const dismissed = rawItem(saved, saved.books[0], 0);
+    store.dismissals.mockResolvedValue([dismissed]);
+
+    const result = await service.listCatalog(user);
+    expect(result.lists).toMatchObject([
+      {
+        id: 'npr',
+        title: 'NPR Books We Love: Sci-fi & fantasy',
+        key: 'npr:sff',
+        years: [
+          { year: 2025, headerId: 'npr:2025:sff', total: 3 },
+          { year: 2024, headerId: 'npr:2024:sff', total: 3 },
+        ],
+      },
+      { id: 'guardian', key: 'guardian', title: 'Guardian SFF', years: [{ year: 2025, headerId: 'guardian:2025', total: 3 }] },
+      {
+        id: 'hardcover',
+        key: 'hardcover:trending',
+        title: 'Hardcover: trending this month',
+        years: [{ year: null, headerId: 'hardcover:trending', total: 3 }],
+      },
+    ]);
+    expect(result.lists.every(({ about }) => about.length > 0)).toBe(true);
+    expect(store.markViewed).not.toHaveBeenCalled();
+    expect(store.requestBuild).not.toHaveBeenCalled();
+    expect(store.dismissals).toHaveBeenCalledWith(user.id);
+    const guardianYear = result.lists.find(({ id }) => id === 'guardian')!.years[0];
+    expect((await service.header(user, guardianYear.headerId, { page: 1 })).header.total).toBe(guardianYear.total);
+  });
 
   it('caps browse rows and annotates sentiment once for the items returned', async () => {
     const { service, forItems, lists } = setup();
     const result = await service.browse(user, browseQuery);
     expect(result.headers[0]).toMatchObject({ id: 'npr:2025:sff', source: 'npr', total: 38 });
     expect(result.headers[0].items).toHaveLength(8);
-    expect(result.offered).toEqual({ sources: ['for_you', 'top_picks', 'npr', 'goodreads'], awards: [] });
+    expect(result.headers[0].items[0].signals).toMatchObject([{ kind: 'list', link: { kind: 'list', list: 'npr', year: 2025 } }]);
+    expect(result.offered).toEqual({ sources: ['for_you', 'top_picks', 'npr', 'goodreads', 'book_clubs'], awards: [] });
     expect(forItems).toHaveBeenCalledOnce();
     expect(forItems.mock.calls[0][0]).toHaveLength(8);
     expect(result.headers[0].items[0].sentiment).toEqual({ readersPositive: 85, critics: 'positive' });
@@ -171,7 +654,7 @@ describe('DiscoverBrowseService', () => {
       { ...saved, source: 'hardcover', listId: 'hardcover:trending', title: 'Hardcover: trending this month', year: null, lane: null },
     ]);
     const result = await service.browse(user, browseQuery);
-    expect(result.offered.sources).toEqual(['for_you', 'top_picks', 'npr', 'goodreads', 'hardcover']);
+    expect(result.offered.sources).toEqual(['for_you', 'top_picks', 'npr', 'goodreads', 'hardcover', 'book_clubs']);
     expect(result.headers.filter(({ source }) => source === 'hardcover').map(({ id }) => id)).toEqual(['hardcover:trending']);
   });
 
@@ -262,6 +745,12 @@ describe('DiscoverBrowseService', () => {
     expect(result).not.toHaveProperty('rateNext');
   });
 
+  it('records later Show all pages as offered without recording them as head impressions', async () => {
+    const { service, learning } = setup(54);
+    await service.header(user, 'npr:2025:sff', { page: 2, q: '' });
+    expect(learning.recordServed).toHaveBeenCalledExactlyOnceWith(user.id, expect.any(Array), expect.any(Date), false);
+  });
+
   it('pins saved personal and highly recommended rows, hiding dismissed works and using full source counts', async () => {
     const { service, settings, saved, lists, guardian, store, forItems, awards } = setup(12);
     guardian.enabled = true;
@@ -288,6 +777,8 @@ describe('DiscoverBrowseService', () => {
       ['highly_recommended', 'top_picks', 11, 8],
       ['for-you', 'for_you', 11, 8],
     ]);
+    const full = await service.browse(user, { ...browseQuery, fullPersonal: '1' });
+    expect(full.pinned.find(({ id }) => id === 'highly_recommended')?.items).toHaveLength(11);
     expect(result.pinned[0].items.find(({ title }) => title === 'Book 1')).toMatchObject({
       read: true,
       sources: expect.arrayContaining(['NPR 2025']),
@@ -296,7 +787,6 @@ describe('DiscoverBrowseService', () => {
     expect(result.headers.map(({ id }) => id)).toEqual(['guardian:latest', `guardian:${now.getUTCFullYear()}`, 'award:hugo']);
     expect(result.offered.awards).toEqual(['hugo']);
     expect(result.rateNext).toHaveLength(1);
-    expect(forItems).toHaveBeenCalledOnce();
     expect(forItems.mock.calls[0][0]).toHaveLength(33);
 
     const searched = await service.browse(user, { ...browseQuery, q: 'Book 11' });
@@ -308,7 +798,7 @@ describe('DiscoverBrowseService', () => {
     expect(disabled.headers.map(({ id }) => id)).toEqual(['award:hugo']);
   });
 
-  it('keeps every award winner and nominee after a dismissal, while list headers hide the dismissed work', async () => {
+  it('filters a reader’s dismissals from award previews, award headers, and list rows', async () => {
     const { service, saved, store, awards } = setup(3);
     const now = new Date();
     const winner = { title: 'Award book', authors: ['Award Author'], result: 'winner' as const };
@@ -325,8 +815,10 @@ describe('DiscoverBrowseService', () => {
 
     const result = await service.browse(user, browseQuery);
     const header = (id: string) => result.headers.find((row) => row.id === id);
-    expect(header('award:hugo')).toMatchObject({ total: 2 });
-    expect(header('award:hugo')?.items.map(({ title }) => title)).toEqual(['Award book', 'Award nominee']);
+    expect(header('award:hugo')).toMatchObject({ total: 1 });
+    expect(header('award:hugo')?.items.map(({ title }) => title)).toEqual(['Award book']);
+    const page = await service.header(user, 'award:hugo', { page: 1, q: '' });
+    expect(page.header.items.map(({ title }) => title)).toEqual(['Award book']);
     expect(header('npr:2025:sff')).toMatchObject({ total: 2 });
     expect(header('npr:2025:sff')?.items.map(({ title }) => title)).not.toContain('Book 2');
   });
@@ -357,6 +849,11 @@ describe('DiscoverBrowseService', () => {
     const npr = result.headers.find(({ id }) => id === 'npr:2025:sff');
     expect(npr).not.toHaveProperty('about');
     expect(npr).not.toHaveProperty('lane');
+
+    const expanded = await service.browse(user, { ...browseQuery, fullPersonal: '1' });
+    expect(result.pinned.find(({ id }) => id === 'genre:fantasy')?.items).toHaveLength(8);
+    expect(expanded.pinned.find(({ id }) => id === 'genre:fantasy')?.items).toHaveLength(12);
+    expect(expanded.headers).toEqual(result.headers);
 
     const page = await service.header(user, 'genre:fantasy', { page: 1 });
     expect(page.header).toMatchObject({ lane: 'fantasy', sources: ['audible', 'goodreads'] });

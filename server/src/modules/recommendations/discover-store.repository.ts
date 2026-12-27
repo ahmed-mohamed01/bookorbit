@@ -3,6 +3,19 @@ import { and, desc, eq, gt, inArray, isNull, lt, lte, ne, notInArray, or, sql, t
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
+import {
+  bookGenres,
+  bookMetadata,
+  books,
+  bookSeries,
+  bookSeriesMemberships,
+  bookTags,
+  genres,
+  tags,
+  userLibraryAccess,
+  users,
+} from '../../db/schema';
+import type { BookAnchorEvidence } from './web/web-book-anchors';
 import type { BuildResult } from './discover-builder.service';
 import { cacheTtlMs, KEPT_CACHE_KINDS, KEPT_FOUND_CACHE_KINDS, longestTtlMs, type DiscoverCache, type DiscoverCacheKind } from './discover-cache';
 import { DISCOVER_CLAIM_LEASE_MS, DISCOVER_MAX_BUILD_AGE_MS, DISCOVER_SOURCE_FAILURE_RETRY_MS } from './discover.constants';
@@ -135,6 +148,70 @@ export class DiscoverStoreRepository implements DiscoverCache {
       );
   }
 
+  /** Saved build summaries of readers who opened Discover since `since`, most recent first. */
+  async recentSummaries(since: Date, limit: number): Promise<(NonNullable<DiscoverUserState['summary']> & { userId: number })[]> {
+    const state = discoverUserState;
+    const rows = await this.db
+      .select({ userId: state.userId, summary: state.summary })
+      .from(state)
+      .where(and(gt(state.lastViewedAt, since), sql`${state.summary} is not null`))
+      .orderBy(desc(state.lastViewedAt))
+      .limit(limit);
+    return rows.flatMap(({ userId, summary }) => (summary ? [{ ...summary, userId }] : []));
+  }
+
+  async bookAnchorEvidence(anchors: { userId: number; bookId: number }[]): Promise<BookAnchorEvidence[]> {
+    if (!anchors.length) return [];
+    const member = bookSeriesMemberships;
+    const access = (user: SQL) => sql`(
+      exists (select 1 from ${users} where ${users.id} = ${user} and ${users.isSuperuser})
+      or exists (
+        select 1 from ${userLibraryAccess}
+        where ${userLibraryAccess.userId} = ${user} and ${userLibraryAccess.libraryId} = ${books.libraryId}
+      )
+    )`;
+    const { rows } = await this.db.execute<BookAnchorEvidence>(sql`
+      with anchors as (
+        select wanted.position, wanted.user_id, ${books.id} as book_id, first_series.series_id
+        from jsonb_to_recordset(${JSON.stringify(anchors.map(({ userId, bookId }, index) => ({ user_id: userId, book_id: bookId, position: index })))}::jsonb)
+          as wanted(user_id int, book_id int, position int)
+        inner join ${books} on ${books.id} = wanted.book_id
+        left join lateral (
+          select ${member.seriesId} from ${member}
+          where ${member.bookId} = ${books.id}
+          order by ${member.displayOrder}, ${member.seriesId}
+          limit 1
+        ) first_series on true
+        where ${books.status} = 'present' and ${access(sql`wanted.user_id`)}
+      )
+      select anchors.position, ${bookSeries.name} as "seriesName",
+        (evidence.book_id = anchors.book_id) as "isAnchor", ${bookMetadata.subtitle} as subtitle,
+        array(
+          select ${genres.name} from ${bookGenres} inner join ${genres} on ${genres.id} = ${bookGenres.genreId}
+          where ${bookGenres.bookId} = evidence.book_id
+          union
+          select ${tags.name} from ${bookTags} inner join ${tags} on ${tags.id} = ${bookTags.tagId}
+          where ${bookTags.bookId} = evidence.book_id
+        ) as labels
+      from anchors
+      left join ${bookSeries} on ${bookSeries.id} = anchors.series_id
+      cross join lateral (
+        select anchors.book_id
+        union all
+        (
+          select ${member.bookId} from ${member}
+          inner join ${books} on ${books.id} = ${member.bookId}
+          where ${member.seriesId} = anchors.series_id and ${member.bookId} <> anchors.book_id
+            and ${books.status} = 'present' and ${access(sql`anchors.user_id`)}
+          order by ${member.bookId}
+          limit 48
+        )
+      ) evidence
+      left join ${bookMetadata} on ${bookMetadata.bookId} = evidence.book_id
+    `);
+    return rows;
+  }
+
   async getState(userId: number): Promise<DiscoverUserState | null> {
     const [row] = await this.db.select().from(discoverUserState).where(eq(discoverUserState.userId, userId));
     if (!row) return null;
@@ -192,6 +269,20 @@ export class DiscoverStoreRepository implements DiscoverCache {
       .update(state)
       .set({ dueAt: at })
       .where(and(eq(state.userId, userId), or(isNull(state.dueAt), gt(state.dueAt, at))));
+  }
+
+  /** Brings every waiting reader's build forward; readers who stopped visiting stay idle, and a failure hold is kept. */
+  async markAllDue(at: Date): Promise<void> {
+    const state = discoverUserState;
+    await this.db
+      .update(state)
+      .set({ dueAt: at })
+      .where(
+        and(
+          gt(state.dueAt, at),
+          sql`(${state.dueAt} between ${state.attemptedAt} and ${state.attemptedAt} + make_interval(secs => ${LONGEST_HOLD_SECONDS})) is not true`,
+        ),
+      );
   }
 
   /** Schedules a build for a reader who is waiting, without repeating a running one or cutting short the wait after a failure. */
@@ -267,25 +358,12 @@ export class DiscoverStoreRepository implements DiscoverCache {
     return rows.map(({ userId }) => userId);
   }
 
-  async dismissals(userId: number, createdBefore?: Date): Promise<({ workKey: string } & DismissedWork)[]> {
+  async dismissals(userId: number, createdBefore?: Date): Promise<({ workKey: string; createdAt: Date } & DismissedWork)[]> {
     const table = discoverDismissals;
     return this.db
-      .select({ workKey: table.workKey, title: table.title, authors: table.authors, seriesName: table.seriesName })
+      .select({ workKey: table.workKey, title: table.title, authors: table.authors, seriesName: table.seriesName, createdAt: table.createdAt })
       .from(table)
       .where(and(eq(table.userId, userId), createdBefore ? lt(table.createdAt, createdBefore) : undefined));
-  }
-
-  async addDismissal(userId: number, work: { workKey: string } & DismissedWork): Promise<void> {
-    const table = discoverDismissals;
-    await this.db
-      .insert(table)
-      .values({ ...work, userId })
-      .onConflictDoUpdate({ target: [table.userId, table.workKey], set: { seriesName: sql`coalesce(excluded.series_name, ${table.seriesName})` } });
-  }
-
-  async removeDismissal(userId: number, workKey: string): Promise<void> {
-    const table = discoverDismissals;
-    await this.db.delete(table).where(and(eq(table.userId, userId), eq(table.workKey, workKey)));
   }
 
   /** The reader's liked books, newest first. */

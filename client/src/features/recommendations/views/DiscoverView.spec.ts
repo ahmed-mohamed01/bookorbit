@@ -9,11 +9,10 @@ import {
   type DiscoverBrowseResponse,
   type DiscoverBrowseSettings,
   type DiscoverCriticReview,
+  type DiscoverLatestResponse,
   type DiscoverOpinionsResponse,
   type DiscoverReaderReview,
   type RecommendationsResponse,
-  type DiscoverSection,
-  type DiscoverSource,
 } from '@bookorbit/types'
 import { absent, browseAnswer, defaultBrowseSettings, offered, pick, response, shelf } from '../__tests__/fixtures'
 
@@ -103,18 +102,26 @@ function mockOpinions(reply: (path: string) => Promise<Response>) {
   mocks.api.mockImplementation((path, init) => (path.startsWith('/api/v1/recommendations/opinions?') ? reply(path) : original(path, init)))
 }
 
-function render() {
-  const route = reactive({ path: '/discover', query: {}, hash: '' })
+const allLists = { view: 'lists' }
+const emptyLatest: DiscoverLatestResponse = {
+  rankedAt: '2026-12-26T00:00:00.000Z',
+  personal: 'ready',
+  restricted: false,
+  cards: [],
+  opened: [],
+}
+
+function render(query: Record<string, string> = {}) {
+  const route = reactive({ path: '/discover', query: { ...query } as Record<string, string | undefined>, hash: '' })
+  async function navigate({ query }: { query: Record<string, string> }) {
+    route.query = query
+  }
   wrapper = mount(DiscoverView, {
     attachTo: document.body,
     global: {
       provide: {
         [routeLocationKey as symbol]: route,
-        [routerKey as symbol]: {
-          replace: async ({ query }: { query: Record<string, string> }) => {
-            route.query = query
-          },
-        },
+        [routerKey as symbol]: { replace: navigate, push: navigate },
       },
       stubs: {
         PageTitleRow: { props: ['title'], template: '<div><h1>{{ title }}</h1><slot name="facts" /><slot name="subtitle" /></div>' },
@@ -151,32 +158,9 @@ async function click(element: HTMLButtonElement) {
   await flushPromises()
 }
 
-async function openRow() {
-  await click(button(`For you, ${answer.sections[0]?.items.length} books`))
-  return sheet()
-}
-
-async function selectFilter(label: string) {
-  const trigger = button('Filter books', sheet())
-  trigger.focus()
-  trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-  await flushPromises()
-  const item = [...document.querySelectorAll('[role="menuitemradio"]')].find((el) => el.textContent?.trim().startsWith(label))
-  if (!(item instanceof HTMLElement)) throw new Error(`Filter not found: ${label}`)
-  item.click()
-  await flushPromises()
-}
-
-async function confirmBatch(count: number, all = true) {
-  const panel = await openRow()
-  await click(button(all ? `Request all ${count}` : `Request ${count}`, panel))
-  const confirm = [...document.querySelectorAll('[role="dialog"]')].find((element) => element.textContent?.includes(`Request ${count} book`))
-  expect(confirm?.textContent).toContain('Books in your library are skipped.')
-  await click(button('Request', confirm))
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
+  localStorage.clear()
   resetLibraries()
   user.value = { id: 1, permissions: [Permission.BookRequestAccess] }
   answer = response([picks, because, award])
@@ -194,6 +178,12 @@ beforeEach(() => {
       }
       return Response.json(settings)
     }
+    if (path === '/api/v1/recommendations/latest?books=1') return Response.json(emptyLatest)
+    if (path.startsWith('/api/v1/recommendations/latest/cards/')) {
+      if (path.endsWith('/opened')) return new Response(null, { status: 204 })
+      return new Response(null, { status: 404 })
+    }
+    if (path === '/api/v1/recommendations/awards') return Response.json({ awards: [] })
     if (path === '/api/v1/libraries') return Response.json([])
     if (path === requestPath) return submitted()
     if (path === '/api/v1/book-requests/summary') return Response.json({})
@@ -213,7 +203,7 @@ describe('Discover page', () => {
       shelf('award:audie_fantasy', [nova], 'award', 'Audie Award 2026'),
       shelf('award:audie_year', [nova], 'award', 'Audie Award 2026'),
     ])
-    const page = render()
+    const page = render(allLists)
     await flushPromises()
     expect(page.get('[data-discover-shelf="award:audie_fantasy"] h2').text()).toContain('Audie Award: Fantasy 2026')
     expect(page.get('[data-discover-shelf="award:audie_year"] h2').text()).toContain('Audie Award: Audiobook of the Year 2026')
@@ -232,7 +222,7 @@ describe('Discover page', () => {
       shelf('award:locus_sf', [locus], 'award', 'Locus Award 2026'),
       shelf('award:locus_fantasy', [locus], 'award', 'Locus Award 2026'),
     ])
-    const page = render()
+    const page = render(allLists)
     await flushPromises()
     for (const [id, name] of [
       ['locus_sf', 'Science Fiction'],
@@ -254,53 +244,6 @@ describe('Discover page', () => {
     expect(awardRows[0]?.find('[data-award-medal="gold"] svg').exists()).toBe(true)
     expect(awardRows[1]?.text()).toContain('Nominee')
     expect(awardRows[1]?.find('[data-award-medal="silver"] svg').exists()).toBe(true)
-  })
-
-  it('prefetches opinions without a new summary when details open and keeps the answer for the visit', async () => {
-    const flight = deferredResponse()
-    mockOpinions(() => flight.promise)
-    const titled = { ...nova, title: 'Nova & Beyond', authors: ['Samuel Delany', 'Coauthor'], audibleId: 'B000000001' }
-    answer = response([shelf('personal', [titled, pick('Emma')]), shelf('because', [titled], 'because_you_read')])
-    const page = render()
-    await flushPromises()
-    expect(opinionReads()).toHaveLength(0)
-    await click(button('Details for Nova & Beyond', page.get('[data-discover-shelf="personal"]').element))
-    expect(opinionReads()).toEqual([
-      ['/api/v1/recommendations/opinions?title=Nova+%26+Beyond&author=Samuel+Delany&audibleId=B000000001&summary=skip'],
-    ])
-    const waiting = button('What readers say', sheet())
-    expect(waiting.textContent).toBe('What readers sayLooking for reviews…')
-    flight.resolve(Response.json(opinionsAnswer))
-    await flushPromises()
-    const toggle = button('What readers say', sheet())
-    expect(toggle).toBe(waiting)
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(toggle.parentElement?.previousElementSibling?.querySelector('#discover-book-description')?.textContent).toBe('A space opera.')
-    expect(toggle.parentElement?.nextElementSibling).toBeNull()
-    expect(opinionReads()).toHaveLength(1)
-    expect(sheet().textContent).not.toContain('Loading reviews')
-    const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!
-    expect([...panel.children].map((child) => child.textContent?.trim())).toEqual([
-      '4.9Rated 4.9 out of 5Listeners4.9(319K ratings)Critics1 review',
-      summaryPoints.join(''),
-      'AI summary of 8 Audible reviews and 2 critic reviews',
-      `CriticsThe GuardianDecember 2026${guardianReview.title}Read the review`,
-    ])
-    const audible = panel.querySelector<HTMLAnchorElement>('a')!
-    expect(audible.textContent).toBe('AI summary of 8 Audible reviews and 2 critic reviews')
-    expect(audible.href).toBe(audibleRatings.url)
-    expect(audible.target).toBe('_blank')
-    expect(audible.rel).toBe('noopener noreferrer')
-    expect(audible.querySelector('svg')).toBeNull()
-    await click(toggle)
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(sheet().textContent).not.toContain('AI summary of')
-    await click(button('Close', sheet()))
-    await openRow()
-    await click(button('Details for Nova & Beyond', sheet()))
-    expect(button('What readers say', sheet()).getAttribute('aria-expanded')).toBe('true')
-    expect(sheet().textContent).toContain('AI summary of 8 Audible reviews and 2 critic reviews')
-    expect(opinionReads()).toHaveLength(1)
   })
 
   it('shows a critic-only block with HTTPS Guardian links and stars when supplied', async () => {
@@ -445,34 +388,6 @@ describe('Discover page', () => {
     await click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(toggle.textContent).toBe(`What readers say${line}`)
-  })
-
-  it('draws the row at once and fills its second line in place when reviews arrive', async () => {
-    const flight = deferredResponse()
-    mockOpinions(() => flight.promise)
-    const page = render()
-    await flushPromises()
-    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-    const toggle = button('What readers say', sheet())
-    const row = toggle.parentElement!
-    const shape = () => [...toggle.querySelectorAll('span')].map((node) => node.className)
-    const status = () => toggle.querySelectorAll('span')[2]!
-    expect(toggle.textContent).toBe('What readers sayLooking for reviews…')
-    expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.textContent?.trim()).toBe('Looking for reviews…')
-    // Open, the body says it, so the row keeps the line's space but hides its copy.
-    expect(status().classList.contains('invisible')).toBe(true)
-    expect(status().getAttribute('aria-hidden')).toBe('true')
-    await click(toggle)
-    // Closed, the row says it.
-    expect(status().classList.contains('invisible')).toBe(false)
-    expect(status().hasAttribute('aria-hidden')).toBe(false)
-    const before = shape()
-    flight.resolve(Response.json({ ...noOpinions, reviews: readerReviews }))
-    await flushPromises()
-    expect(button('What readers say', sheet())).toBe(toggle)
-    expect(toggle.parentElement).toBe(row)
-    expect(shape()).toEqual(before)
-    expect(toggle.textContent).toBe('What readers say2 listener reviews')
   })
 
   it('asks for the summary on its own once the first answer says it can be written', async () => {
@@ -722,19 +637,6 @@ describe('Discover page', () => {
     expect(reads()).toHaveLength(2)
   })
 
-  it.each([
-    ['building', 'Your picks are being prepared'],
-    ['needs_seeds', 'Finish or rate books'],
-    ['source_off', 'Audible recommendations are off'],
-  ] as const)('shows the %s state alongside awards', async (personal, label) => {
-    answer = response([award], { personal })
-    const page = render()
-    await flushPromises()
-    expect(page.text()).toContain(label)
-    expect(page.text()).toContain('Hugo Award 2026')
-    expect(page.text()).not.toContain('Open Metadata Providers')
-  })
-
   it('links only metadata managers to the provider setting and keeps restricted works read-only', async () => {
     user.value = { id: 1, permissions: [Permission.ManageMetadataConfig, Permission.BookRequestAccess] }
     answer = response([award], { personal: 'source_off' })
@@ -793,16 +695,15 @@ describe('Discover page', () => {
       shelf('personal', [nova, pick('HTTP', { coverUrl: 'http://images.example.test/evil' })]),
       award,
     ])
-    const page = render()
+    const page = render(allLists)
     await flushPromises()
     expect(page.text()).not.toContain('Future')
-    expect(page.findAll('img').map((img) => img.attributes('loading'))).toEqual(['eager', 'lazy'])
+    expect(page.findAll('img').map((img) => img.attributes('loading'))).toEqual(['lazy'])
     expect(page.get('img').attributes('referrerpolicy')).toBe('no-referrer')
-    expect(page.get('img').element.parentElement?.parentElement?.classList.contains('aspect-square')).toBe(true)
-    expect(page.findAll('img')[1]?.element.parentElement?.parentElement?.classList.contains('aspect-2/3')).toBe(true)
-    expect(page.findAll('[data-testid="generated-cover"]')).toHaveLength(1)
+    expect(page.get('img').element.closest('[data-discover-cover-slot]')?.className).toMatch(/aspect-(?:square|2\/3)/)
+    expect(page.findAll('[data-testid="generated-cover"]')).toHaveLength(0)
     await page.get('img').trigger('error')
-    expect(page.findAll('[data-testid="generated-cover"]')).toHaveLength(2)
+    expect(page.findAll('[data-testid="generated-cover"]')).toHaveLength(1)
   })
 
   it('uses cached rows immediately, updating annotations and saving fresh order for the next visit', async () => {
@@ -878,49 +779,27 @@ describe('Discover page', () => {
       const page = render()
       await flushPromises()
       expect(page.find('[aria-label^="Request"]').exists()).toBe(false)
-      const panel = await openRow()
-      expect(panel.querySelector('[aria-label^="Request"]')).toBeNull()
-      await click(button('Details for Nova', panel))
+      await click(button('Details for Nova'))
       expect(sheet().querySelector('[aria-label^="Request"]')).toBeNull()
       expect(writes()).toHaveLength(0)
     },
   )
 
-  it('offers only More like this in the details footer when the reader has no other action for the book', async () => {
+  it('offers Save, Not interested and More like this in the details footer when the reader cannot request the book', async () => {
     user.value = { id: 1, permissions: [] }
-    const page = render()
+    const page = render(allLists)
     await flushPromises()
     await click(button('Details for Nova, award winner', page.get('[data-discover-shelf="award:hugo"]').element))
     const actions = [...(sheet().querySelector('footer')?.querySelectorAll('button') ?? [])]
-    expect(actions.map((action) => action.getAttribute('aria-label'))).toEqual(['More books like Nova'])
-    expect(actions[0].getAttribute('aria-pressed')).toBe('false')
+    expect(actions.map((action) => action.getAttribute('aria-label'))).toEqual(['Save Nova', 'Not interested in Nova', 'More books like Nova'])
+    expect(actions[2].getAttribute('aria-pressed')).toBe('false')
   })
 
   it('keeps the details footer when the reader can request the book', async () => {
-    const page = render()
+    const page = render(allLists)
     await flushPromises()
     await click(button('Details for Nova, award winner', page.get('[data-discover-shelf="award:hugo"]').element))
     expect(sheet().querySelector('footer [aria-label^="Request"]')).not.toBeNull()
-  })
-
-  it('moves focus into the sheet and returns one layer at a time with Escape', async () => {
-    render()
-    await flushPromises()
-    const opener = button('For you, 2 books')
-    const panel = await openRow()
-    expect(document.activeElement).toBe(panel.querySelector('h2'))
-    const detailOpener = button('Details for Nova', panel)
-    await click(detailOpener)
-    expect(document.activeElement).toBe(sheet().querySelector('h2'))
-    expect(sheet().textContent).toContain('Like Dune and 2 others')
-    expect(sheet().textContent).toContain('The Cradle Series, book 2')
-    expect(sheet().textContent).toContain('A space opera.')
-    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-    await flushPromises()
-    expect(document.activeElement).toBe(detailOpener)
-    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-    await flushPromises()
-    expect(document.activeElement).toBe(opener)
   })
 })
 
@@ -946,7 +825,7 @@ describe('Discover requests', () => {
     })
     sending.resolve(submitted())
     await flushPromises()
-    expect(page.findAll('article').filter((card) => card.text().includes('Requested'))).toHaveLength(3)
+    expect(page.findAll('article').filter((card) => card.text().includes('Requested'))).toHaveLength(2)
     expect(summaryCalls()).toHaveLength(1)
     expect(mocks.success).toHaveBeenCalledExactlyOnceWith('Nova requested')
   })
@@ -961,6 +840,23 @@ describe('Discover requests', () => {
     expect(button('Request Nova, ebook and audiobook').disabled).toBe(false)
   })
 
+  it('requests and dismisses the personal daily pick through the normal actions', async () => {
+    answer = response([picks], { today: { item: nova, sectionId: 'personal', day: '2026-12-26' } })
+    const original = mocks.api.getMockImplementation()!
+    mocks.api.mockImplementation((path, init) =>
+      path.endsWith('/dismissals') ? Promise.resolve(Response.json({ workKey: nova.workKey })) : original(path, init),
+    )
+    const page = render()
+    await flushPromises()
+    const hero = page.get('[data-discover-today]')
+    await click(button('Request Nova, ebook and audiobook', hero.element))
+    expect(writes()).toHaveLength(1)
+    expect(hero.text()).toContain('Requested')
+    await click(button('Not interested in Nova', hero.element))
+    expect(dismissals()).toHaveLength(1)
+    expect(page.find('[data-discover-today]').exists()).toBe(false)
+  })
+
   it('offers the remaining format when the other is in progress', async () => {
     answer = response([shelf('personal', [{ ...nova, ebook: { ...absent, requestId: 12, requestStatus: 'pending' } }])])
     render()
@@ -972,235 +868,23 @@ describe('Discover requests', () => {
     expect(sheet().textContent?.match(/Requested/g)).toHaveLength(1)
     expect(sheet().querySelector('[aria-label="Request Nova, audiobook"]')).toBeNull()
   })
-
-  it('asks an auto-approving requester for missing destinations once and sends those choices in the batch', async () => {
-    user.value = { id: 1, permissions: [Permission.BookRequestAccess, Permission.BookRequestAutoApprove] }
-    const original = mocks.api.getMockImplementation()!
-    mocks.api.mockImplementation(async (path, init) => {
-      if (path === '/api/v1/book-requests/default-destinations')
-        return Response.json({ audiobook: { libraryId: 4, libraryName: 'Audio', folderId: 6 } })
-      if (path === '/api/v1/libraries')
-        return Response.json([
-          { id: 3, name: 'Reading', folders: [{ id: 7, path: 'Reading' }] },
-          { id: 4, name: 'Audio', folders: [] },
-        ])
-      return original(path, init)
-    })
-    render()
-    await flushPromises()
-    await confirmBatch(2)
-    const chooser = [...document.querySelectorAll('[role="dialog"]')].find((element) => element.textContent?.includes('Choose request destinations'))
-    expect(chooser).toBeDefined()
-    expect(writes()).toHaveLength(0)
-    const select = chooser?.querySelector('select')
-    expect(select).not.toBeNull()
-    select!.value = '3'
-    select!.dispatchEvent(new Event('change', { bubbles: true }))
-    await nextTick()
-    await click(button('Request', chooser))
-    expect(writes().map(([, init]) => JSON.parse(init!.body as string))).toMatchObject([
-      { title: 'Nova', ebook: { targetLibraryId: 3, targetFolderId: 7 }, audiobook: { targetLibraryId: null } },
-      { title: 'Emma', ebook: { targetLibraryId: 3, targetFolderId: 7 }, audiobook: { targetLibraryId: null } },
-    ])
-    expect(document.body.textContent).not.toContain('Choose request destinations')
-  })
-
-  it('says when a shelf panel holds only its first books and links to the whole list', async () => {
-    const base = browseAnswer(answer)
-    browseOverrides = { pinned: base.pinned.map((header) => ({ ...header, total: 300 })) }
-    const page = render()
-    await flushPromises()
-    await click(button('For you, 300 books'))
-    const panel = sheet()
-    // Show all carries the total, so there is no count sentence above it.
-    expect(panel.textContent).not.toContain('books shown')
-    const showAll = page.findAllComponents(RouterLinkStub).find((link) => link.text().includes('Show all 300'))
-    expect(showAll?.props('to')).toBe(`/discover/list/${base.pinned[0].id}`)
-  })
-
-  it('holds the current To request results after requesting a book and updates live counts', async () => {
-    render()
-    await flushPromises()
-    const panel = await openRow()
-    await selectFilter('To request')
-    await click(button('Request Nova, ebook and audiobook', panel))
-    expect(panel.textContent).toContain('Request 1')
-    expect(button('Details for Nova', panel)).toBeDefined()
-    expect(panel.textContent).toContain('Requested')
-    await selectFilter('To request')
-    expect(panel.querySelector('[aria-label="Details for Nova"]')).toBeNull()
-    expect(button('Details for Emma', panel)).toBeDefined()
-  })
-
-  it('requires confirmation, skips ineligible books, and continues sequentially after leaving', async () => {
-    const first = deferredResponse()
-    const second = deferredResponse()
-    const original = mocks.api.getMockImplementation()!
-    let sent = 0
-    mocks.api.mockImplementation((path, init) => (path === requestPath ? (sent++ === 0 ? first.promise : second.promise) : original(path, init)))
-    answer = response([
-      shelf('personal', [
-        nova,
-        pick('Owned', { audiobook: { ...absent, ownedBookId: 42 } }),
-        pick('Asked', { ebook: { ...absent, requestId: 42 }, audiobook: { ...absent, requestId: 43 } }),
-        pick('Emma'),
-      ]),
-    ])
-    render()
-    await flushPromises()
-    const panel = await openRow()
-    await click(button('Request 2', panel))
-    expect(writes()).toHaveLength(0)
-    await click(button('Cancel'))
-    expect(writes()).toHaveLength(0)
-    await click(button('Close', panel))
-    await confirmBatch(2, false)
-    expect(writes()).toHaveLength(1)
-    expect(sheet().textContent).toContain('Requesting 1 of 2')
-    await click(button('Close', sheet()))
-    unmount()
-    first.resolve(submitted())
-    await flushPromises()
-    expect(writes()).toHaveLength(2)
-    const revisited = render()
-    expect(revisited.text()).toContain('Requesting 2 of 2')
-    expect(writes().map(([, init]) => JSON.parse(init!.body as string).title)).toEqual(['Nova', 'Emma'])
-    second.resolve(refused())
-    await flushPromises()
-    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('1 requested, 1 failed', { description: 'Destination is unavailable' })
-    expect(mocks.success).not.toHaveBeenCalled()
-    expect(mocks.error).not.toHaveBeenCalled()
-  })
-
-  it('stops a batch after a user change and drops the previous user’s result', async () => {
-    const inflight = deferredResponse()
-    const original = mocks.api.getMockImplementation()!
-    mocks.api.mockImplementation((path, init) => (path === requestPath ? inflight.promise : original(path, init)))
-    render()
-    await flushPromises()
-    await confirmBatch(2)
-    expect(writes()).toHaveLength(1)
-    answer = response([shelf('personal', [pick('New user pick')])])
-    user.value = { id: 2, permissions: [Permission.BookRequestAccess] }
-    inflight.resolve(submitted())
-    await flushPromises()
-    expect(writes()).toHaveLength(1)
-    expect(summaryCalls()).toHaveLength(0)
-    expect(mocks.toast).not.toHaveBeenCalled()
-    expect(document.body.textContent).toContain('New user pick')
-    expect(document.body.textContent).not.toContain('Requesting')
-  })
-
-  it('skips books marked Not interested while the batch runs, with or without a series', async () => {
-    const first = deferredResponse()
-    const original = mocks.api.getMockImplementation()!
-    let sent = 0
-    mocks.api.mockImplementation((path, init) => {
-      if (path === '/api/v1/recommendations/dismissals') return Promise.resolve(Response.json({ workKey: key }))
-      return path === requestPath && sent++ === 0 ? first.promise : original(path, init)
-    })
-    answer = response([
-      shelf('personal', [
-        pick('Lead'),
-        pick('Loner'),
-        pick('Opener', { seriesName: 'The Cradle Series', authors: ['Will Wight'] }),
-        pick('Sibling', { seriesName: 'Cradle', authors: ['Will Wight'] }),
-        pick('Tail'),
-      ]),
-    ])
-    const page = render()
-    await flushPromises()
-    await confirmBatch(5)
-    expect(writes()).toHaveLength(1)
-    await click(button('Close', sheet()))
-    for (const title of ['Loner', 'Opener']) {
-      await click(button(`Details for ${title}`, page.get('[data-discover-shelf="personal"]').element))
-      await click(button(`Not interested in ${title}`, sheet()))
-    }
-    first.resolve(submitted())
-    await flushPromises()
-    expect(writes().map(([, init]) => JSON.parse(init!.body as string).title)).toEqual(['Lead', 'Tail'])
-  })
-
-  it('stops at three consecutive failures, allowing a success to reset the streak', async () => {
-    const original = mocks.api.getMockImplementation()!
-    let sent = 0
-    mocks.api.mockImplementation(async (path, init) => (path === requestPath ? (sent++ === 2 ? submitted() : refused()) : original(path, init)))
-    answer = response([
-      shelf(
-        'personal',
-        Array.from({ length: 7 }, (_, index) => pick(`Book ${index + 1}`)),
-      ),
-    ])
-    render()
-    await flushPromises()
-    await confirmBatch(7)
-    expect(writes()).toHaveLength(6)
-    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('1 requested, 5 failed', {
-      description: 'The batch stopped after three consecutive failures. Destination is unavailable',
-    })
-    expect(mocks.error).not.toHaveBeenCalled()
-  })
 })
 
 describe('Discover dismissals', () => {
-  it('only offers Not interested on personal unowned and unrequested books', async () => {
+  it('offers Not interested on every book, including ones the reader has or asked for', async () => {
     answer = response([
       shelf('personal', [nova, pick('Owned', { ebook: { ...absent, ownedBookId: 1 } }), pick('Asked', { audiobook: { ...absent, requestId: 2 } })]),
       award,
     ])
     render()
     await flushPromises()
-    await click(button('Details for Nova, award winner'))
-    expect(sheet().textContent).not.toContain('Not interested')
-    await click(button('Close', sheet()))
     for (const title of ['Owned', 'Asked']) {
       await click(button(`Details for ${title}`))
-      expect(sheet().textContent).not.toContain('Not interested')
+      expect(button(`Not interested in ${title}`, sheet())).toBeDefined()
       await click(button('Close', sheet()))
     }
     await click(button('Details for Nova'))
     expect(button('Not interested in Nova', sheet())).toBeDefined()
-  })
-
-  it('hides the series across personal shelves and brings it back even before the POST resolves', async () => {
-    const sequel = pick('Sequel', { seriesName: 'Cràdle Saga', authors: ['Samuel Delany'] })
-    answer = response([picks, because, shelf('lane', [sequel], 'genre'), { ...award, items: [...award.items, sequel] }])
-    const post = deferredResponse()
-    const original = mocks.api.getMockImplementation()!
-    mocks.api.mockImplementation(async (path, init) => {
-      if (path === '/api/v1/recommendations/dismissals') return post.promise
-      if (path === `/api/v1/recommendations/dismissals/${key}`) return new Response(null, { status: 204 })
-      return original(path, init)
-    })
-    const page = render()
-    await flushPromises()
-    const panel = await openRow()
-    await click(button('Details for Nova', panel))
-    await click(button('Not interested in Nova', sheet()))
-    expect(document.querySelector('[data-slot="sheet-content"]')).toBeNull()
-    expect(page.findAll('[aria-label="Details for Nova"]')).toHaveLength(0)
-    expect(page.find('[aria-label="Details for Nova, award winner"]').exists()).toBe(true)
-    expect(page.find('[data-discover-shelf="lane"]').exists()).toBe(false)
-    expect(page.find('[data-discover-shelf="award:hugo"] [data-discover-work="Sequel"]').exists()).toBe(true)
-    expect(dismissals()).toHaveLength(1)
-    expect(JSON.parse(dismissals()[0]![1]!.body as string)).toEqual({ title: 'Nova', authors: ['Samuel Delany'], seriesName: 'The Cradle Series' })
-    const action = mocks.toast.mock.calls[0]![1].action as { label: string; onClick: () => void }
-    expect(action.label).toBe('Undo')
-    action.onClick()
-    await nextTick()
-    expect(page.findAll('[aria-label="Details for Nova"]')).toHaveLength(2)
-    expect(page.find('[data-discover-shelf="lane"] [data-discover-work="Sequel"]').exists()).toBe(true)
-    expect(dismissals()).toHaveLength(1)
-    post.resolve(Response.json({ workKey: key }))
-    await flushPromises()
-    expect(dismissals()[1]).toEqual([`/api/v1/recommendations/dismissals/${key}`, { method: 'DELETE' }])
-    expect(
-      page
-        .findAll('article')
-        .slice(0, 2)
-        .map((card) => card.find('p').text()),
-    ).toEqual(['Nova', 'Emma'])
   })
 
   it('hides a dismissed series only for books that share an author, as the server does', async () => {
@@ -1221,28 +905,21 @@ describe('Discover dismissals', () => {
     expect(page.find('[data-discover-shelf="lane"] [data-discover-work="Namesake"]').exists()).toBe(true)
   })
 
-  it('restores matching books and omitted shelves after returning to a filtered server response', async () => {
-    const sequel = pick('Sequel', { seriesName: 'Cradle', authors: ['Samuel Delany'] })
-    answer = response([picks, shelf('lane', [sequel], 'genre')])
+  it('hides all matching series books from an award row immediately', async () => {
+    const sequel = pick('Award sequel', { authors: nova.authors, seriesName: nova.seriesName })
+    const other = pick('Unrelated winner')
+    answer = response([shelf('award:hugo', [{ ...nova, reason: { kind: 'award', result: 'winner' } }, sequel, other], 'award')])
+    const write = deferredResponse()
     const original = mocks.api.getMockImplementation()!
-    mocks.api.mockImplementation(async (path, init) => {
-      if (path === '/api/v1/recommendations/dismissals') return Response.json({ workKey: key })
-      if (path === `/api/v1/recommendations/dismissals/${key}`) return new Response(null, { status: 204 })
-      return original(path, init)
-    })
-    render()
+    mocks.api.mockImplementation((path, init) => (path.endsWith('/dismissals') ? write.promise : original(path, init)))
+    const page = render({ view: 'lists' })
     await flushPromises()
-    await click(button('Details for Nova'))
+    await click(button('Details for Nova, award winner'))
     await click(button('Not interested in Nova', sheet()))
-    answer = response([shelf('personal', [pick('Emma')])])
-    unmount()
-    const page = render()
+    expect(page.find('[data-discover-work="Award sequel"]').exists()).toBe(false)
+    expect(page.find('[data-discover-work="Unrelated winner"]').exists()).toBe(true)
+    write.resolve(Response.json({ workKey: key }))
     await flushPromises()
-    expect(page.find('[data-discover-shelf="lane"]').exists()).toBe(false)
-    mocks.toast.mock.calls[0]![1].action?.onClick()
-    await flushPromises()
-    expect(page.find('[data-discover-work="nova"]').exists()).toBe(true)
-    expect(page.find('[data-discover-shelf="lane"] [data-discover-work="Sequel"]').exists()).toBe(true)
   })
 
   it('restores the work with a message when the server refuses a dismissal', async () => {
@@ -1262,151 +939,6 @@ describe('Discover dismissals', () => {
 
 describe('Discover recommendations', () => {
   const listReason = { kind: 'list', listTitle: 'NPR Books We Love 2026', otherListCount: 2 } as const
-  const list = {
-    ...shelf('npr', [pick('Collected', { authors: ['An Author'], year: 2024, reason: listReason })], 'list', 'Staff picks'),
-    sourceUrl: 'https://apps.npr.example/books',
-  }
-
-  it.each<{ section: DiscoverSection; label: string; description: string | null }>([
-    {
-      section: { ...picks, sources: ['audible', 'future_source' as DiscoverSource, 'goodreads'] },
-      label: 'Audible + Goodreads',
-      description: 'From what Audible listeners and Goodreads readers who liked your books also enjoyed',
-    },
-    {
-      section: { ...because, sources: ['goodreads'] },
-      label: 'Goodreads',
-      description: 'From what Goodreads readers who liked your books also enjoyed',
-    },
-    {
-      section: { ...picks, sources: ['audible'] },
-      label: 'Audible',
-      description: 'From what Audible listeners who liked your books also enjoyed',
-    },
-    {
-      section: { ...list, sources: ['npr'] },
-      label: 'NPR',
-      description: null,
-    },
-    {
-      section: { ...list, sources: ['goodreads_choice'] },
-      label: 'Goodreads Choice',
-      description: null,
-    },
-    {
-      section: { ...list, sources: ['goodreads_shelf'] },
-      label: 'Goodreads lists',
-      description: null,
-    },
-    {
-      section: { ...list, sources: ['guardian'] },
-      label: 'Guardian',
-      description: null,
-    },
-    {
-      section: { ...award, sources: ['wikipedia'] },
-      label: 'Wikipedia',
-      description: null,
-    },
-  ])('attributes the $label shelf in its header and panel', async ({ section, label, description }) => {
-    answer = response([section])
-    const page = render()
-    await flushPromises()
-
-    const row = page.get('[data-discover-row]')
-    // A list tag shows when the title does not name it; the line under a personal row names its sources, and an award's
-    // source is only where the data was found.
-    const tagged = section.kind === 'list'
-    const source = page.find('h2 [id]')
-    expect(source.exists() ? source.text() : null).toBe(tagged ? label : null)
-    expect(row.attributes('aria-describedby')).toBe(tagged ? source.attributes('id') : undefined)
-    expect(page.find('[data-discover-total]').exists()).toBe(false)
-
-    await click(row.element as HTMLButtonElement)
-    const line = sheet().querySelector('[data-slot="sheet-title"] + [data-slot="sheet-description"]')
-    // A list's or award's title already names it, so its panel line is left to screen readers.
-    expect(line?.textContent).toBe(description ?? 'Discover shelf')
-    expect(line?.classList.contains('sr-only')).toBe(description === null)
-    expect(sheet().getAttribute('aria-describedby')).toBe(line?.id)
-    const href = section.sourceUrl ? sheet().querySelector('a')?.getAttribute('href') : undefined
-    expect(href).toBe(section.sourceUrl)
-  })
-
-  it.each([undefined, [], ['constructor' as DiscoverSource]])(
-    'omits a duplicate source label when detailed attribution is unavailable (%j)',
-    async (sources) => {
-      answer = response([{ ...picks, sources }])
-      const page = render()
-      await flushPromises()
-      expect(page.get('[data-discover-row]').attributes('aria-describedby')).toBeUndefined()
-      const panel = await openRow()
-      expect(panel.querySelector('[data-slot="sheet-description"]')?.classList.contains('sr-only')).toBe(true)
-    },
-  )
-
-  it('uses server titles and gives genre and list shelves their own controls', async () => {
-    answer = response([
-      shelf('lane', [{ ...nova, reason: listReason }], 'genre', 'LitRPG & progression'),
-      shelf('personal', [pick('First')], 'for_you', 'Picks for you'),
-      shelf('because', [nova], 'because_you_read', 'Because you finished Cradle'),
-      list,
-    ])
-    const page = render()
-    await flushPromises()
-    expect(page.text()).toContain('Picks for you')
-    expect(page.text()).toContain('Because you finished Cradle')
-    expect(page.text()).toContain('NPR Books We Love 2026 +2 other lists')
-    await click(button('LitRPG & progression, 1 book'))
-    expect(sheet().textContent).toContain('NPR Books We Love 2026 +2 other lists')
-    expect(button('Filter books', sheet())).toBeDefined()
-    expect(sheet().querySelector('[role="menuitemradio"]')).toBeNull()
-    await click(button('Details for Nova', sheet()))
-    expect(button('Not interested in Nova', sheet())).toBeDefined()
-    await click(button('Close', sheet()))
-    await click(button('Staff picks, 1 book'))
-    expect(sheet().querySelector('a')?.getAttribute('href')).toBe(list.sourceUrl)
-    expect(sheet().textContent).toContain('An Author')
-    expect(sheet().textContent).not.toContain('2024')
-    expect(sheet().textContent).not.toContain('All years')
-    expect(sheet().querySelector('[class~="aspect-square"]')).not.toBeNull()
-    await click(button('Details for Collected', sheet()))
-    expect(sheet().textContent).toContain('NPR Books We Love 2026 +2 other lists')
-    expect(sheet().textContent).not.toContain('Not interested')
-  })
-
-  it('marks list books the reader has read and keeps Request unless the book is in the library', async () => {
-    answer = response([
-      {
-        ...list,
-        items: [
-          pick('Seen', { read: true, reason: listReason }),
-          pick('Kept', { read: true, reason: listReason, audiobook: { ...absent, ownedBookId: 5 } }),
-          pick('Fresh', { reason: listReason }),
-        ],
-      },
-    ])
-    const page = render()
-    await flushPromises()
-    const row = page.get('[data-discover-shelf="npr"]')
-    expect(row.findAll('[data-discover-read]').map((mark) => mark.text())).toEqual(['Read', 'Read'])
-    expect(row.find('[aria-label="Details for Seen, read"]').exists()).toBe(true)
-    expect(row.find('[aria-label="Details for Fresh"]').exists()).toBe(true)
-    expect(row.find('[aria-label="Request Seen, ebook and audiobook"]').exists()).toBe(true)
-    expect(row.find('[aria-label="Open Kept"]').exists()).toBe(true)
-    expect(row.find('[aria-label="Request Kept, ebook and audiobook"]').exists()).toBe(false)
-    await click(button('Staff picks, 3 books'))
-    expect([...sheet().querySelectorAll('[data-discover-read]')].map((mark) => mark.textContent?.trim())).toEqual(['Read', 'Read'])
-    expect(sheet().querySelector('[aria-label="Details for Kept, read"]')).not.toBeNull()
-    expect(sheet().querySelector('[aria-label="Request Seen, ebook and audiobook"]')).not.toBeNull()
-  })
-
-  it.each(['http://npr.example/books', 'javascript:alert(1)', undefined])('omits an unsafe or missing list link (%s)', async (sourceUrl) => {
-    answer = response([{ ...list, sourceUrl }])
-    render()
-    await flushPromises()
-    await click(button('Staff picks, 1 book'))
-    expect(sheet().textContent).not.toContain('View source list')
-  })
 
   it('shows the first three signals in order and keeps older details working', async () => {
     answer = response([
@@ -1472,9 +1004,9 @@ describe('Discover rating strip', () => {
     expect(page.findAll('section')).toHaveLength(0)
     request.resolve(Response.json(browseAnswer(response([picks], { rateNext }))))
     await flushPromises()
-    const strip = page.findAll('section')[0]!
+    const strip = page.findAll('section').at(-1)!
     expect(strip.text()).toContain('Rate what you finished')
-    expect(page.findAll('section')[1]?.attributes('data-discover-shelf')).toBe('personal')
+    expect(page.findAll('section')[0]?.attributes('data-discover-shelf')).toBe('personal')
     expect(strip.findAll('li')).toHaveLength(3)
     expect(strip.find('img').attributes('src')).toBe('/api/v1/books/10/thumbnail')
     const stars = strip.get('[role="group"][aria-label="Rate Dune"]').findAll('button')
@@ -1483,14 +1015,14 @@ describe('Discover rating strip', () => {
     mockBrowseOnce(refresh.promise)
     unmount()
     const cached = render()
-    expect(cached.findAll('section')[0]?.text()).toContain('Cradle')
+    expect(cached.findAll('section').at(-1)?.text()).toContain('Cradle')
     refresh.resolve(Response.json(browseAnswer(response([picks], { rateNext: [rateNext[3]!] }))))
     await flushPromises()
-    expect(cached.findAll('section')[0]?.text()).toContain('Cradle')
-    expect(cached.findAll('section')[0]?.text()).not.toContain('Nova')
+    expect(cached.findAll('section').at(-1)?.text()).toContain('Cradle')
+    expect(cached.findAll('section').at(-1)?.text()).not.toContain('Nova')
     unmount()
     const updated = render()
-    expect(updated.findAll('section')[0]?.text()).toContain('Nova')
+    expect(updated.findAll('section').at(-1)?.text()).toContain('Nova')
     await flushPromises()
   })
 
@@ -1833,9 +1365,9 @@ describe('Discover browse interaction', () => {
     await flushPromises()
     expect(page.text()).toContain('All Discover sources are hidden.')
     await click(button('Show all sources'))
-    expect(JSON.parse(String(mocks.api.mock.calls.find(([path]) => path === '/api/v1/recommendations/settings')?.[1]?.body))).toEqual(
-      defaultBrowseSettings,
-    )
+    expect(
+      JSON.parse(String(mocks.api.mock.calls.find(([path, init]) => path === '/api/v1/recommendations/settings' && init?.body)?.[1]?.body)),
+    ).toEqual(defaultBrowseSettings)
   })
 
   it('names an empty search and clears it', async () => {
@@ -1851,52 +1383,6 @@ describe('Discover browse interaction', () => {
     await vi.advanceTimersByTimeAsync(300)
     await flushPromises()
     expect(page.text()).not.toContain('No books match')
-  })
-
-  it('keeps the rendered page while the next request is pending and uses the clamped page', async () => {
-    const page = render()
-    await flushPromises()
-    const flight = deferredResponse()
-    mockBrowseOnce(flight.promise)
-    await click(button('Go to page 3'))
-    expect(page.text()).toContain('Nova')
-    expect(page.text()).not.toContain('Loading Discover')
-    expect(page.get('[aria-current="page"]').text()).toBe('1')
-    flight.resolve(Response.json(browseAnswer(response([shelf('second', [pick('Next book')])]), 2)))
-    await flushPromises()
-    expect(page.text()).toContain('Next book')
-    expect(page.text()).not.toContain('Nova')
-    expect(page.get('[aria-current="page"]').text()).toBe('2')
-  })
-
-  it('keeps the previous rows until a source toggle returns its new page', async () => {
-    const list = shelf('npr', [pick('Curated book')], 'list')
-    answer = response([picks, list])
-    const page = render()
-    await flushPromises()
-
-    const flight = deferredResponse()
-    mockBrowseOnce(flight.promise)
-    await click(button('NPR'))
-    expect(reads()).toHaveLength(2)
-    expect(page.text()).toContain('Curated book')
-    expect(page.text()).not.toContain('Loading Discover')
-
-    flight.resolve(Response.json(browseAnswer(response([picks]), 1, { ...defaultBrowseSettings, sourcesOff: ['npr'] })))
-    await flushPromises()
-    expect(page.text()).toContain('Nova')
-    expect(page.text()).not.toContain('Curated book')
-  })
-
-  it('shows a toast and keeps rows when a user-started request fails', async () => {
-    const page = render()
-    await flushPromises()
-    mockBrowseOnce(Promise.resolve(refused()))
-    await click(button('Go to page 3'))
-
-    expect(page.text()).toContain('Nova')
-    expect(page.text()).not.toContain('Retry')
-    expect(mocks.error).toHaveBeenCalledExactlyOnceWith('Discover could not be loaded.')
   })
 
   it('shows Retry after a failed initial load', async () => {
@@ -1925,5 +1411,149 @@ describe('Discover browse interaction', () => {
     mocks.api.mockImplementation((path, init) => (path === '/api/v1/recommendations/settings' ? Promise.resolve(refused()) : original(path, init)))
     await click(button('Show all sources'))
     expect(mocks.error).toHaveBeenCalledWith('Could not save your Discover settings')
+  })
+})
+
+describe('Discover reader state', () => {
+  const path = '/api/v1/recommendations'
+  const savedAt = new Date().toISOString()
+  async function openHidden(label: string) {
+    const trigger = button('More Discover options')
+    trigger.focus()
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await flushPromises()
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent?.trim() === label)
+    expect(item).toBeDefined()
+    item!.click()
+    await flushPromises()
+    return sheet()
+  }
+
+  it('shows an empty state for an empty Saved page', async () => {
+    const original = mocks.api.getMockImplementation()!
+    mocks.api.mockImplementation(async (url, init) =>
+      url === `${path}/saved?books=1&page=1` ? Response.json({ books: [], lists: [], page: 1, pageCount: 1 }) : original(url, init),
+    )
+    const page = render({ view: 'saved' })
+    await flushPromises()
+    expect(page.text()).toContain('You haven’t saved any books or lists yet.')
+  })
+
+  it('saves with the book DTO, then rolls back an unsuccessful unsave using the returned work key', async () => {
+    const original = mocks.api.getMockImplementation()!
+    const save = deferredResponse()
+    const unsave = deferredResponse()
+    mocks.api.mockImplementation((url, init) => {
+      if (url === `${path}/saved/books`) return save.promise
+      if (url === `${path}/saved/books/${key}`) return unsave.promise
+      return original(url, init)
+    })
+    const book = { ...nova, audibleId: 'B000000001' }
+    answer = response([shelf('personal', [book])])
+    const page = render()
+    await flushPromises()
+    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
+    const panel = sheet()
+    await click(button('Save Nova', panel))
+    expect(button('Unsave Nova', panel).disabled).toBe(true)
+    expect(mocks.api).toHaveBeenCalledWith(`${path}/saved/books`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: nova.title,
+        authors: nova.authors,
+        seriesName: nova.seriesName,
+        coverUrl: nova.coverUrl,
+        audibleId: book.audibleId,
+        seriesIndex: nova.seriesIndex,
+      }),
+    })
+    save.resolve(Response.json({ workKey: key }))
+    await flushPromises()
+    await click(button('Unsave Nova', panel))
+    expect(button('Save Nova', panel).getAttribute('aria-pressed')).toBe('false')
+    expect(mocks.api).toHaveBeenCalledWith(`${path}/saved/books/${key}`, { method: 'DELETE' })
+
+    unsave.resolve(new Response(null, { status: 500 }))
+    await flushPromises()
+    expect(button('Unsave Nova', panel).getAttribute('aria-pressed')).toBe('true')
+    expect(mocks.error).toHaveBeenCalledWith("Couldn't update your saved items.")
+  })
+
+  it('pages hidden books, unhides an upstream work hash and refreshes the loaded browse and Latest feeds', async () => {
+    const original = mocks.api.getMockImplementation()!
+    const hash = 'a'.repeat(64)
+    let hidden = true
+    mocks.api.mockImplementation(async (url, init) => {
+      if (url === `${path}/dismissals?page=1`) {
+        return Response.json({ books: [{ ...nova, workKey: key, hiddenAt: savedAt }], page: 1, pageCount: 2 })
+      }
+      if (url === `${path}/dismissals?page=2`) {
+        const other = { title: 'Hidden sequel', authors: ['Samuel Delany'], workKey: hash, coverUrl: nova.coverUrl, hiddenAt: savedAt }
+        return Response.json({ books: hidden ? [other] : [], page: 2, pageCount: 2 })
+      }
+      if (url === `${path}/dismissals/${hash}` && init?.method === 'DELETE') {
+        hidden = false
+        return new Response(null, { status: 204 })
+      }
+      return original(url, init)
+    })
+    render({ view: 'lists', pick: 'all' })
+    await flushPromises()
+    const panel = await openHidden('Hidden books')
+    expect(panel.textContent).toContain('Samuel Delany')
+    expect(panel.querySelector('time')?.dateTime).toBe(savedAt)
+    expect(panel.querySelector('img')?.getAttribute('src')).toBe(nova.coverUrl)
+    await click(button('Go to page 2', panel))
+    expect(mocks.api).toHaveBeenCalledWith(`${path}/dismissals?page=2`)
+
+    const before = reads().length
+    await click(button('Unhide Hidden sequel', panel))
+    expect(mocks.api).toHaveBeenCalledWith(`${path}/dismissals/${hash}`, { method: 'DELETE' })
+    expect(panel.textContent).not.toContain('Hidden sequel')
+    expect(reads()).toHaveLength(before + 1)
+    expect(mocks.api.mock.calls.filter(([url]) => url === `${path}/latest?books=1`)).toHaveLength(2)
+  })
+
+  it('unmutes a series and encodes its kind and name in the query', async () => {
+    const original = mocks.api.getMockImplementation()!
+    let muted = true
+    const name = 'Space & Time'
+    const unmute = `${path}/mutes?kind=series&name=Space+%26+Time`
+    mocks.api.mockImplementation(async (url, init) => {
+      if (url === `${path}/mutes`) return Response.json(muted ? [{ kind: 'series', name }] : [])
+      if (url === unmute && init?.method === 'DELETE') {
+        muted = false
+        return new Response(null, { status: 204 })
+      }
+      return original(url, init)
+    })
+    render()
+    await flushPromises()
+    const panel = await openHidden('Hidden authors and series')
+    await click(button('Unmute Space & Time', panel))
+    expect(mocks.api).toHaveBeenCalledWith(unmute, { method: 'DELETE' })
+    expect(panel.textContent).toContain('You haven’t hidden any authors or series.')
+  })
+
+  it('renders the server’s Coming soon title, the release subtitle and release dates', async () => {
+    answer = response([
+      {
+        ...shelf(
+          'coming_soon',
+          [pick('past', { releaseDate: '2000-01-02' }), pick('future', { releaseDate: '2099-03-04' })],
+          'coming_soon',
+          'Upcoming from your authors',
+        ),
+        sources: ['audible'],
+      },
+    ])
+    const page = render()
+    await flushPromises()
+    const releases = page.get('[data-discover-shelf="coming_soon"]')
+    expect(releases.get('h2').text()).toContain('Upcoming from your authors')
+    expect(releases.text()).toContain('New and recent audiobooks from authors you love')
+    expect(releases.text()).toContain('Released Jan 2, 2000')
+    expect(releases.text()).toContain('Out Mar 4, 2099')
   })
 })

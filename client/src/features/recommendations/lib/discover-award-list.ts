@@ -11,8 +11,3 @@ export function sortAwardMentions(awards: readonly DiscoverAwardMention[]): Disc
 function rank({ result }: DiscoverAwardMention): number {
   return result === 'winner' ? 0 : 1
 }
-
-/** "Hugo" for "Hugo Award", for medals shown side by side. A possessive keeps its noun: "Women's Prize". */
-export function briefAwardName(title: string): string {
-  return title.replace(/(?::| for ).*$/, '').replace(/(?<!['\u2019]s) (?:Award|Prize)$/, '')
-}

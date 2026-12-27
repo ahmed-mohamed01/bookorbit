@@ -16,11 +16,16 @@ import { LibraryModule } from '../library/library.module';
 import { LibraryService } from '../library/library.service';
 import { GoodreadsProvider } from '../metadata-fetch/providers/goodreads/goodreads.provider';
 import { HardcoverClient } from '../metadata-fetch/providers/hardcover/hardcover.client';
+import { AudibleDiscoveryService } from '../metadata-fetch/audible-discovery.service';
+import { MonitoredModule } from '../monitored/monitored.module';
+import { MonitoredService } from '../monitored/monitored.service';
 import { MetadataFetchModule } from '../metadata-fetch/metadata-fetch.module';
 import { MetadataFetchService } from '../metadata-fetch/metadata-fetch.service';
 import { MetadataHttpProviderService } from '../metadata-http-provider/metadata-http-provider.service';
 import { MetadataPreferencesService } from '../metadata-preferences/metadata-preferences.service';
 import { ProviderConfigService } from '../metadata-preferences/provider-config.service';
+import { UserModule } from '../user/user.module';
+import { UserService } from '../user/user.service';
 import { AwardRefreshService } from './awards/award-refresh.service';
 import { DiscoverBuilderService } from './discover-builder.service';
 import { DiscoverOwnershipService } from './discover-ownership.service';
@@ -29,7 +34,11 @@ import { DiscoverStoreRepository } from './discover-store.repository';
 import { DiscoverTitlesService } from './discover-titles.service';
 import { RecommendationsModule } from './discover.module';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
+import { ComingSoonService } from './releases/coming-soon.service';
 import { AudibleSimilarClient } from './providers/audible-similar.client';
+
+@Module({ providers: [{ provide: UserService, useValue: { findByIdWithPermissions: vi.fn() } }], exports: [UserService] })
+class StubUserModule {}
 
 @Module({ providers: [AchievementEventsService], exports: [AchievementEventsService] })
 class StubAchievementModule {}
@@ -45,10 +54,14 @@ class StubLibraryModule {}
     { provide: MetadataFetchService, useValue: { search: vi.fn() } },
     { provide: GoodreadsProvider, useValue: {} },
     { provide: HardcoverClient, useValue: {} },
+    { provide: AudibleDiscoveryService, useValue: {} },
   ],
-  exports: [MetadataFetchService, GoodreadsProvider, HardcoverClient],
+  exports: [MetadataFetchService, GoodreadsProvider, HardcoverClient, AudibleDiscoveryService],
 })
 class StubMetadataFetchModule {}
+
+@Module({ providers: [{ provide: MonitoredService, useValue: {} }], exports: [MonitoredService] })
+class StubMonitoredModule {}
 
 describe('RecommendationsModule', () => {
   it('boots with a stub DB and wires the persistent cache into the title service', async () => {
@@ -61,10 +74,14 @@ describe('RecommendationsModule', () => {
       .useModule(StubAchievementModule)
       .overrideModule(BookRequestModule)
       .useModule(StubBookRequestModule)
+      .overrideModule(UserModule)
+      .useModule(StubUserModule)
       .overrideModule(LibraryModule)
       .useModule(StubLibraryModule)
       .overrideModule(MetadataFetchModule)
       .useModule(StubMetadataFetchModule)
+      .overrideModule(MonitoredModule)
+      .useModule(StubMonitoredModule)
       .overrideProvider(DB)
       .useValue({ execute, transaction })
       .compile();
@@ -74,6 +91,7 @@ describe('RecommendationsModule', () => {
       vi.spyOn(module.get(MetadataPreferencesService), 'onApplicationBootstrap').mockResolvedValue(undefined);
       vi.spyOn(module.get(AiConnectionService), 'onApplicationBootstrap').mockResolvedValue(undefined);
       await module.init();
+      expect(module.get(ComingSoonService)).toBeInstanceOf(ComingSoonService);
       expect(module.get(DiscoverOpinionsService)).toBeInstanceOf(DiscoverOpinionsService);
       expect(module.get(DiscoverBuilderService)).toBeInstanceOf(DiscoverBuilderService);
       expect(module.get(DiscoverRefreshService)).toBeInstanceOf(DiscoverRefreshService);
@@ -90,10 +108,19 @@ describe('RecommendationsModule', () => {
         'discover_award_years',
         'discover_lists',
         'discover_list_budget',
+        'discover_reddit_reads',
+        'discover_tier_import',
+        'discover_tier_series',
+        'discover_tier_ratings',
         'discover_exposures',
         'discover_likes',
+        'discover_latest_seen',
+        'discover_latest_state',
+        'discover_latest_opens',
+        'discover_saved_books',
+        'discover_saved_lists',
       ]);
-      expect(statements.slice(2).filter(({ sql }) => sql.startsWith('CREATE TABLE IF NOT EXISTS'))).toHaveLength(10);
+      expect(statements.slice(2).filter(({ sql }) => sql.startsWith('CREATE TABLE IF NOT EXISTS'))).toHaveLength(19);
 
       const cached = vi.spyOn(module.get(DiscoverStoreRepository), 'get').mockResolvedValue([]);
       const fetch = vi.spyOn(module.get(AudibleSimilarClient), 'similar').mockRejectedValue(new Error('Unexpected provider request'));
