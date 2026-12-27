@@ -136,7 +136,7 @@ describe('Discover route activity', () => {
   it('discards a pending feed search when Show all opens a list before 300 ms', async () => {
     vi.useFakeTimers()
     const { page, router } = await render('/discover?view=lists&group=web')
-    const showAll = page.get('[data-discover-show-all]').attributes('href')
+    const showAll = page.get('[data-discover-show-all]').attributes('href') ?? ''
     await page.get('input[type="search"]').setValue('Book')
     await router.push(showAll)
     const location = router.currentRoute.value.fullPath
