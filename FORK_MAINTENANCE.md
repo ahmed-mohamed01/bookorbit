@@ -1275,38 +1275,39 @@ book-move and scanner paths the slot and flag cascade together.
 The After column measures the working tree with `git diff -w --numstat upstream/main`.
 Before counts are from the previous entries.
 
-| File                                                                              |     Before |      After | Hook                                                                                          |
-| --------------------------------------------------------------------------------- | ---------: | ---------: | --------------------------------------------------------------------------------------------- |
-| `packages/types/src/index.ts`                                                     |       15/3 |       17/0 | Re-exports the fork recommendations contract.                                                 |
-| `packages/types/src/app-info.ts`                                                  |       2/16 |        9/0 | Advertises `recommendations` in `SERVER_FEATURES`.                                            |
-| `server/src/app.module.ts`                                                        |       22/0 |       24/0 | Imports and registers `RecommendationsModule`.                                                |
-| `client/src/features/recommendations/`                                            | Fork-owned | Fork-owned | Owns the Discover feed, lists, archive and reader actions.                                    |
-| `server/src/modules/recommendations/discover.service.ts`                          | Fork-owned | Fork-owned | Applies reader filters, annotates picks and schedules faster rebuilds after feedback.         |
-| `server/src/modules/recommendations/pipeline/`                                    | Fork-owned | Fork-owned | Selects continuations and taste evidence and scores list and comparison votes.                |
-| `server/src/modules/monitored/`                                                   | Fork-owned | Fork-owned | Exposes a batched Watchlist check for audiobook releases.                                     |
-| `server/src/modules/recommendations/tiers/` and `schema/`                         | Fork-owned | Fork-owned | Validates and replaces tier ratings and excludes owned series.                                |
-| `server/src/modules/recommendations/threads/` and `schema/`                       | Fork-owned | Fork-owned | Builds Reddit rows and club picks under the monthly read quota.                               |
-| `server/.env.example`                                                             |       22/0 |       24/0 | Documents the tier CSV directory and Reddit quota.                                            |
-| `server/src/modules/recommendations/web/`                                         | Fork-owned | Fork-owned | Finds web lists, guards and remembers pages, and preserves saved lists after lookup failures. |
-| `server/src/modules/recommendations/latest/`                                      | Fork-owned | Fork-owned | Ranks list cards with stored affinity and serves consensus and club cards.                    |
-| `server/src/modules/recommendations/lists/`                                       | Fork-owned | Fork-owned | Budgets Goodreads requests and preserves club snapshots.                                      |
-| `server/src/modules/recommendations/reader-state/`                                | Fork-owned | Fork-owned | Mirrors saves and dismissals and registers optional cleanup.                                  |
-| `server/src/modules/discover/discover.repository.ts`                              |        0/0 |       14/4 | Four optional cleanup calls inside the save, unsave, hide and unhide transactions.            |
-| `packages/types/src/recommendations.ts`                                           | Fork-owned | Fork-owned | Defines recommendation responses, including sources, overlap markers and tier reasons.        |
-| `server/src/modules/recommendations/dto/discover-latest.dto.ts`                   | Fork-owned | Fork-owned | Validates card IDs for opening, saving and unsaving.                                          |
-| `scripts/e2e/fork-suites.mjs`                                                     | Fork-owned | Fork-owned | Registers the recommendations suites.                                                         |
-| `scripts/e2e/suite-registry.mjs`                                                  |     28/112 |       30/0 | Loads fork suites through the registry.                                                       |
-| `server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json` | Fork-owned | Fork-owned | Records the fork recommendation routes.                                                       |
-| `client/src/router/fork-routes.ts`                                                | Fork-owned | Fork-owned | Registers the Discover feed, archive and full list routes.                                    |
-| `client/src/router/index.ts`                                                      |            |       19/1 | Moves upstream Discover to `/beyond-your-library`.                                            |
-| `client/src/composables/useSidebarNav.ts`                                         |       28/1 |      37/11 | Links Discover to the recommendations routes.                                                 |
-| `client/src/locales/en.json`                                                      |   3549/111 |   3563/111 | Supplies Discover toolbar, card, list, score and opinion messages.                            |
-| `client/src/features/book/components/BookCardHoverPanel.vue`                      |        0/0 |        5/1 | Accepts an absent or disabled primary action and an actions slot.                             |
-| `packages/types/src/ai.ts`                                                        |       16/1 |       16/1 | Registers `discover-opinions` as a per-reader fast-slot request.                              |
-| `client/src/features/ai/lib/ai-settings-ui.ts`                                    |        3/1 |        3/1 | Uses the existing feature icon for `discover-opinions`.                                       |
-| `server/src/modules/ai/ai.setup-flow.test.ts`                                     |        1/1 |        1/1 | Includes book opinion summaries in the setup expectations.                                    |
-| `client/src/composables/__tests__/useSidebarNav.spec.ts`                          |       54/2 |       75/8 | Covers placement, custom layouts and active Discover routes.                                  |
-| `client/src/router/__tests__/route-meta-title.spec.ts`                            |        0/0 |       14/0 | Checks the route title rows.                                                                  |
+| File                                                                              |     Before |      After | Hook                                                                                              |
+| --------------------------------------------------------------------------------- | ---------: | ---------: | ------------------------------------------------------------------------------------------------- |
+| `packages/types/src/index.ts`                                                     |       15/3 |       17/0 | Re-exports the fork recommendations contract.                                                     |
+| `packages/types/src/app-info.ts`                                                  |       2/16 |        9/0 | Advertises `recommendations` in `SERVER_FEATURES`.                                                |
+| `server/src/app.module.ts`                                                        |       22/0 |       24/0 | Imports and registers `RecommendationsModule`.                                                    |
+| `client/src/features/recommendations/`                                            | Fork-owned | Fork-owned | Owns the Discover feed, lists, archive and reader actions.                                        |
+| `server/src/modules/recommendations/discover.service.ts`                          | Fork-owned | Fork-owned | Applies reader filters, annotates picks and schedules faster rebuilds after feedback.             |
+| `server/src/modules/recommendations/pipeline/`                                    | Fork-owned | Fork-owned | Selects continuations and taste evidence and scores list and comparison votes.                    |
+| `server/src/modules/monitored/`                                                   | Fork-owned | Fork-owned | Exposes a batched Watchlist check for audiobook releases.                                         |
+| `server/src/modules/recommendations/tiers/` and `schema/`                         | Fork-owned | Fork-owned | Validates and replaces tier ratings and excludes owned series.                                    |
+| `server/src/modules/recommendations/threads/` and `schema/`                       | Fork-owned | Fork-owned | Builds Reddit rows and club picks under the monthly read quota.                                   |
+| `server/.env.example`                                                             |       22/0 |       24/0 | Documents the tier CSV directory and Reddit quota.                                                |
+| `server/src/modules/recommendations/web/`                                         | Fork-owned | Fork-owned | Finds web lists, guards and remembers pages, and preserves saved lists after lookup failures.     |
+| `server/src/modules/recommendations/latest/`                                      | Fork-owned | Fork-owned | Ranks list cards with stored affinity and serves consensus and club cards.                        |
+| `server/src/modules/recommendations/lists/`                                       | Fork-owned | Fork-owned | Budgets Goodreads requests and preserves club snapshots.                                          |
+| `server/src/modules/recommendations/reader-state/`                                | Fork-owned | Fork-owned | Mirrors saves and dismissals and registers optional cleanup.                                      |
+| `server/src/modules/discover/discover.repository.ts`                              |        0/0 |       14/4 | Four optional cleanup calls inside the save, unsave, hide and unhide transactions.                |
+| `server/src/common/library-scope/library-scope-guard.test.ts`                     |        1/0 |        3/0 | Names the daily web list search as a read of library grants made for many readers, not a request. |
+| `packages/types/src/recommendations.ts`                                           | Fork-owned | Fork-owned | Defines recommendation responses, including sources, overlap markers and tier reasons.            |
+| `server/src/modules/recommendations/dto/discover-latest.dto.ts`                   | Fork-owned | Fork-owned | Validates card IDs for opening, saving and unsaving.                                              |
+| `scripts/e2e/fork-suites.mjs`                                                     | Fork-owned | Fork-owned | Registers the recommendations suites.                                                             |
+| `scripts/e2e/suite-registry.mjs`                                                  |     28/112 |       30/0 | Loads fork suites through the registry.                                                           |
+| `server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json` | Fork-owned | Fork-owned | Records the fork recommendation routes.                                                           |
+| `client/src/router/fork-routes.ts`                                                | Fork-owned | Fork-owned | Registers the Discover feed, archive and full list routes.                                        |
+| `client/src/router/index.ts`                                                      |            |       19/1 | Moves upstream Discover to `/beyond-your-library`.                                                |
+| `client/src/composables/useSidebarNav.ts`                                         |       28/1 |      37/11 | Links Discover to the recommendations routes.                                                     |
+| `client/src/locales/en.json`                                                      |   3549/111 |   3563/111 | Supplies Discover toolbar, card, list, score and opinion messages.                                |
+| `client/src/features/book/components/BookCardHoverPanel.vue`                      |        0/0 |        5/1 | Accepts an absent or disabled primary action and an actions slot.                                 |
+| `packages/types/src/ai.ts`                                                        |       16/1 |       16/1 | Registers `discover-opinions` as a per-reader fast-slot request.                                  |
+| `client/src/features/ai/lib/ai-settings-ui.ts`                                    |        3/1 |        3/1 | Uses the existing feature icon for `discover-opinions`.                                           |
+| `server/src/modules/ai/ai.setup-flow.test.ts`                                     |        1/1 |        1/1 | Includes book opinion summaries in the setup expectations.                                        |
+| `client/src/composables/__tests__/useSidebarNav.spec.ts`                          |       54/2 |       75/8 | Covers placement, custom layouts and active Discover routes.                                      |
+| `client/src/router/__tests__/route-meta-title.spec.ts`                            |        0/0 |       14/0 | Checks the route title rows.                                                                      |
 
 The API, Audible lookups, cache, filtering, scoring, per-user build, refresh scheduler, ownership
 annotation, awards, curated lists, learning, rating strip, preview and table bootstrap live in fork-owned files. Discover

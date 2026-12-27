@@ -20,6 +20,8 @@ const ALLOWED: Record<string, string> = {
   'modules/book-merge/book-merge.repository.ts': 'fan-out: which readers a merge affects',
   'modules/edition-sync/edition-sync.repository.ts': 'fan-out: which users want an edition synced',
   'modules/achievement/achievement.repository.ts': 'account-level achievement evaluation, which runs for the account, not a request',
+  'modules/recommendations/discover-store.repository.ts':
+    'the daily web list search, which runs for many readers and keeps each to their own libraries',
   'scripts/seed-apple-source-stats.ts': 'development seed script',
 };
 
