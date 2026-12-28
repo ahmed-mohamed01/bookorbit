@@ -27,7 +27,7 @@ import { CoverThumbnailBackfillService } from './cover-thumbnail-backfill.servic
 
 export const COVER_THUMBNAIL_BACKFILL_FAILED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
-const SUBJECT: JobSubject = { label: null, byline: null, url: '/settings/fork', image: null };
+const SUBJECT: JobSubject = { label: null, byline: null, url: '/settings/fork/general', image: null };
 const NO_COUNTS: JobCounts = { queue: 0, needsYou: 0, failed: 0, running: 0, queued: 0, paused: 0 };
 const NATIVE_ID = /^run-[0-9]{1,16}$/;
 

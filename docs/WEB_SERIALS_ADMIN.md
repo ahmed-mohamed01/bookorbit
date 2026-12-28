@@ -135,7 +135,7 @@ novel-sources refuses to start without `NOVEL_SOURCES_TOKEN`. Other optional var
 
 ## 2. Connect the engines in BookOrbit
 
-Open **Settings > Server > Manga & Light Novels**. You need the **Manage app settings** permission (`ManageAppSettings`) to see it. Changes are applied with **Save changes** at the bottom.
+Open **Settings > Fork settings > Manga & Light Novels**. You need the **Manage app settings** permission (`ManageAppSettings`) to see it. Changes are applied with **Save changes** at the bottom.
 
 ### Manga: Suwayomi
 

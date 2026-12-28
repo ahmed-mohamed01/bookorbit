@@ -8,7 +8,7 @@ import { AUDIO_CONVERT_BITRATES, type AudioConvertBitrate, type AudioConvertCode
 
 import { Button } from '@/components/ui/button'
 import { channelsFromValue, channelsToValue, FALLBACK_ENCODER_OPTIONS, type ChannelsValue } from '../lib/audio-convert'
-import AudioConvertSegmented from './AudioConvertSegmented.vue'
+import SettingsSegmented from '@/features/settings/fork/SettingsSegmented.vue'
 
 const props = defineProps<{
   open: boolean
@@ -120,12 +120,7 @@ function handleCancel(): void {
         <DialogDescription class="mt-1.5 text-sm leading-relaxed text-muted-foreground">{{ description }}</DialogDescription>
 
         <p class="mt-4 mb-1.5 text-xs font-medium text-muted-foreground">{{ t('audioConvert.confirm.audio') }}</p>
-        <AudioConvertSegmented
-          :model-value="codec"
-          :options="codecOptions"
-          :label="t('audioConvert.confirm.audio')"
-          @update:model-value="handleCodec"
-        />
+        <SettingsSegmented :model-value="codec" :options="codecOptions" :label="t('audioConvert.confirm.audio')" @update:model-value="handleCodec" />
         <p class="mt-1.5 min-h-8 text-xs text-muted-foreground">{{ codecHint }}</p>
 
         <div class="mt-2 flex flex-wrap gap-4" :class="{ 'opacity-50': encoderDisabled }">

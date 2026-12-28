@@ -30,6 +30,11 @@ function navRouteNames(): string[] {
   )
 }
 
+function forkPages(context: SettingsNavContext): string[] {
+  const items = visibleSettingsNav(context).flatMap((group) => group.items)
+  return items.find((item) => item.id === 'fork-settings')?.children?.map((child) => child.id) ?? []
+}
+
 describe('settings navigation model', () => {
   it('points every rail destination at a real route', () => {
     const routeNames = new Set(settingsRouteNames())
@@ -54,12 +59,21 @@ describe('settings navigation model', () => {
     expect(findSettingsNavItem('settings-storygraph')?.item.icon).toBe(LibraryBig)
   })
 
-  it('places monitored settings immediately above requests', () => {
+  it('opens the server group with the fork settings, one page per feature', () => {
     const serverItems = SETTINGS_NAV.find((group) => group.id === 'server')?.items.map((item) => item.id)
-    const requestsIndex = serverItems?.indexOf('requests') ?? -1
 
-    expect(requestsIndex).toBeGreaterThan(0)
-    expect(serverItems?.[requestsIndex - 1]).toBe('monitored')
+    expect(serverItems?.[0]).toBe('fork-settings')
+    expect(findSettingsNavItem('settings-fork')?.item.id).toBe('edition-sync')
+    expect(forkPages(SUPERUSER)).toEqual([
+      'fork-general',
+      'audiobookshelf',
+      'edition-sync',
+      'fork-story-guide',
+      'audio-conversion',
+      'monitored',
+      'web-serials',
+      'lectern',
+    ])
   })
 })
 
@@ -116,26 +130,14 @@ describe('visibleSettingsNav', () => {
     expect(metadataChildren).not.toContain('metadata-providers')
   })
 
-  it('shows fork settings to edition sync users and settings admins only', () => {
-    const accountsIds = (context: SettingsNavContext) =>
-      visibleSettingsNav(context)
-        .find((group) => group.id === 'accounts')
-        ?.items.map((item) => item.id) ?? []
-
-    expect(accountsIds(NOBODY)).not.toContain('fork-settings')
-    expect(accountsIds({ ...NOBODY, permissions: [Permission.EditionSync] })).toContain('fork-settings')
-    expect(accountsIds({ ...NOBODY, permissions: [Permission.ManageAppSettings] })).toContain('fork-settings')
-    expect(accountsIds(SUPERUSER)).toContain('fork-settings')
-  })
-
-  it('shows the fork settings page in the server group to everyone', () => {
-    const serverIds = (context: SettingsNavContext) =>
-      visibleSettingsNav(context)
-        .find((group) => group.id === 'server')
-        ?.items.map((item) => item.id) ?? []
-
-    expect(serverIds(NOBODY)).toEqual(['fork-admin-settings'])
-    expect(serverIds(SUPERUSER)).toContain('fork-admin-settings')
+  it('shows a reader only the fork pages that hold settings of their own', () => {
+    expect(forkPages(NOBODY)).toEqual(['lectern'])
+    expect(forkPages({ ...NOBODY, permissions: [Permission.AudiobookshelfSync, Permission.EditionSync] })).toEqual([
+      'audiobookshelf',
+      'edition-sync',
+      'lectern',
+    ])
+    expect(forkPages({ ...NOBODY, permissions: [Permission.ManageAppSettings] })).not.toContain('audiobookshelf')
   })
 
   it('drops a grouping row once every child behind it is hidden', () => {

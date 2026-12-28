@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   fetchSettings: vi.fn<() => Promise<EditionSyncAdminSettings>>(),
   start: vi.fn<() => Promise<EditionSyncAdminStatus>>(),
   stop: vi.fn<() => Promise<EditionSyncAdminStatus>>(),
+  clear: vi.fn<() => Promise<{ deleted: number; freedBytes: number }>>(),
+  toastSuccess: vi.fn<(message: string) => void>(),
   toastError: vi.fn<(message: string) => void>(),
 }))
 
@@ -18,10 +20,11 @@ vi.mock('../../api/edition-sync.api', () => ({
   updateEditionSyncAdminSettings: vi.fn<() => Promise<EditionSyncAdminSettings>>(),
   startEditionSyncRun: mocks.start,
   stopEditionSyncRun: mocks.stop,
-  clearUnusedEditionSyncData: vi.fn<() => Promise<{ deleted: number; freedBytes: number }>>(),
+  clearUnusedEditionSyncData: mocks.clear,
 }))
-vi.mock('vue-sonner', () => ({ toast: { success: vi.fn<(message: string) => void>(), error: mocks.toastError } }))
+vi.mock('vue-sonner', () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError } }))
 
+import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import EditionSyncIndexingCard from '../EditionSyncIndexingCard.vue'
 import { EDITION_SYNC_ADMIN_KEY, useEditionSyncAdmin } from '../../composables/useEditionSyncAdmin'
 
@@ -74,12 +77,12 @@ describe('EditionSyncIndexingCard', () => {
     expect(mocks.stop).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the online worker with its version in muted text', async () => {
+  it('shows the online worker with its version and a green check', async () => {
     const wrapper = await mountCard(adminStatus())
     const worker = wrapper.get('[data-testid="edition-sync-indexing-worker"]')
     expect(worker.text()).toBe('Worker online · 1.4.0')
     expect(worker.classes()).toContain('text-muted-foreground')
-    expect(worker.find('svg').exists()).toBe(false)
+    expect(worker.get('svg').classes()).toContain('text-success')
   })
 
   it('shows an online worker without a version as plain text', async () => {
@@ -94,7 +97,7 @@ describe('EditionSyncIndexingCard', () => {
       backlogEstimate: { books: 12, hoursAtRecentRate: 3.5 },
     })
     const wrapper = await mountCard(status)
-    expect(wrapper.get('[data-testid="edition-sync-indexing-body"]').text()).toMatch(/^Nothing is running\. The next scheduled run starts .+\.$/)
+    expect(wrapper.find('[data-testid="edition-sync-indexing-body"]').exists()).toBe(false)
     expect(summary(wrapper, 'queue')).toBe('12 books · about 3.5 h')
     expect(summary(wrapper, 'nextRun')).not.toBe('No run is scheduled')
     const run = wrapper.get('[data-testid="edition-sync-indexing-run"]')
@@ -106,7 +109,6 @@ describe('EditionSyncIndexingCard', () => {
 
   it('says no run is scheduled without a cron, and counts the queue without a rate', async () => {
     const wrapper = await mountCard(adminStatus({ backlogEstimate: { books: 1, hoursAtRecentRate: null } }), { ...SETTINGS, cronExpression: null })
-    expect(wrapper.get('[data-testid="edition-sync-indexing-body"]').text()).toBe('Nothing is running. No run is scheduled.')
     expect(summary(wrapper, 'nextRun')).toBe('No run is scheduled')
     expect(summary(wrapper, 'queue')).toBe('1 book')
   })
@@ -147,6 +149,20 @@ describe('EditionSyncIndexingCard', () => {
 
     wrapper = await mountCard(adminStatus())
     expect(summary(wrapper, 'lastRun')).toBe('None yet')
+  })
+
+  it('shows the unused timing files and clears them after a confirmation', async () => {
+    mocks.clear.mockResolvedValue({ deleted: 1, freedBytes: 100 })
+    const wrapper = await mountCard(adminStatus())
+    expect(wrapper.get('[data-testid="edition-sync-admin-unused"]').text()).toMatch(/^1 unused timing file,/)
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Clear unused')!
+      .trigger('click')
+    expect(mocks.clear).not.toHaveBeenCalled()
+    wrapper.getComponent(ConfirmDialog).vm.$emit('confirm')
+    await flushPromises()
+    expect(mocks.toastSuccess.mock.calls[0]![0]).toMatch(/^Removed 1 timing file,/)
   })
 
   it('shows the load failure when the status cannot be read', async () => {

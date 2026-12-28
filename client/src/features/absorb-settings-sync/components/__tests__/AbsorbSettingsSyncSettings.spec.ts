@@ -147,11 +147,16 @@ describe('AbsorbSettingsSyncSettings', () => {
     expect(wrapper.find('[data-testid="absorb-settings-sync-purge-all"]').exists()).toBe(false)
   })
 
-  it('saves the switch as soon as it is flipped', async () => {
+  it('saves the switch with Save', async () => {
     mocks.update.mockResolvedValue({ ...WITH_USERS, enabled: false })
     const wrapper = await mountSection()
 
     await wrapper.get('[data-testid="absorb-settings-sync-toggle"]').trigger('click')
+    expect(mocks.update).not.toHaveBeenCalled()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Save Lectern')!
+      .trigger('click')
     await flushPromises()
 
     expect(mocks.update).toHaveBeenCalledWith({ enabled: false })

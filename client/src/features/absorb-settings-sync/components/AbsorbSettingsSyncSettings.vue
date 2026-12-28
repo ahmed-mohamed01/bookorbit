@@ -1,14 +1,18 @@
 <script setup lang="ts">
-// Fork: Settings › Fork settings › Lectern settings sync. Admin only.
+// Fork: Settings › Fork settings › Lectern, for someone who runs the server.
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import { Loader2, Trash2 } from '@lucide/vue'
+import { Server, Smartphone, Tablet, Trash2 } from '@lucide/vue'
 import type { AbsorbSettingsSyncUser } from '@bookorbit/types'
 
 import { Button } from '@/components/ui/button'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
+import SettingsForm from '@/features/settings/fork/SettingsForm.vue'
+import SettingsLoadState from '@/features/settings/fork/SettingsLoadState.vue'
+import SettingsStrip from '@/features/settings/fork/SettingsStrip.vue'
+import { useSettingsDraft } from '@/features/settings/fork/useSettingsDraft'
 import { useAuth } from '@/features/auth/composables/useAuth'
 import { formatRelativeTimeFromNow } from '@/i18n/formatters'
 import { formatBytes } from '@/lib/formatting'
@@ -20,13 +24,24 @@ const { user: currentUser } = useAuth()
 const { state, mine, loading, loadFailed, acting, load, setEnabled, purgeUser, purgeAll } = useAbsorbSettingsSync()
 const { copies: myCopies, status: myCopiesStatus, busy: myCopiesBusy, load: loadMyCopies } = mine
 
+const { draft, unsaved, reset } = useSettingsDraft(() => state.value && { enabled: state.value.enabled })
+const saving = ref(false)
+
 const userToPurge = ref<AbsorbSettingsSyncUser | null>(null)
 const confirmingPurgeAll = ref(false)
 
 onMounted(() => void load())
 
-async function handleToggle(enabled: boolean): Promise<void> {
-  if (!(await setEnabled(enabled))) toast.error(t('absorbSettingsSync.toast.saveFailed'))
+async function save(): Promise<void> {
+  if (!draft.value) return
+  saving.value = true
+  if (await setEnabled(draft.value.enabled)) toast.success(t('forkSettings.saved'))
+  else toast.error(t('absorbSettingsSync.toast.saveFailed'))
+  saving.value = false
+}
+
+function nameOf(user: AbsorbSettingsSyncUser): string {
+  return user.name || user.username
 }
 
 function askPurgeUser(user: AbsorbSettingsSyncUser): void {
@@ -61,46 +76,67 @@ async function handlePurgeAll(): Promise<void> {
 </script>
 
 <template>
-  <section class="space-y-3" aria-labelledby="fork-absorb-settings-sync" data-testid="absorb-settings-sync">
-    <h3 id="fork-absorb-settings-sync" class="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
-      {{ t('absorbSettingsSync.heading') }}
-    </h3>
-
-    <p v-if="state && loadFailed" class="text-xs text-destructive" role="alert" data-testid="absorb-settings-sync-stale">
-      {{ t('absorbSettingsSync.staleFailed') }}
-    </p>
-
-    <div v-if="loading" class="flex justify-center py-4">
-      <Loader2 class="size-5 animate-spin text-muted-foreground" aria-hidden="true" />
-    </div>
-
-    <p v-else-if="!state" class="text-sm text-destructive" role="alert">{{ t('absorbSettingsSync.loadFailed') }}</p>
-
-    <div v-else class="divide-y divide-border rounded-lg border border-border bg-card shadow-xs">
-      <div class="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <div class="min-w-0">
-          <p id="absorb-settings-sync-label" class="text-sm">{{ t('absorbSettingsSync.enable.title') }}</p>
-          <p id="absorb-settings-sync-help" class="mt-0.5 text-xs text-muted-foreground">{{ t('absorbSettingsSync.enable.help') }}</p>
+  <div v-if="draft && state" class="space-y-6" data-testid="absorb-settings-sync">
+    <SettingsForm :unsaved="unsaved" :name="t('forkSettings.lectern.title')" :saving="saving" @save="save" @discard="reset">
+      <section aria-labelledby="absorb-settings-sync-title">
+        <SettingsStrip title-id="absorb-settings-sync-title" :title="t('absorbSettingsSync.heading')">
+          <ToggleSwitch
+            v-model="draft.enabled"
+            :aria-label="t('absorbSettingsSync.enable.title')"
+            aria-describedby="absorb-settings-sync-help"
+            data-testid="absorb-settings-sync-toggle"
+          />
+        </SettingsStrip>
+        <div class="flex flex-col gap-x-6 gap-y-3 px-4 py-4 md:px-6 @min-[40rem]:flex-row @min-[40rem]:items-center">
+          <div
+            class="flex shrink-0 items-center gap-2.5 self-start rounded-md bg-background px-3.5 py-2.5 transition-colors @min-[40rem]:self-auto"
+            :class="draft.enabled ? 'text-primary' : 'text-muted-foreground'"
+            aria-hidden="true"
+          >
+            <Smartphone :size="20" />
+            <span class="w-7 border-t-2 border-dotted border-current" />
+            <Server :size="20" />
+            <span class="w-7 border-t-2 border-dotted border-current" />
+            <Tablet :size="20" />
+          </div>
+          <p id="absorb-settings-sync-help" class="settings-prose text-xs text-muted-foreground">{{ t('absorbSettingsSync.enable.help') }}</p>
         </div>
-        <ToggleSwitch
-          :model-value="state.enabled"
-          :disabled="acting"
-          aria-labelledby="absorb-settings-sync-label"
-          aria-describedby="absorb-settings-sync-help"
-          data-testid="absorb-settings-sync-toggle"
-          @update:model-value="handleToggle"
-        />
-      </div>
+      </section>
+    </SettingsForm>
 
-      <p v-if="state.users.length === 0" class="px-4 py-3.5 text-xs text-muted-foreground" data-testid="absorb-settings-sync-empty">
+    <section aria-labelledby="absorb-settings-stored-title" class="@container overflow-clip rounded-lg border border-border bg-card shadow-xs">
+      <SettingsStrip class="border-t-0" title-id="absorb-settings-stored-title" :title="t('absorbSettingsSync.stored')">
+        <Button
+          v-if="state.users.length"
+          size="sm"
+          variant="ghost"
+          type="button"
+          class="-my-1 -me-2 text-destructive hover:text-destructive"
+          :disabled="acting"
+          data-testid="absorb-settings-sync-purge-all"
+          @click="askPurgeAll"
+        >
+          <Trash2 class="size-3.5" aria-hidden="true" />
+          {{ t('absorbSettingsSync.purgeAll') }}
+        </Button>
+      </SettingsStrip>
+
+      <p v-if="loadFailed" class="px-4 pt-3 text-xs text-destructive md:px-6" role="alert" data-testid="absorb-settings-sync-stale">
+        {{ t('absorbSettingsSync.staleFailed') }}
+      </p>
+      <p v-if="state.users.length === 0" class="px-4 py-8 text-center text-sm text-muted-foreground md:px-6" data-testid="absorb-settings-sync-empty">
         {{ t('absorbSettingsSync.empty') }}
       </p>
-
-      <template v-else>
+      <div v-else class="divide-y divide-border">
         <template v-for="user in state.users" :key="user.userId">
-          <div class="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4" data-testid="absorb-settings-sync-user">
-            <div class="min-w-0">
-              <p class="truncate text-sm">{{ user.name || user.username }}</p>
+          <div class="flex items-center gap-3.5 px-4 py-3 md:px-6" data-testid="absorb-settings-sync-user">
+            <span
+              class="grid size-8 shrink-0 place-items-center rounded-full bg-primary/15 text-[13px] font-semibold text-primary uppercase"
+              aria-hidden="true"
+              >{{ nameOf(user).charAt(0) }}</span
+            >
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-medium">{{ nameOf(user) }}</p>
               <p class="mt-0.5 text-xs text-muted-foreground">
                 {{
                   t('absorbSettingsSync.userMeta', {
@@ -123,7 +159,7 @@ async function handlePurgeAll(): Promise<void> {
               size="sm"
               variant="outline"
               type="button"
-              class="shrink-0 self-start sm:self-center"
+              class="shrink-0"
               :disabled="acting"
               data-testid="absorb-settings-sync-purge-user"
               @click="askPurgeUser(user)"
@@ -133,27 +169,20 @@ async function handlePurgeAll(): Promise<void> {
             </Button>
           </div>
           <template v-if="user.userId === currentUser?.id">
-            <div v-if="myCopiesStatus === 'failed'" class="flex flex-wrap items-center gap-3 px-4 py-3" role="alert">
+            <div v-if="myCopiesStatus === 'failed'" class="flex flex-wrap items-center gap-3 px-4 py-3 md:px-6" role="alert">
               <p class="text-sm text-destructive">{{ t('absorbSettingsSync.mine.loadFailed') }}</p>
               <Button size="sm" variant="outline" type="button" :disabled="myCopiesBusy" @click="loadMyCopies">{{ t('common.retry') }}</Button>
             </div>
-            <StoredCopyList v-else-if="myCopiesStatus === 'ready' && myCopies.length > 0" :copies="myCopies" :reload="load" class="sm:ps-4" />
+            <StoredCopyList v-else-if="myCopiesStatus === 'ready' && myCopies.length > 0" :copies="myCopies" :reload="load" class="sm:ps-11.5" />
           </template>
         </template>
-
-        <div class="flex justify-end px-4 py-3">
-          <Button size="sm" variant="outline" type="button" :disabled="acting" data-testid="absorb-settings-sync-purge-all" @click="askPurgeAll">
-            <Trash2 class="size-3.5" aria-hidden="true" />
-            {{ t('absorbSettingsSync.purgeAll') }}
-          </Button>
-        </div>
-      </template>
-    </div>
+      </div>
+    </section>
 
     <ConfirmDialog
       :open="userToPurge !== null"
       :title="t('absorbSettingsSync.purgeUserDialog.title')"
-      :description="t('absorbSettingsSync.purgeUserDialog.description', { name: userToPurge?.name || userToPurge?.username || '' })"
+      :description="t('absorbSettingsSync.purgeUserDialog.description', { name: userToPurge ? nameOf(userToPurge) : '' })"
       :confirm-label="t('absorbSettingsSync.purge')"
       :busy="acting"
       @confirm="handlePurgeUser"
@@ -168,5 +197,6 @@ async function handlePurgeAll(): Promise<void> {
       @confirm="handlePurgeAll"
       @cancel="cancelPurgeAll"
     />
-  </section>
+  </div>
+  <SettingsLoadState v-else :error="loading ? null : t('absorbSettingsSync.loadFailed')" @retry="load" />
 </template>

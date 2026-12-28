@@ -1,10 +1,4 @@
-import {
-  forkLibrarySettingsNav,
-  forkAccountSettingsNav,
-  forkIntegrationSettingsNav,
-  forkMonitoredSettingsNav,
-  forkWebSerialSettingsNav,
-} from './fork-settings-nav'
+import { forkSettingsNav } from './fork-settings-nav'
 import type { Component } from 'vue'
 import {
   Activity,
@@ -402,7 +396,6 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
         keywords: 'file naming pattern template rename folder structure',
         isVisible: anyPermission(Permission.ManageAppSettings),
       },
-      ...forkLibrarySettingsNav,
       {
         id: 'maintenance',
         routeName: 'settings-maintenance',
@@ -462,7 +455,6 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
     labelKey: 'settings.nav.groups.accounts',
     icon: Link2,
     items: [
-      ...forkAccountSettingsNav,
       {
         id: 'hardcover',
         routeName: 'settings-hardcover',
@@ -490,7 +482,6 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
         keywords: 'storygraph shelves progress mirror',
         isVisible: anyPermission(Permission.StorygraphSync),
       },
-      ...forkIntegrationSettingsNav,
     ],
   },
   {
@@ -498,6 +489,7 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
     labelKey: 'settings.nav.groups.server',
     icon: Server,
     items: [
+      forkSettingsNav,
       {
         id: 'users-access',
         routeName: 'settings-admin-users',
@@ -561,7 +553,6 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
         keywords: 'setup overview wiring flow map how it works dock requests metadata ai delivery',
         isVisible: anyPermission(Permission.ManageAppSettings),
       },
-      ...forkMonitoredSettingsNav,
       {
         id: 'requests',
         routeName: 'settings-admin-requests',
@@ -571,7 +562,6 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
         keywords: 'request download client qbittorrent torrent magnet path mapping hardlink',
         isVisible: (context) => context.showBookRequests !== false && anyPermission(Permission.ManageAppSettings)(context),
       },
-      ...forkWebSerialSettingsNav,
       {
         id: 'admin-tts',
         routeName: 'settings-admin-tts',

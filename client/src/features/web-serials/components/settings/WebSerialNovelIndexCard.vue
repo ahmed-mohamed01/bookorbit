@@ -5,13 +5,13 @@ import { DatabaseZap, Loader2, RefreshCw, RotateCcw, TriangleAlert } from '@luci
 import type { WebSerialNovelIndexSource } from '@bookorbit/types'
 import { Button } from '@/components/ui/button'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
+import SettingsStrip from '@/features/settings/fork/SettingsStrip.vue'
 import { formatDateTime, formatNumber, formatRelativeFromNow } from '@/i18n/formatters'
 import { useWebSerialNovelIndex } from '../../composables/useWebSerialNovelIndex'
-import { MAX_INDEX_DAILY_BUDGET, MIN_INDEX_DAILY_BUDGET } from '../../lib/settingsDraft'
 import { useWebSerialSettingsContext } from './settingsContext'
 
 const { t } = useI18n()
-const { draft, indexBudgetInvalid } = useWebSerialSettingsContext()
+const { draft } = useWebSerialSettingsContext()
 const index = useWebSerialNovelIndex()
 const { status, loading, error, busy } = index
 
@@ -28,11 +28,6 @@ const budget = computed(() => status.value?.dailyBudget ?? draft.novel.indexDail
 onMounted(() => {
   void index.load()
 })
-
-function handleBudget(event: Event) {
-  const value = (event.target as HTMLInputElement).valueAsNumber
-  draft.novel.indexDailyBudget = Number.isFinite(value) ? value : 0
-}
 
 function handleFill(source: WebSerialNovelIndexSource) {
   void index.act(source.sourceId, 'fill')
@@ -94,112 +89,82 @@ function entriesLabel(source: WebSerialNovelIndexSource): string {
 </script>
 
 <template>
-  <section class="settings-card" aria-labelledby="web-serials-novel-index-title" data-testid="novel-index-card">
-    <div class="bg-card px-4 py-3.5 md:px-5 md:py-4">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="flex min-w-0 flex-1 basis-72 gap-3">
-          <span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground" aria-hidden="true">
-            <DatabaseZap :size="17" />
-          </span>
-          <div class="min-w-0">
-            <h3 id="web-serials-novel-index-title" class="settings-label">{{ t('webSerials.settings.novelIndex.title') }}</h3>
-            <p class="mt-1 text-xs text-muted-foreground">{{ t('webSerials.settings.novelIndex.subtitle') }}</p>
-          </div>
-        </div>
-        <Button size="sm" variant="outline" :disabled="loading" @click="handleReload">
-          <Loader2 v-if="loading" class="animate-spin" aria-hidden="true" />
-          <RefreshCw v-else :size="14" aria-hidden="true" />
-          {{ t('webSerials.settings.novelIndex.reload') }}
-        </Button>
-      </div>
+  <section
+    class="@container overflow-clip rounded-lg border border-border bg-card shadow-xs"
+    aria-labelledby="web-serials-novel-index-title"
+    data-testid="novel-index-card"
+  >
+    <SettingsStrip class="border-t-0" title-id="web-serials-novel-index-title" :title="t('webSerials.settings.novelIndex.title')">
+      <Button size="sm" variant="ghost" type="button" class="-my-1 -me-2" :disabled="loading" @click="handleReload">
+        <Loader2 v-if="loading" class="animate-spin" aria-hidden="true" />
+        <RefreshCw v-else :size="14" aria-hidden="true" />
+        {{ t('webSerials.settings.novelIndex.reload') }}
+      </Button>
+    </SettingsStrip>
 
-      <div class="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div class="min-w-0">
-          <label for="web-serials-index-budget" class="settings-label block">{{ t('webSerials.settings.novelIndex.budget.label') }}</label>
-          <p id="web-serials-index-budget-hint" class="settings-hint">
-            {{ t('webSerials.settings.novelIndex.budget.hint', { min: MIN_INDEX_DAILY_BUDGET, max: formatNumber(MAX_INDEX_DAILY_BUDGET) }) }}
-          </p>
-        </div>
-        <input
-          id="web-serials-index-budget"
-          type="number"
-          inputmode="numeric"
-          class="input-field w-full shrink-0 sm:w-40"
-          :min="MIN_INDEX_DAILY_BUDGET"
-          :max="MAX_INDEX_DAILY_BUDGET"
-          step="10"
-          :value="draft.novel.indexDailyBudget"
-          :aria-invalid="indexBudgetInvalid"
-          aria-describedby="web-serials-index-budget-hint"
-          @input="handleBudget"
-        />
-      </div>
-
-      <p v-if="error" role="alert" class="mt-3 flex items-center gap-2 text-sm text-destructive">
+    <div class="space-y-3 px-4 py-4 md:px-6">
+      <p class="max-w-[80ch] text-xs text-muted-foreground">{{ t('webSerials.settings.novelIndex.subtitle') }}</p>
+      <p v-if="error" role="alert" class="flex items-center gap-2 text-sm text-destructive">
         <TriangleAlert class="size-4 shrink-0" aria-hidden="true" />
         {{ error }}
       </p>
-      <p v-if="status?.unavailable" class="mt-3 text-xs text-warning">{{ t('webSerials.settings.novelIndex.unavailable') }}</p>
-      <p v-if="status && sources.length === 0" class="mt-3 text-sm text-muted-foreground">{{ t('webSerials.settings.novelIndex.empty') }}</p>
-
-      <ul
-        v-if="sources.length > 0"
-        class="mt-3 divide-y divide-border rounded-lg border border-border"
-        :aria-label="t('webSerials.settings.novelIndex.title')"
-      >
-        <li
-          v-for="source in sources"
-          :key="source.sourceId"
-          class="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
-          data-testid="novel-index-source"
-        >
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="truncate text-sm font-medium text-foreground">{{ source.name }}</span>
-              <span
-                class="inline-flex h-[22px] items-center gap-1.5 rounded-full border px-2 text-xs font-medium whitespace-nowrap"
-                :class="TONES[source.fillState]"
-                data-testid="novel-index-state"
-              >
-                <Loader2 v-if="source.running" :size="12" class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                {{ stateLabel(source) }}
-              </span>
-              <span v-if="!source.enabled" class="text-xs text-muted-foreground">{{ t('webSerials.settings.novelIndex.disabled') }}</span>
-            </div>
-            <p class="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-              <span>{{ entriesLabel(source) }}</span>
-              <span :title="topupTitle(source)">{{ topupLabel(source) }}</span>
-              <span>{{ requestsLabel(source) }}</span>
-            </p>
-            <p v-if="source.lastError" class="mt-0.5 text-xs break-words text-destructive">{{ source.lastError }}</p>
-          </div>
-          <div class="flex shrink-0 gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              :disabled="Boolean(busy[source.sourceId]) || !source.enabled"
-              :aria-label="t('webSerials.settings.novelIndex.fillNowFor', { name: source.name })"
-              @click="handleFill(source)"
-            >
-              <Loader2 v-if="busy[source.sourceId] === 'fill'" class="animate-spin" aria-hidden="true" />
-              <DatabaseZap v-else :size="14" aria-hidden="true" />
-              {{ t('webSerials.settings.novelIndex.fillNow') }}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              :disabled="Boolean(busy[source.sourceId]) || source.running"
-              :aria-label="t('webSerials.settings.novelIndex.rebuildFor', { name: source.name })"
-              @click="handleRebuild(source)"
-            >
-              <Loader2 v-if="busy[source.sourceId] === 'rebuild'" class="animate-spin" aria-hidden="true" />
-              <RotateCcw v-else :size="14" aria-hidden="true" />
-              {{ t('webSerials.settings.novelIndex.rebuild') }}
-            </Button>
-          </div>
-        </li>
-      </ul>
+      <p v-if="status?.unavailable" class="text-xs text-warning">{{ t('webSerials.settings.novelIndex.unavailable') }}</p>
+      <p v-if="status && sources.length === 0" class="text-sm text-muted-foreground">{{ t('webSerials.settings.novelIndex.empty') }}</p>
     </div>
+
+    <ul v-if="sources.length > 0" class="divide-y divide-border border-t border-border" :aria-label="t('webSerials.settings.novelIndex.title')">
+      <li
+        v-for="source in sources"
+        :key="source.sourceId"
+        class="flex flex-col gap-2 px-4 py-3 md:px-6 @min-[40rem]:flex-row @min-[40rem]:items-center @min-[40rem]:justify-between"
+        data-testid="novel-index-source"
+      >
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="truncate text-sm font-medium text-foreground">{{ source.name }}</span>
+            <span
+              class="inline-flex h-[22px] items-center gap-1.5 rounded-full border px-2 text-xs font-medium whitespace-nowrap"
+              :class="TONES[source.fillState]"
+              data-testid="novel-index-state"
+            >
+              <Loader2 v-if="source.running" :size="12" class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              {{ stateLabel(source) }}
+            </span>
+            <span v-if="!source.enabled" class="text-xs text-muted-foreground">{{ t('webSerials.settings.novelIndex.disabled') }}</span>
+          </div>
+          <p class="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+            <span>{{ entriesLabel(source) }}</span>
+            <span :title="topupTitle(source)">{{ topupLabel(source) }}</span>
+            <span>{{ requestsLabel(source) }}</span>
+          </p>
+          <p v-if="source.lastError" class="mt-0.5 text-xs break-words text-destructive">{{ source.lastError }}</p>
+        </div>
+        <div class="flex shrink-0 gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            :disabled="Boolean(busy[source.sourceId]) || !source.enabled"
+            :aria-label="t('webSerials.settings.novelIndex.fillNowFor', { name: source.name })"
+            @click="handleFill(source)"
+          >
+            <Loader2 v-if="busy[source.sourceId] === 'fill'" class="animate-spin" aria-hidden="true" />
+            <DatabaseZap v-else :size="14" aria-hidden="true" />
+            {{ t('webSerials.settings.novelIndex.fillNow') }}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            :disabled="Boolean(busy[source.sourceId]) || source.running"
+            :aria-label="t('webSerials.settings.novelIndex.rebuildFor', { name: source.name })"
+            @click="handleRebuild(source)"
+          >
+            <Loader2 v-if="busy[source.sourceId] === 'rebuild'" class="animate-spin" aria-hidden="true" />
+            <RotateCcw v-else :size="14" aria-hidden="true" />
+            {{ t('webSerials.settings.novelIndex.rebuild') }}
+          </Button>
+        </div>
+      </li>
+    </ul>
     <ConfirmDialog
       :open="pendingRebuild !== null"
       :title="t('webSerials.settings.novelIndex.rebuildConfirm.title', { name: pendingRebuild?.name ?? '' })"

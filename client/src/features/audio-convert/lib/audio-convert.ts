@@ -1,7 +1,6 @@
 // Fork: Convert to M4B. Pure helpers shared by the tool, the book page and settings.
 import {
   AUDIO_CONVERT_ACTIVE_STATUSES,
-  AUDIO_CONVERT_DEFAULT_BACKUP_DAYS,
   isAudioFormat,
   type AudioConvertChannels,
   type AudioConvertEncoderOptions,
@@ -17,7 +16,6 @@ import {
  * just the fields the user changed, and the server fills the rest from the saved settings.
  */
 export const FALLBACK_ENCODER_OPTIONS: AudioConvertEncoderOptions = { codec: 'auto', bitrate: '128k', channels: null }
-export const FALLBACK_BACKUP_DAYS = AUDIO_CONVERT_DEFAULT_BACKUP_DAYS
 
 /** Query flag that opens the book's convert dialog on the Files tab (set by the ⋮ menus). */
 export const AUDIO_CONVERT_OPEN_QUERY = 'convert'
@@ -45,7 +43,7 @@ export function channelsFromValue(value: string): AudioConvertChannels {
   return value === '1' ? 1 : value === '2' ? 2 : null
 }
 
-/** The settings page's editable fields, with channels as their `<select>` value. */
+/** The settings page's editable fields, with channels as the value of their control. */
 export interface AudioConvertSettingsForm {
   enabled: boolean
   autoConvert: boolean
@@ -68,25 +66,6 @@ export function settingsToForm(settings: AudioConvertSettings): AudioConvertSett
     embedMetadata: settings.embedMetadata,
     backupDays: settings.backupDays,
   }
-}
-
-/**
- * The form after the saved settings change from `previous` to `next`: fields the user has not
- * edited (still equal to `previous`) take the new value, edited ones are kept.
- */
-export function mergeSavedSettings(
-  form: AudioConvertSettingsForm,
-  previous: AudioConvertSettings | null,
-  next: AudioConvertSettings,
-): AudioConvertSettingsForm {
-  const incoming = settingsToForm(next)
-  if (!previous) return incoming
-  const before = settingsToForm(previous)
-  const merged: Record<string, unknown> = { ...form }
-  for (const key of Object.keys(incoming) as (keyof AudioConvertSettingsForm)[]) {
-    if (Object.is(form[key], before[key])) merged[key] = incoming[key]
-  }
-  return merged as unknown as AudioConvertSettingsForm
 }
 
 /** Message key for a job's current stage. */

@@ -1,4 +1,4 @@
-import type { RouteRecordRaw } from 'vue-router'
+import type { RouteLocation, RouteRecordRaw } from 'vue-router'
 import { Permission } from '@bookorbit/types'
 import { i18n } from '@/i18n'
 
@@ -13,61 +13,90 @@ export const forkJobsActivityRoutes: RouteRecordRaw[] = [
   },
 ]
 
-export const forkIntegrationRoutes: RouteRecordRaw[] = [
-  // Fork: Convert to M4B.
-  {
-    path: 'audio-conversion',
-    name: 'settings-audio-convert',
-    component: () => import('@/features/audio-convert/components/AudioConvertSettingsSection.vue'),
-    meta: { maxWidth: 'max-w-3xl', title: () => t('audioConvert.settings.heading'), requiredPermission: Permission.ManageAppSettings },
-  },
-  {
-    path: 'fork',
-    name: 'settings-fork',
-    component: () => import('@/features/settings/ForkSettings.vue'),
-    meta: { maxWidth: 'max-w-3xl', title: () => t('editionSync.fork.title') },
-  },
-]
+function settingsMeta(titleKey: string) {
+  return { maxWidth: 'max-w-6xl', title: () => t(titleKey) }
+}
 
-export const forkAudiobookshelfRoutes: RouteRecordRaw[] = [
+function adminSettingsMeta(titleKey: string) {
+  return { ...settingsMeta(titleKey), requiredPermission: Permission.ManageAppSettings, permissionFallback: 'settings-account-profile' }
+}
+
+/** Sections that got a page of their own, by the anchor they had on the page they left. */
+const MOVED_SECTIONS: Record<string, string> = {
+  '#fork-cover-thumbnails': 'settings-fork-general',
+  '#story-guide-settings-heading': 'settings-fork-story-guide',
+  '#fork-discover-ai': 'settings-discovery',
+}
+
+/** The router carries the query and the anchor over, unless the anchor picked the page. */
+function redirectTo(name: string) {
+  return (to: RouteLocation) => {
+    const moved = MOVED_SECTIONS[to.hash]
+    return moved ? { name: moved, hash: '' } : { name }
+  }
+}
+
+/** Settings > Fork settings, then the addresses these pages had before they moved there. */
+export const forkSettingsRoutes: RouteRecordRaw[] = [
   {
-    path: 'audiobookshelf',
+    path: 'fork/general',
+    name: 'settings-fork-general',
+    component: () => import('@/features/cover-thumbnails/components/CoverThumbnailBackfillSettings.vue'),
+    meta: adminSettingsMeta('forkSettings.general.title'),
+  },
+  {
+    path: 'fork/audiobookshelf',
     name: 'settings-audiobookshelf',
     component: () => import('@/features/audiobookshelf/components/AudiobookshelfSettings.vue'),
     props: { embedded: true },
-    meta: { maxWidth: 'max-w-3xl', title: () => t('settings.integrations.tabs.audiobookshelf') },
-  },
-]
-
-export const forkMonitoredSettingsRoutes: RouteRecordRaw[] = [
-  {
-    path: 'admin/monitored',
-    name: 'settings-admin-monitored',
-    component: () => import('@/features/settings/MonitoredSettings.vue'),
-    props: { embedded: true },
-    meta: { maxWidth: 'max-w-3xl', title: () => t('titles.system.monitored') },
-  },
-]
-
-export const forkWebSerialSettingsRoutes: RouteRecordRaw[] = [
-  {
-    path: 'admin/web-serials',
-    name: 'settings-admin-web-serials',
-    component: () => import('@/features/web-serials/components/WebSerialsSettings.vue'),
-    props: { embedded: true },
     meta: {
-      maxWidth: 'max-w-3xl',
-      requiredPermission: Permission.ManageAppSettings,
+      ...settingsMeta('settings.integrations.tabs.audiobookshelf'),
+      requiredPermission: Permission.AudiobookshelfSync,
       permissionFallback: 'settings-account-profile',
-      title: () => t('webSerials.admin.title'),
     },
   },
   {
-    path: 'fork-settings',
+    path: 'fork/edition-sync',
+    name: 'settings-fork',
+    component: () => import('@/features/settings/ForkSettings.vue'),
+    meta: settingsMeta('forkSettings.editionSync.title'),
+  },
+  {
+    path: 'fork/story-guide',
+    name: 'settings-fork-story-guide',
+    component: () => import('@/features/story-guide-tab/components/StoryGuidePipelineSettings.vue'),
+    meta: adminSettingsMeta('forkSettings.storyGuide.title'),
+  },
+  {
+    path: 'fork/audio-conversion',
+    name: 'settings-audio-convert',
+    component: () => import('@/features/audio-convert/components/AudioConvertSettingsSection.vue'),
+    meta: adminSettingsMeta('audioConvert.settings.heading'),
+  },
+  {
+    path: 'fork/watchlist',
+    name: 'settings-admin-monitored',
+    component: () => import('@/features/settings/MonitoredSettings.vue'),
+    meta: adminSettingsMeta('titles.system.monitored'),
+  },
+  {
+    path: 'fork/web-serials',
+    name: 'settings-admin-web-serials',
+    component: () => import('@/features/web-serials/components/WebSerialsSettings.vue'),
+    meta: adminSettingsMeta('webSerials.admin.title'),
+  },
+  {
+    path: 'fork/lectern',
     name: 'settings-fork-admin',
     component: () => import('@/features/settings/ForkAdminSettings.vue'),
-    meta: { maxWidth: 'max-w-3xl', title: () => t('absorbSettingsSync.page.title') },
+    meta: settingsMeta('forkSettings.lectern.title'),
   },
+  { path: 'fork', redirect: redirectTo('settings-fork') },
+  { path: 'audiobookshelf', redirect: { name: 'settings-audiobookshelf' } },
+  { path: 'audio-conversion', redirect: { name: 'settings-audio-convert' } },
+  { path: 'admin/monitored', redirect: { name: 'settings-admin-monitored' } },
+  { path: 'admin/web-serials', redirect: { name: 'settings-admin-web-serials' } },
+  { path: 'fork-settings', redirect: redirectTo('settings-fork-admin') },
 ]
 
 export const forkLibraryRoutes: RouteRecordRaw[] = [

@@ -4816,25 +4816,35 @@
       },
       "monitored": {
         "title": "Watchlist",
-        "subtitle": "Control how BookOrbit refreshes the author catalogs on your watchlist.",
-        "refreshGroup": "Refresh",
-        "refreshCooldown": "Author refresh cooldown",
-        "refreshCooldownHint": "How long each watched author must wait after a successful catalog fetch before it can be refreshed again.",
+        "refreshGroup": "Refresh by hand",
+        "refreshCooldown": "Wait between refreshes",
+        "refreshCooldownHint": "How long an author must wait after a refresh before someone can refresh it again.",
         "minutes": "minutes",
-        "save": "Save",
         "saved": "Watchlist settings saved",
         "loadFailed": "Could not load watchlist settings",
         "saveFailed": "Could not save watchlist settings",
-        "invalidCooldown": "Refresh cooldown must be a whole number from 1 to 1440 minutes",
-        "syncGroup": "Background sync",
+        "invalidCooldown": "Enter a whole number of minutes from 1 to 1440.",
         "syncEnabled": "Refresh catalogs automatically",
-        "syncEnabledHint": "Re-fetch watched author catalogs on a schedule so newly announced books and changed release dates are picked up without anyone clicking Refresh.",
-        "syncInterval": "Sync interval",
-        "syncIntervalHint": "How stale a watched author's catalog must be before the background sweep refreshes it.",
+        "syncEnabledHint": "Picks up newly announced books and changed release dates without anyone clicking Refresh.",
+        "syncInterval": "Refresh each author every",
+        "syncIntervalHint": "How old a watched author's catalog must be before it is refreshed.",
         "hours": "hours",
-        "invalidInterval": "Sync interval must be a whole number from 1 to 168 hours",
+        "invalidInterval": "Enter a whole number of hours from 1 to 168.",
         "releaseProbe": "Check release dates per format",
-        "releaseProbeHint": "Look up the ebook and audiobook release dates separately for upcoming and recent books, so an ebook is never announced from an audiobook or print date. Turning this off removes every release date you set by hand."
+        "releaseProbeHint": "Looks up ebook and audiobook dates separately, so an ebook is never announced from an audiobook or print date. Turning this off removes every release date you set by hand.",
+        "intervals": {
+          "h6": "6 h",
+          "h12": "12 h",
+          "h24": "Day",
+          "h168": "Week",
+          "other": "Other"
+        },
+        "intervalHours": "Hours between refreshes",
+        "releaseDates": "Release dates",
+        "formats": {
+          "ebook": "Ebook",
+          "audiobook": "Audiobook"
+        }
       },
       "requests": {
         "title": "Requests",
@@ -5507,11 +5517,11 @@
         "oidc": "Single sign-on provider, claims, and provisioning.",
         "serverFonts": "Fonts installed for every reader on this server.",
         "bookDock": "Quick actions shown on book pages.",
-        "monitored": "Refresh timing and automation for watched authors.",
+        "monitored": "When BookOrbit looks for new books by the authors you watch.",
         "bookDockIntake": "Drop folder, metadata fetch and auto-filing for incoming books.",
         "auditLog": "Who changed what, and when.",
         "requests": "Sources, download clients, and what happens to a book once it downloads.",
-        "webSerials": "Manga and web novel download connections, sources, and destinations.",
+        "webSerials": "The download engines behind Manga & Light Novels. Readers only see search and Get.",
         "readerTts": "Read-aloud voice, speed, and narration defaults.",
         "adminTts": "Text-to-speech engines available to every reader on this server.",
         "adminAi": "AI providers, models and spending limits for AI features.",
@@ -10594,12 +10604,24 @@
       },
       "storyGuideTab": {
         "settings": {
-          "heading": "Story Guide pipeline",
-          "plus": "Use Story Guide Plus",
-          "cards": "Character cards",
-          "help": "Pipeline changes apply to the next build. Existing guides from a different pipeline show as outdated.",
-          "loadError": "Story Guide settings could not be loaded.",
-          "saveError": "Story Guide settings could not be saved."
+          "heading": "How guides are built",
+          "plus": {
+            "label": "Story Guide Plus",
+            "hint": "This fork's version, with a card for each character and a timeline of what they did."
+          },
+          "upstream": {
+            "label": "Standard",
+            "hint": "The story guide that comes with BookOrbit."
+          },
+          "inPlus": "In a Plus guide",
+          "cards": {
+            "label": "Character cards",
+            "hint": "A card for each character in the guide."
+          },
+          "needsPlus": "Choose Story Guide Plus to set this.",
+          "help": "Changes apply to the next guide you build. Guides made the other way show as outdated.",
+          "loadError": "Story guide settings could not be loaded.",
+          "saveError": "Story guide settings could not be saved."
         },
         "sections": {
           "recap": "Story so far",
@@ -15322,29 +15344,21 @@
       "settingsLoadFailed": "Failed to load edition sync settings."
     },
     "fork": {
-      "empty": "There is nothing to configure here with your current permissions.",
-      "title": "Edition sync",
-      "description": "Timing indexes that keep your ebook and audiobook positions together.",
-      "userHeading": "Your preferences",
-      "adminHeading": "Server"
+      "empty": "There is nothing to configure here with your current permissions."
     },
     "user": {
-      "title": "Edition sync",
-      "description": "Keep your position in step between the ebook, the audiobook and the read-aloud edition.",
-      "info": "Position sync is automatic for the books you include. The timing data that makes it sentence accurate is built in the background and shared by every user.",
+      "title": "Your books",
       "enable": {
-        "title": "Sync my books",
-        "description": "On by default. You can still turn it off for single books."
+        "title": "Sync my books"
       },
       "scope": {
-        "title": "Books to sync",
         "allEligible": {
           "label": "All eligible books",
-          "description": "Every book with an ebook and audiobook"
+          "description": "Every book with an ebook and audiobook. You can still turn it off for single books."
         },
         "selectedOnly": {
           "label": "Selected books only",
-          "description": "Only books you switch on"
+          "description": "Only books you switch on."
         }
       },
       "toast": {
@@ -15356,27 +15370,31 @@
     "admin": {
       "loadFailed": "Failed to load edition sync status.",
       "schedule": {
-        "title": "Indexing schedule",
+        "title": "When to index",
         "presets": {
-          "never": "Never (manual only)",
-          "daily": "Daily at 02:00",
-          "weekly": "Weekly, Sunday 02:00",
+          "never": "Never",
+          "daily": "Daily",
+          "weekly": "Weekly",
           "custom": "Custom"
         },
         "human": {
-          "never": "Only runs when started manually",
-          "invalid": "Invalid cron expression"
+          "never": "Only runs when you press Run queue.",
+          "invalid": "This schedule cannot be read out, but it is valid."
         },
         "cronExpression": "Cron expression",
         "cronFormat": "Five fields: minute, hour, day of month, month, day of week.",
         "cronInvalid": "Enter a valid five-field cron expression.",
-        "description": "{when}, server time. No new book starts after the window.",
+        "description": "{when}. No new book starts after the window.",
         "runHours": {
           "title": "Run for",
-          "prefix": "for",
           "unit": "{count, plural, one {hour} other {hours}}",
           "invalid": "Enter a whole number of hours from {min} to {max}."
-        }
+        },
+        "startAt": "Start at",
+        "weekday": "Day of the week",
+        "dayHint": "Click an hour to start there, or drag to choose the hours",
+        "serverTime": "Server time",
+        "descriptionUntil": "{when}. No new book starts after {end}."
       },
       "filesChanged": {
         "title": "When a book's files change",
@@ -15384,7 +15402,10 @@
           "next_run": "Re-index in the next run",
           "immediate": "Re-index right away"
         },
-        "help": "New or replaced files. Right away waits 10 minutes after the last change."
+        "hints": {
+          "next_run": "Waits for the schedule above.",
+          "immediate": "Starts 10 minutes after the last change."
+        }
       },
       "unused": {
         "summary": "{count, plural, one {# unused timing file} other {# unused timing files}}, {size}",
@@ -15395,7 +15416,6 @@
         }
       },
       "toast": {
-        "scheduleSaved": "Settings saved.",
         "scheduleFailed": "Failed to save the settings.",
         "runFailed": "Failed to start indexing.",
         "stopFailed": "Failed to stop indexing.",
@@ -15403,8 +15423,9 @@
         "clearFailed": "Failed to clear unused timing data."
       },
       "enabled": {
-        "title": "Edition sync on this server",
-        "description": "Off: no indexing runs and users don't see the option."
+        "title": "On this server",
+        "label": "Edition sync on this server",
+        "description": "When this is off, no indexing runs and readers don't see the option."
       }
     },
     "header": {
@@ -15450,8 +15471,6 @@
       "stop": "Stop",
       "running": "{stage} · started {time}",
       "active": "A run is in progress.",
-      "idle": "Nothing is running. The next scheduled run starts {when}.",
-      "idleUnscheduled": "Nothing is running. No run is scheduled.",
       "serverOff": "Edition sync is off for this server.",
       "paused": {
         "unreachable": "The read-aloud worker can't be reached, so the queue is paused.",
@@ -22726,9 +22745,6 @@
       "title": "Manga & Light Novels"
     },
     "settings": {
-      "title": "Manga & Light Novels",
-      "subtitle": "The download engines behind Manga & Light Novels. People using BookOrbit only see search and Get.",
-      "loading": "Loading Manga & Light Novels settings",
       "noPermission": "You do not have permission to manage Manga & Light Novels.",
       "engines": "Download engines",
       "saved": "Manga & Light Novels settings saved",
@@ -22824,8 +22840,8 @@
       },
       "sources": {
         "loading": "Loading sources...",
-        "mangaTitle": "Sources",
-        "mangaMeta": "{selected} of {total} sources searched",
+        "mangaTitle": "Manga sources",
+        "mangaMeta": "{selected} of {total} searched",
         "groupCount": "{selected} of {total}",
         "selectAll": "All",
         "selectNone": "None",
@@ -22841,33 +22857,32 @@
         "showAll": "Show all {count}"
       },
       "defaults": {
-        "title": "Defaults",
+        "title": "Where finished books go",
         "manga": {
-          "label": "Manga goes to"
+          "label": "Manga"
         },
         "novel": {
-          "label": "Web novels go to"
+          "label": "Web novels"
         },
-        "libraryHint": "Where finished books land when a user does not choose.",
+        "libraryHint": "When a reader does not choose.",
         "noLibrary": "No default",
         "folder": "Folder",
         "folderDefault": "Library default",
         "packaging": {
           "label": "Web novel books",
-          "hint": "Users can still pick per series.",
+          "hint": "Readers can still pick per series",
           "volume": "Per volume",
-          "series": "One book for the series"
+          "series": "One book for the series",
+          "hints": {
+            "volume": "Each volume is its own book.",
+            "series": "All volumes in a single book."
+          }
         },
         "maxJobs": {
-          "label": "Downloads at once",
-          "hint": "How many series download at the same time across all users."
-        }
-      },
-      "saveBar": {
-        "unsaved": "Unsaved changes",
-        "invalid": "Fix the highlighted setting to save",
-        "discard": "Discard",
-        "save": "Save changes"
+          "label": "Series downloading at once",
+          "hint": "Across all users."
+        },
+        "limits": "Downloads"
       },
       "extensions": {
         "title": "Manga sources",
@@ -22943,8 +22958,9 @@
         "subtitle": "BookOrbit lists each enabled source's catalogue once, then checks for new titles every few hours, so novel search and suggestions answer at once instead of asking every site.",
         "reload": "Refresh",
         "budget": {
-          "label": "Daily page budget per source",
-          "hint": "Catalogue pages the index may load from each source per day, from {min} to {max}. Filling stops for the day when a source reaches it."
+          "label": "Light novel index pages per day",
+          "hint": "Catalogue pages the index may load from each source. Filling stops for the day when a source reaches it.",
+          "invalid": "Enter a whole number from {min} to {max}."
         },
         "state": {
           "pending": "Waiting",
@@ -22968,7 +22984,8 @@
           "title": "Rebuild the {name} index?",
           "description": "{count, plural, =0 {The {name} index is listed again from the first page.} one {This drops the # title indexed for {name} and lists the source again from the first page.} other {This drops the {entries} titles indexed for {name} and lists the source again from the first page.}} Until it refills, within the daily page budget, novel search and suggestions find nothing from this source."
         }
-      }
+      },
+      "connectedCount": "{connected} of {total} connected"
     },
     "suggest": {
       "label": "Suggestions",
@@ -23809,37 +23826,40 @@
       "emptyTitle": "Convert to M4B",
       "emptyDescription": "Join a book's MP3 files into one M4B with chapters, tags and cover. Pick a library to start.",
       "disabledTitle": "Convert to M4B is turned off",
-      "disabledDescription": "An admin can turn it on in Settings, Fork, Audio conversion.",
+      "disabledDescription": "An admin can turn it on in Settings, Fork settings, Audio conversion.",
       "previewFailed": "Couldn't load the books.",
       "httpError": "The server answered {status}.",
       "unknownError": "The server couldn't be reached."
     },
     "settings": {
       "heading": "Audio conversion",
-      "navDescription": "Join MP3 books into M4B files with chapters, and handle new MP3 books automatically",
+      "navDescription": "Joins MP3 books into one M4B file with chapters.",
       "loadFailed": "Couldn't load the audio conversion settings.",
       "enabled": {
         "title": "Convert to M4B",
         "help": "Shows the tool in Tools and on book pages for library managers."
       },
       "auto": {
-        "title": "Convert new MP3 books",
-        "help": "{minutes, plural, one {Fills metadata, fetches chapters, then converts. New books filed from the Library Dock start right away; books the scanner finds or that are uploaded straight to a library start # minute after their last file arrives.} other {Fills metadata, fetches chapters, then converts. New books filed from the Library Dock start right away; books the scanner finds or that are uploaded straight to a library start # minutes after their last file arrives.}}"
+        "heading": "New MP3 books",
+        "title": "Convert them automatically",
+        "help": "Fills metadata, fetches chapters, then converts. Books filed from the Library Dock start right away. Books the scanner finds, or that are uploaded to a library, start {minutes, plural, one {# minute} other {# minutes}} after their last file arrives."
       },
       "codec": {
-        "title": "Default audio",
-        "help": "Auto copies the audio when the files match, otherwise AAC."
+        "title": "Audio",
+        "auto": "Copies the audio when the files match, otherwise AAC.",
+        "copy": "Keeps the audio as it is.",
+        "aac": "Always re-encodes."
       },
       "encoder": {
-        "title": "AAC bitrate and channels",
-        "help": "Used whenever audio is re-encoded."
+        "help": "Used whenever audio is re-encoded.",
+        "channelsHelp": "Mono makes smaller files."
       },
       "embedChapters": {
-        "title": "Embed chapters",
+        "title": "Chapters",
         "help": "Writes the book's chapters into the M4B."
       },
       "embedMetadata": {
-        "title": "Embed metadata and cover",
+        "title": "Metadata and cover",
         "help": "Title, authors, narrators, series, description and cover."
       },
       "backupDays": {
@@ -23856,7 +23876,9 @@
       "toast": {
         "saved": "Audio conversion settings saved.",
         "failed": "Couldn't save the audio conversion settings."
-      }
+      },
+      "content": "What goes in the file",
+      "originals": "Original files"
     }
   },
   "coverThumbnails": {
@@ -23866,13 +23888,12 @@
       "help": "Runs two minutes after the server starts and every day at 04:30, one cover at a time, so grids never wait for a cover to be resized. Turning it off also stops a run that is going."
     },
     "runNow": "Run now",
-    "running": "Checking covers: {scanned, plural, one {# checked} other {# checked}}, {made, plural, one {# thumbnail made} other {# thumbnails made}} so far.",
+    "running": "Checking covers",
     "never": "Not run yet.",
     "lastRun": {
-      "completed": "Last run {when}: {scanned, plural, one {# cover checked} other {# covers checked}}, {missing} missing, {made} made.",
-      "stopped": "Last run {when} was stopped: {scanned, plural, one {# cover checked} other {# covers checked}}, {made} made.",
-      "failed": "Last run {when} failed after {scanned, plural, one {# cover} other {# covers}}. The server log has the error.",
-      "unresolved": "{count, plural, one {# cover could not be read.} other {# covers could not be read.}}"
+      "completed": "{when}, {trigger}",
+      "stopped": "{when}, {trigger}. Stopped before the end.",
+      "failed": "{when}, {trigger}. It failed, and the server log has the error."
     },
     "trigger": {
       "startup": "after start-up",
@@ -23883,7 +23904,16 @@
     "toast": {
       "saveFailed": "Couldn't save the cover thumbnail setting.",
       "runFailed": "Couldn't start the thumbnail run."
-    }
+    },
+    "lastRunTitle": "Last run",
+    "now": "Now",
+    "counts": {
+      "checked": "Checked",
+      "missing": "Missing",
+      "made": "Made",
+      "covers": "{count, plural, one {# cover} other {# covers}}"
+    },
+    "unresolved": "{count, plural, one {# cover could not be read.} other {# covers could not be read.}}"
   },
   "discoverAi": {
     "heading": "Discover",
@@ -23946,14 +23976,10 @@
     }
   },
   "absorbSettingsSync": {
-    "page": {
-      "title": "Fork settings",
-      "description": "Settings for features this fork adds"
-    },
-    "heading": "Lectern settings sync",
+    "heading": "Settings sync",
     "enable": {
       "title": "Let Lectern sync settings between devices",
-      "help": "Users of the Lectern app can store their app settings on this server so their devices share them."
+      "help": "Lets people who use the Lectern app keep their app settings on this server, so all their devices share them."
     },
     "empty": "No one has stored settings yet.",
     "userMeta": "Updated {when}, {size}",
@@ -23992,7 +24018,8 @@
       "empty": "You have no stored settings yet. Turn on settings sync in the Lectern app first.",
       "disabled": "Settings sync is turned off on this server.",
       "loadFailed": "Couldn't load your stored settings."
-    }
+    },
+    "stored": "Stored settings"
   },
   "setupOverview": {
     "title": "How this is set up",
@@ -25437,6 +25464,30 @@
       },
       "lists": "{count, plural, one {On a reader list with {title}} other {On # reader lists with {title}}}",
       "threads": "{count, plural, one {Recommended in a thread about {title}} other {Recommended in # threads about {title}}}"
+    }
+  },
+  "forkSettings": {
+    "title": "Fork settings",
+    "saved": "Settings saved.",
+    "settingsName": "settings",
+    "leaveWarning": "You have unsaved changes. Leave the page and lose them?",
+    "range": "From {min} to {max}.",
+    "general": {
+      "title": "General",
+      "description": "Server upkeep that belongs to no single feature."
+    },
+    "editionSync": {
+      "title": "Edition sync",
+      "description": "Keeps your place in step between the ebook, the audiobook and the read-aloud edition.",
+      "serverLoadFailed": "The server's edition sync settings could not be loaded."
+    },
+    "storyGuide": {
+      "title": "Story guide",
+      "description": "How BookOrbit builds the story guide on a book's page."
+    },
+    "lectern": {
+      "title": "Lectern",
+      "description": "Settings shared with the Lectern app."
     }
   }
 }

@@ -60,6 +60,10 @@ async function mountSection() {
   return wrapper
 }
 
+function counts(wrapper: Awaited<ReturnType<typeof mountSection>>): Record<string, string> {
+  return Object.fromEntries(wrapper.findAll('[data-count]').map((node) => [node.attributes('data-count'), node.get('dd').text()]))
+}
+
 describe('CoverThumbnailBackfillSettings', () => {
   beforeEach(() => {
     Object.values(mocks).forEach((mock) => mock.mockReset())
@@ -77,7 +81,7 @@ describe('CoverThumbnailBackfillSettings', () => {
 
     expect(wrapper.get('[data-testid="cover-thumbnail-backfill-toggle"]').attributes('aria-checked')).toBe('true')
     const status = wrapper.get('[data-testid="cover-thumbnail-backfill-status"]').text()
-    expect(status).toContain('1,200 covers checked, 40 missing, 38 made')
+    expect(counts(wrapper)).toEqual({ checked: '1,200 covers', missing: '40', made: '38' })
     expect(status).toContain('after start-up')
     expect(status).toContain('2 covers could not be read.')
   })
@@ -86,14 +90,20 @@ describe('CoverThumbnailBackfillSettings', () => {
     mocks.fetchState.mockResolvedValue({ enabled: true, running: null, lastRun: null })
     const wrapper = await mountSection()
 
-    expect(wrapper.get('[data-testid="cover-thumbnail-backfill-status"]').text()).toBe('Not run yet.')
+    expect(wrapper.get('[data-testid="cover-thumbnail-backfill-status"]').text()).toContain('Not run yet.')
+    expect(counts(wrapper)).toEqual({})
   })
 
-  it('saves the switch as soon as it is flipped', async () => {
+  it('saves the switch with Save', async () => {
     mocks.update.mockResolvedValue({ ...IDLE, enabled: false })
     const wrapper = await mountSection()
 
     await wrapper.get('[data-testid="cover-thumbnail-backfill-toggle"]').trigger('click')
+    expect(mocks.update).not.toHaveBeenCalled()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Save settings')!
+      .trigger('click')
     await flushPromises()
 
     expect(mocks.update).toHaveBeenCalledWith({ enabled: false })
@@ -108,7 +118,8 @@ describe('CoverThumbnailBackfillSettings', () => {
     await wrapper.get('[data-testid="cover-thumbnail-backfill-run"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="cover-thumbnail-backfill-status"]').text()).toContain('10 checked, 2 thumbnails made so far')
+    expect(wrapper.get('[data-testid="cover-thumbnail-backfill-status"]').text()).toContain('Checking covers')
+    expect(counts(wrapper)).toEqual({ checked: '10 covers', missing: '3', made: '2' })
     expect(wrapper.get('[data-testid="cover-thumbnail-backfill-run"]').attributes('disabled')).toBeDefined()
 
     mocks.fetchState.mockResolvedValue(IDLE)
@@ -121,7 +132,8 @@ describe('CoverThumbnailBackfillSettings', () => {
     await flushPromises()
 
     expect(mocks.fetchState).toHaveBeenCalledTimes(2)
-    expect(wrapper.get('[data-testid="cover-thumbnail-backfill-status"]').text()).toContain('38 made')
+    expect(wrapper.get('[data-testid="cover-thumbnail-backfill-status"]').text()).not.toContain('Checking covers')
+    expect(counts(wrapper).made).toBe('38')
     expect(wrapper.get('[data-testid="cover-thumbnail-backfill-run"]').attributes('disabled')).toBeUndefined()
     expect(socket.stop).toHaveBeenCalled()
     wrapper.unmount()
