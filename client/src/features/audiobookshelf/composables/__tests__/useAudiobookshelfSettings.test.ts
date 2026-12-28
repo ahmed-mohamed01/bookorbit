@@ -39,6 +39,8 @@ function makeSettings(overrides: Partial<AudiobookshelfSettings> = {}): Audioboo
     enabled: true,
     effectiveEnabled: true,
     disabledReason: null,
+    tokenRejected: false,
+    selectedBookCount: 0,
     syncStatus: true,
     syncPosition: true,
     pushPosition: false,
@@ -259,5 +261,34 @@ describe('useAudiobookshelfSettings', () => {
 
     expect(c.libraries.value).toEqual([{ id: 'fresh', name: 'Fresh', mediaType: 'book', folderPaths: ['/fresh'] }])
     expect(c.localFolderPaths.value).toEqual(['/books/fresh'])
+  })
+
+  it('discards old library and save responses on session clear', async () => {
+    const { clearSessionState } = await import('@/lib/session-reset')
+    const c = await loadComposable()
+    const libraryResponse = {
+      libraries: [{ id: 'old', name: 'Old', mediaType: 'book', folderPaths: ['/old'] }],
+      localFolderPaths: ['/books/old'],
+    }
+    mockFetchLibraries.mockResolvedValueOnce(libraryResponse)
+    await c.fetchLibraries()
+
+    let finishLibraries!: (result: AudiobookshelfLibrariesResponse) => void
+    let finishSave!: (result: AudiobookshelfSettings) => void
+    mockFetchLibraries.mockReturnValueOnce(new Promise((resolve) => (finishLibraries = resolve)))
+    mockUpdate.mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)))
+    const libraries = c.fetchLibraries()
+    const save = c.saveSettings({ enabled: false })
+    clearSessionState()
+    finishLibraries(libraryResponse)
+    finishSave(makeSettings())
+
+    await libraries
+    await expect(save).resolves.toBe(false)
+    expect(c.settings.value).toBeNull()
+    expect(c.libraries.value).toEqual([])
+    expect(c.localFolderPaths.value).toEqual([])
+    expect(c.librariesLoading.value).toBe(false)
+    expect(c.saving.value).toBe(false)
   })
 })

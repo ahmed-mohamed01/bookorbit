@@ -1153,6 +1153,21 @@ migration SQL", which exists for upstream contributions - fork schema never goes
 - Before returning to the fork, merge it forward to at least the upstream version that
   last ran against the database. Never run older code against a newer schema.
 
+### Which Audiobookshelf books sync
+
+- `audiobookshelf_user_settings.enabled` off means "only the books turned on", not "not set up". Two bootstrap
+  columns carry the rest: `audiobookshelf_book_state.sync_included` and `audiobookshelf_user_settings.token_rejected_at`.
+- A third, `audiobookshelf_book_state.catch_up_pending`, marks a book that still owes its older sessions and unsent
+  position: just turned on, confirmed or linked, or its last own sync failed in part. Full runs work these off, 20 a run.
+- A refused token only delays positions: they are marked as before and the first sync that works sends them.
+- `sync-all` reads sessions from the first page and leaves the account's session cursor and watermark alone. A run
+  saves those only while `enabled` is still what it started with, so switching to every book keeps its history reset.
+- After the update, an account whose schedule was off keeps its setup and syncs nothing by itself until a book is turned on.
+- One book or every book can be synced by hand in either mode (`books/:id/sync`, `sync-all`).
+- `AudiobookshelfErrorInterceptor` turns Audiobookshelf failures into a `502` with a reason.
+- The settings page is built from the shared pieces in `client/src/features/settings/fork/` (see Fork settings pages).
+  Everything is in fork-owned files.
+
 ### Session edits and Audiobookshelf
 
 Audiobookshelf sends the same sessions again on every sync, so ingest follows the rules upstream set for its own
@@ -1219,7 +1234,8 @@ changes from the reading log and the Timeline.
   - A sync or a player save that is halfway through while the finish is undone can bring it back.
   - An undo made while a sync is paused can hide a real finish that sync had not brought yet.
   - Two separate false finishes undone one by one, oldest first, leave the older one.
-  - With push off and no position pulled before, a forced sync can bring back an old unfinished Audiobookshelf position.
+  - With push off and no position pulled before, a forced sync can bring back an old unfinished Audiobookshelf position
+    when BookOrbit has none, or an older one that is less far along.
   - When only the ebook moves and the status does not change, Hardcover and open pages hear of it at the next change.
   - A sync reads the stamp once per book it applies.
   - Reading chosen by hand on a read activity had opened leaves no trace, so that read can still be removed.

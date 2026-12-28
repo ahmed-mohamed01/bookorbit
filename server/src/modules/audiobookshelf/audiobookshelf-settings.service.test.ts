@@ -20,6 +20,7 @@ const mockRepo = {
   findLibraryFolderPaths: vi.fn(),
   clearMatchMemoForUnmatched: vi.fn(),
   clearPositionPushPending: vi.fn(),
+  countSelectedBooks: vi.fn(),
 };
 
 const mockClient = {
@@ -51,6 +52,7 @@ function configuredRow(overrides: Record<string, unknown> = {}) {
     lastSyncedAt: null,
     lastSyncError: null,
     staleCount: 0,
+    tokenRejectedAt: null,
     ...overrides,
   };
 }
@@ -61,6 +63,7 @@ describe('AudiobookshelfSettingsService', () => {
     mockedEnsureSafeUrl.mockResolvedValue(undefined as never);
     mockRepo.userHasAudiobookshelfSyncPermission.mockResolvedValue(true);
     mockRepo.clearMatchMemoForUnmatched.mockResolvedValue(0);
+    mockRepo.countSelectedBooks.mockResolvedValue(0);
   });
 
   describe('getSettings', () => {
@@ -84,7 +87,7 @@ describe('AudiobookshelfSettingsService', () => {
 
       expect(result.serverUrl).toBeNull();
       expect(result.tokenConfigured).toBe(false);
-      expect(result.enabled).toBe(false);
+      expect(result.enabled).toBe(true);
       expect(result.effectiveEnabled).toBe(false);
       expect(result.disabledReason).toBe('missing_config');
       expect(result.pushPosition).toBe(false);
@@ -101,14 +104,25 @@ describe('AudiobookshelfSettingsService', () => {
       expect(result.disabledReason).toBeNull();
     });
 
-    it('maps disabledReason to user_disabled when configured but paused', async () => {
+    it('keeps the connection usable while only chosen books sync', async () => {
       mockRepo.findSettings.mockResolvedValue(configuredRow({ enabled: false }));
+      mockRepo.countSelectedBooks.mockResolvedValue(3);
 
-      const result = await makeService().getSettings(1);
+      await expect(makeService().getSettings(1)).resolves.toMatchObject({
+        serverUrl: 'https://abs.example.com',
+        tokenConfigured: true,
+        enabled: false,
+        effectiveEnabled: true,
+        disabledReason: null,
+        selectedBookCount: 3,
+        tokenRejected: false,
+      });
+    });
 
-      expect(result.enabled).toBe(false);
-      expect(result.effectiveEnabled).toBe(false);
-      expect(result.disabledReason).toBe('user_disabled');
+    it('says when the saved token was refused', async () => {
+      mockRepo.findSettings.mockResolvedValue(configuredRow({ tokenRejectedAt: new Date() }));
+
+      await expect(makeService().getSettings(1)).resolves.toMatchObject({ tokenRejected: true, tokenConfigured: true, enabled: true });
     });
 
     it('maps disabledReason to permission_denied when the user lacks the sync permission', async () => {
@@ -170,6 +184,29 @@ describe('AudiobookshelfSettingsService', () => {
 
       expect(mockRepo.updateSettings).toHaveBeenCalledWith(1, { enabled: false });
       expect(mockRepo.upsertSettings).not.toHaveBeenCalled();
+    });
+
+    it('clears a refused token once a new one is saved', async () => {
+      mockRepo.findSettings.mockResolvedValue(configuredRow({ tokenRejectedAt: new Date() }));
+      mockRepo.updateSettings.mockResolvedValue(configuredRow());
+
+      await makeService().upsertSettings(1, { apiToken: 'new-token' });
+
+      expect(mockRepo.updateSettings).toHaveBeenCalledWith(1, { apiToken: 'new-token', tokenRejectedAt: null, lastSyncError: null });
+    });
+
+    it('reads the whole session history again when every book starts syncing', async () => {
+      mockRepo.findSettings.mockResolvedValue(configuredRow({ enabled: false }));
+      mockRepo.updateSettings.mockResolvedValue(configuredRow());
+
+      await makeService().upsertSettings(1, { enabled: true });
+
+      expect(mockRepo.updateSettings).toHaveBeenCalledWith(1, {
+        enabled: true,
+        lastSessionWatermark: null,
+        sessionBackfillCursorPage: null,
+        sessionBackfillMaxUpdated: null,
+      });
     });
 
     it('persists and returns the outbound position setting', async () => {

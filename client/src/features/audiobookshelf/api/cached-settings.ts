@@ -20,8 +20,23 @@ export const audiobookshelfSettingsRequest = createCachedRequest(async (isCurren
 export function invalidateAudiobookshelfSyncSettings() {
   audiobookshelfSettingsRequest.invalidate()
 }
+
+const resets = new Set<() => void>()
+let generation = 0
+
+export function onAudiobookshelfReset(reset: () => void): void {
+  resets.add(reset)
+}
+
+export function currentAudiobookshelfRequest(): () => boolean {
+  const startedGeneration = generation
+  return () => startedGeneration === generation
+}
+
 export function resetAudiobookshelfSettings() {
+  generation++
   invalidateAudiobookshelfSyncSettings()
+  for (const reset of resets) reset()
   audiobookshelfSettingsError.value = null
   audiobookshelfSettings.value = null
 }

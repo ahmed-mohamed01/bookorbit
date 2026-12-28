@@ -37,6 +37,12 @@ BookOrbit's Reading Log. That is the whole feature. Per matched book the sync pa
 | 5   | **Two sync tiers, driven by a `mediaProgress` delta**                        | HOT: poll `GET /api/me` every tick and diff `mediaProgress` by `lastUpdate`. COLD: one-off resumable state + session ingest, checkpointed. Kills the scheduled full-inventory reconcile, staged pruning and deep-scan watermarks. Do **not** build on a "Continue Listening" endpoint: `mediaProgress` retains _finished_ entries, so a book finished between two polls is still observed - a dedicated in-progress endpoint would miss it.                                                                                                                                                                                                                                   |
 | 6   | **Out of scope: finished in ABS with zero playback there**                   | Owner will perform "mark as read, read elsewhere" in BookOrbit, since BookOrbit is becoming the library manager and ABS is the listening app. This drops the third (sweep) tier and with it the unverifiable assumption that ABS creates a `mediaProgress` entry for a never-played item. Note the narrowness: finished _by listening_ in ABS still syncs normally.                                                                                                                                                                                                                                                                                                           |
 
+**Turning automatic sync off never undoes the setup.** `enabled` picks which books sync by
+themselves: all matched ones, or only those with `sync_included`. Whether the plugin is usable depends
+on the server address and token alone (`isAbsConnected`). A refused token sets `token_rejected_at` and
+pauses unattended work (`canSyncUnattended`) instead of flipping the switch. Only Disconnect removes
+the setup, and it asks first. A manual sync, of one book or all, works in either mode.
+
 **Concurrency with the web player (supersedes the old "no local writer to race" claim).** Since
 upstream v2.10.0 the audiobook player is a first-class writer on the same `audiobook_progress` row:
 `AudiobookRepository.updatePlaybackState` is a compare-and-swap on the new `revision` column, and the

@@ -70,6 +70,12 @@ ALTER TABLE "audiobookshelf_user_settings" ADD COLUMN IF NOT EXISTS "last_run_ki
 --> statement-breakpoint
 ALTER TABLE "audiobookshelf_user_settings" ADD COLUMN IF NOT EXISTS "last_run_error" text;
 --> statement-breakpoint
+ALTER TABLE "audiobookshelf_user_settings" ADD COLUMN IF NOT EXISTS "token_rejected_at" timestamp with time zone;
+--> statement-breakpoint
+ALTER TABLE "audiobookshelf_book_state" ADD COLUMN IF NOT EXISTS "sync_included" boolean DEFAULT false NOT NULL;
+--> statement-breakpoint
+ALTER TABLE "audiobookshelf_book_state" ADD COLUMN IF NOT EXISTS "catch_up_pending" boolean DEFAULT false NOT NULL;
+--> statement-breakpoint
 ALTER TABLE "audiobookshelf_book_state" ADD COLUMN IF NOT EXISTS "push_pending_at" timestamp with time zone;
 --> statement-breakpoint
 ALTER TABLE "audiobookshelf_book_state" ADD COLUMN IF NOT EXISTS "abs_series_name" varchar(1000);

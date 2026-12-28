@@ -44,7 +44,8 @@ const actions = {
   resume: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
   pause: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
   confirm: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
-  change: vi.fn<(item: AudiobookshelfBookState) => Promise<boolean>>().mockResolvedValue(true),
+  confirmAndResume: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
+  change: vi.fn<(item: AudiobookshelfBookState, turnOn: boolean) => Promise<boolean>>().mockResolvedValue(true),
   search: {
     query: ref(''),
     results: ref<AudiobookshelfBookState[]>([]),
@@ -97,7 +98,9 @@ describe('AudiobookshelfSyncRow', () => {
     abs.loadConfigured.mockReset().mockResolvedValue(undefined)
     actions.busy.value = null
     actions.actionError.value = null
-    for (const fn of [actions.reconcile, actions.retry, actions.resume, actions.pause, actions.confirm, actions.change]) fn.mockClear()
+    for (const fn of [actions.reconcile, actions.retry, actions.resume, actions.pause, actions.confirm, actions.confirmAndResume, actions.change]) {
+      fn.mockClear()
+    }
     actions.search.setQuery.mockClear()
     actions.search.reset.mockClear()
   })
@@ -138,16 +141,19 @@ describe('AudiobookshelfSyncRow', () => {
     expect(actions.search.setQuery).toHaveBeenCalledWith('')
   })
 
-  it('links the picked item and closes the search', async () => {
+  it.each([
+    ['abs-sync-status', false],
+    ['abs-sync-toggle', true],
+  ])('links the picked item from %s with turnOn=%s and closes the search', async (trigger, turnOn) => {
     const item = { absLibraryItemId: 'li_9', absTitle: 'Other' } as AudiobookshelfBookState
     actions.search.results.value = [item]
     const wrapper = await mountRow()
-    await wrapper.get('[data-testid="abs-sync-status"]').trigger('click')
+    await wrapper.get(`[data-testid="${trigger}"]`).trigger('click')
     await flushPromises()
     dropdown()?.querySelector<HTMLButtonElement>('[data-testid="abs-match-search-result"]')?.click()
     await flushPromises()
 
-    expect(actions.change).toHaveBeenCalledWith(item)
+    expect(actions.change).toHaveBeenCalledWith(item, turnOn)
     expect(dropdown()).toBeNull()
     actions.search.results.value = []
   })
@@ -261,7 +267,7 @@ describe('AudiobookshelfSyncRow', () => {
     expect(abs.loadConfigured).toHaveBeenCalledTimes(1)
   })
 
-  it('confirms a match that needs review from the switch, and Change swaps in the search', async () => {
+  it('confirms and resumes from the switch, while the details offer Confirm and Change', async () => {
     abs.link.value = absLink({ syncing: false, pausedReason: 'needs_review' })
     const wrapper = await mountRow()
     const trigger = wrapper.get('[data-testid="sync-issue-trigger"]')
@@ -269,7 +275,15 @@ describe('AudiobookshelfSyncRow', () => {
 
     await wrapper.get('[data-testid="abs-sync-toggle"]').trigger('click')
     await flushPromises()
+    expect(actions.confirmAndResume).toHaveBeenCalledTimes(1)
+    expect(actions.confirm).not.toHaveBeenCalled()
+
+    await trigger.trigger('click')
+    await flushPromises()
+    dropdown()?.querySelector<HTMLButtonElement>('[data-action="confirm"]')?.click()
+    await flushPromises()
     expect(actions.confirm).toHaveBeenCalledTimes(1)
+    expect(actions.confirmAndResume).toHaveBeenCalledTimes(1)
 
     await trigger.trigger('click')
     await flushPromises()

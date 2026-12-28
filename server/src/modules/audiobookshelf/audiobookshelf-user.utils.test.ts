@@ -2,7 +2,7 @@ import { Permission } from '@bookorbit/types';
 import { describe, it, expect } from 'vitest';
 
 import type { RequestUser } from '../../common/types/request-user';
-import { describeError, isAbsSyncConfigured, isEligibleSyncUser, resolveUserTimeZone } from './audiobookshelf-user.utils';
+import { canSyncUnattended, describeError, isAbsConnected, isBookSyncOn, isEligibleSyncUser, resolveUserTimeZone } from './audiobookshelf-user.utils';
 
 function makeUser(overrides: Partial<RequestUser> = {}): RequestUser {
   return {
@@ -45,28 +45,45 @@ describe('isEligibleSyncUser', () => {
   });
 });
 
-describe('isAbsSyncConfigured', () => {
+describe('isAbsConnected', () => {
   const full = { enabled: true, serverUrl: 'https://abs.example.com', apiToken: 'token-123' };
 
   it('is false for null or undefined settings', () => {
-    expect(isAbsSyncConfigured(null)).toBe(false);
-    expect(isAbsSyncConfigured(undefined)).toBe(false);
+    expect(isAbsConnected(null)).toBe(false);
+    expect(isAbsConnected(undefined)).toBe(false);
   });
 
-  it('is false when disabled', () => {
-    expect(isAbsSyncConfigured({ ...full, enabled: false })).toBe(false);
+  it('does not depend on which books sync', () => {
+    expect(isAbsConnected({ ...full, enabled: false } as typeof full)).toBe(true);
+  });
+
+  it('waits for the user once the token was refused', () => {
+    expect(canSyncUnattended({ ...full, tokenRejectedAt: null })).toBe(true);
+    expect(canSyncUnattended({ ...full, tokenRejectedAt: new Date() })).toBe(false);
   });
 
   it('is false for an empty server url', () => {
-    expect(isAbsSyncConfigured({ ...full, serverUrl: '' })).toBe(false);
+    expect(isAbsConnected({ ...full, serverUrl: '' })).toBe(false);
   });
 
   it('is false for an empty api token', () => {
-    expect(isAbsSyncConfigured({ ...full, apiToken: '' })).toBe(false);
+    expect(isAbsConnected({ ...full, apiToken: '' })).toBe(false);
   });
 
   it('is true when fully configured', () => {
-    expect(isAbsSyncConfigured(full)).toBe(true);
+    expect(isAbsConnected(full)).toBe(true);
+  });
+});
+
+describe('isBookSyncOn', () => {
+  it.each([
+    [true, false, false, true],
+    [true, true, true, false],
+    [false, false, false, false],
+    [false, false, true, true],
+    [false, true, true, false],
+  ])('all=%s excluded=%s included=%s gives %s', (enabled, syncExcluded, syncIncluded, on) => {
+    expect(isBookSyncOn({ enabled }, { syncExcluded, syncIncluded })).toBe(on);
   });
 });
 

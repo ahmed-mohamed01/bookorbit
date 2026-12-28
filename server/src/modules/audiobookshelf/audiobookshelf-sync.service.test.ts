@@ -23,10 +23,14 @@ const mockRepo = {
   findAudioProgressForBooks: vi.fn(),
   upsertAudioProgressGuarded: vi.fn(),
   findFirstReadGatesForBooks: vi.fn(),
+  countSelectedBooks: vi.fn(),
+  findCatchUpBooks: vi.fn(),
+  markPositionPushPending: vi.fn(),
 };
 
 const mockClient = {
   getMe: vi.fn(),
+  getMediaProgress: vi.fn(),
 };
 
 const mockMatchService = {
@@ -46,6 +50,7 @@ const mockStatusService = {
 const mockSessionsService = {
   syncSessions: vi.fn(),
   deepReconciliationScan: vi.fn(),
+  syncBookSessions: vi.fn(),
 };
 
 const mockLibraryService = {
@@ -59,6 +64,7 @@ const mockAchievementEvents = {
 const mockProgressPush = {
   sweepPending: vi.fn(),
   requestPush: vi.fn(),
+  pushBook: vi.fn(),
 };
 
 const mockBookService = {
@@ -214,7 +220,7 @@ describe('AudiobookshelfSyncService.sync', () => {
     mockRepo.findAudioFilesInPlayOrderForBooks.mockResolvedValue(new Map());
     mockRepo.findAudioProgressForBooks.mockResolvedValue(new Map());
     mockRepo.findFirstReadGatesForBooks.mockResolvedValue(new Map());
-    mockRepo.upsertAudioProgressGuarded.mockResolvedValue({ updatedAt: new Date('2026-07-20T00:00:00Z'), revision: 2 });
+    mockRepo.upsertAudioProgressGuarded.mockResolvedValue({ capturedAt: new Date(5000), updatedAt: new Date('2026-07-20T00:00:00Z'), revision: 2 });
     mockClient.getMe.mockResolvedValue({ mediaProgress: [] });
     mockMatchService.matchLibrary.mockResolvedValue({ autoLinked: 0 });
     mockAttempts.importUnlinkedRead.mockResolvedValue(undefined);
@@ -224,6 +230,7 @@ describe('AudiobookshelfSyncService.sync', () => {
     mockSessionsService.deepReconciliationScan.mockResolvedValue({ inserted: 0, updated: 0 });
     mockLibraryService.findAccessibleLibraryIds.mockResolvedValue([]);
     mockProgressPush.sweepPending.mockResolvedValue(undefined);
+    mockRepo.findCatchUpBooks.mockResolvedValue([]);
   });
 
   describe('reconcile gate', () => {
@@ -369,8 +376,8 @@ describe('AudiobookshelfSyncService.sync', () => {
       await expect(makeService().sync(user)).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it('throws BadRequestException when sync is disabled', async () => {
-      mockRepo.findSettings.mockResolvedValue(makeSettings({ enabled: false }));
+    it('throws BadRequestException without a token', async () => {
+      mockRepo.findSettings.mockResolvedValue(makeSettings({ apiToken: '' }));
       await expect(makeService().sync(user)).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -389,20 +396,225 @@ describe('AudiobookshelfSyncService.sync', () => {
       await first;
     });
 
-    it('auto-disables sync and rethrows when the client reports a rejected token (401)', async () => {
+    it('marks the token as refused and keeps the setup when the client reports a 401', async () => {
       mockClient.getMe.mockRejectedValue(new AudiobookshelfApiError('unauthorized', 'http', 401));
 
       await expect(makeService().sync(user)).rejects.toBeInstanceOf(AudiobookshelfApiError);
 
-      expect(mockRepo.updateSettings).toHaveBeenCalledWith(user.id, expect.objectContaining({ enabled: false }));
+      expect(mockRepo.updateSettings).toHaveBeenCalledWith(user.id, expect.objectContaining({ tokenRejectedAt: expect.any(Date) }));
+      expect(updateSettingsPatchedKey('enabled')).toBe(false);
     });
 
-    it('auto-disables sync on a 403 token rejection', async () => {
+    it('marks the token as refused on a 403', async () => {
       mockClient.getMe.mockRejectedValue(new AudiobookshelfApiError('forbidden', 'http', 403));
 
       await expect(makeService().sync(user)).rejects.toBeInstanceOf(AudiobookshelfApiError);
 
-      expect(mockRepo.updateSettings).toHaveBeenCalledWith(user.id, expect.objectContaining({ enabled: false }));
+      expect(mockRepo.updateSettings).toHaveBeenCalledWith(user.id, expect.objectContaining({ tokenRejectedAt: expect.any(Date) }));
+      expect(updateSettingsPatchedKey('enabled')).toBe(false);
+    });
+  });
+
+  describe('while only chosen books sync', () => {
+    beforeEach(() => {
+      mockRepo.findSettings.mockResolvedValue(makeSettings({ enabled: false, syncSessions: true }));
+      mockRepo.countSelectedBooks.mockResolvedValue(2);
+      mockClient.getMe.mockResolvedValue({ mediaProgress: [makeMp()] });
+    });
+
+    it('looks only at the chosen books', async () => {
+      await makeService().sync(user);
+
+      expect(mockRepo.findSyncableBookStatesByAbsItemIds).toHaveBeenCalledWith(
+        user.id,
+        expect.objectContaining({ selection: 'included' }),
+        ['item-1'],
+        [],
+      );
+      expect(mockProgressPush.sweepPending).toHaveBeenCalledWith(user.id, 'included');
+    });
+
+    it('asks Audiobookshelf for nothing when no book is chosen, but still matches a new connection', async () => {
+      mockRepo.findSettings.mockResolvedValue(makeSettings({ enabled: false, syncSessions: true, initialReconcileCompletedAt: null }));
+      mockRepo.countSelectedBooks.mockResolvedValue(0);
+
+      await makeService().sync(user);
+
+      expect(mockMatchService.matchLibrary).toHaveBeenCalledTimes(1);
+      expect(mockClient.getMe).not.toHaveBeenCalled();
+      expect(mockSessionsService.syncSessions).not.toHaveBeenCalled();
+    });
+
+    it('covers every matched book once when asked to, without saving that choice', async () => {
+      await makeService().sync(user, { allBooks: true, deepSessions: true });
+
+      expect(mockSessionsService.deepReconciliationScan).toHaveBeenCalledWith(user, expect.anything(), { standalone: true });
+
+      expect(mockRepo.findSyncableBookStatesByAbsItemIds).toHaveBeenCalledWith(
+        user.id,
+        expect.objectContaining({ selection: 'not_excluded' }),
+        ['item-1'],
+        [],
+      );
+      expect(mockProgressPush.sweepPending).toHaveBeenCalledWith(user.id, 'not_excluded');
+      expect(updateSettingsPatchedKey('enabled')).toBe(false);
+    });
+  });
+
+  it('forgets a refused token after a sync that works', async () => {
+    mockRepo.findSettings.mockResolvedValue(makeSettings({ tokenRejectedAt: new Date() }));
+
+    await makeService().sync(user);
+
+    expect(mockRepo.updateSettings).toHaveBeenCalledWith(user.id, expect.objectContaining({ tokenRejectedAt: null }));
+  });
+
+  it('keeps a token marked as refused when nothing chosen means Audiobookshelf was not asked', async () => {
+    mockRepo.findSettings.mockResolvedValue(makeSettings({ enabled: false, tokenRejectedAt: new Date() }));
+    mockRepo.countSelectedBooks.mockResolvedValue(0);
+
+    await makeService().sync(user);
+
+    expect(updateSettingsPatchedKey('tokenRejectedAt')).toBe(false);
+  });
+
+  describe('books that still owe a catch-up', () => {
+    beforeEach(() => {
+      mockRepo.findSettings.mockResolvedValue(makeSettings({ syncSessions: true, pushPosition: true }));
+      mockRepo.findCatchUpBooks.mockResolvedValue([makeState(), makeState({ absLibraryItemId: 'item-2', bookId: 11 })]);
+      mockSessionsService.syncBookSessions.mockResolvedValue({ inserted: 3, updated: 0 });
+    });
+
+    it('brings in their older sessions and queues their position before the push sweep', async () => {
+      const result = await makeService().sync(user);
+
+      expect(mockSessionsService.syncBookSessions.mock.calls.map((call) => call[2])).toEqual(['item-1', 'item-2']);
+      expect(mockRepo.updateBookState).toHaveBeenCalledWith(user.id, 'item-2', { catchUpPending: false, syncError: null });
+      expect(mockRepo.markPositionPushPending.mock.invocationCallOrder[1]).toBeLessThan(mockProgressPush.sweepPending.mock.invocationCallOrder[0]);
+      expect(result.sessionsApplied).toBe(6);
+    });
+
+    it('leaves them for the full run on the hot tier', async () => {
+      await makeService().sync(user, { hotInProgressOnly: true });
+
+      expect(mockRepo.findCatchUpBooks).not.toHaveBeenCalled();
+    });
+
+    it('goes on after one book fails, and keeps that one for the next run', async () => {
+      mockSessionsService.syncBookSessions.mockRejectedValueOnce(new AudiobookshelfApiError('server error', 'http', 500));
+
+      await makeService().sync(user);
+
+      expect(mockRepo.updateBookState).toHaveBeenCalledWith(user.id, 'item-1', { syncError: 'server error' });
+      expect(mockRepo.updateBookState).toHaveBeenCalledWith(user.id, 'item-2', { catchUpPending: false, syncError: null });
+    });
+
+    it('stops when Audiobookshelf is down', async () => {
+      mockSessionsService.syncBookSessions.mockRejectedValue(new AudiobookshelfApiError('timed out', 'timeout'));
+
+      await makeService().sync(user);
+
+      expect(mockSessionsService.syncBookSessions).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('syncBook', () => {
+    const settings = makeSettings({ enabled: false, syncSessions: true, pushPosition: true }) as any;
+    const state = makeState() as any;
+
+    beforeEach(() => {
+      mockClient.getMediaProgress.mockResolvedValue(makeMp());
+      mockRepo.findReadUndoneAt.mockResolvedValue(null);
+      mockRepo.findAudioFilesInPlayOrderForBooks.mockResolvedValue(new Map([[10, [{ id: 1, format: 'mp3', durationSeconds: 1000 }]]]));
+      mockSessionsService.syncBookSessions.mockResolvedValue({ inserted: 4, updated: 0 });
+      mockProgressPush.pushBook.mockResolvedValue({ outcome: 'pushed', reason: 'pushed' });
+    });
+
+    it('brings in status, position and sessions for that book and leaves the account alone', async () => {
+      const result = await makeService().syncBook(user, settings, state);
+
+      expect(result).toMatchObject({ positionApplied: 1, sessionsApplied: 4, failed: 0 });
+      expect(mockSessionsService.syncBookSessions).toHaveBeenCalledWith(user, settings, 'item-1');
+      expect(mockProgressPush.pushBook).toHaveBeenCalledWith(user.id, 'item-1');
+      expect(mockClient.getMe).not.toHaveBeenCalled();
+      expect(mockRepo.updateSettings).not.toHaveBeenCalled();
+    });
+
+    it('leaves a position it already has alone, so an old one cannot come back', async () => {
+      const known = makeState({ lastSyncedAbsUpdate: 5000, lastSyncedPositionAbsUpdate: 5000 }) as any;
+
+      await expect(makeService().syncBook(user, settings, known)).resolves.toMatchObject({ statusApplied: 0, positionApplied: 0 });
+      expect(mockRepo.upsertAudioProgressGuarded).not.toHaveBeenCalled();
+    });
+
+    it('counts a book never opened in Audiobookshelf as synced', async () => {
+      mockClient.getMediaProgress.mockResolvedValue(null);
+
+      await makeService().syncBook(user, settings, state);
+
+      expect(mockRepo.updateBookState).toHaveBeenCalledWith(user.id, 'item-1', {
+        lastSyncedAt: expect.any(Date),
+        syncError: null,
+        catchUpPending: false,
+      });
+    });
+
+    it('counts a book with no session list of its own as done', async () => {
+      mockSessionsService.syncBookSessions.mockRejectedValue(new AudiobookshelfApiError('missing', 'http', 404));
+
+      await expect(makeService().syncBook(user, settings, state)).resolves.toMatchObject({ positionApplied: 1, sessionsApplied: 0 });
+      expect(mockRepo.updateBookState).toHaveBeenLastCalledWith(
+        user.id,
+        'item-1',
+        expect.objectContaining({ syncError: null, catchUpPending: false }),
+      );
+    });
+
+    it('keeps status and position when the sessions fail, and says so on the book', async () => {
+      mockSessionsService.syncBookSessions.mockRejectedValue(new AudiobookshelfApiError('timed out', 'timeout'));
+
+      await expect(makeService().syncBook(user, settings, state)).resolves.toMatchObject({ positionApplied: 1, sessionsApplied: 0 });
+      expect(mockRepo.updateBookState).toHaveBeenLastCalledWith(
+        user.id,
+        'item-1',
+        expect.objectContaining({ syncError: 'timed out', catchUpPending: true }),
+      );
+    });
+
+    it.each(['failed', 'unreachable'])('says so on the book when its position was not sent (%s)', async (outcome) => {
+      mockProgressPush.pushBook.mockResolvedValue({ outcome, reason: 'error' });
+
+      await makeService().syncBook(user, settings, state);
+
+      expect(mockRepo.updateBookState).toHaveBeenLastCalledWith(
+        user.id,
+        'item-1',
+        expect.objectContaining({ syncError: expect.stringContaining('could not be sent'), catchUpPending: true }),
+      );
+    });
+
+    it('keeps the error of a status or position that could not be applied', async () => {
+      mockRepo.upsertAudioProgressGuarded.mockRejectedValue(new Error('write failed'));
+
+      await expect(makeService().syncBook(user, settings, state)).resolves.toMatchObject({ failed: 1 });
+      expect(mockRepo.updateBookState).toHaveBeenCalledWith(user.id, 'item-1', { syncError: 'write failed' });
+      expect(mockRepo.updateBookState).toHaveBeenLastCalledWith(user.id, 'item-1', { catchUpPending: true });
+    });
+
+    it('lets automatic sync go on again once Audiobookshelf accepts the token', async () => {
+      await makeService().syncBook(user, { ...settings, tokenRejectedAt: new Date() }, state);
+
+      expect(mockRepo.updateSettings).toHaveBeenCalledWith(user.id, { tokenRejectedAt: null, lastSyncError: null });
+    });
+
+    it('marks the token as refused on a 401 and frees the lock', async () => {
+      const coordinator = new AudiobookshelfSyncCoordinatorService();
+      mockClient.getMediaProgress.mockRejectedValue(new AudiobookshelfApiError('unauthorized', 'http', 401));
+
+      await expect(makeService(coordinator).syncBook(user, settings, state)).rejects.toBeInstanceOf(AudiobookshelfApiError);
+
+      expect(mockRepo.updateSettings).toHaveBeenCalledWith(user.id, expect.objectContaining({ tokenRejectedAt: expect.any(Date) }));
+      expect(coordinator.isSyncRunning(user.id)).toBe(false);
     });
   });
 
@@ -944,7 +1156,16 @@ describe('AudiobookshelfSyncService.sync', () => {
       expect(mockRepo.upsertAudioProgressGuarded).toHaveBeenCalledTimes(1);
     });
 
-    it('on a first pull with push off, keeps the percentage comparison and records the local row', async () => {
+    it('on a first pull with push off, keeps a newer local position that is less far along', async () => {
+      arrange({ pushPosition: false, lastSyncedProgressAt: null, local: { percentage: 10, capturedAt: new Date(10_000) } });
+
+      await makeService().sync(user);
+
+      expect(mockRepo.upsertAudioProgressGuarded).not.toHaveBeenCalled();
+      expect(bookStatePatch()).toMatchObject({ lastSyncedPositionAbsUpdate: 9000, lastSyncedProgressAt: snapshotAt });
+    });
+
+    it('on a first pull with push off, keeps an older local position that is further along and records the local row', async () => {
       arrange({ pushPosition: false, lastSyncedProgressAt: null, local: { percentage: 90, capturedAt: new Date(1000) } });
 
       await makeService().sync(user);
@@ -969,7 +1190,7 @@ describe('AudiobookshelfSyncService.sync', () => {
       await makeService().sync(user);
 
       expect(mockProgressPush.requestPush).not.toHaveBeenCalled();
-      expect(mockProgressPush.sweepPending).toHaveBeenCalledWith(user.id);
+      expect(mockProgressPush.sweepPending).toHaveBeenCalledWith(user.id, 'not_excluded');
     });
   });
 
@@ -1014,7 +1235,7 @@ describe('AudiobookshelfSyncService.sync', () => {
     await service.sync(user, { hotInProgressOnly: true });
 
     expect(mockProgressPush.sweepPending).toHaveBeenCalledTimes(1);
-    expect(mockProgressPush.sweepPending).toHaveBeenCalledWith(user.id);
+    expect(mockProgressPush.sweepPending).toHaveBeenCalledWith(user.id, 'not_excluded');
   });
 
   describe('position skip warning dedupe', () => {

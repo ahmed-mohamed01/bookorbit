@@ -95,7 +95,7 @@ describe('AudiobookshelfRepository', () => {
   });
 
   describe('findEnabledConfiguredUsers', () => {
-    it('filters on enabled + keyset and returns the mapped userId rows', async () => {
+    it('takes accounts syncing every book or a chosen one, by keyset', async () => {
       const rows = [{ userId: 10 }, { userId: 12 }];
       const chain = makeChain(rows);
       const db = { select: vi.fn(() => chain) };
@@ -112,7 +112,9 @@ describe('AudiobookshelfRepository', () => {
       expect(chain.limit).toHaveBeenCalledWith(50);
       // The non-empty url/token guards are built with the real `sql` tag; asserted only via presence
       // of the WHERE call (their contents are opaque SQL fragments).
-      expect(chain.where).toHaveBeenCalledTimes(1);
+      // The chosen-books subquery and the outer query.
+      expect(chain.where).toHaveBeenCalledTimes(2);
+      expect(someCall(eq, (c, v) => c === audiobookshelfBookState.syncIncluded && v === true)).toBe(true);
     });
   });
 

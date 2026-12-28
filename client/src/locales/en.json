@@ -2699,9 +2699,148 @@
         "audiobookshelf": "Sync listening progress and sessions from Audiobookshelf."
       },
       "audiobookshelf": {
-        "pushPosition": {
-          "label": "Send BookOrbit progress to Audiobookshelf",
-          "description": "BookOrbit sends its audiobook position to Audiobookshelf, including where reading this book's EPUB or read-aloud moves it."
+        "loadFailed": "Audiobookshelf settings could not be loaded. Your setup has not changed.",
+        "saved": "Audiobookshelf settings saved",
+        "saveFailed": "Could not save the Audiobookshelf settings",
+        "connected": "Audiobookshelf connected. Matching your books now.",
+        "connection": {
+          "title": "Connection",
+          "on": "Connected",
+          "off": "Not connected",
+          "refused": "Token refused",
+          "refusedDetail": "Audiobookshelf refused the saved API token, so automatic sync is waiting. Your setup is kept. Paste a new token and save, or test the connection if the old one should work again.",
+          "url": "Server URL",
+          "urlHint": "The address you open Audiobookshelf at.",
+          "token": "API token",
+          "tokenHint": "Find it in Audiobookshelf under your account.",
+          "tokenKeep": "Saved. Leave blank to keep it.",
+          "tokenPaste": "Paste your API token",
+          "showToken": "Show token",
+          "hideToken": "Hide token",
+          "test": "Test connection",
+          "testOk": "Connected as {name}",
+          "testOkPlain": "Connected",
+          "testFailed": "Connection failed",
+          "disconnect": "Disconnect",
+          "disconnectTitle": "Disconnect Audiobookshelf?",
+          "disconnectText": "This deletes the server address, the token and every setting on this page, and all syncing stops. To stop automatic sync but keep the setup, choose “Only books I turn on” instead.",
+          "keep": "Keep it",
+          "disconnected": "Audiobookshelf disconnected",
+          "disconnectFailed": "Could not disconnect Audiobookshelf"
+        },
+        "run": {
+          "title": "Sync",
+          "last": "Last sync {when}",
+          "never": "Not synced yet",
+          "all": "Every matched book",
+          "chosen": "{count, plural, =0 {No books turned on yet} one {# book turned on} other {# books turned on}}",
+          "now": "Sync now",
+          "everything": "Sync all books once",
+          "full": "Full resync",
+          "nowBlocked": "Turn on a book in the list below first",
+          "fullHint": "Matches again and reads the whole listening history. Use it if something looks wrong.",
+          "done": "Audiobookshelf sync finished",
+          "doneFull": "Audiobookshelf full resync finished",
+          "failed": "Audiobookshelf sync failed"
+        },
+        "scope": {
+          "title": "Which books sync",
+          "all": "All matched books",
+          "allHint": "Checked every 15 minutes, and every 30 seconds while you listen. Turn off single books in the list below.",
+          "chosen": "Only books I turn on",
+          "chosenHint": "Nothing syncs until you switch a book on, in the list below or on its own page. Those books then stay in step automatically."
+        },
+        "data": {
+          "title": "What syncs",
+          "onCount": "{on} of {total} on",
+          "syncStatus": {
+            "label": "Reading status",
+            "description": "Moves books to reading or read. Never moves them back."
+          },
+          "syncPosition": {
+            "label": "Playback position",
+            "description": "Resume in BookOrbit where you stopped in Audiobookshelf."
+          },
+          "syncSessions": {
+            "label": "Listening sessions",
+            "description": "Adds listening time to your statistics and achievements."
+          },
+          "pushPosition": {
+            "label": "Send BookOrbit progress to Audiobookshelf",
+            "description": "BookOrbit sends its audiobook position to Audiobookshelf, including where reading this book's EPUB or read-aloud moves it."
+          }
+        },
+        "libraries": {
+          "title": "Libraries and folders",
+          "list": "Audiobookshelf libraries",
+          "hint": "Books in a library that is off are left out.",
+          "loading": "Loading libraries",
+          "last": "At least one library stays on",
+          "none": "Audiobookshelf has no book libraries for this account."
+        },
+        "folders": {
+          "suggest": "Suggest",
+          "suggesting": "Scanning"
+        },
+        "books": {
+          "title": "Books",
+          "rescan": "Rescan matches",
+          "rescanning": "Matching",
+          "rescanned": "Matching finished",
+          "rescanFailed": "Could not rescan the matches",
+          "search": "Search titles",
+          "tabs": {
+            "linked": "Matched",
+            "selected": "Turned on",
+            "needsReview": "Needs review",
+            "unmatched": "Unmatched"
+          },
+          "loading": "Loading books",
+          "empty": {
+            "linked": "No matched books yet.",
+            "selected": "No books turned on yet. Find one under Matched and switch it on.",
+            "needsReview": "Nothing to review.",
+            "unmatched": "Every Audiobookshelf book has a match.",
+            "search": "No books match this search."
+          },
+          "syncSwitch": "Sync {title}",
+          "syncOnce": "Sync {title} once now",
+          "syncOnceShort": "Sync once",
+          "details": "Match details for {title}",
+          "turnedOn": "{title} now syncs",
+          "turnedOff": "{title} no longer syncs",
+          "synced": "{title} synced",
+          "actionFailed": "Could not update this book",
+          "syncedWhen": "Synced {when}",
+          "neverSynced": "Not synced yet",
+          "lastError": "Last sync failed: {error}",
+          "absSide": "In Audiobookshelf",
+          "bookSide": "In BookOrbit",
+          "unknownAuthor": "Unknown author",
+          "untitled": "Untitled",
+          "method": {
+            "asin": "ASIN",
+            "isbn": "ISBN",
+            "path": "folder",
+            "title_author_series": "title, author and series",
+            "manual": "you"
+          },
+          "matchedBy": "Matched by {method}",
+          "confidence": "{percent}% sure",
+          "confirm": "Confirm match",
+          "confirmed": "Match confirmed",
+          "link": "Link to a book",
+          "change": "Pick another book",
+          "unlink": "Unlink",
+          "unlinked": "Match removed",
+          "linkedDone": "Book linked",
+          "pick": "Pick the BookOrbit book",
+          "pickPlaceholder": "Search by title, author or series",
+          "pickNone": "No books found.",
+          "range": "{from} to {to} of {total}",
+          "page": "Page {page} of {pages}",
+          "previous": "Previous page",
+          "next": "Next page"
         }
       }
     },
@@ -10546,12 +10685,14 @@
               "sending": "Sending",
               "ahead": "Audiobookshelf is ahead",
               "behind": "Audiobookshelf is behind",
-              "unreachable": "Can't reach"
+              "unreachable": "Can't reach",
+              "notSelected": "Off"
             },
             "detail": {
               "needsReview": "This match was found automatically. Confirm it is the right item, or pick another, before progress syncs.",
               "offInSettings": "Position sync with Audiobookshelf is turned off in the Audiobookshelf settings.",
-              "unreachable": "Progress catches up when Audiobookshelf is back."
+              "unreachable": "Progress catches up when Audiobookshelf is back.",
+              "notSelected": "Only the books you turn on sync. Switch this one on to keep it in step, or sync it once."
             },
             "explain": {
               "twoWay": "Listening progress is exchanged with your Audiobookshelf server through its API.",
@@ -10562,7 +10703,8 @@
               "confirm": "Confirm match",
               "change": "Change match",
               "useAbs": "Use Audiobookshelf",
-              "sendThis": "Send this"
+              "sendThis": "Send this",
+              "syncNow": "Sync once now"
             },
             "search": {
               "title": "Pick the Audiobookshelf item",
@@ -10578,7 +10720,8 @@
               "resumed": "Syncing with Audiobookshelf.",
               "paused": "Stopped syncing with Audiobookshelf.",
               "changed": "Audiobookshelf item changed.",
-              "failed": "Couldn't update Audiobookshelf sync."
+              "failed": "Couldn't update Audiobookshelf sync.",
+              "synced": "Synced with Audiobookshelf."
             }
           }
         },
@@ -21290,7 +21433,7 @@
         "failedDefault": "The last sync failed. The Audiobookshelf settings page shows why.",
         "reasons": {
           "error": "The last sync failed. The Audiobookshelf settings page shows why.",
-          "sync-off": "The last sync failed and sync is now off. Check the connection in Audiobookshelf settings."
+          "sync-off": "Audiobookshelf refused the API token. Your setup is kept: save a new token in Audiobookshelf settings."
         }
       },
       "whisper-alignment": {

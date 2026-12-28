@@ -5,6 +5,7 @@ import {
   fetchAudiobookshelfBookStates,
   linkAudiobookshelfBook,
   rescanAudiobookshelfMatches,
+  syncAudiobookshelfBook,
   unlinkAudiobookshelfBook,
   updateAudiobookshelfBookExclusion,
   type AudiobookshelfBookState,
@@ -13,10 +14,12 @@ import {
   type AudiobookshelfCleanupPayload,
   type AudiobookshelfCleanupResult,
 } from '../api/audiobookshelf.api'
+import { audiobookshelfSettings, currentAudiobookshelfRequest, onAudiobookshelfReset } from '../api/cached-settings'
 import { useAudiobookshelfSettings } from './useAudiobookshelfSettings'
 
 const PAGE_SIZE = 20
 const BUCKETS = ['linked', 'needs-review', 'unmatched'] as const
+const ALL_BUCKETS = [...BUCKETS, 'selected'] as const
 
 function emptyPage(): AudiobookshelfBookStatePage {
   return { items: [], total: 0, page: 0, pageSize: PAGE_SIZE }
@@ -24,6 +27,7 @@ function emptyPage(): AudiobookshelfBookStatePage {
 
 const pages = reactive<Record<AudiobookshelfBookStateBucket, AudiobookshelfBookStatePage>>({
   linked: emptyPage(),
+  selected: emptyPage(),
   'needs-review': emptyPage(),
   unmatched: emptyPage(),
 })
@@ -37,11 +41,13 @@ const cleanupError = ref<string | null>(null)
 const actionId = ref<string | null>(null)
 const bucketLoading = reactive<Record<AudiobookshelfBookStateBucket, boolean>>({
   linked: false,
+  selected: false,
   'needs-review': false,
   unmatched: false,
 })
 const bucketErrors = reactive<Record<AudiobookshelfBookStateBucket, string | null>>({
   linked: null,
+  selected: null,
   'needs-review': null,
   unmatched: null,
 })
@@ -51,10 +57,27 @@ const searchQuery = ref('')
 
 const bucketRequestIds: Record<AudiobookshelfBookStateBucket, number> = {
   linked: 0,
+  selected: 0,
   'needs-review': 0,
   unmatched: 0,
 }
 let nextBucketRequestId = 0
+
+onAudiobookshelfReset(() => {
+  for (const bucket of ALL_BUCKETS) {
+    bucketRequestIds[bucket] = 0
+    pages[bucket] = emptyPage()
+    bucketLoading[bucket] = false
+    bucketErrors[bucket] = null
+  }
+  searchQuery.value = ''
+  loading.value = false
+  rescanning.value = false
+  cleaningUp.value = false
+  error.value = null
+  cleanupError.value = null
+  actionId.value = null
+})
 
 async function loadBucketPage(bucket: AudiobookshelfBookStateBucket, page: number): Promise<void> {
   const requestId = ++nextBucketRequestId
@@ -64,6 +87,7 @@ async function loadBucketPage(bucket: AudiobookshelfBookStateBucket, page: numbe
   loading.value = true
   try {
     let nextPage = await fetchAudiobookshelfBookStates(bucket, page, PAGE_SIZE, searchQuery.value || undefined)
+    if (bucketRequestIds[bucket] !== requestId) return
     // Self-healing clamp: a page beyond the end (rows removed, or a stale total raced a new filter)
     // comes back empty; refetch the real last page instead of stranding the pager past it.
     if (nextPage.items.length === 0 && nextPage.page > 0 && nextPage.total > 0) {
@@ -76,8 +100,10 @@ async function loadBucketPage(bucket: AudiobookshelfBookStateBucket, page: numbe
       bucketErrors[bucket] = err instanceof Error ? err.message : 'Failed to load Audiobookshelf books'
     }
   } finally {
-    if (bucketRequestIds[bucket] === requestId) bucketLoading[bucket] = false
-    loading.value = BUCKETS.some((candidate) => bucketLoading[candidate])
+    if (bucketRequestIds[bucket] === requestId) {
+      bucketLoading[bucket] = false
+      loading.value = ALL_BUCKETS.some((candidate) => bucketLoading[candidate])
+    }
   }
 }
 
@@ -90,6 +116,11 @@ function bucketForItem(item: AudiobookshelfBookState): AudiobookshelfBookStateBu
   if (item.bookId == null) return 'unmatched'
   if (item.matchError == null) return 'linked'
   return null
+}
+
+/** The books turned on one by one overlap `linked`, so that list is read again rather than edited in place. */
+async function reloadSelected(): Promise<void> {
+  if (audiobookshelfSettings.value?.enabled === false) await loadBucketPage('selected', pages.selected.page)
 }
 
 function findCurrentBucket(absLibraryItemId: string): AudiobookshelfBookStateBucket | null {
@@ -149,7 +180,8 @@ export function useAudiobookshelfLinkedBooks() {
 
   async function loadAllBuckets(): Promise<void> {
     error.value = null
-    await Promise.all(BUCKETS.map((bucket) => loadBucketPage(bucket, 0)))
+    pages.selected.page = 0
+    await Promise.all([...BUCKETS.map((bucket) => loadBucketPage(bucket, 0)), reloadSelected()])
   }
 
   // Resets every bucket to page 0 under the new filter - the search box applies across all three tabs
@@ -159,11 +191,13 @@ export function useAudiobookshelfLinkedBooks() {
     await loadAllBuckets()
   }
 
-  async function runAction(absLibraryItemId: string, action: () => Promise<AudiobookshelfBookState>): Promise<boolean> {
+  async function runAction(absLibraryItemId: string, action: () => Promise<AudiobookshelfBookState>): Promise<AudiobookshelfBookState | null> {
+    const isCurrent = currentAudiobookshelfRequest()
     error.value = null
     actionId.value = absLibraryItemId
     try {
       const updated = await action()
+      if (!isCurrent()) return null
       // The local move is only provably consistent on unfiltered page 0: an active filter needs the
       // server to re-decide membership, and a non-first page cannot absorb a removal or insertion
       // without shifting rows it does not hold. Reload just the affected buckets in those cases.
@@ -176,16 +210,27 @@ export function useAudiobookshelfLinkedBooks() {
       } else {
         await Promise.all(affected.map((bucket) => loadBucket(bucket)))
       }
-      return true
+      if (!isCurrent()) return null
+      const chosenOnly = audiobookshelfSettings.value?.enabled === false
+      // The settings carry both the turned-on count and the token warning.
+      await Promise.all([
+        chosenOnly && reloadSelected(),
+        (chosenOnly || audiobookshelfSettings.value?.tokenRejected || updated.syncError) &&
+          useAudiobookshelfSettings().fetchSettings({ force: true }),
+      ])
+      return isCurrent() ? updated : null
     } catch (err) {
+      if (!isCurrent()) return null
       error.value = err instanceof Error ? err.message : 'Failed to update Audiobookshelf book'
-      return false
+      await useAudiobookshelfSettings().fetchSettings({ force: true })
+      return null
     } finally {
-      actionId.value = null
+      if (isCurrent()) actionId.value = null
     }
   }
 
   async function rescan(): Promise<boolean> {
+    const isCurrent = currentAudiobookshelfRequest()
     error.value = null
     rescanning.value = true
     try {
@@ -193,48 +238,56 @@ export function useAudiobookshelfLinkedBooks() {
       // a queued count, not enough to update locally, so this still falls back to a full reload. The
       // settings come along because they carry the recalculated staleCount the cleanup indicator reads.
       await rescanAudiobookshelfMatches()
+      if (!isCurrent()) return false
       await useAudiobookshelfSettings().fetchSettings({ force: true })
+      if (!isCurrent()) return false
       await loadAllBuckets()
-      return true
+      return isCurrent()
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to rescan Audiobookshelf matches'
+      if (isCurrent()) error.value = err instanceof Error ? err.message : 'Failed to rescan Audiobookshelf matches'
       return false
     } finally {
-      rescanning.value = false
+      if (isCurrent()) rescanning.value = false
     }
   }
 
   // Returns the server's counts on success (the caller reports them) and null on failure, where
   // `cleanupError` carries the reason. A successful run can drop rows from any bucket, so all three reload.
   async function cleanupStale(payload: AudiobookshelfCleanupPayload = {}): Promise<AudiobookshelfCleanupResult | null> {
+    const isCurrent = currentAudiobookshelfRequest()
     cleanupError.value = null
     cleaningUp.value = true
     try {
       const result = await cleanupAudiobookshelfStaleEntries(payload)
+      if (!isCurrent()) return null
       await loadAllBuckets()
-      return result
+      return isCurrent() ? result : null
     } catch (err) {
-      cleanupError.value = err instanceof Error ? err.message : 'Failed to clean up stale Audiobookshelf entries'
+      if (isCurrent()) cleanupError.value = err instanceof Error ? err.message : 'Failed to clean up stale Audiobookshelf entries'
       return null
     } finally {
-      cleaningUp.value = false
+      if (isCurrent()) cleaningUp.value = false
     }
   }
 
   async function confirmMatch(absLibraryItemId: string): Promise<boolean> {
-    return runAction(absLibraryItemId, () => confirmAudiobookshelfMatch(absLibraryItemId))
+    return Boolean(await runAction(absLibraryItemId, () => confirmAudiobookshelfMatch(absLibraryItemId)))
   }
 
   async function linkBook(absLibraryItemId: string, bookId: number): Promise<boolean> {
-    return runAction(absLibraryItemId, () => linkAudiobookshelfBook(absLibraryItemId, bookId))
+    return Boolean(await runAction(absLibraryItemId, () => linkAudiobookshelfBook(absLibraryItemId, bookId)))
   }
 
   async function unlinkBook(absLibraryItemId: string): Promise<boolean> {
-    return runAction(absLibraryItemId, () => unlinkAudiobookshelfBook(absLibraryItemId))
+    return Boolean(await runAction(absLibraryItemId, () => unlinkAudiobookshelfBook(absLibraryItemId)))
   }
 
   async function setExcluded(absLibraryItemId: string, syncExcluded: boolean): Promise<boolean> {
-    return runAction(absLibraryItemId, () => updateAudiobookshelfBookExclusion(absLibraryItemId, syncExcluded))
+    return Boolean(await runAction(absLibraryItemId, () => updateAudiobookshelfBookExclusion(absLibraryItemId, syncExcluded)))
+  }
+
+  async function syncBook(absLibraryItemId: string): Promise<AudiobookshelfBookState | null> {
+    return runAction(absLibraryItemId, () => syncAudiobookshelfBook(absLibraryItemId))
   }
 
   return {
@@ -255,6 +308,7 @@ export function useAudiobookshelfLinkedBooks() {
     linkBook,
     unlinkBook,
     setExcluded,
+    syncBook,
     rescan,
     cleanupStale,
   }

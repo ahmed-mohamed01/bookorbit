@@ -14,7 +14,7 @@ import { LibraryService } from '../library/library.service';
 import { AudiobookshelfClientService } from './audiobookshelf-client.service';
 import { AudiobookshelfRepository } from './audiobookshelf.repository';
 import { isMappablePathPrefix, normalizeMatchPath } from './audiobookshelf-match.utils';
-import { buildBookAccessScope } from './audiobookshelf-user.utils';
+import { buildBookAccessScope, isAbsConnected } from './audiobookshelf-user.utils';
 import { ensureSafeAudiobookshelfUrl, parseAndNormalizeServerUrl } from './audiobookshelf-url.utils';
 
 /**
@@ -78,18 +78,21 @@ export class AudiobookshelfSettingsService {
   ) {}
 
   async getSettings(userId: number): Promise<AudiobookshelfSettings> {
-    const [row, hasSyncPermission] = await Promise.all([this.repo.findSettings(userId), this.repo.userHasAudiobookshelfSyncPermission(userId)]);
+    const [row, hasSyncPermission, selectedBookCount] = await Promise.all([
+      this.repo.findSettings(userId),
+      this.repo.userHasAudiobookshelfSyncPermission(userId),
+      this.repo.countSelectedBooks(userId),
+    ]);
 
-    const tokenConfigured = Boolean(row?.apiToken);
-    const configComplete = Boolean(row?.serverUrl) && tokenConfigured;
-    const enabled = row?.enabled ?? false;
+    const configComplete = isAbsConnected(row);
 
     return {
       serverUrl: row?.serverUrl ?? null,
-      tokenConfigured,
-      enabled,
-      effectiveEnabled: hasSyncPermission && configComplete && enabled,
-      disabledReason: this.resolveDisabledReason({ hasSyncPermission, configComplete, enabled }),
+      tokenConfigured: Boolean(row?.apiToken),
+      // What a first save stores when it says nothing else, so the page never shows the opposite.
+      enabled: row?.enabled ?? true,
+      effectiveEnabled: hasSyncPermission && configComplete,
+      disabledReason: this.resolveDisabledReason({ hasSyncPermission, configComplete }),
       syncStatus: row?.syncStatus ?? true,
       syncPosition: row?.syncPosition ?? true,
       pushPosition: row?.pushPosition ?? false,
@@ -98,6 +101,8 @@ export class AudiobookshelfSettingsService {
       pathMappings: row?.pathMappings ?? [],
       lastSyncedAt: row?.lastSyncedAt?.toISOString() ?? null,
       lastSyncError: row?.lastSyncError ?? null,
+      tokenRejected: row?.tokenRejectedAt != null,
+      selectedBookCount,
       staleCount: row?.staleCount ?? 0,
     };
   }
@@ -135,6 +140,18 @@ export class AudiobookshelfSettingsService {
     if (payload.pathMappings !== undefined) {
       assertMappablePathMappings(payload.pathMappings);
       data.pathMappings = normalizePathMappings(payload.pathMappings);
+    }
+
+    if (existing && (normalizedUrl !== undefined || rawToken !== undefined)) {
+      data.tokenRejectedAt = null;
+      data.lastSyncError = null;
+    }
+
+    // The session watermark moved past books that were not syncing, so their history needs a full read.
+    if (existing && !existing.enabled && payload.enabled) {
+      data.lastSessionWatermark = null;
+      data.sessionBackfillCursorPage = null;
+      data.sessionBackfillMaxUpdated = null;
     }
 
     if (existing) {
@@ -192,7 +209,12 @@ export class AudiobookshelfSettingsService {
       return { success: false, error: 'The Audiobookshelf server URL is invalid' };
     }
 
-    return this.client.testConnection(userId, serverUrl, token);
+    const result = await this.client.testConnection(userId, serverUrl, token);
+    const testedSaved = serverUrl === existing?.serverUrl && token === existing?.apiToken;
+    if (result.success && testedSaved && existing?.tokenRejectedAt) {
+      await this.repo.updateSettings(userId, { tokenRejectedAt: null, lastSyncError: null });
+    }
+    return result;
   }
 
   /**
@@ -201,7 +223,7 @@ export class AudiobookshelfSettingsService {
    */
   async getLibraries(user: RequestUser): Promise<AudiobookshelfLibrariesResponse> {
     const settings = await this.repo.findSettings(user.id);
-    if (!settings?.serverUrl || !settings.apiToken) {
+    if (!settings || !isAbsConnected(settings)) {
       throw new BadRequestException('Audiobookshelf sync is not configured');
     }
     const [response, localFolderPaths] = await Promise.all([
@@ -221,14 +243,9 @@ export class AudiobookshelfSettingsService {
     return this.repo.findLibraryFolderPaths(libraryIds);
   }
 
-  private resolveDisabledReason(input: {
-    hasSyncPermission: boolean;
-    configComplete: boolean;
-    enabled: boolean;
-  }): AudiobookshelfSyncDisabledReason | null {
+  private resolveDisabledReason(input: { hasSyncPermission: boolean; configComplete: boolean }): AudiobookshelfSyncDisabledReason | null {
     if (!input.hasSyncPermission) return 'permission_denied';
     if (!input.configComplete) return 'missing_config';
-    if (!input.enabled) return 'user_disabled';
     return null;
   }
 

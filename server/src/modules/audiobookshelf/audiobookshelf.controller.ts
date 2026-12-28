@@ -1,16 +1,18 @@
 import { Permission } from '@bookorbit/types';
-import { Body, Controller, Delete, Get, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Patch, Post, UseInterceptors } from '@nestjs/common';
 
 import { InteractiveOnly } from '../../common/decorators/api-key-policy.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import type { RequestUser } from '../../common/types/request-user';
 import { TestAudiobookshelfConnectionDto, UpsertAudiobookshelfSettingsDto } from './dto';
+import { AudiobookshelfErrorInterceptor } from './audiobookshelf-error.interceptor';
 import { AudiobookshelfMatchService } from './audiobookshelf-match.service';
 import { AudiobookshelfSettingsService } from './audiobookshelf-settings.service';
 import { AudiobookshelfSyncService } from './audiobookshelf-sync.service';
 
 @Controller('audiobookshelf')
+@UseInterceptors(AudiobookshelfErrorInterceptor)
 @RequirePermission(Permission.AudiobookshelfSync)
 export class AudiobookshelfController {
   constructor(
@@ -55,6 +57,12 @@ export class AudiobookshelfController {
   @Post('sync')
   sync(@CurrentUser() user: RequestUser) {
     return this.syncService.sync(user);
+  }
+
+  /** Every matched book this once, for an account that syncs only chosen books. */
+  @Post('sync-all')
+  syncAll(@CurrentUser() user: RequestUser) {
+    return this.syncService.sync(user, { allBooks: true, deepSessions: true });
   }
 
   @Post('full-resync')

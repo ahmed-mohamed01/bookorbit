@@ -96,6 +96,11 @@ describe('AudiobookshelfController', () => {
     expect(mockSyncService.sync).toHaveBeenCalledWith(mockUser);
   });
 
+  it('syncAll covers every matched book once', async () => {
+    await makeController().syncAll(mockUser as never);
+    expect(mockSyncService.sync).toHaveBeenCalledWith(mockUser, { allBooks: true, deepSessions: true });
+  });
+
   it('fullResync delegates to the sync service with the whole user', async () => {
     mockSyncService.fullResync.mockResolvedValue({ started: true });
     const result = await makeController().fullResync(mockUser as never);

@@ -5,7 +5,8 @@ import type { RequestUser } from '../../common/types/request-user';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { resolveTimeZone } from '../../common/utils/timezone.utils';
 import type { LibraryService } from '../library/library.service';
-import type { AudiobookshelfUserSetting } from './schema/audiobookshelf.schema';
+import type { AbsBookSelection } from './audiobookshelf.repository';
+import type { AudiobookshelfBookState, AudiobookshelfUserSetting } from './schema/audiobookshelf.schema';
 
 /**
  * True when a resolved user is allowed to run an Audiobookshelf sync: active, and either a superuser
@@ -18,11 +19,37 @@ export function isEligibleSyncUser(user: RequestUser): boolean {
 }
 
 /**
- * True when a user's settings are complete enough to sync: enabled with a non-empty server URL and
- * API token. Callers that must reject an incomplete config throw their own error guarded by this.
+ * True when a user's settings are complete enough to sync: a server URL and an API token. Which books
+ * sync is a separate choice (`bookSelection`), so nothing here depends on it. Callers that must reject
+ * an incomplete config throw their own error guarded by this.
  */
-export function isAbsSyncConfigured(settings: Pick<AudiobookshelfUserSetting, 'enabled' | 'serverUrl' | 'apiToken'> | null | undefined): boolean {
-  return Boolean(settings?.enabled && settings.serverUrl && settings.apiToken);
+export function isAbsConnected(settings: Pick<AudiobookshelfUserSetting, 'serverUrl' | 'apiToken'> | null | undefined): boolean {
+  return Boolean(settings?.serverUrl && settings.apiToken);
+}
+
+/** Whether sync may start without the user asking: connected, and the token was not refused last time. */
+export function canSyncUnattended(
+  settings: Pick<AudiobookshelfUserSetting, 'serverUrl' | 'apiToken' | 'tokenRejectedAt'> | null | undefined,
+): boolean {
+  return isAbsConnected(settings) && settings?.tokenRejectedAt == null;
+}
+
+/** The books an account syncs: all but the excluded ones, or only those turned on one by one. */
+export function bookSelection(settings: Pick<AudiobookshelfUserSetting, 'enabled'>): AbsBookSelection {
+  return settings.enabled ? 'not_excluded' : 'included';
+}
+
+type BookSwitches = Pick<AudiobookshelfBookState, 'syncExcluded' | 'syncIncluded'>;
+
+/** The same rule the repository applies in SQL, for a row already in hand. */
+export function isBookSyncOn(settings: Pick<AudiobookshelfUserSetting, 'enabled'>, book: BookSwitches): boolean {
+  return !book.syncExcluded && (settings.enabled || book.syncIncluded);
+}
+
+/** What a book's switch changes: which list it writes to depends on which books the account syncs. */
+export function bookSwitchPatch(settings: Pick<AudiobookshelfUserSetting, 'enabled'>, on: boolean): Partial<BookSwitches> {
+  if (settings.enabled) return { syncExcluded: !on };
+  return on ? { syncExcluded: false, syncIncluded: true } : { syncIncluded: false };
 }
 
 /**

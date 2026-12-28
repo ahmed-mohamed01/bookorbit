@@ -63,6 +63,7 @@ watch(actions.actionError, (message) => {
 
 const menuOpen = ref(false)
 const searching = ref(false)
+const turnOnAfterPick = ref(false)
 
 const menuTitle = computed(() => {
   if (searching.value || row.value.state === 'notMatched') return t(`${ROW}search.title`)
@@ -72,6 +73,7 @@ const menuTitle = computed(() => {
 const menuDetail = computed(() => {
   if (searching.value || row.value.state === 'notMatched') return null
   if (row.value.status.issue) return row.value.status.issue.detail
+  if (row.value.state === 'notSelected') return t(`${ROW}detail.notSelected`)
   const hint = row.value.state === 'receiving' ? row.value.statusTitle : null
   return hint ?? (abs.link.value ? absDirectionExplain(abs.link.value, t) : null)
 })
@@ -122,10 +124,12 @@ function handleMenuOpen(value: boolean) {
     return
   }
   searching.value = false
+  turnOnAfterPick.value = false
   actions.search.reset()
 }
 
 const ACTIONS: Record<AbsRowActionId, () => void> = {
+  sync: () => void actions.syncNow(),
   confirm: () => void actions.confirm(),
   change: startSearch,
   pull: () => void actions.reconcile('pull'),
@@ -142,7 +146,7 @@ function handleSearchQuery(value: string) {
 }
 
 async function handlePick(item: AudiobookshelfBookState) {
-  if (await actions.change(item)) handleMenuOpen(false)
+  if (await actions.change(item, turnOnAfterPick.value)) handleMenuOpen(false)
 }
 
 /* The switch. */
@@ -155,13 +159,14 @@ function handleToggle(next: boolean) {
   if (toggle.disabled || busy.value || next === toggle.on) return
   switch (toggle.action) {
     case 'match':
+      turnOnAfterPick.value = true
       handleMenuOpen(true)
       return
     case 'resume':
       void actions.resume()
       return
-    case 'confirm':
-      void actions.confirm()
+    case 'confirmAndResume':
+      void actions.confirmAndResume()
       return
     case 'pause':
       pauseOpen.value = true

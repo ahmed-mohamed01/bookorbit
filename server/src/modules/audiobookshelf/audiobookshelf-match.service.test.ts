@@ -930,7 +930,7 @@ describe('AudiobookshelfMatchService', () => {
     const INCLUDE = { includeManuallyUnlinked: true };
 
     it('rejects when Audiobookshelf sync is not configured and deletes nothing', async () => {
-      mockRepo.findSettings.mockResolvedValue({ enabled: false, serverUrl: 'https://abs.example', apiToken: 'token' });
+      mockRepo.findSettings.mockResolvedValue({ enabled: true, serverUrl: 'https://abs.example', apiToken: '' });
 
       await expect(makeService().cleanupStale(superuser, KEEP)).rejects.toBeInstanceOf(BadRequestException);
       expect(mockClient.getLibraries).not.toHaveBeenCalled();
@@ -1285,7 +1285,7 @@ describe('AudiobookshelfMatchService', () => {
     });
 
     it('rejects when Audiobookshelf sync is not configured', async () => {
-      mockRepo.findSettings.mockResolvedValue({ enabled: false, serverUrl: 'https://abs.example', apiToken: 'token' });
+      mockRepo.findSettings.mockResolvedValue({ enabled: true, serverUrl: 'https://abs.example', apiToken: '' });
 
       await expect(makeService().suggestPathMappings(superuser)).rejects.toBeInstanceOf(BadRequestException);
       expect(mockClient.getLibraries).not.toHaveBeenCalled();

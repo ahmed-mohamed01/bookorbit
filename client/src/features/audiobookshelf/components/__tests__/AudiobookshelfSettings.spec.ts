@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import type {
   AudiobookshelfLibrary,
@@ -19,7 +19,9 @@ const librariesError = ref<string | null>(null)
 const localFolderPaths = ref<string[]>([])
 
 const mocks = vi.hoisted(() => ({
-  fetchSettings: vi.fn<() => Promise<void>>(),
+  fetchSettings: vi.fn<(options?: { force?: boolean }) => Promise<void>>(),
+  loadAllBuckets: vi.fn<() => Promise<void>>(),
+  rescan: vi.fn<() => Promise<boolean>>(),
   fetchLibraries: vi.fn<() => Promise<void>>(),
   saveSettings: vi.fn<(payload: UpsertAudiobookshelfSettingsPayload) => Promise<boolean>>(),
   suggestPathMappings: vi.fn<() => Promise<AudiobookshelfMappingSuggestions | null>>(),
@@ -46,6 +48,10 @@ vi.mock('../../composables/useAudiobookshelfSettings', () => ({
   }),
 }))
 
+vi.mock('../../composables/useAudiobookshelfLinkedBooks', () => ({
+  useAudiobookshelfLinkedBooks: () => ({ loadAllBuckets: mocks.loadAllBuckets, rescan: mocks.rescan }),
+}))
+
 vi.mock('vue-sonner', () => ({
   toast: { success: toastSuccess, error: toastError, info: toastInfo },
 }))
@@ -57,6 +63,8 @@ function makeSettings(overrides: Partial<AudiobookshelfSettings> = {}): Audioboo
     enabled: true,
     effectiveEnabled: true,
     disabledReason: null,
+    tokenRejected: false,
+    selectedBookCount: 0,
     syncStatus: true,
     syncPosition: true,
     pushPosition: false,
@@ -75,7 +83,7 @@ function library(id: string, name: string): AudiobookshelfLibrary {
 }
 
 const stubs = {
-  AudiobookshelfConnectionCard: true,
+  AudiobookshelfConnection: true,
   AudiobookshelfSyncProgress: true,
   AudiobookshelfLinkedBooks: true,
   SettingsPageHeader: true,
@@ -90,6 +98,9 @@ function mountSettings() {
 function findButton(wrapper: Wrapper, label: string) {
   return wrapper.findAll('button').find((b) => b.text().includes(label))
 }
+
+// The page watches the shared settings, so one left mounted would answer for the next test.
+enableAutoUnmount(afterEach)
 
 describe('AudiobookshelfSettings', () => {
   beforeEach(() => {
@@ -120,13 +131,42 @@ describe('AudiobookshelfSettings', () => {
     expect(wrapper.exists()).toBe(true)
   })
 
-  it('loads libraries on mount when already configured without re-fetching settings', async () => {
+  it('shows cached settings while forcing a refresh, and loads the libraries afterward', async () => {
     settings.value = makeSettings()
-    mountSettings()
+    let finish!: () => void
+    mocks.fetchSettings.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    const wrapper = mountSettings()
+    expect(wrapper.find('form').exists()).toBe(true)
+    expect(mocks.fetchSettings).toHaveBeenCalledExactlyOnceWith({ force: true })
+    expect(mocks.fetchLibraries).not.toHaveBeenCalled()
+
+    settings.value = makeSettings({ tokenRejected: true })
+    finish()
     await flushPromises()
 
-    expect(mocks.fetchSettings).not.toHaveBeenCalled()
+    expect(wrapper.find('form').exists()).toBe(true)
     expect(mocks.fetchLibraries).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps showing cached settings when the refresh fails, and says so', async () => {
+    settings.value = makeSettings()
+    mocks.fetchSettings.mockImplementationOnce(async () => {
+      error.value = 'offline'
+    })
+    const wrapper = mountSettings()
+    await flushPromises()
+
+    expect(mocks.fetchSettings).toHaveBeenCalledExactlyOnceWith({ force: true })
+    expect(wrapper.find('form').exists()).toBe(true)
+    expect(wrapper.get('[role="alert"]').text()).toContain('Audiobookshelf settings could not be loaded. Your setup has not changed.')
+
+    mocks.fetchSettings.mockImplementationOnce(async () => {
+      error.value = null
+    })
+    await findButton(wrapper, 'Retry')!.trigger('click')
+    await flushPromises()
+    expect(mocks.fetchSettings).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
   it('renders the four sync-option toggles when configured', async () => {
@@ -146,7 +186,7 @@ describe('AudiobookshelfSettings', () => {
     const wrapper = mountSettings()
     await flushPromises()
 
-    expect(wrapper.text()).not.toContain('Data to sync')
+    expect(wrapper.text()).not.toContain('What syncs')
   })
 
   it('persists a toggled sync option through the composable', async () => {
@@ -155,11 +195,11 @@ describe('AudiobookshelfSettings', () => {
     await flushPromises()
 
     await wrapper.findAll('[role="switch"]')[0]!.trigger('click')
-    await findButton(wrapper, 'Save sync options')!.trigger('click')
+    await findButton(wrapper, 'Save Audiobookshelf')!.trigger('click')
     await flushPromises()
 
     expect(mocks.saveSettings).toHaveBeenCalledWith({ syncStatus: false })
-    expect(toastSuccess).toHaveBeenCalledWith('Audiobookshelf sync options saved')
+    expect(toastSuccess).toHaveBeenCalledWith('Audiobookshelf settings saved')
   })
 
   it('persists the outbound position toggle through the composable', async () => {
@@ -167,8 +207,8 @@ describe('AudiobookshelfSettings', () => {
     const wrapper = mountSettings()
     await flushPromises()
 
-    await wrapper.findAll('[role="switch"]')[2]!.trigger('click')
-    await findButton(wrapper, 'Save sync options')!.trigger('click')
+    await wrapper.get('#audiobookshelf-pushPosition').trigger('click')
+    await findButton(wrapper, 'Save Audiobookshelf')!.trigger('click')
     await flushPromises()
 
     expect(mocks.saveSettings).toHaveBeenCalledWith({ pushPosition: true })
@@ -202,7 +242,7 @@ describe('AudiobookshelfSettings', () => {
     expect((absPrefix.element as HTMLInputElement).value).toBe('/audiobooks')
 
     await absPrefix.setValue('  /audiobooks/scifi  ')
-    await findButton(wrapper, 'Save sync options')!.trigger('click')
+    await findButton(wrapper, 'Save Audiobookshelf')!.trigger('click')
     await flushPromises()
 
     expect(mocks.saveSettings).toHaveBeenCalledWith({ pathMappings: [{ absPrefix: '/audiobooks/scifi', localPrefix: '/books' }] })
@@ -214,23 +254,39 @@ describe('AudiobookshelfSettings', () => {
     await flushPromises()
 
     await wrapper.findAll('[role="switch"]')[0]!.trigger('click')
-    await findButton(wrapper, 'Save sync options')!.trigger('click')
+    await findButton(wrapper, 'Save Audiobookshelf')!.trigger('click')
     await flushPromises()
 
     expect(mocks.saveSettings).toHaveBeenCalledWith({ syncStatus: false })
   })
 
-  it('drops a half-filled mapping row from the saved payload', async () => {
+  it('does not count a half-filled mapping row as a change', async () => {
     settings.value = makeSettings()
     const wrapper = mountSettings()
     await flushPromises()
 
     await wrapper.get('[data-testid="add-path-mapping"]').trigger('click')
     await wrapper.get('[data-testid="abs-path-prefix"]').setValue('/audiobooks')
-    await findButton(wrapper, 'Save sync options')!.trigger('click')
+    await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    expect(mocks.saveSettings).toHaveBeenCalledWith({})
+    expect(findButton(wrapper, 'Save Audiobookshelf')!.attributes('disabled')).toBeDefined()
+    expect(mocks.saveSettings).not.toHaveBeenCalled()
+  })
+
+  it('keeps a half-filled mapping row when something else is saved', async () => {
+    settings.value = makeSettings()
+    const wrapper = mountSettings()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="add-path-mapping"]').trigger('click')
+    await wrapper.get('[data-testid="abs-path-prefix"]').setValue('/audiobooks')
+    await wrapper.findAll('[role="switch"]')[0]!.trigger('click')
+    await findButton(wrapper, 'Save Audiobookshelf')!.trigger('click')
+    await flushPromises()
+
+    expect(mocks.saveSettings).toHaveBeenCalledWith({ syncStatus: false })
+    expect((wrapper.get('[data-testid="abs-path-prefix"]').element as HTMLInputElement).value).toBe('/audiobooks')
   })
 
   it('appends suggested mappings as rows, skipping pairs already listed', async () => {
@@ -254,7 +310,7 @@ describe('AudiobookshelfSettings', () => {
 
     // Suggestions are never auto-saved: they reach the server only through the normal save.
     expect(mocks.saveSettings).not.toHaveBeenCalled()
-    await findButton(wrapper, 'Save sync options')!.trigger('click')
+    await findButton(wrapper, 'Save Audiobookshelf')!.trigger('click')
     await flushPromises()
     expect(mocks.saveSettings).toHaveBeenCalledWith({
       pathMappings: [
@@ -334,7 +390,7 @@ describe('AudiobookshelfSettings', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-testid="suggest-path-mappings"]').attributes('disabled')).toBeUndefined()
-    expect(wrapper.text()).toContain('Suggest mappings')
+    expect(wrapper.text()).toContain('Suggest')
   })
 
   it('keeps unsaved mapping rows when a sync run refetches the settings', async () => {
@@ -389,7 +445,7 @@ describe('AudiobookshelfSettings', () => {
     await flushPromises()
 
     expect(wrapper.findAll('[role="switch"]')[4]!.attributes('aria-checked')).toBe('false')
-    await findButton(wrapper, 'Save sync options')!.trigger('click')
+    await findButton(wrapper, 'Save Audiobookshelf')!.trigger('click')
     await flushPromises()
 
     expect(mocks.saveSettings).toHaveBeenCalledWith({ excludedLibraryIds: ['lib-1'] })
@@ -413,5 +469,80 @@ describe('AudiobookshelfSettings', () => {
     await wrapper.get('[data-testid="local-path-prefix"]').trigger('focus')
     const localOptions = wrapper.get('[data-testid="local-path-prefix-options"]').findAll('[role="option"]')
     expect(localOptions.map((option) => option.text())).toEqual(['/books'])
+  })
+
+  it('switches to chosen books only, keeping the setup, and reads the lists again', async () => {
+    settings.value = makeSettings()
+    const wrapper = mountSettings()
+    await flushPromises()
+
+    const [all, chosen] = wrapper.findAll('[role="radio"]')
+    expect(all!.attributes('aria-checked')).toBe('true')
+    await chosen!.trigger('click')
+    await findButton(wrapper, 'Save Audiobookshelf')!.trigger('click')
+    await flushPromises()
+
+    expect(mocks.saveSettings).toHaveBeenCalledWith({ enabled: false })
+    expect(mocks.loadAllBuckets).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows every setting while only chosen books sync', async () => {
+    settings.value = makeSettings({ enabled: false })
+    libraries.value = [library('lib-1', 'Audiobooks')]
+    const wrapper = mountSettings()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('What syncs')
+    expect(wrapper.findAll('[role="switch"]')[0]!.attributes('disabled')).toBeUndefined()
+    expect(wrapper.findComponent({ name: 'AudiobookshelfLinkedBooks' }).exists()).toBe(true)
+  })
+
+  it('drops settings without fetching again when the shared cache is cleared', async () => {
+    settings.value = makeSettings()
+    const wrapper = mountSettings()
+    await flushPromises()
+
+    settings.value = null
+    await flushPromises()
+
+    expect(mocks.fetchSettings).toHaveBeenCalledExactlyOnceWith({ force: true })
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('What syncs')
+  })
+
+  it('says a failed load is a failed load, not an empty setup', async () => {
+    error.value = 'boom'
+    const wrapper = mountSettings()
+    await flushPromises()
+
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).toContain('Your setup has not changed')
+    await findButton(wrapper, 'Retry')!.trigger('click')
+    expect(mocks.fetchSettings).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the edits and says why when a save fails', async () => {
+    settings.value = makeSettings()
+    mocks.saveSettings.mockResolvedValue(false)
+    error.value = 'Server said no'
+    const wrapper = mountSettings()
+    await flushPromises()
+
+    await wrapper.findAll('[role="switch"]')[0]!.trigger('click')
+    await findButton(wrapper, 'Save Audiobookshelf')!.trigger('click')
+    await flushPromises()
+
+    expect(toastError).toHaveBeenCalledWith('Server said no')
+    expect(wrapper.findAll('[role="switch"]')[0]!.attributes('aria-checked')).toBe('false')
+  })
+
+  it('keeps the last library on', async () => {
+    settings.value = makeSettings({ excludedLibraryIds: ['lib-2'] })
+    libraries.value = [library('lib-1', 'Audiobooks'), library('lib-2', 'More')]
+    const wrapper = mountSettings()
+    await flushPromises()
+
+    expect(wrapper.get('#audiobookshelf-library-lib-1').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('#audiobookshelf-library-lib-2').attributes('disabled')).toBeUndefined()
   })
 })

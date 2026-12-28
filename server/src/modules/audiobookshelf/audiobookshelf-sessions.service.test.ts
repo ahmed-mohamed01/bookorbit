@@ -15,7 +15,7 @@ import type { AbsListeningSession } from './audiobookshelf-client.service';
 import type { AudiobookshelfUserSetting } from './schema/audiobookshelf.schema';
 
 const mockRepo = {
-  updateSettings: vi.fn(),
+  updateSessionProgress: vi.fn(),
   ingestSessions: vi.fn(),
   findSyncableBookStatesByAbsItemIds: vi.fn(),
   findAudioFilesInPlayOrderForBooks: vi.fn(),
@@ -23,6 +23,7 @@ const mockRepo = {
 
 const mockClient = {
   getListeningSessions: vi.fn(),
+  getItemListeningSessions: vi.fn(),
 };
 
 const mockAchievements = {
@@ -105,20 +106,42 @@ function wireLinked() {
   mockRepo.findAudioFilesInPlayOrderForBooks.mockResolvedValue(new Map());
 }
 
-/** All updateSettings(userId, patch) patches, in call order. */
+/** All updateSessionProgress(userId, enabled, patch) patches, in call order. */
 function settingsPatches(): any[] {
-  return mockRepo.updateSettings.mock.calls.map((call) => call[1]);
+  return mockRepo.updateSessionProgress.mock.calls.map((call) => call[2]);
 }
 
 describe('AudiobookshelfSessionsService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockLibraryService.findAccessibleLibraryIds.mockResolvedValue([1]);
-    mockRepo.updateSettings.mockResolvedValue(undefined);
+    mockRepo.updateSessionProgress.mockResolvedValue(undefined);
     mockRepo.findSyncableBookStatesByAbsItemIds.mockResolvedValue([]);
     mockBookRead.findLibraryIdsByBookIds.mockResolvedValue([]);
     mockRepo.findAudioFilesInPlayOrderForBooks.mockResolvedValue(new Map());
     mockRepo.ingestSessions.mockResolvedValue({ insertedSessionIds: [], updated: 0, affectedSessionIds: [], progressDeltaBySessionId: new Map() });
+  });
+
+  describe('syncBookSessions', () => {
+    it('reads every page of that book and leaves the account watermark alone', async () => {
+      wireLinked();
+      mockRepo.ingestSessions.mockResolvedValue({
+        insertedSessionIds: ['x'],
+        updated: 0,
+        affectedSessionIds: [],
+        progressDeltaBySessionId: new Map(),
+      });
+      mockClient.getItemListeningSessions
+        .mockResolvedValueOnce(page([makeSession({ id: 'a' }), makeSession({ id: 'b' })], 3))
+        .mockResolvedValueOnce(page([makeSession({ id: 'c' })], 3));
+
+      await makeService().syncBookSessions(user, makeSettings({ enabled: false }), 'item-1');
+
+      expect(mockClient.getItemListeningSessions).toHaveBeenNthCalledWith(1, 1, 'https://abs.example', 'token', 'item-1', 0, 2);
+      expect(mockClient.getItemListeningSessions).toHaveBeenNthCalledWith(2, 1, 'https://abs.example', 'token', 'item-1', 1, 2);
+      expect(mockRepo.findSyncableBookStatesByAbsItemIds).toHaveBeenCalledWith(1, expect.objectContaining({ selection: 'any' }), ['item-1'], []);
+      expect(mockRepo.updateSessionProgress).not.toHaveBeenCalled();
+    });
   });
 
   describe('syncSessions - fresh (watermark 0) treated as backfill', () => {
@@ -159,7 +182,7 @@ describe('AudiobookshelfSessionsService', () => {
       // Only the first page fetched, then stopped - no second page despite total=10.
       expect(mockClient.getListeningSessions).toHaveBeenCalledTimes(1);
       // No checkpoint and no watermark write: nothing newer than the existing watermark.
-      expect(mockRepo.updateSettings).not.toHaveBeenCalled();
+      expect(mockRepo.updateSessionProgress).not.toHaveBeenCalled();
       expect(mockRepo.ingestSessions).not.toHaveBeenCalled();
       expect(result).toEqual({ inserted: 0, updated: 0 });
     });
@@ -189,6 +212,24 @@ describe('AudiobookshelfSessionsService', () => {
       expect(patches[0]).toEqual({ sessionBackfillCursorPage: 6, sessionBackfillMaxUpdated: 600 });
       expect(patches[1]).toEqual({ lastSessionWatermark: 600, sessionBackfillCursorPage: null, sessionBackfillMaxUpdated: null });
     });
+
+    it('reads a standalone run from the first page and leaves the account cursor and watermark alone', async () => {
+      const settings = makeSettings({ lastSessionWatermark: 100, sessionBackfillCursorPage: 5, sessionBackfillMaxUpdated: 500 });
+      mockClient.getListeningSessions.mockResolvedValueOnce(page([makeSession({ id: 'a', updatedAt: 600 })], 1));
+
+      await makeService().deepReconciliationScan(user, settings, { standalone: true });
+
+      expect(mockClient.getListeningSessions).toHaveBeenNthCalledWith(1, 1, 'https://abs.example', 'token', 0, 2);
+      expect(mockRepo.updateSessionProgress).not.toHaveBeenCalled();
+    });
+
+    it('saves how far it got only for the books it covered', async () => {
+      mockClient.getListeningSessions.mockResolvedValueOnce(page([makeSession({ id: 'a', updatedAt: 600 })], 1));
+
+      await makeService().syncSessions(user, makeSettings({ enabled: false, lastSessionWatermark: 0 }));
+
+      expect(mockRepo.updateSessionProgress.mock.calls.every((call) => call[1] === false)).toBe(true);
+    });
   });
 
   describe('syncSessions - idempotent re-ingest', () => {
@@ -205,7 +246,7 @@ describe('AudiobookshelfSessionsService', () => {
       expect(mockRepo.ingestSessions).toHaveBeenCalledTimes(1);
       expect(result).toEqual({ inserted: 0, updated: 0 });
       // No watermark write at all - the existing value stands, no regression.
-      expect(mockRepo.updateSettings).not.toHaveBeenCalled();
+      expect(mockRepo.updateSessionProgress).not.toHaveBeenCalled();
       expect(mockAchievements.emit).not.toHaveBeenCalled();
     });
   });
@@ -257,7 +298,7 @@ describe('AudiobookshelfSessionsService', () => {
       const result = await makeService().syncSessions(user, settings);
 
       expect(mockClient.getListeningSessions).toHaveBeenCalledTimes(1);
-      expect(mockRepo.updateSettings).not.toHaveBeenCalled();
+      expect(mockRepo.updateSessionProgress).not.toHaveBeenCalled();
       expect(result).toEqual({ inserted: 0, updated: 0 });
     });
 

@@ -91,7 +91,7 @@ describe('AudiobookshelfSyncJobSource', () => {
     expect(await source.list(query('queue', { id: 7, ownerless: false }), viewerOf(listener))).toEqual([]);
   });
 
-  it('shows a recent failure in Failed with a retry, and a failure with sync off without one', async () => {
+  it('shows a recent failure in Failed with a retry, and a refused token without one', async () => {
     const failing = makeSource(settings({ lastRunError: 'offline', lastRunFinishedAt: FAILED }));
     const [row] = await failing.source.list(query('failed', { id: 7, ownerless: false }), viewerOf(listener));
     expect(row?.item).toMatchObject({ status: 'failed', reason: 'error', finishedAt: FAILED.toISOString() });
@@ -101,7 +101,7 @@ describe('AudiobookshelfSyncJobSource', () => {
       queue: 0,
     });
 
-    const off = makeSource(settings({ enabled: false, lastRunError: 'unauthorized', lastRunFinishedAt: FAILED }));
+    const off = makeSource(settings({ tokenRejectedAt: FAILED, lastRunError: 'unauthorized', lastRunFinishedAt: FAILED }));
     const [offRow] = await off.source.list(query('failed', { id: 7, ownerless: false }), viewerOf(listener));
     expect(offRow?.item.reason).toBe('sync-off');
     expect(off.source.actions(offRow!)).toEqual({ actions: [], note: null });
@@ -175,12 +175,12 @@ describe('AudiobookshelfSyncJobSource', () => {
     expect(sync.sync).toHaveBeenCalledWith(listener);
   });
 
-  it('skips a retry while a sync runs, when sync is off, or when the last sync did not fail', async () => {
+  it('skips a retry while a sync runs, when the token was refused, or when the last sync did not fail', async () => {
     const running = makeSource(settings({ lastRunError: 'offline', lastRunFinishedAt: FAILED }));
     running.coordinator.isSyncRunning.mockReturnValue(true);
     expect(await running.source.act('retry', ['last'], viewerOf(listener))).toEqual([{ id: 'last', outcome: 'skipped', status: 'failed' }]);
 
-    const off = makeSource(settings({ enabled: false, lastRunError: 'unauthorized', lastRunFinishedAt: FAILED }));
+    const off = makeSource(settings({ tokenRejectedAt: FAILED, lastRunError: 'unauthorized', lastRunFinishedAt: FAILED }));
     expect(await off.source.act('retry', ['last'], viewerOf(listener))).toEqual([{ id: 'last', outcome: 'skipped', status: 'failed' }]);
 
     const fine = makeSource();
