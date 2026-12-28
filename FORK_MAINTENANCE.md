@@ -1211,9 +1211,22 @@ changes from the reading log and the Timeline.
   finishing session under the later one. Such a session still counts for the finished read when it began before the restart
   was opened (`created_at`). A read's own session never takes back the finish before it as well, nor
   does one that undid a read with other sessions left. Only empty reads, which a player bouncing off the end leaves behind, share one.
-- **Never touched:** reads with origin `manual`, `hardcover` or `migration`, reads with an external id, and books whose
-  status is anything but Read (no open read) or Reading/Rereading (open read). An open read that does not qualify
-  protects the finished one before it too. Two reads that both carry a rating are not joined.
+- **Never touched:** finished reads with origin `manual`, `hardcover` or `migration`, and
+  books whose status is anything but Read (no open read) or Reading/Rereading (open read). An open read that does not
+  qualify protects the finished one before it too. Two reads that both carry a rating are not joined.
+- **A restart by hand.** Lectern asks for the reread itself when a finished book is played again
+  (`POST /books/:id/reading-attempts/start-reread`), and upstream stores that read as `manual`. Such an open read no
+  longer protects the finish before it when it was created after the deleted session that reached the end began
+  (`isRestartAfter`): the finish is folded into it like any other restart. One created before that session still
+  protects it. A reread opened by hand over a finished read goes with the last of its listening, as one BookOrbit
+  opened would (`isRestartOfFinished`; owner, 2026-12-28: a finished book played by accident is as it was once that
+  listening is deleted). It stays when it is rated or follows a read that was not finished,
+  and a first read opened by hand is never removed, even with no session left.
+- **Hardcover links.** A link to Hardcover no longer protects a read (owner syncs to Hardcover, 2026-12-28). Its
+  auto-sync links every read of a matched book about a second after a status change (`linkReadingAttempt`), so with the
+  old rule nothing here ever applied to a synced book. Who made a read is told by its origin alone: one Hardcover
+  brought has origin `hardcover`. A removed read keeps its link, as upstream's own delete does, so
+  `importExternalRead` finds it deleted and an import does not bring it back.
 - **Result.** The read is reopened, or folded into the open read after it with upstream's `mergeEarlierRead` and
   `absorb`, once per finish the night made. A read with no sessions left is removed, unless it is rated. An open read whose
   last session is deleted is removed too; it stays while a session of the shared day has no read, since that could be its
@@ -1224,6 +1237,23 @@ changes from the reading log and the Timeline.
   percentage. Where the reading alignment wrote the percentage after the last read
   (`alignment_projected_at` not before `last_read_at`), the reader's own place and times stay and only the percentage moves. With no session left
   that knows its place, nothing moves.
+- **Position follows the last session left** (owner's rule, 2026-12-27: "if I remove the last session, the one before
+  it is the last session and its progress is the stored progress"). Apart from any finish, when the deleted or lowered
+  sessions ended no earlier than every session left in the book (any read, any format), every position saved since the
+  first of them began goes to the end of the last one left that knows its place (`findLastSessionPlace`), wherever it
+  stood (`fallBack`, `movePositionsBack` with `tail`). A session edited to end later counts with its new end. The ebook
+  rules above apply, with one more: an ebook's own place, unlike a percentage the alignment wrote, goes only when saved
+  while the deleted sessions ran or up to 10 minutes after, since readers such as KOReader save places without logging
+  sessions. Nothing moves when: the end of a session was raised or cleared; a session left is later than the deleted
+  ones, even one that knows no place; the last one left reached the finish threshold while a read is open (a place at the end makes the next save a
+  finish, so it goes there only on a book that stands Read with no read open);
+  no session with a place is left; the deleted session was entered by hand or knew no place; or the position was saved
+  before the deleted sessions began (another device recorded them). A position saved in the last 10 minutes
+  (`PLAYER_SAVE_MS`), and more than 10 minutes after the deleted sessions ended, also stays: a player is at it now and
+  its session does not show yet. The exception is a position saved while a session deleted earlier was running
+  (`reading_session_deletions`, ended no sooner than the last session left): deleting test listening while a finish
+  still stands moves nothing, and that place must still go when the finish is deleted minutes later. The status and the reads do not change with it; the log line is
+  `[reading_session.fall_back]`.
 - **Position, one delete at a time.** A position the undo wrote moves on with later deletes until something saves. The
   audio row's `operation_id` is a fixed UUID that ends in the row's own `revision`, so every save ends the mark; it has no
   UUID version, so playback validation refuses it from a player. An ebook row
@@ -1239,6 +1269,32 @@ changes from the reading log and the Timeline.
   - When only the ebook moves and the status does not change, Hardcover and open pages hear of it at the next change.
   - A sync reads the stamp once per book it applies.
   - Reading chosen by hand on a read activity had opened leaves no trace, so that read can still be removed.
+  - A reread chosen by hand on the web after a finish cannot be told from Lectern's restart, so deleting the session
+    that made that finish folds it into the reread too, and deleting all the listening of that reread removes it.
+  - Sessions deleted before this rule shipped moved nothing, and nothing brings their books back: the owner sets the
+    place and the reads by hand.
+  - Deleting the last sessions of a book whose finish stands (entered by hand, or with no evidence) still moves its
+    position back, so a Read book can hold a place short of the end.
+  - An audio position saved with no session, more than 10 minutes ago, still follows the fallback. Sessions under 10
+    seconds are not logged, and such a position is nearly always the deleted listening carried on.
+  - A session whose times were edited and which is then deleted leaves a position saved at its original time.
+  - Lectern logs a read-along sitting as two rows (`<id>` and `<id>-r`), so the place moves once both are deleted.
+  - With a later session that knows no place, deleting the last one that does and then that later one, one at a time,
+    leaves the position: the first delete is not of the last session, and the second had no place to take back.
+    Deleting both at once moves it (read from the code, not tested).
+  - A restart that is rated stays when its listening is deleted, with the place that listening left: nothing is put
+    at the end under an open read.
+  - Hardcover keeps what it was sent. Upstream's sync never deletes a read there and never clears a finish date
+    (`upsertUserBookRead` leaves out an empty one), so a removed restart stays listed as an unfinished read and a finish
+    taken back stays a finished one, until the reader removes them on Hardcover. An import from Hardcover does not
+    bring them back: it skips a book whose status here is anything but Unread. Only a false finish that was the book's
+    one read leaves it Unread, and an import started by hand then marks it Read again from Hardcover's status.
+  - A book that goes back to Read sends no status event (see Announcing), so Hardcover still shows it as being read
+    until its next status, progress or rating change, or a sync of that book by hand. StoryGraph hears of the moved
+    place (`AUDIOBOOK_PROGRESS_CHANGED_EVENT`) and syncs when its progress sync is on.
+  - A finish is dated the day the server records it. Listening uploaded two days or more after it happened leaves the
+    finish and its session too far apart to be matched, so that finish stands (seen live on 2026-12-27; the position
+    still falls back).
   - Read chosen by hand while a session was playing is undone if that session went on to the end and is deleted.
   - A restart whose only session is the misfiled one is removed with it, until its own sessions arrive.
   - Two real finishes on one day, where the first survives an undo, are stored as one Audiobookshelf finish.
@@ -1248,6 +1304,8 @@ changes from the reading log and the Timeline.
 - **Audiobookshelf.** The service tells registered `ReadUndoParticipant`s on its transaction; the Audiobookshelf one
   stamps `audiobookshelf_book_state.read_undone_at` (bootstrap SQL). A finish dated up to then, or progress updated up to
   then, is ignored, forced syncs included. Our own position push raises the stamp, so it is not taken for listening.
+  A place that falls back with no read open stamps it too: without it the push of that place un-finishes the item, and
+  the next pull opens a reread on a book that stands Read (review, 2026-12-28).
   A finish deleted before the stamp does not block a later one on the same day.
 - **Announcing.** After the commit, as `notifyAutoStatusChanged` does. A book that falls back to an earlier finish only
   reaches Kobo: a `read` status event would count towards achievements as a finish made now.
