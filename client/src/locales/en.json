@@ -23916,7 +23916,17 @@
     "unresolved": "{count, plural, one {# cover could not be read.} other {# covers could not be read.}}"
   },
   "discoverAi": {
-    "heading": "Discover",
+    "heading": "Book lists from the web",
+    "onCount": "{on} of {total} on",
+    "places": {
+      "bookHint": "A row of related books under each book."
+    },
+    "found": {
+      "title": "Added by the last search",
+      "books": "{count, plural, one {# book} other {# books}}",
+      "none": "The last search added no new lists.",
+      "never": "Lists show up here after the first search."
+    },
     "loadFailed": "Could not load Discover's settings.",
     "enabled": {
       "label": "Find book lists on the web",
@@ -23928,6 +23938,8 @@
     },
     "run": {
       "now": "Search now",
+      "saveFirst": "Turn this on and save first.",
+      "saveChanges": "Save your changes first.",
       "running": "Searching now.",
       "never": "No search yet.",
       "last": "{count, plural, one {Last search {when} found # list.} other {Last search {when} found # lists.}}",
@@ -23938,8 +23950,7 @@
       }
     },
     "ollama": {
-      "title": "Use Ollama first",
-      "help": "If Ollama is off, slow or gives a bad answer, the Fast model takes over. Choose that model in",
+      "help": "The Fast model runs at your AI provider. Ollama runs on your own computer, and if it is off, slow or gives a bad answer, the Fast model takes over. Choose the Fast model in",
       "aiSettings": "AI settings",
       "address": "Ollama address",
       "addressHelp": "Leave empty to always use the Fast model.",
@@ -23949,7 +23960,9 @@
       "timeoutRange": "Enter {min} to {max} seconds."
     },
     "jobs": {
-      "title": "Ollama does these jobs",
+      "title": "Who does the AI work",
+      "fast": "Fast model",
+      "ollama": "Ollama",
       "reviews": {
         "label": "Review summaries",
         "help": "Written in the background. A summary you ask for on screen always uses the Fast model."
@@ -23968,7 +23981,6 @@
       }
     },
     "toast": {
-      "saved": "Discover settings saved",
       "saveFailed": "Could not save Discover's settings",
       "started": "Search started",
       "notStarted": "The search could not start. Check the search server and that an AI is set.",

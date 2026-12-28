@@ -1299,9 +1299,10 @@ Before counts are from the previous entries.
 | `scripts/e2e/suite-registry.mjs`                                                  |     28/112 |       30/0 | Loads fork suites through the registry.                                                           |
 | `server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json` | Fork-owned | Fork-owned | Records the fork recommendation routes.                                                           |
 | `client/src/router/fork-routes.ts`                                                | Fork-owned | Fork-owned | Registers the Discover feed, archive and full list routes.                                        |
-| `client/src/router/index.ts`                                                      |            |       19/1 | Moves upstream Discover to `/beyond-your-library`.                                                |
+| `client/src/router/index.ts`                                                      |            |       10/2 | Moves upstream Discover to `/beyond-your-library` and opens the fork's Discovery settings page.   |
+| `client/src/features/settings/lib/settings-nav.ts`                                |            |        4/1 | Names the web list and Ollama settings in the Discovery page's search keywords.                   |
 | `client/src/composables/useSidebarNav.ts`                                         |       28/1 |      37/11 | Links Discover to the recommendations routes.                                                     |
-| `client/src/locales/en.json`                                                      |   3549/111 |   3563/111 | Supplies Discover toolbar, card, list, score and opinion messages.                                |
+| `client/src/locales/en.json`                                                      |   3549/111 |    3699/41 | Supplies Discover toolbar, card, list, score and opinion messages.                                |
 | `client/src/features/book/components/BookCardHoverPanel.vue`                      |        0/0 |        5/1 | Accepts an absent or disabled primary action and an actions slot.                                 |
 | `packages/types/src/ai.ts`                                                        |       16/1 |       16/1 | Registers `discover-opinions` as a per-reader fast-slot request.                                  |
 | `client/src/features/ai/lib/ai-settings-ui.ts`                                    |        3/1 |        3/1 | Uses the existing feature icon for `discover-opinions`.                                           |
@@ -2337,6 +2338,11 @@ The Discover settings routes save hidden sources and awards, page size, and the 
 per reader in the fork-owned `discover_browse_settings` table. The routes add no upstream hooks.
 
 `GET /recommendations/browse` searches, sorts and pages the historical list headers and newest award years.
+With `byYear=1`, which the web page sends, every stored year of every award with known books is a header too,
+ended awards included, and the sources of one year come in turn, undated lists first. `sort` then only picks
+newest or oldest year first. The stored years are cached with the shared rows and read again when an award gets a
+newer year. `group` narrows the headers before paging, and `award` narrows `group=awards` further. Clients that
+do not send `byYear` keep the older answer.
 It has eight books per preview and keeps the rate strip, learning summary and pinned picks on page one.
 The learning summary uses the same reader and content visibility checks as the legacy endpoint.
 List headers on the browse page include every book on the list in Show all, unlike the legacy rows.
@@ -3054,7 +3060,8 @@ with selections in their titles. The refresh spends at most three reads, includi
 one hub read for AI extraction when available. Title picks require no AI or full post. The refresh
 accepts the current and next UTC month, saves picks to their named month, and excludes Short Fiction
 Book Club. The scheduler reserves the weekly slot before the searches so restarting a worker cannot
-repeat them in the same week. All paid requests count toward the shared monthly cap.
+repeat them in the same week. When the AI is down, off or out of calls for the day, the hub stays unread, so the
+refresh keeps the title picks and runs again the next day. All paid requests count toward the shared monthly cap.
 
 The existing `discover_lists` store keeps one latest snapshot per source group per UTC month, and one
 rolling bookshelf per Goodreads group. It uses the usual background list book matcher. Latest reads a
@@ -3108,7 +3115,7 @@ The client pairs the server-provided title with "New and recent audiobooks from 
 ### Web lists (Latest source "web")
 
 A daily job finds book lists on the web and adds them to Latest as list source `web`. It is off until an admin
-sets it up with `PUT /recommendations/web-lists/settings` (`ManageAppSettings`) or on Settings > Fork settings. All of it is
+sets it up with `PUT /recommendations/web-lists/settings` (`ManageAppSettings`) or on Settings > Library > Discovery. All of it is
 fork-owned, under `server/src/modules/recommendations/web/`:
 
 - `web-queries.ts`: up to 10 queries a run, from readers' lanes, moods and recently finished or loved titles.
@@ -3138,7 +3145,10 @@ fork-owned, under `server/src/modules/recommendations/web/`:
   Ollama. Feel and reader threads are off for Ollama by default: in tests an 8B model misplaced tone and made up
   authors. Feel, threads and web lists share 300 calls a day; background review summaries have their own 100. Feel and
   threads each rest an hour after the Fast model is down or refuses its key.
-  The settings are edited in `DiscoverAiSettings.vue` on Settings > Fork settings.
+  The settings are edited on Settings > Library > Discovery, a fork page (`client/.../recommendations/settings/`) that
+  the upstream route in `router/index.ts` opens instead of `settings/DiscoverySettings.vue`. It has all of upstream's
+  settings too, so check that file for new ones on a sync. The web list and Ollama settings also need `ManageAppSettings`. Upstream's file and test stay untouched. The upstream
+  `settings-nav.ts` keywords for the page name the new settings.
 - `web-lists.service.ts`: the schedule, a cache lease for one run at a time, and page memory.
   Unreadable pages and their redirect targets wait 30 days. Other failures wait one day and refusals
   wait 90 days. A failed lookup preserves a larger saved list. Partial settings skip undefined

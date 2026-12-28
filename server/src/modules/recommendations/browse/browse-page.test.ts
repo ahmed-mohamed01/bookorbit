@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { unmatchedItem } from '../awards/award-matcher.service';
 import type { BrowseHeaderDraft } from './browse-header';
-import { browsePage } from './browse-page';
+import { browsePage, inGroup } from './browse-page';
 import { normalizeSettings } from './browse-settings';
 
 const book = (title: string, author = 'Author') =>
@@ -81,5 +81,32 @@ describe('browsePage', () => {
     const result = browsePage({ ...input, settings, sort: 'source' });
     expect(result.headers[0].id).toBe('npr:2054:sff');
     expect(result.headers.slice(-4).map(({ id }) => id)).toEqual(['choice:2009', 'guardian:2011', 'award:hugo', 'award:nebula']);
+  });
+
+  it('goes year by year, taking the sources of each year in turn, with undated lists first', () => {
+    const award = (awardId: 'hugo' | 'locus_sf', year: number) => ({ ...draft(`${awardId}:${year}`, 'awards', year), awardId });
+    const headers = [
+      draft('npr:2026:nonfiction', 'npr', 2026),
+      draft('npr:2026:sff', 'npr', 2026),
+      draft('npr:2020:sff', 'npr', 2020),
+      draft('trending', 'hardcover', null),
+      award('locus_sf', 2026),
+      award('hugo', 2026),
+      award('locus_sf', 2020),
+      award('hugo', 2020),
+      draft('guardian:2026', 'guardian', 2026),
+    ];
+    const ids = (sort: 'newest' | 'oldest') => browsePage({ ...input, headers, sort, byYear: true }).headers.map(({ id }) => id);
+    const latest = ['npr:2026:nonfiction', 'hugo:2026', 'guardian:2026', 'npr:2026:sff', 'locus_sf:2026'];
+    const earlier = ['npr:2020:sff', 'hugo:2020', 'locus_sf:2020'];
+    expect(ids('newest')).toEqual(['trending', ...latest, ...earlier]);
+    expect(ids('oldest')).toEqual(['trending', ...earlier, ...latest]);
+  });
+
+  it('narrows headers to a kind of list and to one award', () => {
+    const hugo = { source: 'awards', awardId: 'hugo' } as const;
+    expect([inGroup(hugo), inGroup(hugo, 'awards'), inGroup(hugo, 'awards', 'hugo')]).toEqual([true, true, true]);
+    expect([inGroup(hugo, 'awards', 'nebula'), inGroup(hugo, 'critics')]).toEqual([false, false]);
+    expect([inGroup({ source: 'npr' }, 'critics'), inGroup({ source: 'goodreads' }, 'readers')]).toEqual([true, true]);
   });
 });

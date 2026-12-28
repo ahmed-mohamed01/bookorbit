@@ -113,7 +113,10 @@ function setup(overrides?: Partial<DiscoverUserState>) {
     isRestricted: vi.fn<DiscoverOwnershipService['isRestricted']>().mockReturnValue(false),
     visibleWorks: visibleWorks as typeof visibleWorks & DiscoverOwnershipService['visibleWorks'],
   };
-  const awards = { current: vi.fn<AwardStoreRepository['current']>().mockResolvedValue([]) };
+  const awards = {
+    current: vi.fn<AwardStoreRepository['current']>().mockResolvedValue([]),
+    history: vi.fn<AwardStoreRepository['history']>().mockResolvedValue([]),
+  };
   const catalog = { list: vi.fn<AwardCatalogService['list']>(), years: vi.fn<AwardCatalogService['years']>() };
   const mentions = { lookup: vi.fn<AwardMentionsService['lookup']>().mockResolvedValue(indexAwardMentions([])) };
   const feel = {

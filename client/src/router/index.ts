@@ -329,8 +329,9 @@ export const routes: RouteRecordRaw[] = [
           {
             path: 'discovery',
             name: 'settings-discovery',
-            component: () => import('@/features/settings/DiscoverySettings.vue'),
+            component: () => import('@/features/recommendations/settings/DiscoverySettingsPage.vue'), // Fork
             meta: {
+              maxWidth: 'max-w-6xl', // Fork
               requiredPermission: Permission.ManageMetadataConfig,
               permissionFallback: 'settings-account-profile',
               title: () => t('discover.settings.title'),

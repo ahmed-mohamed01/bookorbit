@@ -20,6 +20,7 @@ import { ProviderConfigService } from '../metadata-preferences/provider-config.s
 import { AwardCatalogService } from './awards/award-catalog.service';
 import { AwardMentionsService, type MentionLookup } from './awards/award-mentions.service';
 import { AwardStoreRepository } from './awards/award-store.repository';
+import { yearItems } from './awards/award-year';
 import { AWARDS, type AwardId } from './awards/award.config';
 import type { BrowseHeaderDraft } from './browse/browse-header';
 import type { ItemWithSignalSeeds } from './discover-builder.service';
@@ -115,6 +116,10 @@ function rotateHead(items: BuiltItem[], exposure: (key: string, strength: number
   return [...head.map(({ item }) => item), ...items.filter((_, index) => !selected.has(index))];
 }
 
+function awardSection(id: string, { title, category }: (typeof AWARDS)[number], year: number, items: BuiltItem[]): BuiltSection {
+  return { id, kind: 'award', sources: ['wikipedia'], title: `${title} ${year}`, ...(category ? { subtitle: category } : {}), items };
+}
+
 @Injectable()
 export class RecommendationsService {
   private readonly logger = new Logger(RecommendationsService.name);
@@ -124,7 +129,7 @@ export class RecommendationsService {
     @Inject(DiscoverStoreRepository) private readonly store: DiscoverApiStore,
     @Inject(ProviderConfigService) private readonly providerConfig: AudibleConfigReader,
     @Inject(DiscoverOwnershipService) private readonly ownership: Pick<DiscoverOwnershipService, 'annotate' | 'isRestricted' | 'visibleWorks'>,
-    @Inject(AwardStoreRepository) private readonly awards: Pick<AwardStoreRepository, 'current'>,
+    @Inject(AwardStoreRepository) private readonly awards: Pick<AwardStoreRepository, 'current' | 'history'>,
     @Inject(AwardCatalogService) private readonly catalog: Pick<AwardCatalogService, 'list' | 'years'>,
     @Inject(AwardMentionsService) private readonly mentions: Pick<AwardMentionsService, 'lookup'>,
     @Inject(FeelService) private readonly feel: Pick<FeelService, 'rankingEnabled' | 'setRankingEnabled' | 'profiles'>,
@@ -515,14 +520,12 @@ export class RecommendationsService {
         .map(({ award, row }) => ({
           awardId: award.id,
           year: row.year,
-          section: {
-            id: `award:${award.id}`,
-            kind: 'award',
-            sources: ['wikipedia'],
-            title: `${award.title} ${row.year}`,
-            ...(award.category ? { subtitle: award.category } : {}),
-            items: row.items.map(({ item }) => item),
-          },
+          section: awardSection(
+            `award:${award.id}`,
+            award,
+            row.year,
+            row.items.map(({ item }) => item),
+          ),
         }));
     } catch (error) {
       const errorClass = error instanceof Error ? error.name : 'UnknownError';
@@ -530,6 +533,35 @@ export class RecommendationsService {
         `[discover.award_rows] [fail] durationMs=${Date.now() - startedAt} errorClass="${sanitizeLogValue(errorClass)}" error="Could not read award rows" - returning personal rows only`,
       );
       return [];
+    }
+  }
+
+  /** Every stored year of every award, winners first. The newest year may be among them; `awardRows` serves that one. */
+  async awardYears(): Promise<{ awardId: AwardId; year: number; section: BuiltSection }[]> {
+    const startedAt = Date.now();
+    try {
+      const years = await this.awards.history();
+      return years.map((entry) => {
+        const award = AWARDS.find(({ id }) => id === entry.awardId)!;
+        const items = yearItems(entry).map(({ item }) => item);
+        const won = (item: BuiltItem) => Number(item.reason.kind === 'award' && item.reason.result === 'winner');
+        return {
+          awardId: award.id,
+          year: entry.year,
+          section: awardSection(
+            `award:${award.id}:${entry.year}`,
+            award,
+            entry.year,
+            items.sort((a, b) => won(b) - won(a)),
+          ),
+        };
+      });
+    } catch (error) {
+      const errorClass = error instanceof Error ? error.name : 'UnknownError';
+      this.logger.warn(
+        `[discover.award_years] [fail] durationMs=${Date.now() - startedAt} errorClass="${sanitizeLogValue(errorClass)}" error="Could not read earlier award years" - returning no earlier years`,
+      );
+      throw error;
     }
   }
 

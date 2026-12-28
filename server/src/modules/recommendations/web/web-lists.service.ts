@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import type { DiscoverLane, DiscoverMood } from '@bookorbit/types';
+import type { DiscoverLane, DiscoverMood, DiscoverWebListsRun } from '@bookorbit/types';
 import { BadRequestException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import { Interval } from '@nestjs/schedule';
@@ -88,14 +88,10 @@ export interface WebListsStatus {
   last: WebRunReport | null;
 }
 
-export interface WebRunReport {
-  startedAt: string;
+export interface WebRunReport extends DiscoverWebListsRun {
   durationMs: number;
   queries: { kind: WebQuery['kind']; lane: WebQuery['lane']; text?: string; results: number; failedEngines: number }[];
   pages: WebPageReport[];
-  lists: { listId: string; title: string; url: string; books: string[] }[];
-  /** Why the run stopped early, when it did. */
-  stopped?: 'search' | 'model' | 'error' | 'time';
   nextRunAt: string;
 }
 
@@ -332,8 +328,10 @@ export class WebListsService {
 
     // Running out of time is not an outage: the next run comes at the usual interval.
     const failed = !!report.stopped && report.stopped !== 'time';
-    const backoffMs = failed ? Math.min(WEB_MAX_BACKOFF_MS, Math.max(WEB_HOUR_MS, state.backoffMs * 2)) : 0;
-    const next = new Date(Date.now() + (failed ? backoffMs : settings.intervalHours * WEB_HOUR_MS));
+    // Settings saved during the run are due at once, as they are when saved between runs.
+    const changed = JSON.stringify(await this.settings().catch(() => settings)) !== JSON.stringify(settings);
+    const backoffMs = failed && !changed ? Math.min(WEB_MAX_BACKOFF_MS, Math.max(WEB_HOUR_MS, state.backoffMs * 2)) : 0;
+    const next = new Date(Date.now() + (changed ? 0 : failed ? backoffMs : settings.intervalHours * WEB_HOUR_MS));
     report.durationMs = Date.now() - startedAt;
     report.nextRunAt = next.toISOString();
     await this.cache.set(KIND, ...STATE, { nextRunAt: next.toISOString(), backoffMs, runs: state.runs + 1 } satisfies RunState);

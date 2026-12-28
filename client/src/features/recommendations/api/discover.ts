@@ -2,6 +2,7 @@ import type {
   DiscoverAwardId,
   DiscoverAwardsResponse,
   DiscoverAwardYearsResponse,
+  DiscoverBrowseGroup,
   DiscoverBrowseResponse,
   DiscoverBrowseSettings,
   DiscoverBrowseSort,
@@ -27,6 +28,9 @@ interface DiscoverBrowseQuery extends DiscoverHeaderQuery {
   sort?: DiscoverBrowseSort
   library?: number
   fullPersonal?: boolean
+  byYear?: boolean
+  group?: DiscoverBrowseGroup
+  award?: DiscoverAwardId
 }
 
 function discoverPagingParams({ page, q }: DiscoverHeaderQuery) {
@@ -36,9 +40,20 @@ function discoverPagingParams({ page, q }: DiscoverHeaderQuery) {
   return params
 }
 
-export async function fetchDiscoverBrowse({ sort, library, fullPersonal, ...query }: DiscoverBrowseQuery): Promise<DiscoverBrowseResponse> {
+export async function fetchDiscoverBrowse({
+  sort,
+  library,
+  fullPersonal,
+  byYear,
+  group,
+  award,
+  ...query
+}: DiscoverBrowseQuery): Promise<DiscoverBrowseResponse> {
   const params = discoverPagingParams(query)
   if (fullPersonal) params.set('fullPersonal', '1')
+  if (byYear) params.set('byYear', '1')
+  if (group) params.set('group', group)
+  if (award) params.set('award', award)
   if (sort !== undefined) params.set('sort', sort)
   if (library !== undefined) params.set('library', String(library))
   const response = await api(`${endpoint}/browse?${params}`)

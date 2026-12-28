@@ -1,10 +1,39 @@
 import { describe, expect, it } from 'vitest'
 import { absent, pick } from '../__tests__/fixtures'
-import { mixedRows, searchRows, type DiscoverFeedRow } from './discover-rows'
+import { hasYear, listFilter, listSections, mixedRows, searchRows, type DiscoverFeedRow } from './discover-rows'
 
 const row = (id: string, items = [pick(id)]): DiscoverFeedRow => ({ id, title: id, items, total: items.length })
 
 describe('Discover feed rows', () => {
+  it('files dated lists and awards together under their year, after the current lists', () => {
+    const dated = (id: string, year: number | null) => ({ ...row(id), year })
+    const web = { ...row('web'), card: { group: 'web' } as DiscoverFeedRow['card'] }
+    const sections = listSections([web], [dated('trending', null), dated('npr 2026', 2026), dated('hugo 2026', 2026), dated('npr 2020', 2020)])
+    expect(sections.map(({ name, rows }) => [name, rows.map(({ id }) => id)])).toEqual([
+      ['web', ['web']],
+      ['readers', ['trending']],
+      [2026, ['npr 2026', 'hugo 2026']],
+      [2020, ['npr 2020']],
+    ])
+  })
+
+  it.each([
+    ['list:npr:2026:sff', true],
+    ['list:goodreads-choice:2024:fantasy', true],
+    ['award:locus_sf:2020', true],
+    ['list:hardcover:trending', false],
+    ['list:guardian:books/2026/dec/05/roundup', false],
+  ])('knows whether %s belongs to one year', (id, expected) => {
+    expect(hasYear({ id } as NonNullable<DiscoverFeedRow['card']>)).toBe(expected)
+  })
+
+  it('reads the list filter from the address, older award links included', () => {
+    expect(listFilter({})).toEqual({ group: 'all', award: null })
+    expect(listFilter({ group: 'critics' })).toEqual({ group: 'critics', award: null })
+    expect(listFilter({ pick: 'hugo' })).toEqual({ group: 'awards', award: 'hugo' })
+    expect(listFilter({ group: 'nonsense', award: 'nonsense' })).toEqual({ group: 'all', award: null })
+  })
+
   it('alternates lists and personal rows in their supplied order, keeps owned books on lists and drops duplicate seeds', () => {
     const owned = pick('Owned', { ebook: { ...absent, ownedBookId: 5 } })
     const first = { ...row('critics', [owned, pick('Match', { tasteMatched: true }), pick('Rest')]), matched: 2 }

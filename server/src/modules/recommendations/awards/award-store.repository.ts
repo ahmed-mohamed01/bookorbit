@@ -234,12 +234,12 @@ export class AwardStoreRepository {
       .where(and(eq(table.awardId, awardId), eq(table.year, year), eq(table.leaseUntil, leaseUntil)));
   }
 
-  async history(id: AwardId, years?: number[]): Promise<(AwardYear & { awardId: AwardId })[]> {
+  async history(id?: AwardId, years?: number[]): Promise<(AwardYear & { awardId: AwardId })[]> {
     const table = discoverAwardYears;
     return this.db
       .select(historyFields)
       .from(table)
-      .where(and(eq(table.awardId, id), years && inArray(table.year, years)))
+      .where(and(id ? eq(table.awardId, id) : inArray(table.awardId, ids), years && inArray(table.year, years)))
       .orderBy(desc(table.year));
   }
 

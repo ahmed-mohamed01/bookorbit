@@ -157,7 +157,7 @@ describe('Discover v14', () => {
       'readers',
       'critics',
       'clubs',
-      'awards',
+      '2026',
     ])
     expect(wrapper.find('[data-discover-work="Owned"]').exists()).toBe(true)
     expect(wrapper.text()).toContain("Today's pick from the lists")
@@ -165,9 +165,10 @@ describe('Discover v14', () => {
     expect(wrapper.text()).not.toContain('0 match')
 
     await select('Awards')
-    expect(wrapper.get('[data-discover-group]').attributes('data-discover-group')).toBe('awards')
-    expect(wrapper.findAll('[data-discover-group="awards"] [data-discover-shelf]')).toHaveLength(1)
-    expect(wrapper.findAll('[data-discover-group="awards"] [data-discover-work]').map((node) => node.attributes('data-discover-work'))).toEqual([
+    expect(wrapper.get('[data-discover-group]').attributes('data-discover-group')).toBe('2026')
+    expect(api.mock.calls.some(([path]) => path.includes('byYear=1&group=awards'))).toBe(true)
+    expect(wrapper.findAll('[data-discover-group="2026"] [data-discover-shelf]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-discover-group="2026"] [data-discover-work]').map((node) => node.attributes('data-discover-work'))).toEqual([
       'Winner',
       'Nominee',
     ])
@@ -175,6 +176,7 @@ describe('Discover v14', () => {
     expect(wrapper.text()).toContain('All awards')
     await select('Hugo')
     expect(router.currentRoute.value.query.award).toBe('hugo')
+    expect(api.mock.calls.some(([path]) => path.includes('group=awards&award=hugo'))).toBe(true)
 
     await select('Saved')
     expect(wrapper.get('[data-discover-shell]').element).toBe(shell)
@@ -242,6 +244,48 @@ describe('Discover v14', () => {
     await wrapper.get('input[type="search"]').setValue('unseen book')
     await vi.waitFor(() => expect(api.mock.calls.some(([path]) => path.includes('q=unseen+book'))).toBe(true))
     expect(router.currentRoute.value.query.q).toBe('unseen book')
+  })
+
+  it('says a filter did not load rather than showing the rows of the last one', async () => {
+    const original = api.getMockImplementation()!
+    let fail = false
+    api.mockImplementation(async (path, init) => {
+      if (!path.startsWith(`${prefix}/browse?`)) return original(path, init)
+      if (fail) return new Response(null, { status: 500 })
+      const body = browseAnswer(response())
+      body.headers = [
+        { id: 'hardcover:trending', source: 'hardcover', kind: 'list', title: 'Older readers', total: 1, year: null, items: [pick('Older book')] },
+      ]
+      return Response.json(body)
+    })
+    await render('/discover?view=lists&group=readers')
+    expect(shelves()).toContain('hardcover:trending')
+    fail = true
+    await select('Awards')
+    expect(shelves()).toEqual([])
+    expect(wrapper.text()).toContain('Retry')
+  })
+
+  it.each([
+    ['npr:2025:sff', 2025],
+    ['hardcover:trending', null],
+  ])('shows a search hit from %s that the copy in the feed does not carry', async (id, year) => {
+    const original = api.getMockImplementation()!
+    const source = year ? 'npr' : 'hardcover'
+    const copy = { ...card(year ? 'critics' : 'readers', [pick('Deep title elsewhere'), pick('In the feed')]), id: `list:${id}` }
+    api.mockImplementation(async (path, init) => {
+      if (path === `${prefix}/latest?books=1`) return Response.json({ ...feed, cards: [copy] })
+      if (!path.startsWith(`${prefix}/browse?`)) return original(path, init)
+      const body = browseAnswer(response())
+      const books = path.includes('q=deep') ? [pick('Deep title elsewhere'), pick('Deep in the list')] : [pick('In the feed')]
+      body.headers = [{ id, source, kind: 'list', title: 'Long list', total: books.length, year, items: books }]
+      return Response.json(body)
+    })
+    await render('/discover?view=lists')
+    expect(shelves()).toEqual([`list:${id}`])
+    await wrapper.get('input[type="search"]').setValue('deep')
+    await vi.waitFor(() => expect(wrapper.find('[data-discover-work="Deep in the list"]').exists()).toBe(true))
+    expect(shelves()).toEqual([id])
   })
 
   it('renders full personal shelves and restores Highly recommended', async () => {

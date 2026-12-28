@@ -352,6 +352,9 @@ export type DiscoverBrowseSource = "for_you" | "top_picks" | "npr" | "goodreads"
 /** newest: latest year first; oldest: earliest first; source: grouped by source. */
 export type DiscoverBrowseSort = "newest" | "oldest" | "source";
 
+/** The kinds of list the browse headers can be narrowed to. */
+export type DiscoverBrowseGroup = "readers" | "critics" | "awards";
+
 /** What the reader chose to hide or how to page the browse view. */
 export interface DiscoverBrowseSettings {
   sourcesOff: DiscoverBrowseSource[];
@@ -541,4 +544,12 @@ export interface DiscoverDismissalsResponse {
   books: Array<Pick<DiscoverItem, "workKey" | "title" | "authors"> & { seriesName?: string; coverUrl?: string; hiddenAt: string }>;
   page: number;
   pageCount: number;
+}
+
+/** What the last search for book lists on the web came to, as the Discovery settings show it. */
+export interface DiscoverWebListsRun {
+  startedAt: string;
+  lists: { listId: string; title: string; url: string; books: string[] }[];
+  /** Why the run stopped early, when it did. */
+  stopped?: "search" | "model" | "error" | "time";
 }

@@ -294,7 +294,8 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
         labelKey: 'discover.settings.title',
         descriptionKey: 'discover.settings.description',
         icon: Compass,
-        keywords: 'audible goodreads discovery beyond your library recommendations suggestions marketplace sources',
+        keywords:
+          'audible goodreads discovery beyond your library recommendations suggestions marketplace sources ollama searxng search book lists web', // Fork
         isVisible: anyPermission(Permission.ManageMetadataConfig),
       },
       {

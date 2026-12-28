@@ -32,7 +32,7 @@ import DiscoverTodayCard from '../components/DiscoverTodayCard.vue'
 import DiscoverViewSwitch from '../components/DiscoverViewSwitch.vue'
 import { useDiscoverSession } from '../composables/discover-session'
 import { loadAwardCatalog } from '../composables/useDiscoverAward'
-import { positiveInteger, useDiscoverBrowse } from '../composables/useDiscoverBrowse'
+import { normalizeQuery, positiveInteger, useDiscoverBrowse } from '../composables/useDiscoverBrowse'
 import { useDiscoverBrowseSections } from '../composables/useDiscoverBrowseSections'
 import { dismissBook, isDismissed } from '../composables/useDiscoverDismissals'
 import { useDiscoverHeader } from '../composables/useDiscoverHeader'
@@ -42,12 +42,22 @@ import { useDiscoverLatest } from '../composables/useDiscoverLatest'
 import { useDiscoverRatings } from '../composables/useDiscoverRatings'
 import { useDiscoverRequests } from '../composables/useDiscoverRequests'
 import { useDiscoverSaved, useDiscoverSaveToggle } from '../composables/useDiscoverSaved'
-import { isDiscoverAwardId } from '../lib/discover-awards'
 import { fetchDiscoverHeader, fetchDiscoverLatestCard } from '../api/discover'
 import { useDiscoverRoute } from '../composables/useDiscoverRoute'
 import { requestableBooks } from '../lib/discover-books'
 import { feedView, TODAY_SECTION_ID, type DiscoverFeedView } from '../lib/discover-feed'
-import { cardRow, GROUPS, headerRow, matchesBook, mixedRows, searchRows, type DiscoverFeedRow } from '../lib/discover-rows'
+import {
+  cardRow,
+  GROUPS,
+  hasYear,
+  headerRow,
+  listFilter,
+  listSections,
+  matchesBook,
+  mixedRows,
+  searchRows,
+  type DiscoverFeedRow,
+} from '../lib/discover-rows'
 import { expectsToday, rememberToday } from '../lib/discover-today-hint'
 
 const { t } = useI18n()
@@ -121,10 +131,8 @@ const scroller = useTemplateRef<HTMLElement>('scroller')
 const heading = useTemplateRef<HTMLElement>('heading')
 const picked = shallowRef<DiscoverSelection | null>(null)
 const feedName = computed(() => t(`recommendations.feed.view.${view.value}`))
-const group = computed(() => GROUPS.find((value) => value === route.query.group) ?? (isDiscoverAwardId(route.query.pick) ? 'awards' : 'all'))
-const award = computed(() =>
-  isDiscoverAwardId(route.query.award) ? route.query.award : isDiscoverAwardId(route.query.pick) ? route.query.pick : null,
-)
+const group = computed(() => listFilter(route.query).group)
+const award = computed(() => listFilter(route.query).award)
 const savedFilter = computed(() => (route.query.filter === 'books' || route.query.filter === 'lists' ? route.query.filter : 'all'))
 const filterValues = computed(() =>
   full.value || view.value === 'for_you' ? [] : view.value === 'lists' ? ['all', ...GROUPS] : ['all', 'books', 'lists'],
@@ -249,26 +257,33 @@ const awardNames = computed(() => {
   }
   return [...names].filter(([id]) => !settings.value?.sourcesOff.includes('awards') && !settings.value?.awardsOff.includes(id))
 })
+/** The server searches whole lists, the feed's copies only the books they carry, so its answer wins once it is here. */
+const searchAnswered = computed(
+  () => !!query.value.trim() && normalizeQuery(query.value) === normalizeQuery(String(route.query.q ?? '')) && browse.catalogueReady.value,
+)
 const groupedRows = computed(() => {
-  const presented = new Set(catalogueRows.value.flatMap(({ header, saveTarget }) => (header?.kind === 'award' && saveTarget ? [saveTarget.id] : [])))
-  const ranked = new Set(latestRows.value.map(({ id }) => id))
-  return GROUPS.filter((name) => group.value === 'all' || group.value === name)
-    .map((name) => {
-      const lists = (firstCataloguePage.value ? latestRows.value : [])
-        .filter((row) => row.card?.group === name && !presented.has(row.id))
-        .map((row) => ({ ...row, about: session.value?.awards.catalog.value?.find(({ id }) => id === row.card?.awardId)?.about?.summary }))
-      const catalogue = catalogueRows.value.filter(({ header, saveTarget }) => {
-        if (name === 'awards') return header?.kind === 'award'
-        if (!saveTarget || (firstCataloguePage.value && ranked.has(saveTarget.id)) || header?.kind !== 'list') return false
-        return (header.source === 'hardcover' || header.source === 'goodreads' ? 'readers' : 'critics') === name
-      })
-      const rows = [...catalogue, ...searchRows(lists, query.value, true)]
-      return {
-        name,
-        rows: rows.filter((row) => name !== 'awards' || !award.value || (row.card?.awardId ?? row.header?.awardId) === award.value),
-      }
-    })
-    .filter(({ rows }) => rows.length)
+  const inGroup = (row: DiscoverFeedRow) => group.value === 'all' || row.card?.group === group.value
+  const answered = new Set(searchAnswered.value ? catalogueRows.value.map(({ saveTarget }) => saveTarget?.id) : [])
+  const current = searchRows(
+    (firstCataloguePage.value ? latestRows.value : []).filter(
+      (row) => row.card?.group && !hasYear(row.card) && inGroup(row) && !answered.has(row.id),
+    ),
+    query.value,
+    true,
+  )
+  // The feed's own copy of a list puts the books that match the reader's taste first.
+  const ranked = new Map(latestRows.value.map((row) => [row.id, row]))
+  const shown = new Set(current.map(({ id }) => id))
+  const catalogue = ['web', 'clubs'].includes(group.value)
+    ? []
+    : catalogueRows.value
+        .filter(({ header, saveTarget }) => header?.kind === 'award' || (saveTarget && !shown.has(saveTarget.id)))
+        .flatMap((row) => {
+          if (searchAnswered.value) return [{ ...row, matched: undefined }]
+          const list = row.header?.kind === 'list' && row.saveTarget && ranked.get(row.saveTarget.id)
+          return list ? searchRows([{ ...list, year: row.year }], query.value, true) : [row]
+        })
+  return listSections(current, catalogue)
 })
 
 const savedBooks = computed<DiscoverFeedRow>(() => ({
@@ -797,7 +812,7 @@ watch(
         <template v-else-if="view === 'lists'">
           <section v-for="section in groupedRows" :key="section.name" :data-discover-group="section.name" class="space-y-5">
             <h2 class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-              {{ t(`recommendations.v14.groups.${section.name}`) }}
+              {{ typeof section.name === 'number' ? section.name : t(`recommendations.v14.groups.${section.name}`) }}
             </h2>
             <DiscoverHeaderSection
               v-for="row in section.rows"
