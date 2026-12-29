@@ -262,6 +262,11 @@ export const SERVER_FEATURES = [
    * skips any it does not know.
    */
   "recommendations", // Fork
+  /**
+   * `GET /monitored/author-preview?authorName=` answers every book of an author nobody has to follow. The
+   * first ask can answer `fetchState: "fetching"`; the same call then answers the list once it is collected.
+   */
+  "author-preview", // Fork
 ] as const;
 
 export type ServerFeature = (typeof SERVER_FEATURES)[number];

@@ -1352,7 +1352,7 @@ Before counts are from the previous entries.
 | File                                                                              |     Before |      After | Hook                                                                                              |
 | --------------------------------------------------------------------------------- | ---------: | ---------: | ------------------------------------------------------------------------------------------------- |
 | `packages/types/src/index.ts`                                                     |       15/3 |       17/0 | Re-exports the fork recommendations contract.                                                     |
-| `packages/types/src/app-info.ts`                                                  |       2/16 |        9/0 | Advertises `recommendations` in `SERVER_FEATURES`.                                                |
+| `packages/types/src/app-info.ts`                                                  |       2/16 |       14/0 | Advertises `recommendations` and `author-preview` in `SERVER_FEATURES`.                           |
 | `server/src/app.module.ts`                                                        |       22/0 |       24/0 | Imports and registers `RecommendationsModule`.                                                    |
 | `client/src/features/recommendations/`                                            | Fork-owned | Fork-owned | Owns the Discover feed, lists, archive and reader actions.                                        |
 | `server/src/modules/recommendations/discover.service.ts`                          | Fork-owned | Fork-owned | Applies reader filters, annotates picks and schedules faster rebuilds after feedback.             |
@@ -2339,6 +2339,18 @@ scheduled fetch is still queued upgrades it, and the fetch job sends its idle ev
 rather than before, so a page settling on that event shows the new dates. Undated ebooks it rechecks get Apple on the next sweep. All code is fork-owned. The one upstream
 file touched is `client/src/locales/en.json`, which gains the `monitored.slot.pattern.*` keys (additive,
 inside the fork's `monitored` block).
+
+### Author books without following
+
+`GET /monitored/author-preview?authorName=&localAuthorId=` (`MonitoredAuthorPreviewService`) lists every
+book of an author nobody has to follow. It runs the followed authors' own reconciliation
+(`MonitoredCatalogService.previewCatalog`) with the reader's provider keys and writes nothing: no monitor,
+releases, requests or notifications. The list is kept in memory for a day (an hour when Audible or Goodreads
+failed, 10 minutes when empty), shared by every reader, at most 100 authors and two fetches at a time. A failure
+is kept 15 seconds, for the reader whose keys it came from. Ownership is matched per read, only among books the
+reader's libraries and content filters let through (`MonitoredStoreService.visibleBooksCondition`). A fetch longer than 8 seconds answers
+`fetchState: "fetching"` and the client asks again. Lectern reads it when `SERVER_FEATURES` has
+`author-preview`, which is the only line outside fork-owned files.
 
 ### One book per work across formats
 

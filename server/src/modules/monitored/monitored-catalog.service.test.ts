@@ -2,6 +2,8 @@ import { HardcoverCatalogClient } from './providers/hardcover-catalog.client';
 import { CatalogFetchError } from './monitored-fetch-error';
 import { HardcoverRequestError } from '../metadata-fetch/providers/hardcover/hardcover.errors';
 import { ServiceUnavailableException } from '@nestjs/common';
+import { sql, type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { MonitoredAuthorConfig, MonitoredWork, ProviderConfigurations } from '@bookorbit/types';
@@ -1175,6 +1177,41 @@ describe('fetchCatalog review kinds', () => {
     expect(anthology?.verdict).toBe('suspect');
     expect(anthology?.kind).toBe('anthology');
     expect(works.find((work) => work.title === 'A Real Novel')?.kind).toBeUndefined();
+  });
+});
+
+describe('previewing an author nobody follows', () => {
+  it('stores nothing, reads nothing stored and says when a source could not answer', async () => {
+    const store = { getCatalog: vi.fn(), saveCatalog: vi.fn(), findMatchOverrides: vi.fn() };
+    const service = catalogService(
+      {
+        hardcover: fakeProvider('hardcover', { observations: [observation({ source: 'hardcover' })] }),
+        goodreads: fakeProvider('goodreads', { enabled: false }),
+        audible: fakeProvider('audible', { failWith: new Error('503') }),
+      },
+      store,
+    );
+    const preview = await service.previewCatalog(monitorConfig(), providerConfig());
+    expect(preview.works).toHaveLength(1);
+    expect(preview.partial).toBe(true);
+    for (const call of Object.values(store)) expect(call).not.toHaveBeenCalled();
+  });
+
+  it('narrows both ownership queries to the books the reader may see', async () => {
+    const wheres: SQL[] = [];
+    const select = vi.fn(() => {
+      const builder: Record<string, unknown> = {};
+      for (const step of ['from', 'innerJoin', 'leftJoin']) builder[step] = vi.fn(() => builder);
+      builder.where = vi.fn((where: SQL) => (wheres.push(where), Promise.resolve([])));
+      return builder;
+    });
+    const service = new MonitoredCatalogService({} as never, {} as never, {} as never, {} as never, { select } as never, {} as never);
+    const [work] = previousWorks(1).works;
+    work.providerWorkIds = { hardcover: '1' };
+    await service.matchPreviewWorks([work], 7, sql`only_visible`);
+    const dialect = new PgDialect();
+    expect(wheres).toHaveLength(2);
+    for (const where of wheres) expect(dialect.sqlToQuery(where).sql).toContain('only_visible');
   });
 });
 

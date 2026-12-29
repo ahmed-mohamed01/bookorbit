@@ -35,6 +35,7 @@ import {
   MonitoredCatalogSearchQueryDto,
   SearchMonitoredWorksDto,
   HardcoverSearchQueryDto,
+  PreviewAuthorQueryDto,
   MonitoredMatchHoldersQueryDto,
 } from './dto/monitored.dto';
 import { MonitoredWorkFormatParamsDto, MonitoredWorkParamsDto, SetMonitoredReleaseDateDto } from './dto/monitored-release-date.dto';
@@ -42,6 +43,7 @@ import { SetMonitoredWorkMatchDto } from './dto/monitored-work-match.dto';
 import { MonitoredCoverService } from './monitored-cover.service';
 import { MonitoredExceptionFilter } from './monitored-exception.filter';
 import { MonitoredService } from './monitored.service';
+import { MonitoredAuthorPreviewService } from './monitored-author-preview.service';
 import { MonitoredSettingsService } from './monitored-settings.service';
 import { MonitoredUniversalSearchService } from './monitored-universal-search.service';
 import { UpdateMonitoredSettingsDto } from './dto/update-monitored-settings.dto';
@@ -54,6 +56,7 @@ export class MonitoredController {
     private readonly monitoredCoverService: MonitoredCoverService,
     private readonly monitoredSettings: MonitoredSettingsService,
     private readonly universalSearch: MonitoredUniversalSearchService,
+    private readonly authorPreview: MonitoredAuthorPreviewService,
   ) {}
 
   @Get('settings')
@@ -206,6 +209,12 @@ export class MonitoredController {
   @RequirePermission(Permission.BookRequestAccess)
   searchHardcover(@Query() query: HardcoverSearchQueryDto, @CurrentUser() user: RequestUser) {
     return this.universalSearch.searchHardcover(user, query.q);
+  }
+
+  @Get('author-preview')
+  @RequirePermission(Permission.BookRequestAccess)
+  previewAuthor(@Query() query: PreviewAuthorQueryDto, @CurrentUser() user: RequestUser) {
+    return this.authorPreview.preview(user, query.authorName, query.localAuthorId);
   }
 
   @Get('works')

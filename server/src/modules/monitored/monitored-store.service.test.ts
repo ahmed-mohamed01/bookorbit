@@ -2618,3 +2618,21 @@ describe('MonitoredStoreService summary cache', () => {
     expect(load).toHaveBeenCalledTimes(4);
   });
 });
+
+describe('visibleBooksCondition', () => {
+  const none = { includeTagIds: [], includeGenreIds: [], excludeTagIds: [], excludeGenreIds: [] };
+  const condition = async (libraryIds: number[], viewer: object) => {
+    const store = new MonitoredStoreService(drizzle.mock() as never, { findAccessibleLibraryIds: vi.fn().mockResolvedValue(libraryIds) } as never);
+    const where = await store.visibleBooksCondition({ id: 7, isSuperuser: false, contentFilters: none, ...viewer } as never);
+    return where && new PgDialect().sqlToQuery(where);
+  };
+
+  it('holds the viewer to their libraries and content filters', async () => {
+    expect(await condition([], { isSuperuser: true })).toBeUndefined();
+    expect((await condition([], {}))?.sql).toBe('false');
+    expect((await condition([3], {}))?.params).toEqual([3]);
+    const filtered = await condition([3], { contentFilters: { ...none, excludeGenreIds: [9] } });
+    expect(filtered?.sql).toContain('book_genres');
+    expect(filtered?.params).toEqual([3, 9]);
+  });
+});
