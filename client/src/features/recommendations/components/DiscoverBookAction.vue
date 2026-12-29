@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BookOpen, Clock } from '@lucide/vue'
+import { BookOpen } from '@lucide/vue'
 import type { DiscoverItem } from '@bookorbit/types'
 import { discoverBookAction } from '../lib/discover-book-action'
 import DiscoverSaveButton from './DiscoverSaveButton.vue'
@@ -38,22 +38,13 @@ function handleRequest() {
       <BookOpen :size="15" aria-hidden="true" />
       {{ t('recommendations.open') }}
     </RouterLink>
-    <button
-      v-else-if="action?.kind === 'requested'"
-      type="button"
-      disabled
-      :class="widthClass"
-      class="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-warning/35 bg-warning/8 px-2 text-xs font-medium whitespace-nowrap text-foreground [@media(pointer:coarse)]:min-h-11"
-    >
-      <Clock :size="15" class="text-warning" aria-hidden="true" />
-      {{ t('recommendations.requested') }}
-    </button>
     <DiscoverRequestButton
-      v-else-if="action?.kind === 'request'"
+      v-else-if="action"
       :class="widthClass"
-      :accessible-name="t(action.labelKey, { title: book.title })"
+      :accessible-name="action.kind === 'request' ? t(action.labelKey, { title: book.title }) : undefined"
       :disabled="busy"
       :submitting="submitting"
+      :requested="action.kind === 'requested'"
       @request="handleRequest"
     />
     <DiscoverSaveButton v-if="!standalone" :item="book" />

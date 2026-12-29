@@ -3,15 +3,18 @@ import { computed, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { useElementSize, useScroll } from '@vueuse/core'
 import { ChevronLeft, ChevronRight } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
-import type { DiscoverItem, TableDensity } from '@bookorbit/types'
+import type { DiscoverArticleBook, DiscoverItem, DiscoverWebArticle, TableDensity } from '@bookorbit/types'
 import type { RouteLocationRaw } from 'vue-router'
 import { useDisplaySettings, type BookViewMode } from '@/composables/useDisplaySettings'
 import { formatNumber } from '@/i18n/formatters'
+import { tasteIdForRow } from '../composables/useDiscoverTastes'
 import { useDiscoverLabels } from '../composables/useDiscoverLabels'
 import { awardLocation } from '../lib/discover-awards'
 import { httpsCoverUrl } from '../lib/discover-books'
 import { latestAgeText, latestReason } from '../lib/discover-latest'
 import type { DiscoverFeedRow } from '../lib/discover-rows'
+import ArticleBook from './DiscoverArticleBook.vue'
+import { articleRequestKey } from '../lib/discover-request'
 import DiscoverCard from './DiscoverCard.vue'
 import DiscoverIndexRow from './DiscoverIndexRow.vue'
 import DiscoverSaveButton from './DiscoverSaveButton.vue'
@@ -22,6 +25,8 @@ const props = defineProps<{
   rowDensity: TableDensity
   eager?: boolean
   full?: boolean
+  articleBooks?: DiscoverWebArticle
+  articleBookRequested?: (entry: DiscoverArticleBook) => boolean
   to?: RouteLocationRaw
   canRequest: boolean
   busy: boolean
@@ -30,6 +35,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   detail: [id: string, book: DiscoverItem, trigger: HTMLElement]
   request: [book: DiscoverItem]
+  requestArticleBook: [book: DiscoverArticleBook]
+  hideTaste: [rowId: string]
 }>()
 const { t } = useI18n()
 const { sectionTitle, headerDescription, sourceLabel, awardShortTitle } = useDiscoverLabels()
@@ -47,6 +54,21 @@ const { x, arrivedState, measure } = useScroll(rail, { behavior: 'smooth', offse
 const overflowing = shallowRef(false)
 const list = computed(() => props.viewMode !== 'grid')
 const books = computed(() => (list.value && !props.full ? props.row.items.slice(0, 6) : props.row.items))
+const entries = computed<{ key: string; book?: DiscoverItem; articleBook?: DiscoverArticleBook }[]>(() => {
+  const byKey = new Map(books.value.map((book) => [book.workKey, book]))
+  if (!props.articleBooks) return books.value.map((book) => ({ key: book.workKey, book }))
+  return props.articleBooks.entries.flatMap<{ key: string; book?: DiscoverItem; articleBook?: DiscoverArticleBook }>((entry) => {
+    if (!('workKey' in entry)) return [{ key: `article:${entry.position}`, articleBook: entry }]
+    const book = byKey.get(entry.workKey)
+    return book ? [{ key: entry.workKey, book }] : []
+  })
+})
+const articleCount = computed(() => {
+  const article = props.articleBooks
+  return article && article.named !== null && article.shown < article.named
+    ? t('recommendations.v14.articleCount', { shown: formatNumber(article.shown), named: formatNumber(article.named) })
+    : ''
+})
 watch(
   [width, books, rail],
   () => {
@@ -55,7 +77,8 @@ watch(
   },
   { flush: 'post' },
 )
-const showAll = computed(() => !props.full && props.to && (props.row.total > books.value.length || overflowing.value))
+const listTotal = computed(() => props.row.articleTotal ?? props.row.total)
+const showAll = computed(() => !props.full && props.to && (listTotal.value > books.value.length || overflowing.value))
 const header = computed(() => props.row.header)
 const recommended = computed(() => header.value?.kind === 'highly_recommended')
 const section = computed(
@@ -101,8 +124,14 @@ function previous() {
 function next() {
   x.value += width.value * 0.85
 }
+function handleHideTaste() {
+  emit('hideTaste', props.row.id)
+}
 function handleDetail(book: DiscoverItem, trigger: HTMLElement) {
   emit('detail', props.row.id, book, trigger)
+}
+function handleRequestArticleBook(book: DiscoverArticleBook) {
+  emit('requestArticleBook', book)
 }
 function handleRequest(book: DiscoverItem) {
   emit('request', book)
@@ -119,7 +148,7 @@ function handleRequest(book: DiscoverItem) {
         :to="to"
         data-discover-show-all
         class="inline-flex min-h-8 shrink-0 items-center rounded-sm px-1 text-xs font-semibold text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring max-[699px]:min-h-11"
-        >{{ t('recommendations.browse.showAll', { count: formatNumber(row.total) }) }}</RouterLink
+        >{{ t('recommendations.browse.showAll', { count: formatNumber(listTotal) }) }}</RouterLink
       >
       <div v-if="!list && !full && overflowing" class="hidden items-center gap-1 min-[700px]:flex">
         <button
@@ -141,10 +170,21 @@ function handleRequest(book: DiscoverItem) {
           <ChevronRight :size="15" aria-hidden="true" />
         </button>
       </div>
+      <button
+        v-if="tasteIdForRow(row.id)"
+        type="button"
+        class="min-h-8 shrink-0 rounded-sm px-1 text-xs text-muted-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-[699px]:min-h-11"
+        @click="handleHideTaste"
+      >
+        {{ t('recommendations.taste.hide') }}
+      </button>
       <slot name="actions" />
       <DiscoverSaveButton v-if="(!row.personal || row.allowSavedPersonal) && (card || row.saveTarget)" :item="(card ?? row.saveTarget)!" />
     </div>
-    <p v-if="source || age || reason || row.matched || article" class="mb-2 flex flex-wrap items-center gap-x-1 text-[12.5px] text-muted-foreground">
+    <p
+      v-if="source || age || reason || row.matched || article || articleCount"
+      class="mb-2 flex flex-wrap items-center gap-x-1 text-[12.5px] text-muted-foreground"
+    >
       <span v-if="source">{{ source }}</span>
       <span v-if="age">{{ source ? '· ' : '' }}{{ age }}</span>
       <span v-if="!row.personal && row.matched" class="font-semibold text-primary"
@@ -155,6 +195,9 @@ function handleRequest(book: DiscoverItem) {
       <a v-if="article" :href="article" rel="noopener noreferrer" target="_blank" class="font-medium text-primary underline">{{
         t('recommendations.v14.article')
       }}</a>
+      <span v-if="articleCount" data-discover-article-count
+        >{{ source || age || reason || row.matched || article ? '· ' : '' }}{{ articleCount }}</span
+      >
     </p>
     <div v-if="description" data-discover-about class="mb-2 flex gap-2 text-[12.5px] text-muted-foreground">
       <p data-discover-about-text class="line-clamp-1">{{ description }}</p>
@@ -175,41 +218,65 @@ function handleRequest(book: DiscoverItem) {
       class="pb-2"
       :style="railStyle"
     >
-      <DiscoverCard
-        v-for="book in books"
-        :key="book.workKey"
-        :book="book"
-        square
-        :eager="eager"
-        :show-reason="row.personal ?? false"
-        :row="header"
-        :show-sentiment="header?.kind === 'highly_recommended'"
-        class="snap-start"
-        :style="{ width: `${coverWidth}px` }"
-        :can-request="canRequest"
-        :busy="busy"
-        :pending="pending"
-        @detail="handleDetail"
-        @request="handleRequest"
-      />
+      <template v-for="entry in entries" :key="entry.key">
+        <DiscoverCard
+          v-if="entry.book"
+          :book="entry.book"
+          square
+          :eager="eager"
+          :show-reason="row.personal ?? false"
+          :row="header"
+          :show-sentiment="header?.kind === 'highly_recommended'"
+          class="snap-start"
+          :style="{ width: `${coverWidth}px` }"
+          :can-request="canRequest"
+          :busy="busy"
+          :pending="pending"
+          @detail="handleDetail"
+          @request="handleRequest"
+        />
+        <ArticleBook
+          v-else-if="entry.articleBook"
+          :entry="entry.articleBook"
+          :list="false"
+          :density="rowDensity"
+          :can-request="canRequest"
+          :busy="busy"
+          :submitting="pending === articleRequestKey(entry.articleBook)"
+          :requested="articleBookRequested?.(entry.articleBook) ?? false"
+          @request="handleRequestArticleBook"
+        />
+      </template>
     </div>
     <div v-else class="grid min-w-0 grid-cols-1 gap-x-3.5 @[40rem]/page:grid-cols-[repeat(2,minmax(0,1fr))]">
-      <DiscoverIndexRow
-        v-for="book in books"
-        :key="book.workKey"
-        :book="book"
-        square
-        :eager="eager"
-        :density="rowDensity"
-        :row="header"
-        :show-sentiment="header?.kind === 'highly_recommended'"
-        :show-reason="row.personal ?? false"
-        :can-request="canRequest"
-        :busy="busy"
-        :pending="pending"
-        @detail="handleDetail"
-        @request="handleRequest"
-      />
+      <template v-for="entry in entries" :key="entry.key">
+        <DiscoverIndexRow
+          v-if="entry.book"
+          :book="entry.book"
+          square
+          :eager="eager"
+          :density="rowDensity"
+          :row="header"
+          :show-sentiment="header?.kind === 'highly_recommended'"
+          :show-reason="row.personal ?? false"
+          :can-request="canRequest"
+          :busy="busy"
+          :pending="pending"
+          @detail="handleDetail"
+          @request="handleRequest"
+        />
+        <ArticleBook
+          v-else-if="entry.articleBook"
+          :entry="entry.articleBook"
+          :list="true"
+          :density="rowDensity"
+          :can-request="canRequest"
+          :busy="busy"
+          :submitting="pending === articleRequestKey(entry.articleBook)"
+          :requested="articleBookRequested?.(entry.articleBook) ?? false"
+          @request="handleRequestArticleBook"
+        />
+      </template>
     </div>
   </section>
 </template>

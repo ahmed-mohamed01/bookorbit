@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { Loader2, WandSparkles } from '@lucide/vue'
+import { Clock, Loader2, WandSparkles } from '@lucide/vue'
 
-defineProps<{ label?: string; accessibleName: string; disabled?: boolean; submitting?: boolean }>()
+defineProps<{ label?: string; accessibleName?: string; disabled?: boolean; submitting?: boolean; requested?: boolean }>()
 const emit = defineEmits<{ request: [] }>()
 const { t } = useI18n()
 
@@ -16,6 +16,17 @@ function handleRequest() {
 
 <template>
   <button
+    v-if="requested"
+    type="button"
+    disabled
+    :aria-label="accessibleName"
+    class="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-warning/35 bg-warning/8 px-2 text-xs font-medium whitespace-nowrap text-foreground [@media(pointer:coarse)]:min-h-11"
+  >
+    <Clock :size="15" class="text-warning" aria-hidden="true" />
+    {{ t('recommendations.requested') }}
+  </button>
+  <button
+    v-else
     type="button"
     :class="shimmerClass"
     class="group/request relative isolate inline-flex shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none disabled:opacity-60"
