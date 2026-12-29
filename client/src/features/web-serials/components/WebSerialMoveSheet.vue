@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatNumber } from '@/i18n/formatters'
-import { moveRadioChoice } from '../lib/radioKeys'
+import { moveRadioChoice } from '@/lib/radio-keys'
 import { useWebSerialMove } from '../composables/useWebSerialMove'
 import WebSerialCover from './WebSerialCover.vue'
 

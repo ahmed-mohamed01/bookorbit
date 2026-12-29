@@ -25,7 +25,7 @@ const BOOK_ID = 11;
 const ITEM_ID = 'abs/item 1';
 const LIBRARY_IDS = [3];
 const EXCLUDED_ABS_LIBRARIES = ['abs-lib-hidden'];
-const SCOPE = { libraryIds: LIBRARY_IDS, contentFilters: undefined };
+const SCOPE = { libraryIds: LIBRARY_IDS, contentFilters: undefined, selection: 'not_excluded' };
 
 const mockRepo = {
   findSettings: vi.fn(),
@@ -144,6 +144,38 @@ describe('AudiobookshelfProgressPushService', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('keeps queued positions through a manual sync that follows a refused token', async () => {
+    mockRepo.findSettings.mockResolvedValue(settings({ tokenRejectedAt: new Date() }));
+
+    await makeService().service.sweepPending(USER_ID);
+
+    expect(mockRepo.clearPositionPushPending).not.toHaveBeenCalled();
+    expect(mockClient.updateMediaProgress).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps every waiting position, and queues new ones, while the token is refused', async () => {
+    vi.useFakeTimers();
+    const { service, events } = makeService();
+    service.requestPush(USER_ID, BOOK_ID);
+    mockRepo.findSettings.mockResolvedValue(settings({ tokenRejectedAt: new Date() }));
+
+    events.emit(ACHIEVEMENT_EVENT_BOOK_PROGRESS_CHANGED, progressEvent());
+    await vi.advanceTimersByTimeAsync(AUDIOBOOKSHELF_POSITION_PUSH_MAX_WAIT_MS);
+
+    expect(mockRepo.markPositionPushPending).toHaveBeenCalledWith(USER_ID, ITEM_ID);
+    expect(mockRepo.clearPositionPushPending).not.toHaveBeenCalled();
+    expect(mockClient.updateMediaProgress).not.toHaveBeenCalled();
+  });
+
+  it('sends one book on request even when that book does not sync on its own', async () => {
+    mockRepo.findSettings.mockResolvedValue(settings({ enabled: false }));
+
+    await makeService().service.pushBook(USER_ID, ITEM_ID);
+
+    expect(mockRepo.findPushableBookStateRow).toHaveBeenCalledWith(USER_ID, ITEM_ID, { ...SCOPE, selection: 'any' }, EXCLUDED_ABS_LIBRARIES);
+    expect(mockClient.updateMediaProgress).toHaveBeenCalledTimes(1);
   });
 
   it('never schedules positions emitted by the Audiobookshelf pull', async () => {

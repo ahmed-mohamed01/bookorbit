@@ -59,6 +59,13 @@ function handleEscape(): void {
   open.value = false
 }
 
+/** With the list open Enter only closes it; it must not save a half-typed folder with the form around it. */
+function handleEnter(event: KeyboardEvent): void {
+  if (!open.value) return
+  event.preventDefault()
+  open.value = false
+}
+
 function selectOption(option: string): void {
   emit('update:modelValue', option)
   filtering.value = false
@@ -85,6 +92,7 @@ function selectOption(option: string): void {
       @focus="handleFocus"
       @blur="handleBlur"
       @keydown.escape="handleEscape"
+      @keydown.enter="handleEnter"
     />
     <button
       type="button"

@@ -4,6 +4,7 @@ import { fetchWebSerialSettings, saveWebSerialSettings } from '../api/webSerials
 import { messageOf } from '../lib/messageOf'
 import {
   buildSettingsPayload,
+  countChanges,
   draftFromSettings,
   emptyDraft,
   MAX_CONCURRENT_JOBS,
@@ -81,7 +82,8 @@ export function useWebSerialSettings() {
     }
   })
 
-  const hasPageChanges = computed(() => settings.value !== null && Object.keys(buildSettingsPayload(draft, settings.value, 'page')).length > 0)
+  const pageChangeCount = computed(() => (settings.value ? countChanges(buildSettingsPayload(draft, settings.value, 'page')) : 0))
+  const hasPageChanges = computed(() => pageChangeCount.value > 0)
   const maxJobsInvalid = computed(() => !maxJobsValid(draft.maxConcurrentJobs))
   const indexBudgetInvalid = computed(() => !indexBudgetValid(draft.novel.indexDailyBudget))
   const pageInvalid = computed(() => maxJobsInvalid.value || indexBudgetInvalid.value)
@@ -185,6 +187,7 @@ export function useWebSerialSettings() {
     mangaSourcesError: sourceLists.mangaSourcesError,
     passwordWillBeCleared,
     hasPageChanges,
+    pageChangeCount,
     maxJobsInvalid,
     indexBudgetInvalid,
     pageInvalid,

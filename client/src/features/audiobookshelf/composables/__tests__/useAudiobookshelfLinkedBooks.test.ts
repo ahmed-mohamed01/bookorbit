@@ -4,6 +4,7 @@ import type {
   AudiobookshelfBookStateBucket,
   AudiobookshelfBookStatePage,
   AudiobookshelfCleanupResult,
+  AudiobookshelfSettings,
 } from '@bookorbit/types'
 
 vi.mock('../../api/audiobookshelf.api', () => ({
@@ -13,6 +14,7 @@ vi.mock('../../api/audiobookshelf.api', () => ({
   linkAudiobookshelfBook: vi.fn<() => Promise<AudiobookshelfBookState>>(),
   unlinkAudiobookshelfBook: vi.fn<() => Promise<AudiobookshelfBookState>>(),
   updateAudiobookshelfBookExclusion: vi.fn<() => Promise<AudiobookshelfBookState>>(),
+  syncAudiobookshelfBook: vi.fn<() => Promise<AudiobookshelfBookState>>(),
   rescanAudiobookshelfMatches: vi.fn<() => Promise<{ queued: number }>>(),
   cleanupAudiobookshelfStaleEntries: vi.fn<(payload?: { includeManuallyUnlinked?: boolean }) => Promise<AudiobookshelfCleanupResult>>(),
 }))
@@ -29,6 +31,7 @@ import {
   fetchAudiobookshelfBookStates,
   linkAudiobookshelfBook,
   rescanAudiobookshelfMatches,
+  syncAudiobookshelfBook,
   unlinkAudiobookshelfBook,
   updateAudiobookshelfBookExclusion,
 } from '../../api/audiobookshelf.api'
@@ -64,6 +67,7 @@ function item(overrides: Partial<AudiobookshelfBookState> = {}): AudiobookshelfB
     needsReview: false,
     matchError: null,
     syncExcluded: false,
+    syncOn: true,
     syncError: null,
     lastSyncedAt: null,
     ...overrides,
@@ -119,6 +123,7 @@ describe('useAudiobookshelfLinkedBooks', () => {
     const ok = await c.linkBook('li-1', 42)
 
     expect(ok).toBe(false)
+    expect(mockFetchSettings).toHaveBeenCalledExactlyOnceWith({ force: true })
     expect(c.error.value).toBe('Cannot link')
     expect(mockFetchBookStates).not.toHaveBeenCalled()
   })
@@ -322,5 +327,92 @@ describe('useAudiobookshelfLinkedBooks', () => {
     await Promise.all([first, second])
 
     expect(c.pages.linked.total).toBe(99)
+  })
+
+  describe('when only chosen books sync', () => {
+    beforeEach(async () => {
+      const { audiobookshelfSettings } = await import('../../api/cached-settings')
+      audiobookshelfSettings.value = { enabled: false } as AudiobookshelfSettings
+    })
+
+    it('loads the turned-on list too', async () => {
+      const c = await loadComposable()
+      await c.loadAllBuckets()
+      expect(mockFetchBookStates.mock.calls.map(([bucket]) => bucket).sort()).toEqual(['linked', 'needs-review', 'selected', 'unmatched'])
+    })
+
+    it('reads the turned-on list and its count again after a book is switched', async () => {
+      const book = item({ bookId: 5, syncOn: false })
+      mockFetchBookStates.mockImplementation((bucket) => Promise.resolve(bucket === 'linked' ? { ...page(1), items: [book] } : page()))
+      mockSetExcluded.mockResolvedValue({ ...book, syncOn: true })
+      const c = await loadComposable()
+      await c.loadAllBuckets()
+      mockFetchBookStates.mockClear()
+      mockFetchBookStates.mockResolvedValue({ ...page(1), items: [{ ...book, syncOn: true }] })
+
+      await expect(c.setExcluded('li-1', false)).resolves.toBe(true)
+
+      expect(c.pages.linked.items[0]?.syncOn).toBe(true)
+      expect(c.pages.selected.total).toBe(1)
+      expect(mockFetchSettings).toHaveBeenCalledWith({ force: true })
+    })
+  })
+
+  it('syncs one book and shows what the server answers', async () => {
+    const book = item({ bookId: 5 })
+    mockFetchBookStates.mockImplementation((bucket) => Promise.resolve(bucket === 'linked' ? { ...page(1), items: [book] } : page()))
+    vi.mocked(syncAudiobookshelfBook).mockResolvedValue({ ...book, lastSyncedAt: '2026-12-27T10:00:00.000Z' })
+    const c = await loadComposable()
+    await c.loadAllBuckets()
+
+    await expect(c.syncBook('li-1')).resolves.toMatchObject({ lastSyncedAt: '2026-12-27T10:00:00.000Z' })
+
+    expect(syncAudiobookshelfBook).toHaveBeenCalledWith('li-1')
+    expect(c.pages.linked.items[0]?.lastSyncedAt).toBe('2026-12-27T10:00:00.000Z')
+  })
+
+  it.each([
+    { tokenRejected: true, syncError: null },
+    { tokenRejected: false, syncError: 'Token refused' },
+  ])('refreshes the token status after a sync with %j', async ({ tokenRejected, syncError }) => {
+    const { audiobookshelfSettings } = await import('../../api/cached-settings')
+    audiobookshelfSettings.value = { enabled: true, tokenRejected } as AudiobookshelfSettings
+    const book = item({ bookId: 5 })
+    mockFetchBookStates.mockImplementation((bucket) => Promise.resolve(bucket === 'linked' ? { ...page(1), items: [book] } : page()))
+    vi.mocked(syncAudiobookshelfBook).mockResolvedValue({ ...book, syncError })
+    const c = await loadComposable()
+    await c.loadAllBuckets()
+
+    await expect(c.syncBook('li-1')).resolves.toMatchObject({ syncError })
+    expect(c.pages.linked.items[0]?.syncError).toBe(syncError)
+    expect(mockFetchSettings).toHaveBeenCalledExactlyOnceWith({ force: true })
+  })
+
+  it('clears the search and buckets on session reset and ignores old page and action responses', async () => {
+    const { clearSessionState } = await import('@/lib/session-reset')
+    const c = await loadComposable()
+    const book = item({ bookId: 5 })
+    mockFetchBookStates.mockResolvedValue({ ...page(1), items: [book] })
+    await c.setSearchQuery('old account')
+
+    let finishPage!: (result: AudiobookshelfBookStatePage) => void
+    let finishAction!: (result: AudiobookshelfBookState) => void
+    mockFetchBookStates.mockReturnValueOnce(new Promise((resolve) => (finishPage = resolve)))
+    mockLink.mockReturnValueOnce(new Promise((resolve) => (finishAction = resolve)))
+    const pendingPage = c.loadBucket('linked', 1)
+    const pendingAction = c.linkBook('li-1', 5)
+    clearSessionState()
+    finishPage({ ...page(1), page: 1 })
+    finishAction(book)
+
+    await pendingPage
+    await expect(pendingAction).resolves.toBe(false)
+    expect(c.pages.linked).toEqual(page())
+    expect(c.searchQuery.value).toBe('')
+    expect(c.actionId.value).toBeNull()
+    expect(c.loading.value).toBe(false)
+    expect(c.error.value).toBeNull()
+    expect(mockFetchBookStates).toHaveBeenCalledTimes(4)
+    expect(mockFetchSettings).not.toHaveBeenCalled()
   })
 })

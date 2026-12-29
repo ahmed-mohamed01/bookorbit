@@ -2,7 +2,10 @@ import {
   audiobookshelfSettings as settings,
   audiobookshelfSettingsError as error,
   audiobookshelfSettingsRequest,
+  currentAudiobookshelfRequest,
   invalidateAudiobookshelfSyncSettings,
+  onAudiobookshelfReset,
+  resetAudiobookshelfSettings,
 } from '../api/cached-settings'
 import { ref } from 'vue'
 import type {
@@ -31,9 +34,25 @@ const librariesLoading = ref(false)
 const librariesError = ref<string | null>(null)
 
 let currentLibraryRequestId = 0
+let currentSettingsRequestId = 0
+
+onAudiobookshelfReset(() => {
+  currentLibraryRequestId++
+  currentSettingsRequestId++
+  loading.value = false
+  saving.value = false
+  testing.value = false
+  suggestingMappings.value = false
+  testError.value = null
+  libraries.value = []
+  localFolderPaths.value = []
+  librariesLoading.value = false
+  librariesError.value = null
+})
 
 export function useAudiobookshelfSettings() {
   async function fetchSettings(options: { force?: boolean } = {}): Promise<void> {
+    const requestId = ++currentSettingsRequestId
     loading.value = true
     error.value = null
     try {
@@ -41,7 +60,7 @@ export function useAudiobookshelfSettings() {
     } catch {
       // The shared loader records errors only for the current request.
     } finally {
-      loading.value = false
+      if (requestId === currentSettingsRequestId) loading.value = false
     }
   }
 
@@ -65,58 +84,58 @@ export function useAudiobookshelfSettings() {
   }
 
   async function saveSettings(payload: UpsertAudiobookshelfSettingsPayload): Promise<boolean> {
+    const isCurrent = currentAudiobookshelfRequest()
     const credentialsChanged = Boolean(payload.serverUrl || payload.apiToken)
     saving.value = true
     error.value = null
     try {
       const nextSettings = await updateAudiobookshelfSettings(payload)
+      if (!isCurrent()) return false
       invalidateAudiobookshelfSyncSettings()
       settings.value = nextSettings
       if (credentialsChanged && nextSettings.serverUrl && nextSettings.tokenConfigured) {
         await fetchLibraries()
       }
-      return true
+      return isCurrent()
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to save Audiobookshelf settings'
+      if (isCurrent()) error.value = err instanceof Error ? err.message : 'Failed to save Audiobookshelf settings'
       return false
     } finally {
-      saving.value = false
+      if (isCurrent()) saving.value = false
     }
   }
 
   // Returns the inferred mappings on success (the caller decides which rows to add) and null on
   // failure, where `error` carries the reason. Nothing is saved: the user still saves the rows.
   async function suggestPathMappings(): Promise<AudiobookshelfMappingSuggestions | null> {
+    const isCurrent = currentAudiobookshelfRequest()
     error.value = null
     suggestingMappings.value = true
     try {
-      return await suggestAudiobookshelfPathMappings()
+      const result = await suggestAudiobookshelfPathMappings()
+      return isCurrent() ? result : null
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to suggest folder mappings'
+      if (isCurrent()) error.value = err instanceof Error ? err.message : 'Failed to suggest folder mappings'
       return null
     } finally {
-      suggestingMappings.value = false
+      if (isCurrent()) suggestingMappings.value = false
     }
   }
 
   async function disconnect(): Promise<boolean> {
+    const isCurrent = currentAudiobookshelfRequest()
     saving.value = true
     error.value = null
     try {
       await disconnectAudiobookshelf()
-      invalidateAudiobookshelfSyncSettings()
-      settings.value = null
-      currentLibraryRequestId++
-      libraries.value = []
-      localFolderPaths.value = []
-      librariesLoading.value = false
-      librariesError.value = null
+      if (!isCurrent()) return false
+      resetAudiobookshelfSettings()
       return true
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to disconnect Audiobookshelf'
+      if (isCurrent()) error.value = err instanceof Error ? err.message : 'Failed to disconnect Audiobookshelf'
       return false
     } finally {
-      saving.value = false
+      if (isCurrent()) saving.value = false
     }
   }
 
@@ -125,15 +144,18 @@ export function useAudiobookshelfSettings() {
       testError.value = 'Wait for the current Audiobookshelf settings change to finish'
       return { success: false, error: testError.value }
     }
+    const isCurrent = currentAudiobookshelfRequest()
     testing.value = true
     testError.value = null
     try {
-      return await testAudiobookshelfConnection(payload)
+      const result = await testAudiobookshelfConnection(payload)
+      return isCurrent() ? result : { success: false }
     } catch (err) {
+      if (!isCurrent()) return { success: false }
       testError.value = err instanceof Error ? err.message : 'Failed to test Audiobookshelf connection'
-      return { success: false, error: testError.value ?? undefined }
+      return { success: false, error: testError.value }
     } finally {
-      testing.value = false
+      if (isCurrent()) testing.value = false
     }
   }
 

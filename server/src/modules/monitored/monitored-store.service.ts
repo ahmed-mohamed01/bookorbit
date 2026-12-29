@@ -42,6 +42,7 @@ import { principalCacheKey, type RequestUser } from '../../common/types/request-
 import { accentInsensitiveIlike, buildSearchPattern, escapeLikePattern } from '../../common/utils/accent-insensitive-search.utils';
 import { chunk } from '../../common/utils/batch.utils';
 import { normalizeMetadataText } from '../../common/utils/metadata-text-normalize.utils';
+import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { applySchemaStatements, findMissingTables } from '../../common/utils/schema-bootstrap.utils';
 import { JobChangesService } from '../jobs/job-changes.service';
@@ -871,6 +872,14 @@ export class MonitoredStoreService implements OnModuleDestroy {
    */
   async accessibleLibraryIds(viewer: RequestUser): Promise<number[] | null> {
     return viewer.isSuperuser ? null : await this.libraries.findAccessibleLibraryIds(viewer);
+  }
+
+  /** The books a viewer may know the library holds, as a condition on `books`; undefined when that is every book. */
+  async visibleBooksCondition(viewer: RequestUser): Promise<SQL | undefined> {
+    const libraryIds = await this.accessibleLibraryIds(viewer);
+    if (!libraryIds) return undefined;
+    if (!libraryIds.length) return sql`false`;
+    return and(inArray(upstreamBooks.libraryId, libraryIds), ...buildContentFilterClauses(viewer.contentFilters, this.db as never));
   }
 
   /**

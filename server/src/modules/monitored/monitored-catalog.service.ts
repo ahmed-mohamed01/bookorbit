@@ -635,6 +635,17 @@ interface CatalogFetchResult {
   hardcoverAuthorId: string;
 }
 
+interface ReconciledCatalog {
+  works: MonitoredWork[];
+  /** A source beside Hardcover could not answer, so dates, covers or audiobooks may be missing. */
+  partial: boolean;
+  hardcoverAuthorId: string;
+  observations: number;
+  clusters: number;
+  slotRejected: number;
+  slotHidden: number;
+}
+
 interface ProviderResult extends ProviderOutcome {
   error?: unknown;
   source: AuthorBibliographyProvider['source'];
@@ -663,55 +674,17 @@ export class MonitoredCatalogService {
       `[monitored.catalog] [start] monitorId=${monitor.id} authorName="${sanitizeLogValue(monitor.authorName)}" - catalog fetch started`,
     );
     try {
-      const providers = enabledBibliographyProviders([this.hardcover, this.goodreads, this.audible], config);
-      const results = await Promise.all(providers.map((provider) => this.fetchProvider(provider, monitor, config, signal)));
-      if (signal?.aborted) throw signal.reason;
-      const hardcoverResult = results.find((result) => result.source === 'hardcover');
-      if (hardcoverResult?.failed) {
-        const failure = classifyCatalogFetchError(hardcoverResult.error, signal);
-        if (failure === 'aborted') throw hardcoverResult.error;
-        throw new CatalogFetchError(failure.kind, failure.retryAfterSeconds, hardcoverResult.error);
-      }
-      const observations = results.flatMap((result) => result.observations);
-      const today = new Date().toISOString().slice(0, 10);
-      // Hardcover is the catalog spine: Audible/Goodreads enrich and corroborate Hardcover works but
-      // never stand alone. A cluster with no Hardcover edition is a translation-only audiobook or a
-      // dramatized adaptation that has no Hardcover twin, so it is dropped rather than shown as junk.
-      const clustered = matchObservations(observations)
-        .map((cluster) => mergeCluster(cluster, today))
-        .filter((work) => work.sources.includes('hardcover') || isFreshCorroborated(work, today));
-      // Slot resolution runs BEFORE the popularity floor, so the floor is computed over the works that
-      // will actually be persisted rather than over duplicates about to be dropped.
-      const slots = resolveSlots(clustered, today);
-      const survivors = clustered.map((work, index) => ({ work, index })).filter(({ index }) => !slots.rejected.has(index));
-      const merged = survivors.map(({ work }) => work);
-      const hiddenBySlots = new Set(survivors.flatMap(({ index }, position) => (slots.hidden.has(index) ? [position] : [])));
-      // Reasons are positional over `clustered`; survivors carry theirs across to the persisted array
-      // so the review tray can say WHAT each row is rather than only that it is unverified.
-      const kinds = survivors.map(({ index }) => slotReasonKind(slots.reasons.get(index)));
-      const floor = computePopularityFloor(merged);
-      const previous = await this.store.getCatalog(monitor.id);
-      const verdicts = merged.map((work) => assignVerdict(work, { today, floor }));
-      // Hidden works stay in the catalog but drop to the review tray, where the owner can promote them.
-      for (const index of hiddenBySlots) verdicts[index].verdict = 'suspect';
-      for (const index of demoteSlotDuplicates(merged, verdicts)) kinds[index] = 'duplicate';
-      const previousWorks = resolvePreviousWorks(merged, previous);
-      const works = merged.map((work, index) => this.mapWork(monitor.id, work, verdicts[index], previousWorks[index], kinds[index]));
-      for (const collision of enforceUniqueWorkIds(works)) {
-        this.logger.warn(
-          `[monitored.catalog.work_id] [fail] monitorId=${monitor.id} workId="${sanitizeLogValue(collision)}" errorClass=DuplicateWorkId error="two clusters resolved to one previous work" - duplicate work id renamed to keep the catalog writable`,
-        );
-      }
+      const reconciled = await this.reconcileCatalog(monitor, config, () => this.store.getCatalog(monitor.id), signal);
+      const { works } = reconciled;
       const overrides = await this.loadOverridesByWork(works.map((work) => ({ monitorId: monitor.id, work })));
       await this.matchOwnedBooks(works, monitor.localAuthorId, overrides, { detectPossible: true });
       const catalog = { works, fetchedAt: new Date().toISOString() };
       const { releaseProbeEnabled } = await this.settings.getMonitoredSettings();
       await this.store.saveCatalog(monitor.id, catalog, { enrolReleaseProbes: releaseProbeEnabled });
-      const hardcoverAuthorId = results.find((result) => result.source === 'hardcover')?.authorRef?.id ?? monitor.providerIds.hardcover ?? '';
       this.logger.log(
-        `[monitored.catalog] [end] monitorId=${monitor.id} durationMs=${Date.now() - startedAt} observations=${observations.length} clusters=${clustered.length} slotRejected=${slots.rejected.size} slotHidden=${slots.hidden.size} works=${merged.length} verified=${works.filter((work) => work.verdict === 'verified' && work.flags.length === 0).length} - catalog fetch completed`,
+        `[monitored.catalog] [end] monitorId=${monitor.id} durationMs=${Date.now() - startedAt} observations=${reconciled.observations} clusters=${reconciled.clusters} slotRejected=${reconciled.slotRejected} slotHidden=${reconciled.slotHidden} works=${works.length} verified=${works.filter((work) => work.verdict === 'verified' && work.flags.length === 0).length} - catalog fetch completed`,
       );
-      return { catalog, hardcoverAuthorId };
+      return { catalog, hardcoverAuthorId: reconciled.hardcoverAuthorId };
     } catch (error) {
       const errorClass = error instanceof Error ? error.name : 'Error';
       const message = sanitizeLogValue(error instanceof Error ? error.message : String(error));
@@ -720,6 +693,84 @@ export class MonitoredCatalogService {
       );
       throw error;
     }
+  }
+
+  /**
+   * The works of an author nobody has to follow, reconciled the way a followed author's are. Nothing is
+   * stored, so the works carry no ownership: {@link matchPreviewWorks} adds that per reader.
+   */
+  async previewCatalog(
+    monitor: MonitoredAuthorConfig,
+    config: ProviderConfigurations,
+    signal?: AbortSignal,
+  ): Promise<{ works: MonitoredWork[]; partial: boolean }> {
+    const { works, partial } = await this.reconcileCatalog(monitor, config, () => Promise.resolve(null), signal);
+    return { works, partial };
+  }
+
+  /**
+   * Marks which of [works] the library holds, on the given objects. Only books [visible] lets through are
+   * considered, so a copy the reader cannot open neither shows nor stands in front of one they can.
+   */
+  async matchPreviewWorks(works: MonitoredWork[], localAuthorId: number | null, visible: SQL | undefined): Promise<void> {
+    await this.matchOwnedBooks(works, localAuthorId, new Map(), { detectPossible: false, visible });
+  }
+
+  /** Asks every enabled provider for the author's books and merges the answers into one clean list. */
+  private async reconcileCatalog(
+    monitor: MonitoredAuthorConfig,
+    config: ProviderConfigurations,
+    readPrevious: () => Promise<MonitoredCatalog | null>,
+    signal?: AbortSignal,
+  ): Promise<ReconciledCatalog> {
+    const providers = enabledBibliographyProviders([this.hardcover, this.goodreads, this.audible], config);
+    const results = await Promise.all(providers.map((provider) => this.fetchProvider(provider, monitor, config, signal)));
+    if (signal?.aborted) throw signal.reason;
+    const hardcoverResult = results.find((result) => result.source === 'hardcover');
+    if (hardcoverResult?.failed) {
+      const failure = classifyCatalogFetchError(hardcoverResult.error, signal);
+      if (failure === 'aborted') throw hardcoverResult.error;
+      throw new CatalogFetchError(failure.kind, failure.retryAfterSeconds, hardcoverResult.error);
+    }
+    const observations = results.flatMap((result) => result.observations);
+    const today = new Date().toISOString().slice(0, 10);
+    // Hardcover is the catalog spine: Audible/Goodreads enrich and corroborate Hardcover works but
+    // never stand alone. A cluster with no Hardcover edition is a translation-only audiobook or a
+    // dramatized adaptation that has no Hardcover twin, so it is dropped rather than shown as junk.
+    const clustered = matchObservations(observations)
+      .map((cluster) => mergeCluster(cluster, today))
+      .filter((work) => work.sources.includes('hardcover') || isFreshCorroborated(work, today));
+    // Slot resolution runs BEFORE the popularity floor, so the floor is computed over the works that
+    // will actually be persisted rather than over duplicates about to be dropped.
+    const slots = resolveSlots(clustered, today);
+    const survivors = clustered.map((work, index) => ({ work, index })).filter(({ index }) => !slots.rejected.has(index));
+    const merged = survivors.map(({ work }) => work);
+    const hiddenBySlots = new Set(survivors.flatMap(({ index }, position) => (slots.hidden.has(index) ? [position] : [])));
+    // Reasons are positional over `clustered`; survivors carry theirs across to the persisted array
+    // so the review tray can say WHAT each row is rather than only that it is unverified.
+    const kinds = survivors.map(({ index }) => slotReasonKind(slots.reasons.get(index)));
+    const floor = computePopularityFloor(merged);
+    const previous = await readPrevious();
+    const verdicts = merged.map((work) => assignVerdict(work, { today, floor }));
+    // Hidden works stay in the catalog but drop to the review tray, where the owner can promote them.
+    for (const index of hiddenBySlots) verdicts[index].verdict = 'suspect';
+    for (const index of demoteSlotDuplicates(merged, verdicts)) kinds[index] = 'duplicate';
+    const previousWorks = resolvePreviousWorks(merged, previous);
+    const works = merged.map((work, index) => this.mapWork(monitor.id, work, verdicts[index], previousWorks[index], kinds[index]));
+    for (const collision of enforceUniqueWorkIds(works)) {
+      this.logger.warn(
+        `[monitored.catalog.work_id] [fail] monitorId=${monitor.id} workId="${sanitizeLogValue(collision)}" errorClass=DuplicateWorkId error="two clusters resolved to one previous work" - duplicate work id renamed to keep the catalog writable`,
+      );
+    }
+    return {
+      works,
+      partial: results.some((result) => result.failed),
+      hardcoverAuthorId: results.find((result) => result.source === 'hardcover')?.authorRef?.id ?? monitor.providerIds.hardcover ?? '',
+      observations: observations.length,
+      clusters: clustered.length,
+      slotRejected: slots.rejected.size,
+      slotHidden: slots.hidden.size,
+    };
   }
 
   /**
@@ -976,6 +1027,8 @@ export class MonitoredCatalogService {
       detectPossible: boolean;
       groupOf?: (work: MonitoredWork) => string;
       claimedElsewhere?: ReadonlyMap<string, ReadonlySet<string>>;
+      /** Narrows the books considered, for a match made for one reader. */
+      visible?: SQL;
     },
   ): Promise<void> {
     if (works.length === 0) return;
@@ -1010,7 +1063,7 @@ export class MonitoredCatalogService {
           .from(bookMetadata)
           .innerJoin(books, eq(books.id, bookMetadata.bookId))
           .leftJoin(bookFiles, and(eq(bookFiles.bookId, books.id), eq(bookFiles.role, 'content')))
-          .where(and(or(...idClauses), eq(books.status, 'present')))
+          .where(and(or(...idClauses), eq(books.status, 'present'), options.visible))
       : [];
 
     // Candidates are bounded by what the catalog can actually match: a book of this author whose
@@ -1055,7 +1108,7 @@ export class MonitoredCatalogService {
             .innerJoin(books, eq(books.id, bookAuthors.bookId))
             .innerJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
             .leftJoin(bookFiles, and(eq(bookFiles.bookId, books.id), eq(bookFiles.role, 'content')))
-            .where(and(eq(bookAuthors.authorId, localAuthorId), eq(books.status, 'present'), or(...candidateClauses)));
+            .where(and(eq(bookAuthors.authorId, localAuthorId), eq(books.status, 'present'), or(...candidateClauses), options.visible));
 
     // One candidate per book, so the several file rows a book has collapse into its format set
     // instead of into several competing candidates for the same book.

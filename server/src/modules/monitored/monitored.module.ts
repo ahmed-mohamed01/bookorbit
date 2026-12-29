@@ -22,6 +22,7 @@ import { MonitoredFetchJobSource } from './fetch/monitored-fetch-job-source';
 import { MONITORED_FETCH_REQUESTS } from './fetch/monitored-fetch-requests';
 import { MonitoredGateway } from './monitored.gateway';
 import { MonitoredCatalogService } from './monitored-catalog.service';
+import { MonitoredAuthorPreviewService } from './monitored-author-preview.service';
 import { MonitoredAuthorStoreService } from './monitored-author-store.service';
 import { MonitoredAutoRequestService } from './monitored-autorequest.service';
 import { MonitoredCoverService } from './monitored-cover.service';
@@ -72,6 +73,7 @@ import { AmazonProductPageClient } from './release-probe/amazon-product-page.cli
     { provide: MONITORED_FETCH_REQUESTS, useExisting: MonitoredFetchCoordinator },
     MonitoredStoreService,
     MonitoredAuthorStoreService,
+    MonitoredAuthorPreviewService,
     MonitoredSchemaBootstrapService,
     MonitoredSettingsService,
     HardcoverCatalogClient,

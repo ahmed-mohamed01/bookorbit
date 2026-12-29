@@ -26,7 +26,7 @@ import type {
   UpsertAudiobookshelfSettingsPayload,
 } from '@bookorbit/types';
 
-const AUDIOBOOKSHELF_BOOK_STATE_BUCKETS: AudiobookshelfBookStateBucket[] = ['linked', 'needs-review', 'unmatched'];
+const AUDIOBOOKSHELF_BOOK_STATE_BUCKETS: AudiobookshelfBookStateBucket[] = ['linked', 'selected', 'needs-review', 'unmatched'];
 const AUDIOBOOKSHELF_RECONCILE_DIRECTIONS: AudiobookshelfReconcileDirection[] = ['push', 'pull'];
 const PATH_PREFIX_MAX_LENGTH = 500;
 

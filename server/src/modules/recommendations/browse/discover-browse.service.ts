@@ -1,4 +1,5 @@
 import type {
+  DiscoverBrowseGroup,
   DiscoverBrowseHeader,
   DiscoverBrowseResponse,
   DiscoverBrowseSettings,
@@ -13,7 +14,7 @@ import { Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs
 import type { RequestUser } from '../../../common/types/request-user';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { LibraryService } from '../../library/library.service';
-import { AWARDS } from '../awards/award.config';
+import { AWARDS, type AwardId } from '../awards/award.config';
 import { AWARD_ABOUT } from '../awards/award-about';
 import { AwardMentionsService } from '../awards/award-mentions.service';
 import { BROWSE_HEADER_CAP, BROWSE_SHOW_ALL_PAGE_SIZE, HIGHLY_RECOMMENDED_FULL_CAP } from '../discover.constants';
@@ -35,7 +36,7 @@ import { TasteStoreRepository } from '../tastes/taste-store.repository';
 import { WebListsService } from '../web/web-lists.service';
 import { primarySeries } from '../pipeline/pick-filter';
 import type { BrowseHeaderDraft } from './browse-header';
-import { allowsHeader, browsePage, searchHeader, searchItems } from './browse-page';
+import { allowsHeader, browsePage, inGroup, searchHeader, searchItems } from './browse-page';
 import { BrowseSettingsRepository } from './browse-settings.repository';
 import { guardianHeaders } from './guardian-years';
 import { detailedHighlyRecommended } from './highly-recommended';
@@ -47,6 +48,9 @@ interface HeaderQuery {
 
 interface BrowseQuery extends HeaderQuery {
   fullPersonal?: '1';
+  byYear?: '1';
+  group?: DiscoverBrowseGroup;
+  award?: AwardId;
   sort: DiscoverBrowseSort;
   library?: number;
 }
@@ -59,7 +63,10 @@ interface SharedRows {
   guardian: boolean;
   lists: Promise<StoredList[]>;
   highly?: Promise<BrowseHeaderDraft>;
+  awardYears?: { newest: string; years: ReturnType<RecommendationsService['awardYears']> };
 }
+
+const AWARD_YEAR_ID = /^award:[a-z_]+:\d{4}$/;
 
 const LISTS = {
   npr: { title: 'NPR Books We Love', about: 'Annual book selections from NPR staff and contributors.' },
@@ -99,12 +106,12 @@ export class DiscoverBrowseService {
     return this.settings.save(userId, raw);
   }
 
-  async browse(user: RequestUser, { page, sort, q = '', library, fullPersonal }: BrowseQuery): Promise<DiscoverBrowseResponse> {
+  async browse(user: RequestUser, { page, sort, q = '', library, fullPersonal, byYear, group, award }: BrowseQuery): Promise<DiscoverBrowseResponse> {
     const now = new Date();
     const isSearch = !!q.trim();
-    const [rows, { settings, libraryId }] = await Promise.all([this.rows(user, now), this.librarySettings(user, library)]);
+    const [rows, { settings, libraryId }] = await Promise.all([this.rows(user, now, undefined, byYear === '1'), this.librarySettings(user, library)]);
     const series = await this.servedSeries(rows.pinned, rows.build.hideGoodreads, user, settings, libraryId, rows.mentions);
-    const candidates = [...rows.pinned, ...rows.headers]
+    const candidates = [...rows.pinned, ...rows.headers.filter((row) => inGroup(row, group, award))]
       .map((row) => this.withServedSeries(row, series))
       .filter((row) => allowsHeader(row, settings))
       .map((row) => (row.source === 'for_you' ? row : { ...row, items: searchHeader(row, q) }));
@@ -118,6 +125,7 @@ export class DiscoverBrowseService {
       page,
       sort,
       q,
+      byYear: byYear === '1',
     });
     const [preview, learned] = await Promise.all([
       this.discover.annotateBrowse(
@@ -180,7 +188,10 @@ export class DiscoverBrowseService {
     const now = new Date();
     const [rows, { settings, libraryId }] = await Promise.all([this.rows(user, now, id), this.librarySettings(user)]);
     const series = await this.servedSeries(rows.pinned, rows.build.hideGoodreads, user, settings, libraryId, rows.mentions);
-    const draft = [...rows.pinned, ...rows.headers].find((row) => row.id === id);
+    // The newest year is served as `award:<id>`, and a link that names its year opens it too.
+    const draft =
+      [...rows.pinned, ...rows.headers].find((row) => row.id === id) ??
+      rows.headers.find(({ awardId, year }) => awardId && `award:${awardId}:${year}` === id);
     if (!draft) throw new NotFoundException('Unknown Discover header');
     const filtered = this.withServedSeries(draft, series);
     const searched = filtered.source === 'for_you' ? filtered : { ...filtered, items: searchItems(filtered.items, q) };
@@ -451,7 +462,7 @@ export class DiscoverBrowseService {
     return [...headers, ...guardian].filter((row) => only === undefined || row.id === only).map((row) => this.curated(row, dismissal));
   }
 
-  private async rows(user: RequestUser, now: Date, headerId?: string) {
+  private async rows(user: RequestUser, now: Date, headerId?: string, byYear = headerId !== undefined && AWARD_YEAR_ID.test(headerId)) {
     const shared = this.sharedRows(now);
     const wantsHighly = !headerId || headerId === 'highly_recommended';
     if (wantsHighly && !shared.highly) {
@@ -460,16 +471,21 @@ export class DiscoverBrowseService {
         shared.highly = undefined;
       });
     }
-    const [build, awardRows, lists, highly, mentions] = await Promise.all([
+    const currentAwards = this.discover.awardRows(now);
+    const [build, awardRows, lists, highly, mentions, awardYears] = await Promise.all([
       this.discover.personalBuild(user, now),
-      this.discover.awardRows(now),
+      currentAwards,
       shared.lists,
       wantsHighly ? shared.highly : undefined,
       this.awards.lookup(),
+      byYear ? currentAwards.then((current) => this.sharedAwardYears(shared, current)).catch(() => []) : [],
     ]);
+    const newest = new Map(awardRows.map(({ awardId, year }) => [awardId, year]));
+    const earlier = awardYears.filter(({ awardId, year }) => newest.get(awardId) !== year);
     const headers: BrowseHeaderDraft[] = [
-      ...this.listHeaders(lists, now, build.dismissal),
-      ...awardRows.map(({ section: { id, kind, title, subtitle, items }, awardId, year }): BrowseHeaderDraft => ({
+      // The year view already has the newest round-up inside its Guardian year.
+      ...this.listHeaders(lists, now, build.dismissal).filter(({ id }) => !byYear || id !== 'guardian:latest'),
+      ...[...awardRows, ...earlier].map(({ section: { id, kind, title, subtitle, items }, awardId, year }): BrowseHeaderDraft => ({
         id,
         kind,
         title,
@@ -489,7 +505,7 @@ export class DiscoverBrowseService {
       pinned,
       headers,
       mentions,
-      awardIds: awardRows.map(({ awardId }) => awardId),
+      awardIds: [...new Set([...awardRows, ...earlier].map(({ awardId }) => awardId))],
       hardcover: lists.some(({ source }) => source === 'hardcover'),
     };
   }
@@ -504,6 +520,19 @@ export class DiscoverBrowseService {
     });
     const hidden = new Set(saved?.tastes.flatMap(({ id, hidden }) => (hidden ? [`${TASTE_ROW_PREFIX}${id}`] : [])));
     return rows.filter(({ id }) => !hidden.has(id));
+  }
+
+  /** Read again as soon as an award has a newer year, so the year it replaces is not missing until the shared rows expire. */
+  private sharedAwardYears(shared: SharedRows, current: Awaited<ReturnType<RecommendationsService['awardRows']>>) {
+    const newest = current.map(({ section, year }) => `${section.id}:${year}`).join();
+    if (shared.awardYears?.newest !== newest) {
+      const entry = { newest, years: this.discover.awardYears() };
+      shared.awardYears = entry;
+      entry.years.catch(() => {
+        if (shared.awardYears === entry) shared.awardYears = undefined;
+      });
+    }
+    return shared.awardYears!.years;
   }
 
   private personalHeaders(build: Awaited<ReturnType<RecommendationsService['personalBuild']>>): BrowseHeaderDraft[] {

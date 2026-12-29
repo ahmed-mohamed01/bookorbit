@@ -2,11 +2,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import { AlertCircle, Loader2 } from '@lucide/vue'
 import { Permission, type WebSerialKind } from '@bookorbit/types'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { useLibraries } from '@/features/library/composables/useLibraries'
-import SettingsPageHeader from '@/features/settings/SettingsPageHeader.vue'
+import SettingsForm from '@/features/settings/fork/SettingsForm.vue'
+import SettingsLoadState from '@/features/settings/fork/SettingsLoadState.vue'
+import SettingsStrip from '@/features/settings/fork/SettingsStrip.vue'
 import { useWebSerialSettings } from '../composables/useWebSerialSettings'
 import WebSerialDefaults from './settings/WebSerialDefaults.vue'
 import WebSerialEngineCard from './settings/WebSerialEngineCard.vue'
@@ -17,31 +18,32 @@ import WebSerialMangaSources from './settings/WebSerialMangaSources.vue'
 import WebSerialNovelIndexCard from './settings/WebSerialNovelIndexCard.vue'
 import WebSerialNovelSources from './settings/WebSerialNovelSources.vue'
 import WebSerialNovelSourcesSheet from './settings/WebSerialNovelSourcesSheet.vue'
-import WebSerialSaveBar from './settings/WebSerialSaveBar.vue'
 import { provideWebSerialSettings } from './settings/settingsContext'
 
 const ENGINES: WebSerialKind[] = ['manga', 'novel']
-
-const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 
 const { t } = useI18n()
 const { hasPermission } = usePermissions()
 const { fetchLibraries } = useLibraries()
 const state = useWebSerialSettings()
 provideWebSerialSettings(state)
-const { settings, loading, loadError, saving, testing, testResults, testError, draft, lookupHealth, testingLookup, lookupTestError } = state
+const { settings, loadError, saving, testing, testResults, testError, draft, lookupHealth, testingLookup, lookupTestError } = state
 
 const canManage = computed(() => hasPermission(Permission.ManageAppSettings))
 const editingKind = ref<WebSerialKind | null>(null)
 const managingSources = ref<WebSerialKind | null>(null)
 const showNovelIndex = computed(() => settings.value?.novel.engine === 'lnreader' && Boolean(settings.value.novel.url))
 
-onMounted(async () => {
+const connectedCount = computed(() => ENGINES.filter((kind) => urlOf(kind) && testResults.value[kind]?.ok && testError.value[kind] === null).length)
+
+onMounted(load)
+
+async function load() {
   if (!canManage.value) return
   await Promise.all([state.load(), fetchLibraries()])
   void state.loadMangaSources()
   void state.loadNovelSources()
-})
+}
 
 function urlOf(kind: WebSerialKind): string | null {
   return settings.value?.[kind].url ?? null
@@ -93,68 +95,56 @@ function handleDiscard() {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <SettingsPageHeader v-if="!props.embedded" :title="t('webSerials.settings.title')" :subtitle="t('webSerials.settings.subtitle')" />
-
-    <p v-if="!canManage" class="text-sm text-muted-foreground">{{ t('webSerials.settings.noPermission') }}</p>
-
-    <template v-else>
-      <div v-if="loading" class="settings-loading-state">
-        <Loader2 class="size-5 animate-spin text-muted-foreground" aria-hidden="true" />
-        <span class="sr-only">{{ t('webSerials.settings.loading') }}</span>
-      </div>
-
-      <p v-else-if="loadError" role="alert" class="settings-error-state flex items-center gap-2">
-        <AlertCircle class="size-4 shrink-0" aria-hidden="true" />
-        {{ loadError }}
-      </p>
-
-      <template v-else-if="settings">
-        <section aria-labelledby="web-serials-engines" class="space-y-2">
-          <h3 id="web-serials-engines" class="settings-group-label">{{ t('webSerials.settings.engines') }}</h3>
-          <div class="space-y-2">
-            <WebSerialEngineCard
-              v-for="kind in ENGINES"
-              :key="kind"
-              :kind="kind"
-              :url="urlOf(kind)"
-              :health="testResults[kind]"
-              :testing="testing[kind]"
-              :test-error="testError[kind]"
-              :novel-engine="kind === 'novel' ? draft.novel.engine : undefined"
-              @test="handleTest(kind)"
-              @edit="handleEdit(kind)"
-              @manage="handleManage(kind)"
-            >
-              <WebSerialMangaSources v-if="kind === 'manga'" />
-              <WebSerialNovelSources v-else-if="draft.novel.engine === 'lncrawl'" />
-            </WebSerialEngineCard>
-            <WebSerialNovelIndexCard v-if="showNovelIndex" />
-            <WebSerialLookupCard
-              :enabled="draft.lookupEnabled"
-              :health="lookupHealth"
-              :testing="testingLookup"
-              :test-error="lookupTestError"
-              @test="handleTestLookup"
-              @update:enabled="handleLookupEnabled"
-            />
-          </div>
-        </section>
-
-        <WebSerialDefaults />
-
-        <WebSerialSaveBar
-          v-if="state.hasPageChanges.value"
-          :invalid="state.pageInvalid.value"
-          :saving="saving"
-          @save="handleSave"
-          @discard="handleDiscard"
-        />
-      </template>
-    </template>
+  <p v-if="!canManage" class="text-sm text-muted-foreground">{{ t('webSerials.settings.noPermission') }}</p>
+  <SettingsLoadState v-else-if="!settings" :error="loadError" @retry="load" />
+  <div v-else class="space-y-6">
+    <SettingsForm
+      :unsaved="state.pageChangeCount.value"
+      :name="t('forkSettings.settingsName')"
+      :saving="saving"
+      :invalid="state.pageInvalid.value"
+      @save="handleSave"
+      @discard="handleDiscard"
+    >
+      <section aria-labelledby="web-serials-engines">
+        <SettingsStrip title-id="web-serials-engines" :title="t('webSerials.settings.engines')">
+          <p class="shrink-0 text-xs text-muted-foreground tabular-nums">
+            {{ t('webSerials.settings.connectedCount', { connected: connectedCount, total: ENGINES.length }) }}
+          </p>
+        </SettingsStrip>
+        <div class="grid @min-[48rem]:grid-cols-2">
+          <WebSerialEngineCard
+            v-for="(kind, index) in ENGINES"
+            :key="kind"
+            :class="index ? 'border-t border-border @min-[48rem]:border-s @min-[48rem]:border-t-0' : ''"
+            :kind="kind"
+            :url="urlOf(kind)"
+            :health="testResults[kind]"
+            :testing="testing[kind]"
+            :test-error="testError[kind]"
+            :novel-engine="kind === 'novel' ? draft.novel.engine : undefined"
+            @test="handleTest(kind)"
+            @edit="handleEdit(kind)"
+            @manage="handleManage(kind)"
+          />
+        </div>
+      </section>
+      <WebSerialMangaSources v-if="settings.manga.url" />
+      <WebSerialNovelSources v-if="settings.novel.url && draft.novel.engine === 'lncrawl'" />
+      <WebSerialLookupCard
+        :enabled="draft.lookupEnabled"
+        :health="lookupHealth"
+        :testing="testingLookup"
+        :test-error="lookupTestError"
+        @test="handleTestLookup"
+        @update:enabled="handleLookupEnabled"
+      />
+      <WebSerialDefaults :indexed="showNovelIndex" />
+    </SettingsForm>
+    <WebSerialNovelIndexCard v-if="showNovelIndex" />
 
     <WebSerialEngineSheet :kind="editingKind" @close="handleCloseSheet" />
-    <WebSerialExtensionsSheet v-if="canManage" :open="managingSources === 'manga'" @close="handleCloseManage" @changed="handleSourcesChanged" />
-    <WebSerialNovelSourcesSheet v-if="canManage" :open="managingSources === 'novel'" @close="handleCloseManage" @changed="handleSourcesChanged" />
+    <WebSerialExtensionsSheet :open="managingSources === 'manga'" @close="handleCloseManage" @changed="handleSourcesChanged" />
+    <WebSerialNovelSourcesSheet :open="managingSources === 'novel'" @close="handleCloseManage" @changed="handleSourcesChanged" />
   </div>
 </template>

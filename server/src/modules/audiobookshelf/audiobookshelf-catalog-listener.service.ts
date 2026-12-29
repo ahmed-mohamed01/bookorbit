@@ -5,7 +5,7 @@ import { AchievementEventsService, ACHIEVEMENT_EVENT_LIBRARY_CATALOG_CHANGED } f
 import { UserService } from '../user/user.service';
 import { AudiobookshelfRepository } from './audiobookshelf.repository';
 import { AudiobookshelfSyncService } from './audiobookshelf-sync.service';
-import { isAbsSyncConfigured, isEligibleSyncUser } from './audiobookshelf-user.utils';
+import { canSyncUnattended, isEligibleSyncUser } from './audiobookshelf-user.utils';
 import { AUDIOBOOKSHELF_CATALOG_MATCH_DEBOUNCE_MS, AUDIOBOOKSHELF_CATALOG_MATCH_FOLLOW_UP_DELAYS_MS } from './audiobookshelf.constants';
 
 // A busy lock (another sync, or a push that outlasted the sync's wait) is retried rather than
@@ -87,7 +87,8 @@ export class AudiobookshelfCatalogListenerService implements OnModuleInit, OnMod
     this.timers.delete(userId);
 
     const settings = await this.repo.findSettings(userId).catch(() => null);
-    if (!isAbsSyncConfigured(settings)) {
+    // Matching runs whichever books sync, so a new audiobook can be turned on from its page.
+    if (!canSyncUnattended(settings)) {
       this.stop(userId);
       return;
     }

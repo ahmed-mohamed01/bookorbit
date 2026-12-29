@@ -141,13 +141,19 @@ function threadPromptFor(topic: string, exclude: string | null, preview = false)
   ].join(' ');
 }
 
+/** The club books by month, and whether a club post went unread because the AI was off or out of calls. */
+export interface ClubPicks {
+  books: Map<string, ListBook[]>;
+  partial: boolean;
+}
+
 @Injectable()
 export class RedditThreadsService {
   private readonly logger = new Logger(RedditThreadsService.name);
   private filling?: Promise<void>;
   /** After a run failed, most often because the AI is down: page opens would otherwise spend reads on the same failure. */
   private failedAt = -Infinity;
-  private readingClubs?: Promise<Map<string, ListBook[]> | null>;
+  private readingClubs?: Promise<ClubPicks | null>;
   /** One save at a time: two threads naming the same book would otherwise drop each other's comments. */
   private savingWords: Promise<void> = Promise.resolve();
 
@@ -200,14 +206,14 @@ export class RedditThreadsService {
     return this.reddit.enabled;
   }
 
-  clubPicks(now: Date): Promise<Map<string, ListBook[]> | null> {
+  clubPicks(now: Date): Promise<ClubPicks | null> {
     this.readingClubs ??= this.readClubPicks(now).finally(() => {
       this.readingClubs = undefined;
     });
     return this.readingClubs;
   }
 
-  private async readClubPicks(now: Date): Promise<Map<string, ListBook[]> | null> {
+  private async readClubPicks(now: Date): Promise<ClubPicks | null> {
     if (!this.reddit.enabled) return null;
     const year = now.getUTCFullYear();
     const month = now.getUTCMonth();
@@ -234,6 +240,7 @@ export class RedditThreadsService {
     const hub = hubs.find(({ title }) => hubPeriod(title));
     const choice = hub && (await this.feelAi.underCap()) ? await this.feelAi.serverChoice().catch(() => null) : null;
     const full = hub && choice ? await this.reddit.thread(run, hub.id, 0) : null;
+    let partial = !!hub && !choice;
 
     const titleQuery = `(${periods.map(({ month, year }) => `"${month} ${year}"`).join(' OR ')}) (read OR selection OR pick)`;
     const titleResults = (await this.reddit.searchThreads(run, titleQuery, 10, 'Fantasy')) ?? [];
@@ -256,12 +263,13 @@ export class RedditThreadsService {
 
     if (choice && full && full !== 'gone' && full.post.body && eligible(full.post)) {
       const period = hubPeriod(full.post.title);
-      if (period && (await this.feelAi.charge())) {
+      if (period && !(await this.feelAi.charge())) partial = true;
+      else if (period) {
         const picks = await this.readClubHub(choice, full.post, `${period.month} ${period.year}`);
         if (picks.length) books.set(period.key, [...(books.get(period.key) ?? []), ...picks]);
       }
     }
-    return books.size ? books : null;
+    return books.size || partial ? { books, partial } : null;
   }
 
   private async readClubHub(choice: AiSlotChoice, { title, body }: RedditThread, period: string): Promise<ListBook[]> {

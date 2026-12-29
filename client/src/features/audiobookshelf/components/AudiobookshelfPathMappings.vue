@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ArrowRight, FolderTree, Plus, Trash2 } from '@lucide/vue'
+import { ArrowRight, Plus, Trash2 } from '@lucide/vue'
+import { Button } from '@/components/ui/button'
 import PathPrefixCombobox from '@/components/ui/PathPrefixCombobox.vue'
 import type { AudiobookshelfPathMapping } from '@bookorbit/types'
 import { PATH_MAPPING_MAX_ROWS } from '../audiobookshelf.constants'
@@ -60,16 +61,12 @@ function handleRemoveRow(index: number): void {
 </script>
 
 <template>
-  <div class="space-y-3 border-t border-border pt-4">
-    <div class="flex flex-wrap items-start gap-3">
-      <FolderTree class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-      <div class="min-w-0 flex-1">
-        <p class="text-sm">Folder mapping</p>
-        <p class="mt-0.5 text-xs text-muted-foreground">
-          When both servers scan the same storage, map the Audiobookshelf path prefix to the BookOrbit one so items link by folder instead of
-          guesswork.
-        </p>
-      </div>
+  <div class="space-y-3">
+    <div>
+      <h4 class="settings-label">Folder mapping</h4>
+      <p class="settings-hint settings-prose">
+        If both servers read the same files, say which folders are the same. Books then match by folder, not by guesswork.
+      </p>
     </div>
 
     <p v-if="modelValue.length === 0" class="text-xs text-muted-foreground">
@@ -115,16 +112,17 @@ function handleRemoveRow(index: number): void {
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
-      <button
+      <Button
+        variant="outline"
+        size="sm"
         type="button"
         :disabled="disabled || modelValue.length >= MAX_ROWS"
         data-testid="add-path-mapping"
-        class="flex items-center gap-1.5 rounded-md border border-border bg-muted px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/80 disabled:cursor-not-allowed disabled:opacity-40"
         @click="handleAddRow"
       >
-        <Plus class="size-3" />
+        <Plus :size="13" aria-hidden="true" />
         Add mapping
-      </button>
+      </Button>
       <slot name="actions" />
     </div>
   </div>

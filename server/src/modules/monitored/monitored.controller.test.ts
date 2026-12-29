@@ -14,6 +14,7 @@ import { MonitoredController } from './monitored.controller';
 import { MonitoredCoverService } from './monitored-cover.service';
 import { MonitoredService } from './monitored.service';
 import { MonitoredSettingsService } from './monitored-settings.service';
+import { MonitoredAuthorPreviewService } from './monitored-author-preview.service';
 import { MonitoredUniversalSearchService } from './monitored-universal-search.service';
 
 vi.mock('fs', async () => {
@@ -39,6 +40,7 @@ async function makeController(
       { provide: MonitoredCoverService, useValue: coverService },
       { provide: MonitoredSettingsService, useValue: settingsService },
       { provide: MonitoredUniversalSearchService, useValue: universalSearch },
+      { provide: MonitoredAuthorPreviewService, useValue: {} },
     ],
   }).compile();
   return module.get(MonitoredController);
@@ -77,6 +79,7 @@ describe('MonitoredController', () => {
     'refreshReleaseDates',
     'searchCatalogWorks',
     'searchHardcover',
+    'previewAuthor',
   ] as const)('gates %s with BookRequestAccess', (method) => {
     expect(Reflect.getMetadata(PERMISSION_KEY, MonitoredController.prototype[method])).toBe(Permission.BookRequestAccess);
   });
@@ -121,6 +124,7 @@ describe('MonitoredController', () => {
         { provide: MonitoredCoverService, useValue: {} },
         { provide: MonitoredSettingsService, useValue: {} },
         { provide: MonitoredUniversalSearchService, useValue: {} },
+        { provide: MonitoredAuthorPreviewService, useValue: {} },
       ],
     }).compile();
     const controller = module.get(MonitoredController);

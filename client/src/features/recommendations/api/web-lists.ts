@@ -1,4 +1,6 @@
 // Fork: Discover's web lists and the AI behind them. Admin only.
+import type { DiscoverWebListsRun } from '@bookorbit/types'
+
 import { api } from '@/lib/api'
 
 const BASE = '/api/v1/recommendations/web-lists'
@@ -18,7 +20,7 @@ export interface WebListsSettings {
 export interface WebListsStatus {
   running: boolean
   nextRunAt: string | null
-  last: { startedAt: string; lists: unknown[]; stopped?: 'search' | 'model' | 'error' | 'time' } | null
+  last: DiscoverWebListsRun | null
 }
 
 /** A refused address comes back with the server's own words, which say what is wrong with it. */

@@ -7,12 +7,13 @@ import { syncIssue, syncStatus, type SyncIssueAction, type SyncStatus, type Tran
  * behind an icon whose dropdown explains it and offers the fix. Pure, so every state is pinned by a unit test.
  */
 
-export type AbsRowState = 'notMatched' | 'paused' | 'needsReview' | 'offInSettings' | 'linked' | 'receiving' | 'sending' | 'diverged' | 'unreachable'
+export type AbsRowState =
+  'notMatched' | 'paused' | 'notSelected' | 'needsReview' | 'offInSettings' | 'linked' | 'receiving' | 'sending' | 'diverged' | 'unreachable'
 
-export type AbsRowActionId = 'confirm' | 'change' | 'pull' | 'push' | 'retry'
+export type AbsRowActionId = 'sync' | 'confirm' | 'change' | 'pull' | 'push' | 'retry'
 
 /** What flipping the switch runs: open the match search, resume or confirm a paused match, or ask to pause. */
-export type AbsRowToggleAction = 'match' | 'resume' | 'confirm' | 'pause'
+export type AbsRowToggleAction = 'match' | 'resume' | 'confirmAndResume' | 'pause'
 
 export interface AbsSyncRow {
   state: AbsRowState
@@ -60,6 +61,7 @@ function absRowState(link: AudiobookshelfBookSyncLink | null, live: Audiobookshe
   if (!link.syncing) {
     if (link.pausedReason === 'position_sync_off') return 'offInSettings'
     if (link.pausedReason === 'needs_review') return 'needsReview'
+    if (link.pausedReason === 'not_selected') return 'notSelected'
     return 'paused'
   }
   switch (live?.status) {
@@ -95,13 +97,21 @@ export function buildAbsSyncRow({ link, live }: AbsRowInput, t: Translate): AbsS
     detailActions: [],
     ...spec,
   })
+  // The one-time sync works whichever way the switch is, so both offer it.
+  const syncNow = { id: 'sync' as const, label: t(`${ROW}action.syncNow`) }
   const on = { on: true, disabled: false, action: 'pause' as const }
 
   switch (state) {
     case 'notMatched':
       return row({ status: syncStatus(t(`${ROW}status.notLinked`), 'muted'), toggle: { on: false, disabled: false, action: 'match' } })
     case 'paused':
-      return row({ status: syncStatus(t(`${ROW}status.paused`), 'muted'), toggle: { on: false, disabled: false, action: 'resume' }, details: true })
+    case 'notSelected':
+      return row({
+        status: syncStatus(t(ROW + (state === 'paused' ? 'status.paused' : 'status.notSelected')), 'muted'),
+        toggle: { on: false, disabled: false, action: 'resume' },
+        details: true,
+        detailActions: [syncNow],
+      })
     case 'needsReview': {
       const text = t(`${ROW}status.needsReview`)
       return row({
@@ -119,7 +129,7 @@ export function buildAbsSyncRow({ link, live }: AbsRowInput, t: Translate): AbsS
             ],
           }),
         ),
-        toggle: { on: false, disabled: false, action: 'confirm' },
+        toggle: { on: false, disabled: false, action: 'confirmAndResume' },
       })
     }
     case 'offInSettings': {
@@ -138,6 +148,7 @@ export function buildAbsSyncRow({ link, live }: AbsRowInput, t: Translate): AbsS
         toggle: on,
         details: true,
         settingsLink: link!.direction !== 'two_way',
+        detailActions: [syncNow],
       })
     }
     case 'sending':

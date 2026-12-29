@@ -1,8 +1,18 @@
-import type { DiscoverBrowseHeader, DiscoverItem, DiscoverLatestCard, DiscoverLatestGroup } from '@bookorbit/types'
-import { isAwardWinner } from './discover-awards'
+import type { DiscoverAwardId, DiscoverBrowseHeader, DiscoverItem, DiscoverLatestCard, DiscoverLatestGroup } from '@bookorbit/types'
+import type { LocationQuery } from 'vue-router'
+import { isAwardWinner, isDiscoverAwardId } from './discover-awards'
 import { ownedBookId } from './discover-books'
 
 export const GROUPS = ['web', 'readers', 'critics', 'clubs', 'awards'] as const satisfies readonly DiscoverLatestGroup[]
+
+/** Which kind of list, and which award, the address asks for. `pick` is how older links name an award. */
+export function listFilter(query: LocationQuery): { group: DiscoverLatestGroup | 'all'; award: DiscoverAwardId | null } {
+  const picked = isDiscoverAwardId(query.pick) ? query.pick : null
+  return {
+    group: GROUPS.find((value) => value === query.group) ?? (picked ? 'awards' : 'all'),
+    award: isDiscoverAwardId(query.award) ? query.award : picked,
+  }
+}
 
 export interface DiscoverFeedRow {
   id: string
@@ -13,6 +23,8 @@ export interface DiscoverFeedRow {
   personal?: boolean
   card?: DiscoverLatestCard
   header?: DiscoverBrowseHeader
+  /** The year a list or award is for, which it is filed under. */
+  year?: number | null
   matched?: number
   about?: string
   allowSavedPersonal?: boolean
@@ -20,8 +32,12 @@ export interface DiscoverFeedRow {
   saveTarget?: Pick<DiscoverLatestCard, 'id' | 'title' | 'saved'>
 }
 
+function winnersFirst(items: DiscoverItem[]): DiscoverItem[] {
+  return [...items].sort((a, b) => Number(isAwardWinner(b)) - Number(isAwardWinner(a)))
+}
+
 export function headerRow(header: DiscoverBrowseHeader, generatedAt?: string): DiscoverFeedRow {
-  const items = header.kind === 'award' ? [...header.items].sort((a, b) => Number(isAwardWinner(b)) - Number(isAwardWinner(a))) : header.items
+  const items = header.kind === 'award' ? winnersFirst(header.items) : header.items
   const id =
     header.kind === 'award' && header.awardId && header.year
       ? `award:${header.awardId}:${header.year}`
@@ -38,10 +54,38 @@ export function headerRow(header: DiscoverBrowseHeader, generatedAt?: string): D
   }
 }
 
-export function cardRow(card: DiscoverLatestCard, winnersFirst = true): DiscoverFeedRow {
+/** A list or award of one year has its place under that year, on whichever page the year falls. */
+export function hasYear({ id }: DiscoverLatestCard): boolean {
+  return /^award:[a-z_]+:\d{4}$|^list:(npr|goodreads-choice):\d{4}:/.test(id)
+}
+
+export interface DiscoverRowSection {
+  name: DiscoverLatestGroup | number
+  rows: DiscoverFeedRow[]
+}
+
+/** Current lists by kind, then the dated ones under a heading per year, both in the order given. */
+export function listSections(current: DiscoverFeedRow[], catalogue: DiscoverFeedRow[]): DiscoverRowSection[] {
+  const undated = catalogue.filter(({ year }) => !year)
+  const kinds = GROUPS.map((name) => ({
+    name,
+    rows: [...current.filter(({ card }) => card?.group === name), ...(name === 'readers' ? undated : [])],
+  }))
+  const years: { name: number; rows: DiscoverFeedRow[] }[] = []
+  for (const row of catalogue) {
+    const { year } = row
+    if (!year) continue
+    const last = years.at(-1)
+    if (last?.name === year) last.rows.push(row)
+    else years.push({ name: year, rows: [row] })
+  }
+  return [...kinds, ...years].filter(({ rows }) => rows.length)
+}
+
+export function cardRow(card: DiscoverLatestCard, sortWinners = true): DiscoverFeedRow {
   const items = card.books ?? []
-  const awards = winnersFirst && card.source === 'award'
-  const ordered = awards ? [...items].sort((a, b) => Number(isAwardWinner(b)) - Number(isAwardWinner(a))) : items
+  const awards = sortWinners && card.source === 'award'
+  const ordered = awards ? winnersFirst(items) : items
   return {
     id: card.id,
     title: card.title,

@@ -34,7 +34,7 @@ import {
   type AbsFuzzyCandidate,
   type AbsFuzzyCandidateSeries,
 } from './audiobookshelf.repository';
-import { buildBookAccessScope, describeError, isAbsSyncConfigured } from './audiobookshelf-user.utils';
+import { buildBookAccessScope, describeError, isAbsConnected } from './audiobookshelf-user.utils';
 
 export interface AbsMatchInput {
   absLibraryItemId: string;
@@ -132,7 +132,7 @@ export class AudiobookshelfMatchService {
 
   async rescan(user: RequestUser): Promise<AudiobookshelfRescanResult> {
     const settings = await this.repo.findSettings(user.id);
-    if (!settings || !isAbsSyncConfigured(settings)) {
+    if (!settings || !isAbsConnected(settings)) {
       throw new BadRequestException('Audiobookshelf sync is not configured');
     }
     if (this.walkingUsers.has(user.id)) {
@@ -173,7 +173,7 @@ export class AudiobookshelfMatchService {
    */
   async cleanupStale(user: RequestUser, options: { includeManuallyUnlinked: boolean }): Promise<AudiobookshelfCleanupResult> {
     const settings = await this.repo.findSettings(user.id);
-    if (!settings || !isAbsSyncConfigured(settings)) {
+    if (!settings || !isAbsConnected(settings)) {
       throw new BadRequestException('Audiobookshelf sync is not configured');
     }
     if (this.walkingUsers.has(user.id)) {
@@ -235,7 +235,7 @@ export class AudiobookshelfMatchService {
    */
   async suggestPathMappings(user: RequestUser): Promise<AudiobookshelfMappingSuggestions> {
     const settings = await this.repo.findSettings(user.id);
-    if (!settings || !isAbsSyncConfigured(settings)) {
+    if (!settings || !isAbsConnected(settings)) {
       throw new BadRequestException('Audiobookshelf sync is not configured');
     }
     if (this.walkingUsers.has(user.id)) {

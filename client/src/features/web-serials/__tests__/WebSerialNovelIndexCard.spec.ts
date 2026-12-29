@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { computed, reactive } from 'vue'
+import { reactive } from 'vue'
 import type { WebSerialNovelIndexSource, WebSerialNovelIndexStatus } from '@bookorbit/types'
 import { i18n } from '@/i18n'
 
@@ -12,10 +12,7 @@ const context = vi.hoisted(() => ({ draft: null as unknown as { novel: { indexDa
 
 vi.mock('../api/webSerials', () => api)
 vi.mock('../components/settings/settingsContext', () => ({
-  useWebSerialSettingsContext: () => ({
-    draft: context.draft,
-    indexBudgetInvalid: computed(() => context.draft.novel.indexDailyBudget < 10),
-  }),
+  useWebSerialSettingsContext: () => ({ draft: context.draft }),
 }))
 
 import WebSerialNovelIndexCard from '../components/settings/WebSerialNovelIndexCard.vue'
@@ -128,17 +125,9 @@ describe('WebSerialNovelIndexCard', () => {
     expect(rebuild!.attributes('aria-label')).toBe('Rebuild: NovelBuddy')
   })
 
-  it('edits the daily budget in the page draft and flags a value out of range', async () => {
+  it('says when no light novel source is installed', async () => {
     api.fetchNovelIndexStatus.mockResolvedValue(status([]))
-    const wrapper = await mountCard()
-    expect(wrapper.text()).toContain('No light novel sources are installed yet.')
-
-    const input = wrapper.get('#web-serials-index-budget')
-    await input.setValue('5')
-    expect(context.draft.novel.indexDailyBudget).toBe(5)
-    expect(input.attributes('aria-invalid')).toBe('true')
-    await input.setValue('400')
-    expect(context.draft.novel.indexDailyBudget).toBe(400)
+    expect((await mountCard()).text()).toContain('No light novel sources are installed yet.')
   })
 
   it('shows the error when the status cannot be loaded', async () => {

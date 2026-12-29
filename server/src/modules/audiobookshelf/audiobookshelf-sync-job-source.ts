@@ -16,19 +16,22 @@ import type {
 import { JobSourceRegistry } from '../jobs/job-source.registry';
 import { AudiobookshelfSyncCoordinatorService } from './audiobookshelf-sync-coordinator.service';
 import { AudiobookshelfSyncService, type AudiobookshelfActiveSync, type AudiobookshelfSyncKind } from './audiobookshelf-sync.service';
-import { describeError, isAbsSyncConfigured, isEligibleSyncUser } from './audiobookshelf-user.utils';
+import { canSyncUnattended, describeError, isEligibleSyncUser } from './audiobookshelf-user.utils';
 import { AudiobookshelfRepository } from './audiobookshelf.repository';
 import type { AudiobookshelfUserSetting } from './schema/audiobookshelf.schema';
 
 export const AUDIOBOOKSHELF_SYNC_FAILED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
-const SUBJECT: JobSubject = { label: null, byline: null, url: '/settings/audiobookshelf', image: null };
+const SUBJECT: JobSubject = { label: null, byline: null, url: '/settings/fork/audiobookshelf', image: null };
 const NO_COUNTS: JobCounts = { queue: 0, needsYou: 0, failed: 0, running: 0, queued: 0, paused: 0 };
 
 /** `running`: the sync going now. `last`: how the last finished sync ended. */
 type Bucket = 'running' | 'last';
 
-type SettingsState = Pick<AudiobookshelfUserSetting, 'enabled' | 'serverUrl' | 'apiToken' | 'lastRunFinishedAt' | 'lastRunKind' | 'lastRunError'>;
+type SettingsState = Pick<
+  AudiobookshelfUserSetting,
+  'serverUrl' | 'apiToken' | 'tokenRejectedAt' | 'lastRunFinishedAt' | 'lastRunKind' | 'lastRunError'
+>;
 
 export interface AudiobookshelfSyncJobRow extends SourceRow {
   bucket: Bucket;
@@ -138,7 +141,7 @@ export class AudiobookshelfSyncJobSource implements JobSource<AudiobookshelfSync
     const exists = id === 'running' ? active !== null : id === 'last' && last !== null;
     if (!exists) return { id, outcome: 'not-found', status: null };
     const status: JobStatus = id === 'running' ? 'running' : last!.status;
-    if (action !== 'retry' || status !== 'failed' || !isAbsSyncConfigured(settings)) return { id, outcome: 'skipped', status };
+    if (action !== 'retry' || status !== 'failed' || !canSyncUnattended(settings)) return { id, outcome: 'skipped', status };
     if (this.coordinator.isSyncRunning(user.id)) return { id, outcome: 'skipped', status };
     void this.sync.sync(user).catch((error: unknown) => {
       // `sync` already logs its own failure and records it on the settings row.
@@ -156,7 +159,7 @@ export class AudiobookshelfSyncJobSource implements JobSource<AudiobookshelfSync
   }
 
   private row(view: JobView, user: RequestUser, settings: SettingsState | undefined, cutoffAt: Date): AudiobookshelfSyncJobRow | null {
-    const configured = isAbsSyncConfigured(settings);
+    const configured = canSyncUnattended(settings);
     if (view === 'queue') {
       const active: AudiobookshelfActiveSync | null = this.sync.activeRun(user.id);
       if (!active) return null;

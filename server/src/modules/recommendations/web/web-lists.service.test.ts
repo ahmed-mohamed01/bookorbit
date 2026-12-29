@@ -242,11 +242,13 @@ function listPage(title: string, entries: string[][], intro = '', url = 'https:/
 
 describe('WebListsService', () => {
   beforeEach(() => {
-    vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+    // The end of a run is stamped by the clock, so it has to stand where the runs' dates start.
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW });
     for (const level of ['log', 'warn'] as const) vi.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
@@ -391,6 +393,20 @@ describe('WebListsService', () => {
     expect(state?.backoffMs).toBe(3_600_000);
     await service.runNow();
     expect((await cache.get<{ backoffMs: number }>('web-lists', 'run', 'state'))?.backoffMs).toBe(7_200_000);
+  });
+
+  it('runs again at once when the settings were saved during a run', async () => {
+    const { service, cache } = setup({
+      search: async () => {
+        await service.saveSettings({ searchUrl: 'http://192.168.1.11:8082' });
+        return { results: [], failedEngines: 3, engines: 3 };
+      },
+    });
+    await service.saveSettings(SETTINGS);
+    await service.runNow();
+    const state = (await cache.get<{ nextRunAt: string; backoffMs: number }>('web-lists', 'run', 'state'))!;
+    expect(state.backoffMs).toBe(0);
+    expect(new Date(state.nextRunAt).getTime()).toBeLessThanOrEqual(Date.now());
   });
 
   it('stops when the model is down rather than guessing', async () => {

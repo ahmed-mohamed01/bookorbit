@@ -9,6 +9,7 @@ import { DiscoverTitlesService } from '../discover-titles.service';
 import { AwardMatcherService, unmatchedItem } from '../awards/award-matcher.service';
 import { retryAfter, withEarlierDetails } from '../awards/award-year';
 import { coverJudged, coverSearched, needsCoverCheck, needsCoverSearch, retryCoverCheckAt, DiscoverCoverCheck } from '../pipeline/cover-check';
+import { isAiOutage } from '../feel/feel-ai.service';
 import { sameWork, workKey } from '../pipeline/work-identity';
 import { DiscoverSourceError } from '../providers/discover-source';
 import { RedditThreadsService } from '../threads/reddit-threads.service';
@@ -191,18 +192,21 @@ export class ListRefreshService {
     const threads = this.threads;
     const jobs: Job[] = [];
     if (threads?.clubsEnabled) {
-      jobs.push({
+      const job: Job = {
         id: REDDIT_CLUB_REFRESH_ID,
         source: 'book_clubs',
         interval: BOOK_CLUB_INTERVAL_MS,
         targets: [],
         fetch: async () => {
-          const books = await threads.clubPicks(now);
-          return Array.from(books ?? [], ([period, picks]) =>
-            clubList(REDDIT_CLUB.id, period, REDDIT_CLUB.name, 'https://www.reddit.com/r/Fantasy/', picks),
+          const picks = await threads.clubPicks(now);
+          // The AI was off or out of calls for the day, so the club post is still unread.
+          if (picks?.partial) job.interval = LIST_DAY_MS;
+          return Array.from(picks?.books ?? [], ([period, books]) =>
+            clubList(REDDIT_CLUB.id, period, REDDIT_CLUB.name, 'https://www.reddit.com/r/Fantasy/', books),
           );
         },
-      });
+      };
+      jobs.push(job);
     }
     if (goodreadsEnabled) {
       for (const { id, name } of GOODREADS_CLUBS) {
@@ -229,7 +233,6 @@ export class ListRefreshService {
     const fields = `source=${job.source} job=${job.id}`;
     const event = job.source === 'book_clubs' ? 'discover.book_clubs' : 'discover.list_refresh';
     this.logger.debug(`[${event}] [start] ${fields} - list refresh started`);
-    const dueAt = new Date(now.getTime() + job.interval);
     try {
       const lists = await job.fetch();
       const catalog = await this.store.saved(lists.map(({ listId }) => listId));
@@ -244,7 +247,7 @@ export class ListRefreshService {
         });
         saved.push({ ...parsed, books, details, refreshedAt: new Date() });
       }
-      await this.store.finish(claim, saved, job.targets, dueAt);
+      await this.store.finish(claim, saved, job.targets, new Date(now.getTime() + job.interval));
       this.logger.debug(`[${event}] [end] ${fields} durationMs=${Date.now() - startedAt} lists=${saved.length} - list refresh completed`);
     } catch (error) {
       // A past year that keeps failing (an old page gone or changed) must not spend the Goodreads budget every day.
@@ -253,10 +256,12 @@ export class ListRefreshService {
         claim,
         [],
         job.targets,
-        job.source === 'book_clubs' ? dueAt : new Date(now.getTime() + (pastYear ? 7 : 1) * LIST_DAY_MS),
+        // An AI that is down says nothing about the clubs, so they are asked again the next day rather than the next week.
+        new Date(now.getTime() + (job.source === 'book_clubs' && !isAiOutage(error) ? job.interval : (pastYear ? 7 : 1) * LIST_DAY_MS)),
       );
       const errorClass = error instanceof Error ? sanitizeLogValue(error.name) : 'UnknownError';
-      const detail = job.source === 'book_clubs' && error instanceof DiscoverSourceError ? sanitizeLogValue(error.message) : 'Could not refresh list';
+      const known = error instanceof DiscoverSourceError || isAiOutage(error);
+      const detail = job.source === 'book_clubs' && known && error instanceof Error ? sanitizeLogValue(error.message) : 'Could not refresh list';
       this.logger.warn(
         `[${event}] [fail] ${fields} durationMs=${Date.now() - startedAt} errorClass="${errorClass}" error="${detail}" - list refresh failed`,
       );

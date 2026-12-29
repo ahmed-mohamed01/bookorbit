@@ -48,6 +48,18 @@ function session(change: Partial<ReaderChangedSession> = {}, endProgress: number
   };
 }
 
+/** The session at 80%, changed to end at `endProgress` and, with `endedAt`, at another time. */
+function edited(endProgress: number | null, endedAt = '2026-10-06T00:30:00Z'): ReaderChangedSession {
+  const { before } = session({}, 80);
+  return session({ before, after: { ...before!, endedAt: new Date(endedAt), endProgress } });
+}
+
+const lastPlace = (endProgress: number, endedAt: string, newestEndedAt = endedAt) => ({
+  endProgress,
+  endedAt: new Date(endedAt),
+  newestEndedAt: new Date(newestEndedAt),
+});
+
 describe('ReadingFalseFinishService', () => {
   let rows: ReadingAttemptRow[];
   let left: Record<number, { total: number; finished: boolean }>;
@@ -65,7 +77,9 @@ describe('ReadingFalseFinishService', () => {
       return Promise.resolve(rows.find((row) => row.id === keptId));
     }),
     linkSessionsToRead: vi.fn(),
-    project: vi.fn(),
+    project: vi.fn((_tx: unknown, _userId: number, _bookId: number, shown: { status: string }) => {
+      status = shown.status;
+    }),
   };
   const emit = vi.fn();
   const projectToKobo = vi.fn();
@@ -91,9 +105,13 @@ describe('ReadingFalseFinishService', () => {
 
   const undo = (...sessions: ReaderChangedSession[]) => service.undo(TX, SCOPE, sessions);
 
-  it('reopens the read, moves the position to where its last session ended and tells the participants', async () => {
+  it.each<[string, Partial<ReadingAttemptRow>]>([
+    ['', {}],
+    [', linked to Hardcover or not', { externalProvider: 'hardcover', externalId: '76' }],
+  ])('reopens the read, moves the position to where its last session ended and tells the participants%s', async (_name, link) => {
     const readUndone = vi.fn();
     service.register({ readUndone });
+    rows = [read(10, link)];
 
     await expect(undo(session())).resolves.toEqual({ status: 'reading', previousStatus: 'read', audioMoved: true });
 
@@ -178,6 +196,154 @@ describe('ReadingFalseFinishService', () => {
 
     await expect(undo(session({ attemptId: null }))).resolves.toBeNull();
     expect(rows).toHaveLength(2);
+  });
+
+  it('takes back the finish before a reread its reader opened by hand after that night', async () => {
+    const restart = { origin: 'manual', startedOn: '2026-10-06', startInferred: false, endedOn: null, outcome: null } as const;
+    rows = [read(10), read(12, { ...restart, createdAt: new Date('2026-10-06T08:00:00Z') })];
+    left = { 10: { total: 1, finished: false }, 12: { total: 1, finished: false } };
+    status = 'rereading';
+
+    await expect(undo(session())).resolves.toMatchObject({ status: 'reading', previousStatus: 'rereading' });
+    expect(repo.absorb.mock.calls.map(([, , kept, absorbed]) => [kept, absorbed])).toEqual([[12, 10]]);
+
+    // Opened before that night, it is no restart after it: the finish stands, and no position was moved before.
+    rows = [read(10), read(12, { ...restart, createdAt: new Date('2026-10-05T20:00:00Z') })];
+    vi.mocked(queries.movePositionsBack).mockResolvedValue(false);
+    await expect(undo(session())).resolves.toBeNull();
+    expect(repo.absorb).toHaveBeenCalledTimes(1);
+  });
+
+  it('never removes a read opened by hand, though nothing is left in it', async () => {
+    rows = [read(12, { origin: 'manual', endedOn: null, outcome: null, createdAt: new Date('2026-10-06T08:00:00Z') })];
+    left = {};
+    status = 'reading';
+    vi.mocked(queries.movePositionsBack).mockResolvedValue(false);
+
+    await expect(undo(session({ attemptId: 12 }))).resolves.toBeNull();
+    expect(queries.removeRead).not.toHaveBeenCalled();
+  });
+
+  it('takes the place back to the last session left when the last ones are deleted, whatever the read', async () => {
+    rows = [read(10, { origin: 'manual', endedOn: null, outcome: null })];
+    status = 'reading';
+    vi.mocked(queries.findLastSessionPlace).mockResolvedValue(lastPlace(40, '2026-10-05T22:00:00Z'));
+
+    await expect(
+      undo(session({}, 80), session({ id: 6, before: { ...session().before!, startedAt: new Date('2026-10-05T22:30:00Z') } }, 70)),
+    ).resolves.toEqual({
+      status: 'reading',
+      previousStatus: 'reading',
+      audioMoved: true,
+    });
+
+    expect(queries.movePositionsBack).toHaveBeenCalledExactlyOnceWith(
+      TX,
+      expect.objectContaining({
+        percentage: 40,
+        since: new Date('2026-10-05T22:30:00Z'),
+        tail: {
+          until: new Date('2026-10-06T00:40:00Z'),
+          settledBefore: expect.any(Date),
+          after: new Date('2026-10-05T22:00:00Z'),
+          graceSeconds: 600,
+        },
+      }),
+    );
+    expect(repo.project).not.toHaveBeenCalled();
+  });
+
+  it('tells the participants of a place that fell back with no read open, and not under an open read', async () => {
+    const readUndone = vi.fn();
+    service.register({ readUndone });
+    // Finished by hand: the finish stands, and only the place falls back.
+    rows = [read(10, { origin: 'manual' })];
+    vi.mocked(queries.findLastSessionPlace).mockResolvedValue(lastPlace(40, '2026-10-05T22:00:00Z'));
+
+    await expect(undo(session({}, 80))).resolves.toEqual({ status: 'read', previousStatus: 'read', audioMoved: true });
+    expect(readUndone).toHaveBeenCalledExactlyOnceWith(TX, 1, 2, expect.any(Date));
+
+    readUndone.mockClear();
+    rows = [read(10, { origin: 'manual', endedOn: null, outcome: null })];
+    status = 'reading';
+    await undo(session({}, 80));
+    expect(readUndone).not.toHaveBeenCalled();
+  });
+
+  it('takes the place to the lowered end of a last session that now ends later', async () => {
+    rows = [read(10, { origin: 'manual', endedOn: null, outcome: null })];
+    status = 'reading';
+    vi.mocked(queries.findLastSessionPlace).mockResolvedValue(lastPlace(50, '2026-10-06T01:30:00Z'));
+
+    await expect(undo(edited(50, '2026-10-06T01:30:00Z'))).resolves.toMatchObject({ audioMoved: true });
+
+    expect(queries.movePositionsBack).toHaveBeenCalledExactlyOnceWith(TX, expect.objectContaining({ percentage: 50 }));
+  });
+
+  it.each<[string, Partial<ReadingAttemptRow>]>([
+    ['', {}],
+    [', linked to Hardcover or not', { externalProvider: 'hardcover', externalId: '77' }],
+  ])('removes a reread opened by hand over a finish once its listening is gone, back to Read at the end%s', async (_name, link) => {
+    const restart = { origin: 'manual', startedOn: '2026-10-20', startInferred: false, endedOn: null, outcome: null, ...link } as const;
+    rows = [read(10, link.externalId ? { externalProvider: 'hardcover', externalId: '76' } : {}), read(12, restart)];
+    left = { 10: { total: 3, finished: true } };
+    status = 'rereading';
+    vi.mocked(queries.findLastSessionPlace).mockResolvedValue(lastPlace(100, '2026-10-06T00:30:00Z'));
+    const replay = { startedAt: new Date('2026-10-20T08:00:00Z'), endedAt: new Date('2026-10-20T08:30:00Z'), endProgress: 9 };
+
+    await expect(undo(session({ attemptId: 12, before: replay }))).resolves.toEqual({
+      status: 'read',
+      previousStatus: 'rereading',
+      audioMoved: true,
+    });
+
+    expect(queries.removeRead).toHaveBeenCalledExactlyOnceWith(TX, expect.objectContaining({ id: 12 }), expect.any(Date));
+    expect(repo.absorb).not.toHaveBeenCalled();
+    expect(queries.movePositionsBack).toHaveBeenCalledExactlyOnceWith(
+      TX,
+      expect.objectContaining({
+        percentage: 100,
+        since: replay.startedAt,
+        tail: expect.objectContaining({ until: new Date('2026-10-20T08:40:00Z') }),
+      }),
+    );
+  });
+
+  it.each<[string, Partial<ReadingAttemptRow>, Partial<ReadingAttemptRow>, number]>([
+    ['listening is left in it', {}, {}, 1],
+    ['its reader rated it', {}, { rating: 4 }, 0],
+    ['the read before it was not finished', { outcome: 'abandoned' }, {}, 0],
+  ])('keeps a reread opened by hand when %s', async (_name, before, restart, total) => {
+    rows = [read(10, before), read(12, { origin: 'manual', startedOn: '2026-10-20', endedOn: null, outcome: null, ...restart })];
+    left = { 10: { total: 3, finished: true }, 12: { total, finished: false } };
+    status = 'rereading';
+    vi.mocked(queries.findLastSessionPlace).mockResolvedValue(lastPlace(100, '2026-10-06T00:30:00Z'));
+    vi.mocked(queries.movePositionsBack).mockResolvedValue(false);
+    const replay = { startedAt: new Date('2026-10-20T08:00:00Z'), endedAt: new Date('2026-10-20T08:30:00Z'), endProgress: 9 };
+
+    await expect(undo(session({ attemptId: 12, before: replay }))).resolves.toBeNull();
+
+    expect(queries.removeRead).not.toHaveBeenCalled();
+    // A read is still open, so nothing is put at the end.
+    expect(queries.movePositionsBack).not.toHaveBeenCalledWith(TX, expect.objectContaining({ tail: expect.anything() }));
+  });
+
+  it.each<[string, ReturnType<typeof lastPlace> | null, ReaderChangedSession]>([
+    ['a later session is left', lastPlace(40, '2026-10-06T09:00:00Z'), session({}, 80)],
+    ['a later session that knows no place is left', lastPlace(40, '2026-10-05T22:00:00Z', '2026-10-06T09:00:00Z'), session({}, 80)],
+    ['the last session left reached the end', lastPlace(100, '2026-10-05T22:00:00Z'), session({}, 80)],
+    ['no session that knows its place is left', null, session({}, 80)],
+    ['the session was entered by hand', lastPlace(40, '2026-10-05T22:00:00Z'), session({ sessionId: 'manual:1' }, 80)],
+    ['the session knew no place', lastPlace(40, '2026-10-05T22:00:00Z'), session({}, null)],
+    ['the end of the session was raised', lastPlace(90, '2026-10-06T00:30:00Z'), edited(90)],
+    ['the end of the session was cleared', lastPlace(40, '2026-10-05T22:00:00Z'), edited(null)],
+  ])('leaves the place when %s', async (_name, last, changed) => {
+    rows = [read(10, { origin: 'manual', endedOn: null, outcome: null })];
+    status = 'reading';
+    vi.mocked(queries.findLastSessionPlace).mockResolvedValue(last);
+
+    await expect(undo(changed)).resolves.toBeNull();
+    expect(queries.movePositionsBack).not.toHaveBeenCalled();
   });
 
   it('announces a reopened read to everyone, and an earlier finish only to Kobo', async () => {

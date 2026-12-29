@@ -354,6 +354,22 @@ export class HardcoverSearchQueryDto {
   q!: string;
 }
 
+export class PreviewAuthorQueryDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  @Transform(trimmed)
+  authorName!: string;
+
+  /** The author's library row, when the caller knows it: it is what title matches are looked up under. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(MAX_INT4)
+  localAuthorId?: number;
+}
+
 export class CreateMonitoredBookDto {
   @IsString()
   @MaxLength(100)

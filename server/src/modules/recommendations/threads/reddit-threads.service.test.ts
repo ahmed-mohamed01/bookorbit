@@ -425,11 +425,12 @@ describe('r/Fantasy book clubs', () => {
       },
     });
 
-    expect(await threads.clubPicks(now)).toEqual(
-      new Map([
+    expect(await threads.clubPicks(now)).toEqual({
+      partial: false,
+      books: new Map([
         ['2026-12', [{ title: 'Copper Moon', authors: ['Ada Vale'], clubName: 'r/Fantasy Nebula Club', seriesName: null, seriesIndex: null }]],
       ]),
-    );
+    });
     const run = expect.objectContaining({ priority: 'club', remaining: 3 });
     expect(reddit.searchThreads).toHaveBeenNthCalledWith(1, run, '"Book Club hub" Megathread', 10, 'Fantasy');
     expect(reddit.searchThreads).toHaveBeenNthCalledWith(2, run, '("December 2026" OR "January 2027") (read OR selection OR pick)', 10, 'Fantasy');
@@ -444,6 +445,23 @@ describe('r/Fantasy book clubs', () => {
     );
   });
 
+  it.each(['the daily calls are spent', 'the last call goes to another job', 'the AI is off'])(
+    'says a club post went unread when %s',
+    async (why) => {
+      const { reddit, ai, feelAi, threads } = service({
+        underCap: why !== 'the daily calls are spent',
+        charges: [why !== 'the last call goes to another job'],
+      });
+      const hub = post('abc1', decemberHub);
+      reddit.searchThreads.mockResolvedValueOnce([hub]).mockResolvedValueOnce([]);
+      reddit.thread.mockResolvedValue({ post: { ...hub, body: 'December Nebula Club pick: Copper Moon by Ada Vale.' }, comments: [] });
+      if (why === 'the AI is off') feelAi.serverChoice.mockRejectedValue(new Error('off'));
+
+      expect(await threads.clubPicks(now)).toEqual({ partial: true, books: new Map() });
+      expect(ai.complete).not.toHaveBeenCalled();
+    },
+  );
+
   it('parses current and next UTC month titles without fetching posts or charging AI', async () => {
     const { reddit, ai, feelAi, threads } = service({ underCap: false });
     reddit.searchThreads
@@ -457,8 +475,9 @@ describe('r/Fantasy book clubs', () => {
         post('abc7', 'Nebula Club February 2027 read: Future Moon by Ada Vale'),
       ]);
 
-    expect(await threads.clubPicks(now)).toEqual(
-      new Map([
+    expect(await threads.clubPicks(now)).toEqual({
+      partial: false,
+      books: new Map([
         ['2026-12', [expect.objectContaining({ title: 'Copper Moon', authors: ['Ada Vale'], clubName: 'r/Fantasy Nebula Club' })]],
         [
           '2027-01',
@@ -468,7 +487,7 @@ describe('r/Fantasy book clubs', () => {
           ],
         ],
       ]),
-    );
+    });
     expect(reddit.thread).not.toHaveBeenCalled();
     expect(feelAi.charge).not.toHaveBeenCalled();
     expect(ai.complete).not.toHaveBeenCalled();

@@ -23,10 +23,15 @@ function response(body: unknown, ok = true): Response {
 }
 
 async function mountSettings() {
-  const wrapper = mount(MonitoredSettings, { props: { embedded: true } })
+  const wrapper = mount(MonitoredSettings)
   await flushPromises()
   return wrapper
 }
+
+type Wrapper = Awaited<ReturnType<typeof mountSettings>>
+
+const saveButton = (wrapper: Wrapper) => wrapper.findAll('button').find((button) => button.text().startsWith('Save'))!
+const segment = (wrapper: Wrapper, label: string) => wrapper.findAll('[role="radio"]').find((button) => button.text() === label)!
 
 describe('MonitoredSettings', () => {
   beforeEach(() => {
@@ -37,67 +42,61 @@ describe('MonitoredSettings', () => {
     })
   })
 
-  it('loads the current server setting', async () => {
+  it('loads the current server settings', async () => {
     const wrapper = await mountSettings()
 
     expect(apiMock).toHaveBeenCalledWith('/api/v1/monitored/settings')
-    const inputs = wrapper.findAll('input[type="number"]')
-    expect((inputs[0].element as HTMLInputElement).value).toBe('10')
-    expect((inputs[1].element as HTMLInputElement).value).toBe('12')
+    expect((wrapper.get('#monitored-refresh-cooldown').element as HTMLInputElement).value).toBe('10')
+    expect(wrapper.get('[role="radio"][aria-checked="true"]').text()).toBe('12 h')
+    expect(wrapper.find('#monitored-sync-interval').exists()).toBe(false)
   })
 
-  it('saves the cooldown and the sync settings together through the protected endpoint', async () => {
+  it('saves every changed setting together through the protected endpoint', async () => {
     const wrapper = await mountSettings()
-    const inputs = wrapper.findAll('input[type="number"]')
-    await inputs[0].setValue('30')
-    await inputs[1].setValue('24')
-    await wrapper.get('button:not([role="switch"])').trigger('click')
+    expect(saveButton(wrapper).attributes('disabled')).toBeDefined()
+    await wrapper.get('#monitored-refresh-cooldown').setValue('30')
+    await segment(wrapper, 'Day').trigger('click')
+    await wrapper.get('[aria-label="Check release dates per format"]').trigger('click')
+    await saveButton(wrapper).trigger('click')
     await flushPromises()
 
     expect(apiMock).toHaveBeenLastCalledWith('/api/v1/monitored/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshCooldownMinutes: 30, syncEnabled: true, syncIntervalHours: 24, releaseProbeEnabled: true }),
+      body: JSON.stringify({ refreshCooldownMinutes: 30, syncEnabled: true, syncIntervalHours: 24, releaseProbeEnabled: false }),
     })
     expect(toastSuccessMock).toHaveBeenCalledOnce()
+    expect(saveButton(wrapper).attributes('disabled')).toBeDefined()
   })
 
-  it('saves the release probe toggle with the rest of the section', async () => {
+  it('takes an interval of its own under Other, and refuses one out of range', async () => {
     const wrapper = await mountSettings()
-    const switches = wrapper.findAll('button[role="switch"]')
-    expect(switches).toHaveLength(2)
+    await segment(wrapper, 'Other').trigger('click')
+    await wrapper.get('#monitored-sync-interval').setValue('0')
+    expect(wrapper.text()).toContain('from 1 to 168')
+    expect(saveButton(wrapper).attributes('disabled')).toBeDefined()
+    await wrapper.get('#monitored-sync-interval').setValue('24')
+    expect(wrapper.find('#monitored-sync-interval').exists()).toBe(true)
+    expect(saveButton(wrapper).attributes('disabled')).toBeUndefined()
+  })
 
-    const save = wrapper.get('button:not([role="switch"])')
-    expect(save.attributes('disabled')).toBeDefined()
-    await switches[1].trigger('click')
-    expect(save.attributes('disabled')).toBeUndefined()
+  it('refuses a wait out of range or empty', async () => {
+    const wrapper = await mountSettings()
+    for (const value of ['0', '']) {
+      await wrapper.get('#monitored-refresh-cooldown').setValue(value)
+      await saveButton(wrapper).trigger('click')
+      expect(saveButton(wrapper).attributes('disabled')).toBeDefined()
+    }
+    expect(apiMock).toHaveBeenCalledTimes(1)
+  })
 
-    await save.trigger('click')
+  it('keeps the edits when saving fails', async () => {
+    const wrapper = await mountSettings()
+    apiMock.mockResolvedValue(response({}, false))
+    await wrapper.get('#monitored-refresh-cooldown').setValue('30')
+    await saveButton(wrapper).trigger('click')
     await flushPromises()
-
-    expect(apiMock).toHaveBeenLastCalledWith('/api/v1/monitored/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshCooldownMinutes: 10, syncEnabled: true, syncIntervalHours: 12, releaseProbeEnabled: false }),
-    })
-    expect(save.attributes('disabled')).toBeDefined()
-  })
-
-  it('rejects a sync interval outside the supported range before making a request', async () => {
-    const wrapper = await mountSettings()
-    await wrapper.findAll('input[type="number"]')[1].setValue('0')
-    await wrapper.get('button:not([role="switch"])').trigger('click')
-
-    expect(apiMock).toHaveBeenCalledTimes(1)
     expect(toastErrorMock).toHaveBeenCalledOnce()
-  })
-
-  it('rejects values outside the supported range before making a request', async () => {
-    const wrapper = await mountSettings()
-    await wrapper.findAll('input[type="number"]')[0].setValue('0')
-    await wrapper.get('button:not([role="switch"])').trigger('click')
-
-    expect(apiMock).toHaveBeenCalledTimes(1)
-    expect(toastErrorMock).toHaveBeenCalledOnce()
+    expect((wrapper.get('#monitored-refresh-cooldown').element as HTMLInputElement).value).toBe('30')
   })
 })

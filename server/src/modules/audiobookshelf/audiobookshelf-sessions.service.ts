@@ -21,7 +21,7 @@ import {
   AUDIOBOOKSHELF_SESSIONS_PAGE_SIZE,
 } from './audiobookshelf.constants';
 import { mapAbsSession, maxSessionUpdatedAt, pageEntirelyOlderThan, type AbsMappedSession } from './audiobookshelf-sessions.util';
-import { buildBookAccessScope, describeError, resolveUserTimeZone } from './audiobookshelf-user.utils';
+import { bookSelection, buildBookAccessScope, describeError, resolveUserTimeZone } from './audiobookshelf-user.utils';
 
 export interface AudiobookshelfSessionsResult {
   inserted: number;
@@ -45,6 +45,10 @@ interface IngestAccumulator {
   // file. Drives one live-refresh event per changed book; empty on a pure no-op re-ingest. Bounded by
   // the number of distinct in-progress books in the run (tiny on the warm path).
   changedBooks: Map<number, { progress: number; bookFileId: number | null }>;
+}
+
+function newAccumulator(): IngestAccumulator {
+  return { inserted: 0, updated: 0, skipped: 0, sampleInserted: [], changedBooks: new Map() };
 }
 
 type SessionsSettingsPatch = Partial<
@@ -82,12 +86,46 @@ export class AudiobookshelfSessionsService {
    * ABS preserves the client `updatedAt` for offline-synced sessions, so they can sort behind the
    * watermark and be missed by the incremental path. Exposed for ticket 06 (scheduled + "Full
    * resync"); this class does not schedule it.
+   * `standalone` is for a run over other books than the account syncs: it reads from the first page and
+   * leaves the account's cursor and watermark alone, as they only say how far the account's own books got.
    */
-  async deepReconciliationScan(user: RequestUser, settings: AudiobookshelfUserSetting): Promise<AudiobookshelfSessionsResult> {
-    return this.ingest(user, settings, 'deep');
+  async deepReconciliationScan(
+    user: RequestUser,
+    settings: AudiobookshelfUserSetting,
+    options: { standalone?: boolean } = {},
+  ): Promise<AudiobookshelfSessionsResult> {
+    return this.ingest(user, settings, 'deep', false, options.standalone === true);
   }
 
-  private async ingest(user: RequestUser, settings: AudiobookshelfUserSetting, mode: SyncMode, quiet = false): Promise<AudiobookshelfSessionsResult> {
+  /** Every session of one book, for a sync of that book alone. Leaves the account's watermark where it is. */
+  async syncBookSessions(user: RequestUser, settings: AudiobookshelfUserSetting, absLibraryItemId: string): Promise<AudiobookshelfSessionsResult> {
+    const timeZone = resolveUserTimeZone(user);
+    const scope: AbsBookAccessScope = { ...(await buildBookAccessScope(user, this.libraryService)), selection: 'any' };
+    const acc = newAccumulator();
+    for (let page = 0; ; page++) {
+      const { sessions, total } = await this.client.getItemListeningSessions(
+        user.id,
+        settings.serverUrl,
+        settings.apiToken,
+        absLibraryItemId,
+        page,
+        AUDIOBOOKSHELF_SESSIONS_PAGE_SIZE,
+      );
+      await this.processPage(user.id, scope, timeZone, sessions, acc, settings.excludedLibraryIds ?? []);
+      if (sessions.length < AUDIOBOOKSHELF_SESSIONS_PAGE_SIZE || (page + 1) * AUDIOBOOKSHELF_SESSIONS_PAGE_SIZE >= total) break;
+    }
+    this.emitAchievements(user, acc);
+    this.emitProgressChanged(user, acc);
+    return { inserted: acc.inserted, updated: acc.updated };
+  }
+
+  private async ingest(
+    user: RequestUser,
+    settings: AudiobookshelfUserSetting,
+    mode: SyncMode,
+    quiet = false,
+    standalone = false,
+  ): Promise<AudiobookshelfSessionsResult> {
     const startedAt = Date.now();
     if (!quiet) this.logger.log(`[abs.sessions] [start] userId=${user.id} mode=${mode} - session ingest started`);
 
@@ -97,11 +135,11 @@ export class AudiobookshelfSessionsService {
     // A deep scan and a first-ever sync both fully re-paginate years of history, so they checkpoint
     // per page and can resume after a late-page failure. A routine incremental sync stops at the
     // overlap floor and needs no checkpoint.
-    const isBackfill = mode === 'deep' || existingWatermark === 0;
+    const isBackfill = !standalone && (mode === 'deep' || existingWatermark === 0);
 
-    const acc: IngestAccumulator = { inserted: 0, updated: 0, skipped: 0, sampleInserted: [], changedBooks: new Map() };
+    const acc = newAccumulator();
     const excludedLibraryIds = new Set(settings.excludedLibraryIds ?? []);
-    const scope = await buildBookAccessScope(user, this.libraryService);
+    const scope: AbsBookAccessScope = { ...(await buildBookAccessScope(user, this.libraryService)), selection: bookSelection(settings) };
     let maxUpdated = existingWatermark;
     if (isBackfill && settings.sessionBackfillMaxUpdated != null && settings.sessionBackfillMaxUpdated > maxUpdated) {
       maxUpdated = settings.sessionBackfillMaxUpdated;
@@ -133,7 +171,10 @@ export class AudiobookshelfSessionsService {
         // Checkpoint after the page's transactions commit: persist the next page to resume from and
         // the accumulated max updatedAt, without promoting the real watermark until the run completes.
         if (isBackfill) {
-          await this.repo.updateSettings(user.id, { sessionBackfillCursorPage: page + 1, sessionBackfillMaxUpdated: maxUpdated });
+          await this.repo.updateSessionProgress(user.id, settings.enabled, {
+            sessionBackfillCursorPage: page + 1,
+            sessionBackfillMaxUpdated: maxUpdated,
+          });
         }
 
         const fetched = (page + 1) * AUDIOBOOKSHELF_SESSIONS_PAGE_SIZE;
@@ -142,7 +183,7 @@ export class AudiobookshelfSessionsService {
       }
 
       const patch: SessionsSettingsPatch = {};
-      if (maxUpdated > existingWatermark) {
+      if (!standalone && maxUpdated > existingWatermark) {
         patch.lastSessionWatermark = maxUpdated;
       }
       // Backfill completed: promote the accumulated watermark and clear the resume cursor so the next
@@ -152,7 +193,7 @@ export class AudiobookshelfSessionsService {
         patch.sessionBackfillMaxUpdated = null;
       }
       if (Object.keys(patch).length > 0) {
-        await this.repo.updateSettings(user.id, patch);
+        await this.repo.updateSessionProgress(user.id, settings.enabled, patch);
       }
 
       this.emitAchievements(user, acc);

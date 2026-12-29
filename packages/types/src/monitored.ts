@@ -675,6 +675,18 @@ export interface MonitoredAuthorDetail {
   works: MonitoredWork[];
 }
 
+/**
+ * An author's books without following the author. While [fetchState] is `fetching` the list is still
+ * being collected and the same call is made again a few seconds later.
+ */
+export interface MonitoredAuthorPreview {
+  authorName: string;
+  fetchState: Extract<MonitoredFetchState, "idle" | "fetching" | "failed">;
+  errorKind: MonitoredFetchErrorKind | null;
+  fetchedAt: string | null;
+  works: MonitoredWork[];
+}
+
 export interface MonitoredBookItem extends MonitoredBookEntry {
   isOwner: boolean;
   authorName: string;

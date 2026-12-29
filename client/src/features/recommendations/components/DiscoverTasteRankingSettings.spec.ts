@@ -1,11 +1,16 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
-import DiscoverTasteRankingSettings from './DiscoverTasteRankingSettings.vue'
+import type { VueWrapper } from '@vue/test-utils'
+import DiscoveryEngineSettings from '../settings/DiscoveryEngineSettings.vue'
 
 const auth = vi.hoisted(() => ({ admin: true }))
 vi.mock('@/features/auth/composables/usePermissions', () => ({ usePermissions: () => ({ hasPermission: () => auth.admin }) }))
 const { api } = vi.hoisted(() => ({ api: vi.fn<(path: string, init?: RequestInit) => Promise<Response>>() }))
 vi.mock('@/lib/api', async (original) => ({ ...(await original<object>()), api }))
+
+vi.mock('vue-router', async (original) => ({ ...(await original<object>()), onBeforeRouteLeave: vi.fn<() => void>() }))
+
+const saveButton = (wrapper: VueWrapper) => wrapper.findAll('button').find((button) => button.text() === 'Save Discovery')!
 
 const endpoint = '/api/v1/recommendations/taste-ranking'
 const settings = { enabled: false, connectionId: null, model: null }
@@ -14,6 +19,7 @@ beforeEach(() => {
   auth.admin = true
   api.mockReset()
   api.mockImplementation(async (path, init) => {
+    if (path.endsWith('/critic-sites')) return Response.json({ kirkus: false, bookmarks: false, offReason: {}, searchReady: true })
     if (path === endpoint) return init?.method === 'PUT' ? new Response(String(init.body)) : Response.json(settings)
     if (path.endsWith('/connections'))
       return Response.json([
@@ -26,11 +32,12 @@ beforeEach(() => {
 })
 
 it('chooses a compatible connection and a matching model before enabling ranking', async () => {
-  const wrapper = mount(DiscoverTasteRankingSettings)
+  const wrapper = mount(DiscoveryEngineSettings)
   await flushPromises()
-  const ranking = wrapper.get('[role="switch"]')
+  const ranking = wrapper.get('#discover-taste-ranking')
   expect(ranking.attributes('disabled')).toBeDefined()
-  const reason = () => wrapper.find(`#${ranking.attributes('aria-describedby')}`)
+  const reason = () => wrapper.find('#discover-taste-reason')
+  expect(ranking.attributes('aria-describedby')).toBe('discover-taste-reason discover-taste-help')
   expect(reason().text()).toBe('Choose a provider and a matching model first.')
   expect(wrapper.get('select').text()).toContain('Local AI')
   expect(wrapper.get('select').text()).not.toContain('Messages')
@@ -39,7 +46,7 @@ it('chooses a compatible connection and a matching model before enabling ranking
   expect(wrapper.get('datalist option').attributes('value')).toBe('test-matcher')
   expect(ranking.attributes('disabled')).toBeDefined()
   await wrapper.get('#discover-taste-model').setValue(' test-matcher ')
-  expect(ranking.attributes('aria-describedby')).toBeUndefined()
+  expect(ranking.attributes('aria-describedby')).toBe('discover-taste-help')
   await ranking.trigger('click')
   expect(ranking.attributes('aria-checked')).toBe('true')
   await wrapper.get('form').trigger('submit')
@@ -48,7 +55,7 @@ it('chooses a compatible connection and a matching model before enabling ranking
     endpoint,
     expect.objectContaining({ method: 'PUT', body: '{"enabled":true,"connectionId":7,"model":"test-matcher"}' }),
   )
-  expect(wrapper.get('[type="submit"]').attributes('disabled')).toBeDefined()
+  expect(saveButton(wrapper).attributes('disabled')).toBeDefined()
   wrapper.unmount()
 })
 
@@ -57,23 +64,23 @@ it('says why Save is off when the provider is set to none with the switch on', a
   api.mockImplementation(async (path, init) =>
     path === endpoint ? Response.json({ enabled: true, connectionId: 7, model: 'test-matcher' }) : answer(path, init),
   )
-  const wrapper = mount(DiscoverTasteRankingSettings)
+  const wrapper = mount(DiscoveryEngineSettings)
   await flushPromises()
-  const ranking = wrapper.get('[role="switch"]')
-  expect(ranking.attributes('aria-describedby')).toBeUndefined()
+  const ranking = wrapper.get('#discover-taste-ranking')
+  expect(ranking.attributes('aria-describedby')).toBe('discover-taste-help')
   const none = wrapper.get('select option')
   ;(none.element as HTMLOptionElement).selected = true
   await wrapper.get('select').trigger('change')
-  expect(wrapper.get('[type="submit"]').attributes('disabled')).toBeDefined()
-  expect(wrapper.find(`#${ranking.attributes('aria-describedby')}`).text()).toBe('Choose a provider and a matching model first.')
+  expect(saveButton(wrapper).attributes('disabled')).toBeDefined()
+  expect(wrapper.get('#discover-taste-reason').text()).toBe('Choose a provider and a matching model first.')
   expect(ranking.attributes('disabled')).toBeUndefined()
   wrapper.unmount()
 })
 
 it('says what the switch does, under its own title', async () => {
-  const wrapper = mount(DiscoverTasteRankingSettings)
+  const wrapper = mount(DiscoveryEngineSettings)
   await flushPromises()
-  expect(wrapper.get('h3').text()).toBe('Discovery')
+  expect(wrapper.get('h3').text()).toBe('Taste ranking')
   expect(wrapper.text()).toContain('Off is Discover as it is today.')
   expect(wrapper.text()).toContain('can cost money')
   expect(wrapper.text()).toContain('until enough books are read')
@@ -83,9 +90,23 @@ it('says what the switch does, under its own title', async () => {
 
 it('shows and reads nothing for someone who may not change the app settings', async () => {
   auth.admin = false
-  const wrapper = mount(DiscoverTasteRankingSettings)
+  const wrapper = mount(DiscoveryEngineSettings)
   await flushPromises()
   expect(wrapper.text()).toBe('')
   expect(api).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('discards unsaved choices', async () => {
+  const wrapper = mount(DiscoveryEngineSettings)
+  await flushPromises()
+  await wrapper.get('select').setValue(7)
+  await wrapper.get('#discover-taste-model').setValue('test-matcher')
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === 'Discard')!
+    .trigger('click')
+  expect((wrapper.get('#discover-taste-model').element as HTMLInputElement).value).toBe('')
+  expect(saveButton(wrapper).attributes('disabled')).toBeDefined()
   wrapper.unmount()
 })

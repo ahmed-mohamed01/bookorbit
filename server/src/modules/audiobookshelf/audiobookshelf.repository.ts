@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { AudiobookshelfBookStateBucket, ContentFilterRules } from '@bookorbit/types';
 import { AUDIO_FORMAT_LIST, Permission } from '@bookorbit/types';
-import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gt, ilike, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
@@ -110,6 +110,7 @@ export interface AbsBookStateView {
   needsReview: boolean;
   matchError: string | null;
   syncExcluded: boolean;
+  syncIncluded: boolean;
   syncError: string | null;
   lastSyncedAt: Date | null;
 }
@@ -139,9 +140,14 @@ export interface AbsBookStateCleanupCandidate {
   manualUnlinked: boolean;
 }
 
+/** `any` ignores each book's switch, for a sync of one book the user asked for by name. */
+export type AbsBookSelection = 'not_excluded' | 'included' | 'any';
+
 export interface AbsBookAccessScope {
   libraryIds: number[];
   contentFilters?: ContentFilterRules;
+  /** Which matched books a sync or push may touch, by their own switch. Defaults to `not_excluded`. */
+  selection?: AbsBookSelection;
 }
 
 export interface AbsEnabledUser {
@@ -210,7 +216,8 @@ export class AudiobookshelfRepository {
   }
 
   /**
-   * Keyset page of users that have Audiobookshelf sync enabled and a non-empty server URL + token.
+   * Keyset page of users with something to sync on their own: a server URL and a token that was not
+   * refused, and either every matched book or at least one turned on by itself.
    * Ordered by userId ascending; callers advance `afterUserId` to the last id of the prior page. Used
    * by the scheduler so it never loads all users unbounded.
    */
@@ -222,7 +229,16 @@ export class AudiobookshelfRepository {
       .from(audiobookshelfUserSettings)
       .where(
         and(
-          eq(audiobookshelfUserSettings.enabled, true),
+          or(
+            eq(audiobookshelfUserSettings.enabled, true),
+            exists(
+              this.db
+                .select({ one: sql`1` })
+                .from(audiobookshelfBookState)
+                .where(and(eq(audiobookshelfBookState.userId, audiobookshelfUserSettings.userId), ...this.selectedBookClauses())),
+            ),
+          ),
+          isNull(audiobookshelfUserSettings.tokenRejectedAt),
           gt(audiobookshelfUserSettings.userId, afterUserId),
           sql`length(trim(${audiobookshelfUserSettings.serverUrl})) > 0`,
           sql`length(trim(${audiobookshelfUserSettings.apiToken})) > 0`,
@@ -230,6 +246,24 @@ export class AudiobookshelfRepository {
       )
       .orderBy(asc(audiobookshelfUserSettings.userId))
       .limit(limit);
+  }
+
+  private selectedBookClauses(): SQL[] {
+    return [
+      eq(audiobookshelfBookState.syncIncluded, true),
+      eq(audiobookshelfBookState.syncExcluded, false),
+      eq(audiobookshelfBookState.needsReview, false),
+      isNotNull(audiobookshelfBookState.bookId),
+    ];
+  }
+
+  /** How many matched books were turned on one by one. */
+  async countSelectedBooks(userId: number): Promise<number> {
+    const [row] = await this.db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(audiobookshelfBookState)
+      .where(and(eq(audiobookshelfBookState.userId, userId), ...this.selectedBookClauses()));
+    return row?.total ?? 0;
   }
 
   async upsertSettings(userId: number, data: AudiobookshelfSettingsMutation): Promise<AudiobookshelfUserSetting> {
@@ -251,6 +285,21 @@ export class AudiobookshelfRepository {
       .where(eq(audiobookshelfUserSettings.userId, userId))
       .returning();
     return row;
+  }
+
+  /**
+   * Saves how far a session run got, only while the account still syncs the books that run covered.
+   * Switching to every matched book starts the history over, and a run already going must not undo that.
+   */
+  async updateSessionProgress(
+    userId: number,
+    enabled: boolean,
+    data: Pick<AudiobookshelfSettingsMutation, 'lastSessionWatermark' | 'sessionBackfillCursorPage' | 'sessionBackfillMaxUpdated'>,
+  ): Promise<void> {
+    await this.db
+      .update(audiobookshelfUserSettings)
+      .set({ ...data, updatedAt: new Date() })
+      .where(and(eq(audiobookshelfUserSettings.userId, userId), eq(audiobookshelfUserSettings.enabled, enabled)));
   }
 
   /**
@@ -776,6 +825,7 @@ export class AudiobookshelfRepository {
       needsReview: audiobookshelfBookState.needsReview,
       matchError: audiobookshelfBookState.matchError,
       syncExcluded: audiobookshelfBookState.syncExcluded,
+      syncIncluded: audiobookshelfBookState.syncIncluded,
       syncError: audiobookshelfBookState.syncError,
       lastSyncedAt: audiobookshelfBookState.lastSyncedAt,
     };
@@ -789,6 +839,8 @@ export class AudiobookshelfRepository {
           eq(audiobookshelfBookState.needsReview, false),
           isNull(audiobookshelfBookState.matchError),
         );
+      case 'selected':
+        return and(...this.selectedBookClauses(), isNull(audiobookshelfBookState.matchError));
       case 'needs-review':
         return eq(audiobookshelfBookState.needsReview, true);
       case 'unmatched':
@@ -800,6 +852,12 @@ export class AudiobookshelfRepository {
     if (scope.libraryIds.length === 0) return [sql`false`];
     const filters = scope.contentFilters ? buildContentFilterClauses(scope.contentFilters, this.db) : [];
     return [inArray(schema.books.libraryId, scope.libraryIds), eq(schema.books.status, 'present'), ...filters];
+  }
+
+  private bookSelectionClauses(selection: AbsBookSelection = 'not_excluded'): SQL[] {
+    if (selection === 'any') return [];
+    const notExcluded = eq(audiobookshelfBookState.syncExcluded, false);
+    return selection === 'included' ? [notExcluded, eq(audiobookshelfBookState.syncIncluded, true)] : [notExcluded];
   }
 
   private linkedStateScopeClause(scope: AbsBookAccessScope): SQL {
@@ -828,7 +886,7 @@ export class AudiobookshelfRepository {
     const clauses: SQL[] = [eq(audiobookshelfBookState.userId, userId)];
     const bucketClause = this.bucketClause(bucket);
     if (bucketClause) clauses.push(bucketClause);
-    if (bucket === 'linked' || bucket === 'needs-review') {
+    if (bucket !== 'unmatched') {
       clauses.push(this.linkedStateScopeClause(scope));
     }
     const excludedClause = this.excludedAbsLibraryClause(excludedAbsLibraryIds);
@@ -905,7 +963,7 @@ export class AudiobookshelfRepository {
     return [
       eq(audiobookshelfBookState.userId, userId),
       eq(audiobookshelfBookState.needsReview, false),
-      eq(audiobookshelfBookState.syncExcluded, false),
+      ...this.bookSelectionClauses(scope.selection),
       eq(audiobookshelfBookState.manualUnlinked, false),
       isNull(audiobookshelfBookState.matchError),
       this.linkedStateScopeClause(scope),
@@ -942,6 +1000,23 @@ export class AudiobookshelfRepository {
       .where(and(eq(audiobookshelfBookState.absLibraryItemId, absLibraryItemId), ...this.pushEligibleClauses(userId, scope, excludedAbsLibraryIds)))
       .limit(1);
     return row?.audiobookshelf_book_state;
+  }
+
+  /** Books that sync and still owe a catch-up, the longest untouched first, so one that keeps failing does not hold up the rest. */
+  async findCatchUpBooks(
+    userId: number,
+    scope: AbsBookAccessScope,
+    excludedAbsLibraryIds: string[],
+    limit: number,
+  ): Promise<AudiobookshelfBookState[]> {
+    const rows = await this.db
+      .select()
+      .from(audiobookshelfBookState)
+      .innerJoin(schema.books, eq(schema.books.id, audiobookshelfBookState.bookId))
+      .where(and(eq(audiobookshelfBookState.catchUpPending, true), ...this.pushEligibleClauses(userId, scope, excludedAbsLibraryIds)))
+      .orderBy(asc(audiobookshelfBookState.updatedAt), asc(audiobookshelfBookState.id))
+      .limit(limit);
+    return rows.map((row) => row.audiobookshelf_book_state);
   }
 
   async findPendingPositionPushes(
@@ -1093,7 +1168,7 @@ export class AudiobookshelfRepository {
             eq(audiobookshelfBookState.userId, userId),
             inArray(audiobookshelfBookState.absLibraryItemId, group),
             eq(audiobookshelfBookState.needsReview, false),
-            eq(audiobookshelfBookState.syncExcluded, false),
+            ...this.bookSelectionClauses(scope.selection),
             isNull(audiobookshelfBookState.matchError),
             this.linkedStateScopeClause(scope),
             ...(excludedClause ? [excludedClause] : []),

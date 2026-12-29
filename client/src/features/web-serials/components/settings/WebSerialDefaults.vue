@@ -1,20 +1,48 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Library, WebSerialKind, WebSerialPackaging } from '@bookorbit/types'
+import SettingsChoices from '@/features/settings/fork/SettingsChoices.vue'
+import SettingsNumber from '@/features/settings/fork/SettingsNumber.vue'
+import SettingsOption from '@/features/settings/fork/SettingsOption.vue'
+import SettingsSegmented from '@/features/settings/fork/SettingsSegmented.vue'
+import SettingsStrip from '@/features/settings/fork/SettingsStrip.vue'
 import { useLibraries } from '@/features/library/composables/useLibraries'
-import { MAX_CONCURRENT_JOBS, MIN_CONCURRENT_JOBS } from '../../lib/settingsDraft'
+import { formatNumber } from '@/i18n/formatters'
+import { MAX_CONCURRENT_JOBS, MAX_INDEX_DAILY_BUDGET, MIN_CONCURRENT_JOBS, MIN_INDEX_DAILY_BUDGET } from '../../lib/settingsDraft'
 import { useWebSerialSettingsContext } from './settingsContext'
 import { libraryAcceptsKind } from './settingsLib'
 
 type NovelPackaging = Extract<WebSerialPackaging, 'volume' | 'series'>
 
 const KINDS: WebSerialKind[] = ['manga', 'novel']
+const VOLUMES = 12
 const PACKAGINGS: NovelPackaging[] = ['volume', 'series']
-const JOB_OPTIONS = Array.from({ length: MAX_CONCURRENT_JOBS - MIN_CONCURRENT_JOBS + 1 }, (_, index) => MIN_CONCURRENT_JOBS + index)
+const JOB_OPTIONS = Array.from({ length: MAX_CONCURRENT_JOBS - MIN_CONCURRENT_JOBS + 1 }, (_, index) => ({
+  value: MIN_CONCURRENT_JOBS + index,
+  label: String(MIN_CONCURRENT_JOBS + index),
+}))
+
+defineProps<{ /** Whether this server keeps its own index of light novels. */ indexed: boolean }>()
 
 const { t } = useI18n()
 const { libraries } = useLibraries()
-const { draft } = useWebSerialSettingsContext()
+const { draft, indexBudgetInvalid } = useWebSerialSettingsContext()
+
+const packagings = computed(() =>
+  PACKAGINGS.map((value) => ({
+    key: value,
+    value,
+    label: t(`webSerials.settings.defaults.packaging.${value}`),
+    hint: t(`webSerials.settings.defaults.packaging.hints.${value}`),
+  })),
+)
+const packaging = computed<NovelPackaging>({
+  get: () => (draft.novel.defaultPackaging === 'series' ? 'series' : 'volume'),
+  set: (value) => {
+    draft.novel.defaultPackaging = value
+  },
+})
 
 function optionsFor(kind: WebSerialKind): Library[] {
   const accepted = libraries.value.filter((library) => libraryAcceptsKind(library, kind))
@@ -36,30 +64,23 @@ function handleFolder(kind: WebSerialKind, event: Event) {
   const value = (event.target as HTMLSelectElement).value
   draft[kind].targetFolderId = value === '' ? null : Number(value)
 }
-
-function handlePackaging(event: Event) {
-  draft.novel.defaultPackaging = (event.target as HTMLInputElement).value as NovelPackaging
-}
-
-function handleMaxJobs(event: Event) {
-  draft.maxConcurrentJobs = Number((event.target as HTMLSelectElement).value)
-}
 </script>
 
 <template>
-  <section aria-labelledby="web-serials-defaults" class="space-y-2">
-    <h3 id="web-serials-defaults" class="settings-group-label">{{ t('webSerials.settings.defaults.title') }}</h3>
-
-    <div class="settings-card">
-      <div v-for="kind in KINDS" :key="kind" class="settings-row">
-        <div class="min-w-0 settings-prose">
-          <label :for="`web-serials-${kind}-library`" class="settings-label block">{{ t(`webSerials.settings.defaults.${kind}.label`) }}</label>
-          <p class="settings-hint">{{ t('webSerials.settings.defaults.libraryHint') }}</p>
-        </div>
-        <div class="flex shrink-0 flex-col gap-2 md:w-56">
+  <div>
+    <section aria-labelledby="web-serials-defaults">
+      <SettingsStrip title-id="web-serials-defaults" :title="t('webSerials.settings.defaults.title')" />
+      <div class="divide-y divide-border">
+        <SettingsOption
+          v-for="kind in KINDS"
+          :key="kind"
+          :control-id="`web-serials-${kind}-library`"
+          :label="t(`webSerials.settings.defaults.${kind}.label`)"
+          :hint="t('webSerials.settings.defaults.libraryHint')"
+        >
           <select
             :id="`web-serials-${kind}-library`"
-            class="select-field w-full"
+            class="select-field w-full @min-[36rem]:w-56"
             :value="draft[kind].targetLibraryId ?? ''"
             @change="handleLibrary(kind, $event)"
           >
@@ -70,7 +91,7 @@ function handleMaxJobs(event: Event) {
           </select>
           <select
             v-if="foldersFor(kind).length > 1"
-            class="select-field w-full"
+            class="select-field w-full @min-[36rem]:w-56"
             :aria-label="t('webSerials.settings.defaults.folder')"
             :value="draft[kind].targetFolderId ?? ''"
             @change="handleFolder(kind, $event)"
@@ -78,47 +99,58 @@ function handleMaxJobs(event: Event) {
             <option v-if="draft[kind].targetFolderId === null" value="">{{ t('webSerials.settings.defaults.folderDefault') }}</option>
             <option v-for="folder in foldersFor(kind)" :key="folder.id" :value="folder.id" :title="folder.path">{{ folder.path }}</option>
           </select>
-        </div>
+        </SettingsOption>
       </div>
+    </section>
 
-      <div class="settings-row">
-        <div class="min-w-0 settings-prose">
-          <p id="web-serials-packaging-label" class="settings-label">{{ t('webSerials.settings.defaults.packaging.label') }}</p>
-          <p class="settings-hint">{{ t('webSerials.settings.defaults.packaging.hint') }}</p>
-        </div>
-        <div
-          role="radiogroup"
-          aria-labelledby="web-serials-packaging-label"
-          class="inline-flex shrink-0 gap-0.5 self-start rounded-lg border border-border bg-muted p-0.5 md:self-auto"
+    <section aria-labelledby="web-serials-packaging">
+      <SettingsStrip title-id="web-serials-packaging" :title="t('webSerials.settings.defaults.packaging.label')">
+        <p class="min-w-0 text-end text-xs text-muted-foreground">{{ t('webSerials.settings.defaults.packaging.hint') }}</p>
+      </SettingsStrip>
+      <SettingsChoices v-model="packaging" name="web-serials-packaging" labelledby="web-serials-packaging" :options="packagings">
+        <template #art="{ value, selected }">
+          <span class="flex w-full gap-1.5" :class="selected ? 'text-primary' : 'text-muted-foreground'">
+            <template v-if="value === 'volume'">
+              <span v-for="volume in VOLUMES" :key="volume" class="h-14.5 flex-1 rounded-[3px] bg-current opacity-50" />
+            </template>
+            <span v-else class="h-14.5 w-full rounded-[3px] bg-current opacity-50" />
+          </span>
+        </template>
+      </SettingsChoices>
+    </section>
+
+    <section aria-labelledby="web-serials-downloads">
+      <SettingsStrip title-id="web-serials-downloads" :title="t('webSerials.settings.defaults.limits')" />
+      <div class="divide-y divide-border">
+        <SettingsOption :label="t('webSerials.settings.defaults.maxJobs.label')" :hint="t('webSerials.settings.defaults.maxJobs.hint')">
+          <SettingsSegmented
+            v-model="draft.maxConcurrentJobs"
+            :options="JOB_OPTIONS"
+            :label="t('webSerials.settings.defaults.maxJobs.label')"
+            data-testid="web-serials-max-jobs"
+            large
+          />
+        </SettingsOption>
+        <SettingsOption
+          v-if="indexed || indexBudgetInvalid"
+          control-id="web-serials-index-budget"
+          :label="t('webSerials.settings.novelIndex.budget.label')"
+          :hint="t('webSerials.settings.novelIndex.budget.hint')"
+          :error="
+            indexBudgetInvalid
+              ? t('webSerials.settings.novelIndex.budget.invalid', { min: MIN_INDEX_DAILY_BUDGET, max: formatNumber(MAX_INDEX_DAILY_BUDGET) })
+              : null
+          "
         >
-          <label
-            v-for="packaging in PACKAGINGS"
-            :key="packaging"
-            class="cursor-pointer rounded-md px-3 py-1 text-[13px] font-medium transition-colors focus-within:ring-2 focus-within:ring-ring"
-            :class="draft.novel.defaultPackaging === packaging ? 'bg-background text-primary shadow-xs' : 'text-foreground hover:bg-background/60'"
-          >
-            <input
-              type="radio"
-              name="web-serials-packaging"
-              class="sr-only"
-              :value="packaging"
-              :checked="draft.novel.defaultPackaging === packaging"
-              @change="handlePackaging"
-            />
-            {{ t(`webSerials.settings.defaults.packaging.${packaging}`) }}
-          </label>
-        </div>
+          <SettingsNumber
+            id="web-serials-index-budget"
+            v-model="draft.novel.indexDailyBudget"
+            :min="MIN_INDEX_DAILY_BUDGET"
+            :max="MAX_INDEX_DAILY_BUDGET"
+            :invalid="indexBudgetInvalid"
+          />
+        </SettingsOption>
       </div>
-
-      <div class="settings-row">
-        <div class="min-w-0 settings-prose">
-          <label for="web-serials-max-jobs" class="settings-label block">{{ t('webSerials.settings.defaults.maxJobs.label') }}</label>
-          <p class="settings-hint">{{ t('webSerials.settings.defaults.maxJobs.hint') }}</p>
-        </div>
-        <select id="web-serials-max-jobs" class="select-field w-full shrink-0 md:w-56" :value="draft.maxConcurrentJobs" @change="handleMaxJobs">
-          <option v-for="count in JOB_OPTIONS" :key="count" :value="count">{{ count }}</option>
-        </select>
-      </div>
-    </div>
-  </section>
+    </section>
+  </div>
 </template>

@@ -13,9 +13,16 @@ import {
 import { LibraryService } from '../library/library.service';
 import { UserService } from '../user/user.service';
 import { AudiobookshelfApiError, AudiobookshelfClientService } from './audiobookshelf-client.service';
-import { AudiobookshelfRepository, type AbsBookAccessScope } from './audiobookshelf.repository';
+import { AudiobookshelfRepository, type AbsBookAccessScope, type AbsBookSelection } from './audiobookshelf.repository';
 import { AudiobookshelfSyncCoordinatorService } from './audiobookshelf-sync-coordinator.service';
-import { buildBookAccessScope, describeError, isAbsSyncConfigured, isEligibleSyncUser } from './audiobookshelf-user.utils';
+import {
+  bookSelection,
+  buildBookAccessScope,
+  canSyncUnattended,
+  describeError,
+  isAbsConnected,
+  isEligibleSyncUser,
+} from './audiobookshelf-user.utils';
 import {
   AUDIOBOOKSHELF_DURATION_TOLERANCE_BASE_SECONDS,
   AUDIOBOOKSHELF_DURATION_TOLERANCE_PER_FILE_SECONDS,
@@ -99,9 +106,9 @@ export class AudiobookshelfProgressPushService implements OnModuleInit {
   }
 
   /** Runs inside the caller's sync lock. Stops at the first unreachable-server failure so an outage cannot hold the lock. */
-  async sweepPending(userId: number): Promise<void> {
+  async sweepPending(userId: number, selection?: AbsBookSelection): Promise<void> {
     const startedAt = Date.now();
-    const context = await this.loadPushContext(userId);
+    const context = await this.loadPushContext(userId, { selection });
     if (!context) {
       await this.repo.clearPositionPushPending(userId);
       return;
@@ -145,6 +152,17 @@ export class AudiobookshelfProgressPushService implements OnModuleInit {
     return this.pushPosition(context, state, { userChosen: true });
   }
 
+  /**
+   * Sends one book's position as part of a sync of that book, by the automatic newest-wins rules and
+   * whether or not the book's own switch is on. Runs inside the caller's sync lock.
+   */
+  async pushBook(userId: number, absLibraryItemId: string): Promise<PushResult> {
+    const context = await this.loadPushContext(userId, { selection: 'any' });
+    if (!context) return { outcome: 'skipped', reason: 'ineligible' };
+    const state = await this.repo.findPushableBookStateRow(userId, absLibraryItemId, context.scope, context.excludedLibraryIds);
+    return state ? this.pushPosition(context, state) : { outcome: 'skipped', reason: 'ineligible' };
+  }
+
   /** Schedules a debounced push for a book whose ABS row is already marked pending. */
   requestPush(userId: number, bookId: number): void {
     const state = this.getOrCreateState(userId, bookId);
@@ -165,7 +183,8 @@ export class AudiobookshelfProgressPushService implements OnModuleInit {
       if (!state || state.bookId === null) return;
 
       await this.repo.markPositionPushPending(payload.userId, state.absLibraryItemId);
-      this.requestPush(payload.userId, state.bookId);
+      // After a refused token the position only waits: the first sync that works again sends it.
+      if (canSyncUnattended(context.settings)) this.requestPush(payload.userId, state.bookId);
     } catch (error) {
       const described = describeError(error);
       this.logger.warn(
@@ -174,15 +193,23 @@ export class AudiobookshelfProgressPushService implements OnModuleInit {
     }
   }
 
-  /** The same gate the sync scheduler applies (configured, active, permitted), plus the push opt-in. */
-  private async loadPushContext(userId: number, { requirePushSetting = true } = {}): Promise<PushContext | null> {
+  /**
+   * The same gate the sync scheduler applies (configured, active, permitted), plus the push opt-in. Null
+   * means positions are not sent at all, so waiting ones may be dropped. A refused token only delays
+   * them, so callers that run unattended check that themselves.
+   */
+  private async loadPushContext(
+    userId: number,
+    options: { requirePushSetting?: boolean; selection?: AbsBookSelection } = {},
+  ): Promise<PushContext | null> {
     const settings = await this.repo.findSettings(userId);
-    if (!settings || !isAbsSyncConfigured(settings) || (requirePushSetting && !settings.pushPosition)) return null;
+    if (!settings || !isAbsConnected(settings)) return null;
+    if (options.requirePushSetting !== false && !settings.pushPosition) return null;
     const user = await this.userService.findByIdWithPermissions(userId);
     if (!user || !isEligibleSyncUser(user)) return null;
     return {
       settings,
-      scope: await buildBookAccessScope(user, this.libraryService),
+      scope: { ...(await buildBookAccessScope(user, this.libraryService)), selection: options.selection ?? bookSelection(settings) },
       excludedLibraryIds: settings.excludedLibraryIds ?? [],
     };
   }
@@ -247,6 +274,7 @@ export class AudiobookshelfProgressPushService implements OnModuleInit {
             await this.repo.clearPositionPushPending(state.userId);
             return;
           }
+          if (!canSyncUnattended(context.settings)) return;
           const bookState = await this.repo.findPushableBookStateByBookId(state.userId, state.bookId, context.scope, context.excludedLibraryIds);
           if (bookState) await this.pushPosition(context, bookState);
           else await this.repo.clearIneligiblePositionPushes(state.userId, context.scope, context.excludedLibraryIds);

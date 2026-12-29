@@ -1,10 +1,13 @@
-import type { DiscoverBrowseSettings, DiscoverBrowseSort, DiscoverBrowseSource } from '@bookorbit/types';
+import type { DiscoverBrowseGroup, DiscoverBrowseSettings, DiscoverBrowseSort, DiscoverBrowseSource } from '@bookorbit/types';
 
-import { AWARDS } from '../awards/award.config';
+import { AWARDS, type AwardId } from '../awards/award.config';
 import type { BrowseHeaderDraft } from './browse-header';
 
 const sourceOrder: DiscoverBrowseSource[] = ['npr', 'goodreads', 'guardian', 'hardcover', 'awards'];
 const awardTitles = new Map(AWARDS.map(({ id, title }) => [id, title]));
+// The newest award of a year first, as the award rows are.
+const awardOrder = new Map([...AWARDS].sort((a, b) => b.month - a.month).map(({ id }, index) => [id, index]));
+const yearOrder: BrowseHeaderDraft['source'][] = ['npr', 'awards', 'guardian', 'goodreads', 'hardcover'];
 
 function fold(value: string): string {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -42,6 +45,30 @@ function compareHeaders(a: BrowseHeaderDraft, b: BrowseHeaderDraft, sort: Discov
   return newest || title;
 }
 
+export function inGroup({ source, awardId }: Pick<BrowseHeaderDraft, 'source' | 'awardId'>, group?: DiscoverBrowseGroup, award?: AwardId): boolean {
+  if (!group) return true;
+  if (source === 'awards') return group === 'awards' && (!award || awardId === award);
+  return group === (source === 'goodreads' || source === 'hardcover' ? 'readers' : 'critics');
+}
+
+/** Takes the sources of one year in turn, so no source fills the year before another is seen. Undated lists are current, so they lead. */
+export function yearByYear(headers: BrowseHeaderDraft[], sort: DiscoverBrowseSort): BrowseHeaderDraft[] {
+  const years = new Map<number | null, BrowseHeaderDraft[]>();
+  for (const header of headers) years.set(header.year, [...(years.get(header.year) ?? []), header]);
+  return [...years]
+    .sort(([a], [b]) => (a === null ? -1 : b === null ? 1 : sort === 'oldest' ? a - b : b - a))
+    .flatMap(([, rows]) => {
+      const queues = yearOrder.map((source) =>
+        rows
+          .filter((row) => row.source === source)
+          .sort((a, b) => (awardOrder.get(a.awardId!) ?? 0) - (awardOrder.get(b.awardId!) ?? 0) || a.title.localeCompare(b.title)),
+      );
+      return Array.from({ length: Math.max(...queues.map(({ length }) => length)) }, (_, turn) =>
+        queues.flatMap((queue) => queue[turn] ?? []),
+      ).flat();
+    });
+}
+
 interface BrowsePageInput {
   pinned: BrowseHeaderDraft[];
   everyone?: BrowseHeaderDraft;
@@ -50,6 +77,7 @@ interface BrowsePageInput {
   q: string;
   sort: DiscoverBrowseSort;
   page: number;
+  byYear?: boolean;
 }
 
 export function allowsHeader({ source, awardId }: Pick<BrowseHeaderDraft, 'source' | 'awardId'>, settings: DiscoverBrowseSettings): boolean {
@@ -64,7 +92,8 @@ export function browsePage(input: BrowsePageInput) {
       const items = searchHeader(row, q);
       return items.length ? [{ ...row, items }] : [];
     });
-  const headers = visible(input.headers).sort((a, b) => compareHeaders(a, b, sort));
+  const shown = visible(input.headers);
+  const headers = input.byYear ? yearByYear(shown, sort) : shown.sort((a, b) => compareHeaders(a, b, sort));
   const headerCount = headers.length;
   const pageCount = Math.ceil(headerCount / settings.pageSize);
   const page = Math.max(1, Math.min(input.page, pageCount));

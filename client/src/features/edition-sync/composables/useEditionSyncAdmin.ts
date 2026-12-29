@@ -55,9 +55,9 @@ export function useEditionSyncAdmin() {
     loading.value = true
     error.value = null
     try {
-      const [nextSettings, nextStatus] = await Promise.all([fetchEditionSyncAdminSettings(), fetchEditionSyncAdminStatus()])
+      // The settings can be edited without the status, whose failure its own card reports.
+      const [nextSettings] = await Promise.all([fetchEditionSyncAdminSettings(), refreshStatus()])
       settings.value = nextSettings
-      status.value = nextStatus
     } catch (err) {
       error.value = messageOf(err)
     } finally {

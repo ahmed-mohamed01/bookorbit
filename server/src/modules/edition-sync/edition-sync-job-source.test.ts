@@ -272,7 +272,7 @@ describe('EditionSyncJobSource', () => {
   it('points a book held by the server switch at the setting that turns it back on', async () => {
     const off = makeSource({ serverEnabled: false });
     const held = await off.source.describe([rowOf({}, 'paused')], viewerOf(reader));
-    expect(held.get('12')).toEqual({ label: 'Dune', byline: 'Frank Herbert', url: '/settings/fork', image: null });
+    expect(held.get('12')).toEqual({ label: 'Dune', byline: 'Frank Herbert', url: '/settings/fork/edition-sync', image: null });
     expect(off.repo.isServerEnabled).not.toHaveBeenCalled();
 
     const on = makeSource({ serverEnabled: true });

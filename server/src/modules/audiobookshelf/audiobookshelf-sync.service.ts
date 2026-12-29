@@ -14,12 +14,12 @@ import { UserBookStatusService } from '../user-book-status/user-book-status.serv
 import { AudiobookshelfApiError, AudiobookshelfClientService, type AbsMediaProgress } from './audiobookshelf-client.service';
 import { AudiobookshelfMatchService } from './audiobookshelf-match.service';
 import { precedesUndoneRead } from './audiobookshelf-read-undo.participant';
-import { AudiobookshelfRepository, type AbsFirstReadGate } from './audiobookshelf.repository';
+import { AudiobookshelfRepository, type AbsBookAccessScope, type AbsFirstReadGate } from './audiobookshelf.repository';
 import { AudiobookshelfProgressPushService, isWithinAbsDurationTolerance } from './audiobookshelf-progress-push.service';
 import { AudiobookshelfSessionsService } from './audiobookshelf-sessions.service';
 import { AudiobookshelfSyncCoordinatorService } from './audiobookshelf-sync-coordinator.service';
-import { buildBookAccessScope, describeError, isAbsSyncConfigured, resolveUserTimeZone } from './audiobookshelf-user.utils';
-import type { AudiobookshelfBookState } from './schema/audiobookshelf.schema';
+import { bookSelection, buildBookAccessScope, describeError, isAbsConnected, resolveUserTimeZone } from './audiobookshelf-user.utils';
+import type { AudiobookshelfBookState, AudiobookshelfUserSetting } from './schema/audiobookshelf.schema';
 
 export interface AudiobookshelfSyncOptions {
   // Re-apply every linked book even when ABS has not advanced past the last-synced watermark. Used
@@ -39,6 +39,8 @@ export interface AudiobookshelfSyncOptions {
   // in-progress books (position still runs every 30s hot tick). Only ingests when a book is actually
   // in progress this run; never runs the deep scan.
   warmSessions?: boolean;
+  // Cover every matched book this once, for an account that otherwise syncs only the chosen ones.
+  allBooks?: boolean;
 }
 
 // Bounds the per-process duration-warning dedupe map (see `logDurationWarning`) across many users;
@@ -48,6 +50,9 @@ const DURATION_WARNING_SIGNATURE_CAP = 10_000;
 // A position push holds the user's lock for about a second (one GET, one PATCH); a sync waits this
 // long for it rather than failing with a conflict.
 export const AUDIOBOOKSHELF_SYNC_PUSH_WAIT_MS = 10_000;
+
+// Books one scheduled run catches up on, each with its own session requests; the rest follow in the next run.
+const CATCH_UP_BOOKS_PER_RUN = 20;
 
 // Upgrade-only ranking. A sync may promote a book toward completion but never move it backward.
 // `abandoned` is terminal: in-progress ABS state never resurrects it, but `isFinished` still promotes to `read`.
@@ -105,6 +110,12 @@ export interface AudiobookshelfActiveSync {
   startedAt: Date;
 }
 
+interface AppliedBooks {
+  // Books whose BookOrbit position is waiting to be sent.
+  pushPendingBookIds: Set<number>;
+  failedItemIds: Set<string>;
+}
+
 interface AbsDueBook {
   mp: AbsMediaProgress;
   state: AudiobookshelfBookState;
@@ -123,6 +134,30 @@ interface AbsSyncPreload {
   audioFilesByBookId: Map<number, { id: number; format: string | null; durationSeconds: number | null }[]>;
   audioProgressByBookId: Awaited<ReturnType<AudiobookshelfRepository['findAudioProgressForBooks']>>;
   firstReadGateByBookId: Map<number, AbsFirstReadGate>;
+}
+
+function newSyncResult(): AudiobookshelfSyncResult {
+  return { matched: 0, statusApplied: 0, positionApplied: 0, sessionsApplied: 0, skipped: 0, failed: 0 };
+}
+
+/** The phases a book still owes for an Audiobookshelf update, or null when it owes none. */
+function resolveDueBook(
+  settings: AudiobookshelfUserSetting,
+  mp: AbsMediaProgress,
+  state: AudiobookshelfBookState,
+  bookId: number,
+  force: boolean,
+): AbsDueBook | null {
+  // Split per-phase watermarks: a skipped or disabled position phase must not consume the ABS
+  // update a later position retry needs, and a status-only advance must not skip position.
+  const statusDue = settings.syncStatus && (force || state.lastSyncedAbsUpdate == null || mp.lastUpdate > state.lastSyncedAbsUpdate);
+  // Use only the position watermark: a null means position was never synced (e.g. matched before
+  // its audio files were scanned, so the position phase skipped), and it must keep retrying until
+  // it lands. Accepted cost: a legacy row that synced position under the pre-split single-watermark
+  // scheme re-syncs position once (idempotent, harmless).
+  const positionWatermark = state.lastSyncedPositionAbsUpdate;
+  const positionDue = settings.syncPosition && (force || positionWatermark == null || mp.lastUpdate > positionWatermark);
+  return statusDue || positionDue ? { mp, state, bookId, statusDue, positionDue } : null;
 }
 
 type PositionApplyReason = 'applied' | 'no_audio_files' | 'invalid_duration' | 'duration_mismatch' | 'local_newer' | 'no_position' | 'write_race';
@@ -174,10 +209,11 @@ export class AudiobookshelfSyncService {
   }
 
   async sync(user: RequestUser, options: AudiobookshelfSyncOptions = {}): Promise<AudiobookshelfSyncResult> {
-    const settings = await this.repo.findSettings(user.id);
-    if (!settings || !isAbsSyncConfigured(settings)) {
+    const saved = await this.repo.findSettings(user.id);
+    if (!saved || !isAbsConnected(saved)) {
       throw new BadRequestException('Audiobookshelf sync is not configured');
     }
+    const settings: AudiobookshelfUserSetting = options.allBooks ? { ...saved, enabled: true } : saved;
 
     if (!(await this.coordinator.acquireSync(user.id, AUDIOBOOKSHELF_SYNC_PUSH_WAIT_MS))) {
       throw new ConflictException('An Audiobookshelf sync is already running');
@@ -201,7 +237,7 @@ export class AudiobookshelfSyncService {
       );
     }
 
-    const result: AudiobookshelfSyncResult = { matched: 0, statusApplied: 0, positionApplied: 0, sessionsApplied: 0, skipped: 0, failed: 0 };
+    const result = newSyncResult();
     try {
       // Full inventory MATCH (no prune), run only on a fresh connection or an explicit rescan. When
       // skipped, the frequent poll applies progress against already-persisted book state instead of
@@ -218,18 +254,19 @@ export class AudiobookshelfSyncService {
         await this.repo.updateSettings(user.id, { initialReconcileCompletedAt: new Date() });
       }
 
-      const me = await this.client.getMe(user.id, settings.serverUrl, settings.apiToken);
+      // With no book chosen there is nothing to ask Audiobookshelf for, least of all years of sessions.
+      const nothingChosen = !settings.enabled && (await this.repo.countSelectedBooks(user.id)) === 0;
+      const mediaProgress = nothingChosen ? [] : (await this.client.getMe(user.id, settings.serverUrl, settings.apiToken)).mediaProgress;
       // Unlinked items need no pre-filter: findSyncableBookStatesByAbsItemIds already scopes to
       // linked, non-excluded, in-scope rows, so anything it omits is skipped in the loop below.
       // The hot tier narrows to books currently in progress ("Continue Listening") - not finished and
       // partway through - so a fast cadence stays cheap and never re-touches settled books.
-      const progresses = me.mediaProgress.filter(
+      const progresses = mediaProgress.filter(
         (mp) => mp.libraryItemId && !mp.episodeId && (!options.hotInProgressOnly || (!mp.isFinished && mp.progress > 0 && mp.progress < 1)),
       );
 
       const progressItemIds = progresses.map((mp) => mp.libraryItemId!);
-      const scope = await buildBookAccessScope(user, this.libraryService);
-      const timeZone = resolveUserTimeZone(user);
+      const scope = { ...(await buildBookAccessScope(user, this.libraryService)), selection: bookSelection(settings) };
       const states = progressItemIds.length
         ? await this.repo.findSyncableBookStatesByAbsItemIds(user.id, scope, progressItemIds, settings.excludedLibraryIds ?? [])
         : [];
@@ -242,63 +279,16 @@ export class AudiobookshelfSyncService {
           result.skipped++;
           continue;
         }
-        // Split per-phase watermarks: a skipped or disabled position phase must not consume the ABS
-        // update a later position retry needs, and a status-only advance must not skip position.
-        const statusDue = settings.syncStatus && (options.force || state.lastSyncedAbsUpdate == null || mp.lastUpdate > state.lastSyncedAbsUpdate);
-        // Use only the position watermark: a null means position was never synced (e.g. matched before
-        // its audio files were scanned, so the position phase skipped), and it must keep retrying until
-        // it lands. Accepted cost: a legacy row that synced position under the pre-split single-watermark
-        // scheme re-syncs position once (idempotent, harmless).
-        const positionWatermark = state.lastSyncedPositionAbsUpdate;
-        const positionDue = settings.syncPosition && (options.force || positionWatermark == null || mp.lastUpdate > positionWatermark);
-        if (!statusDue && !positionDue) {
-          result.skipped++;
-          continue;
-        }
-        dueBooks.push({ mp, state, bookId: state.bookId, statusDue, positionDue });
+        const due = resolveDueBook(settings, mp, state, state.bookId, options.force === true);
+        if (due) dueBooks.push(due);
+        else result.skipped++;
       }
 
-      const preload = await this.preloadForDueBooks(user.id, dueBooks);
-      const pushPendingBookIds = new Set<number>();
-
-      for (const { mp, state, bookId, statusDue, positionDue } of dueBooks) {
-        try {
-          const undoneAt = await this.repo.findReadUndoneAt(user.id, state.absLibraryItemId);
-          const undone = precedesUndoneRead(mp, undoneAt);
-          const outcome = await this.applyProgressToBook(
-            user,
-            bookId,
-            mp,
-            timeZone,
-            { status: statusDue && !undone, position: positionDue && !(undone && mp.isFinished), undoneAt: undoneAt ?? undefined },
-            state.lastSyncedProgressAt,
-            settings.pushPosition,
-            preload,
-          );
-          if (outcome.statusApplied) result.statusApplied++;
-          if (outcome.positionApplied) result.positionApplied++;
-          await this.repo.updateBookState(user.id, state.absLibraryItemId, {
-            lastSyncedAt: new Date(),
-            syncError: null,
-            ...(statusDue ? { lastSyncedAbsUpdate: mp.lastUpdate } : {}),
-            ...(outcome.positionWatermarkAdvanced
-              ? { lastSyncedPositionAbsUpdate: mp.lastUpdate, lastSyncedProgressAt: outcome.positionProgressAt }
-              : {}),
-            ...(outcome.positionPushPending ? { pushPendingAt: new Date() } : {}),
-          });
-          if (outcome.positionPushPending) pushPendingBookIds.add(bookId);
-        } catch (err) {
-          result.failed++;
-          const { errorClass, error } = describeError(err);
-          this.logger.warn(
-            `[abs.sync] [fail] userId=${user.id} bookId=${state.bookId} absItemId="${sanitizeLogValue(state.absLibraryItemId)}" errorClass=${errorClass} error="${error}" - book sync failed`,
-          );
-          await this.repo.updateBookState(user.id, state.absLibraryItemId, { syncError: error });
-        }
-      }
+      const { pushPendingBookIds, failedItemIds } = await this.applyDueBooks(user, settings, dueBooks, result);
 
       if (!options.hotInProgressOnly) {
-        await this.progressPush.sweepPending(user.id);
+        if (!nothingChosen) await this.catchUpBooks(user, settings, scope, failedItemIds, result);
+        await this.progressPush.sweepPending(user.id, bookSelection(settings));
       } else {
         // The hot tier does not sweep; hand the rows it marked to the debounced push so they go out
         // once this run releases the lock, not 15 minutes later.
@@ -311,13 +301,13 @@ export class AudiobookshelfSyncService {
       // The warm path never runs the deep scan - deep stays tied to the full path's `deepSessions`.
       const warmSessionsDue = options.warmSessions === true && progresses.length > 0;
       let sessionsError: string | null = null;
-      if (settings.syncSessions && (!options.hotInProgressOnly || warmSessionsDue)) {
+      if (settings.syncSessions && !nothingChosen && (!options.hotInProgressOnly || warmSessionsDue)) {
         try {
           const sessions =
             options.deepSessions && !options.hotInProgressOnly
-              ? await this.sessionsService.deepReconciliationScan(user, settings)
+              ? await this.sessionsService.deepReconciliationScan(user, settings, { standalone: options.allBooks === true })
               : await this.sessionsService.syncSessions(user, settings, { quiet });
-          result.sessionsApplied = sessions.inserted + sessions.updated;
+          result.sessionsApplied += sessions.inserted + sessions.updated;
         } catch (err) {
           // Isolate session-ingest failures: status/position work is already committed, so record the
           // error and still report those counts rather than failing the whole run.
@@ -329,7 +319,13 @@ export class AudiobookshelfSyncService {
         }
       }
 
-      await this.repo.updateSettings(user.id, { lastSyncedAt: new Date(), lastSyncError: sessionsError, ...lastRun(sessionsError) });
+      await this.repo.updateSettings(user.id, {
+        lastSyncedAt: new Date(),
+        lastSyncError: sessionsError,
+        // Only an answer from Audiobookshelf shows the token works, and a run with nothing chosen may not have asked.
+        ...(settings.tokenRejectedAt && (reconcile || !nothingChosen) ? { tokenRejectedAt: null } : {}),
+        ...lastRun(sessionsError),
+      });
       const changed = result.statusApplied + result.positionApplied + result.sessionsApplied + result.failed > 0 || sessionsError != null;
       if (!quiet || changed) {
         this.logger.log(
@@ -339,13 +335,14 @@ export class AudiobookshelfSyncService {
       return result;
     } catch (err) {
       const { errorClass, error } = describeError(err);
-      // A rejected token never recovers on its own; without this the scheduler retries it forever.
+      // A rejected token never recovers on its own; without this the scheduler retries it forever. The
+      // rest of the setup stays as the user left it.
       const tokenRejected = err instanceof AudiobookshelfApiError && (err.status === 401 || err.status === 403);
       this.logger.error(
-        `[abs.sync] [fail] userId=${user.id} durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${error}" tokenRejected=${tokenRejected} - sync failed${tokenRejected ? ', sync disabled' : ''}`,
+        `[abs.sync] [fail] userId=${user.id} durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${error}" tokenRejected=${tokenRejected} - sync failed${tokenRejected ? ', automatic sync waits for a new token' : ''}`,
       );
       await this.repo
-        .updateSettings(user.id, { ...(tokenRejected ? { enabled: false } : {}), lastSyncError: error, ...lastRun(error) })
+        .updateSettings(user.id, { ...(tokenRejected ? { tokenRejectedAt: new Date() } : {}), lastSyncError: error, ...lastRun(error) })
         .catch(() => undefined);
       throw err;
     } finally {
@@ -353,6 +350,173 @@ export class AudiobookshelfSyncService {
       this.activeRuns.delete(user.id);
       if (!quiet) this.jobChanges?.notify({ type: 'audiobookshelf-sync', ownerId: user.id, state: true });
     }
+  }
+
+  /**
+   * Syncs one matched book because the user asked for it, whether or not its switch is on: status,
+   * position in both directions by the usual newest-wins rules, and all of its sessions. The account's
+   * own last-sync time and watermarks are left alone. A part that fails is recorded as the book's sync
+   * error and tried again by the next scheduled run if the book syncs by itself.
+   */
+  async syncBook(
+    user: RequestUser,
+    settings: AudiobookshelfUserSetting,
+    state: AudiobookshelfBookState & { bookId: number },
+  ): Promise<AudiobookshelfSyncResult> {
+    if (!(await this.coordinator.acquireSync(user.id, AUDIOBOOKSHELF_SYNC_PUSH_WAIT_MS))) {
+      throw new ConflictException('An Audiobookshelf sync is already running');
+    }
+    const startedAt = Date.now();
+    const itemId = state.absLibraryItemId;
+    const logIds = `userId=${user.id} bookId=${state.bookId} absItemId="${sanitizeLogValue(itemId)}"`;
+    this.logger.log(`[abs.sync_book] [start] ${logIds} - book sync started`);
+    const result = newSyncResult();
+    try {
+      const mp = await this.client.getMediaProgress(user.id, settings.serverUrl, settings.apiToken, itemId);
+      // Audiobookshelf accepted the token, so automatic sync may go on.
+      if (settings.tokenRejectedAt) await this.repo.updateSettings(user.id, { tokenRejectedAt: null, lastSyncError: null });
+      const due = mp && resolveDueBook(settings, mp, state, state.bookId, false);
+      if (due) await this.applyDueBooks(user, settings, [due], result);
+      let problem: string | null = null;
+      if (settings.pushPosition) {
+        const { outcome } = await this.progressPush.pushBook(user.id, itemId);
+        if (outcome === 'failed' || outcome === 'unreachable') problem = 'The position could not be sent to Audiobookshelf';
+      }
+      if (settings.syncSessions) {
+        try {
+          result.sessionsApplied = await this.ingestBookSessions(user, settings, state.bookId, itemId);
+        } catch (err) {
+          const { errorClass, error } = describeError(err);
+          problem = error;
+          this.logger.warn(
+            `[abs.sync_book] [fail] ${logIds} durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${error}" - book session ingest failed`,
+          );
+        }
+      }
+      // A failed status or position already left its own error on the row.
+      if (result.failed > 0) await this.repo.updateBookState(user.id, itemId, { catchUpPending: true });
+      else await this.repo.updateBookState(user.id, itemId, { lastSyncedAt: new Date(), syncError: problem, catchUpPending: problem !== null });
+      this.logger.log(
+        `[abs.sync_book] [end] ${logIds} durationMs=${Date.now() - startedAt} statusApplied=${result.statusApplied} positionApplied=${result.positionApplied} sessionsApplied=${result.sessionsApplied} failed=${result.failed} - book sync completed`,
+      );
+      return result;
+    } catch (err) {
+      const { errorClass, error } = describeError(err);
+      this.logger.warn(
+        `[abs.sync_book] [fail] ${logIds} durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${error}" - book sync failed`,
+      );
+      // Only a 401 is about the token here; a 403 can mean this one item is off limits.
+      if (err instanceof AudiobookshelfApiError && err.status === 401) {
+        await this.repo.updateSettings(user.id, { tokenRejectedAt: new Date(), lastSyncError: error });
+      }
+      throw err;
+    } finally {
+      this.coordinator.endSync(user.id);
+    }
+  }
+
+  /**
+   * Finishes books whose first sync did not run or failed. This run has just applied their status and
+   * position from Audiobookshelf; what no run goes back for is their older sessions and a position that
+   * changed before they were turned on, which the push sweep after this sends.
+   */
+  private async catchUpBooks(
+    user: RequestUser,
+    settings: AudiobookshelfUserSetting,
+    scope: AbsBookAccessScope,
+    failedItemIds: Set<string>,
+    result: AudiobookshelfSyncResult,
+  ): Promise<void> {
+    const books = await this.repo.findCatchUpBooks(user.id, scope, settings.excludedLibraryIds ?? [], CATCH_UP_BOOKS_PER_RUN);
+    for (const { absLibraryItemId, bookId } of books) {
+      if (bookId === null || failedItemIds.has(absLibraryItemId)) continue;
+      const startedAt = Date.now();
+      try {
+        if (settings.syncSessions) result.sessionsApplied += await this.ingestBookSessions(user, settings, bookId, absLibraryItemId);
+        if (settings.pushPosition) await this.repo.markPositionPushPending(user.id, absLibraryItemId);
+        await this.repo.updateBookState(user.id, absLibraryItemId, { catchUpPending: false, syncError: null });
+      } catch (err) {
+        const { errorClass, error } = describeError(err);
+        this.logger.warn(
+          `[abs.catch_up] [fail] userId=${user.id} bookId=${bookId} absItemId="${sanitizeLogValue(absLibraryItemId)}" durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${error}" - book catch-up failed`,
+        );
+        await this.repo.updateBookState(user.id, absLibraryItemId, { syncError: error });
+        // The next book would meet the same dead server or refused token.
+        if (err instanceof AudiobookshelfApiError && (err.code !== 'http' || err.status === 401)) return;
+      }
+    }
+  }
+
+  /** How many of one book's sessions were new or changed. */
+  private async ingestBookSessions(
+    user: RequestUser,
+    settings: AudiobookshelfUserSetting,
+    bookId: number,
+    absLibraryItemId: string,
+  ): Promise<number> {
+    try {
+      const { inserted, updated } = await this.sessionsService.syncBookSessions(user, settings, absLibraryItemId);
+      return inserted + updated;
+    } catch (err) {
+      if (!(err instanceof AudiobookshelfApiError) || err.status !== 404) throw err;
+      // An Audiobookshelf without the per-item route, or an item that is gone: asking again changes nothing.
+      this.logger.debug(
+        `[abs.sync_book] userId=${user.id} bookId=${bookId} absItemId="${sanitizeLogValue(absLibraryItemId)}" - Audiobookshelf has no session list for this book`,
+      );
+      return 0;
+    }
+  }
+
+  /** Applies each due book on its own, so one failure never stops the rest. */
+  private async applyDueBooks(
+    user: RequestUser,
+    settings: AudiobookshelfUserSetting,
+    dueBooks: AbsDueBook[],
+    result: AudiobookshelfSyncResult,
+  ): Promise<AppliedBooks> {
+    const startedAt = Date.now();
+    const timeZone = resolveUserTimeZone(user);
+    const preload = await this.preloadForDueBooks(user.id, dueBooks);
+    const pushPendingBookIds = new Set<number>();
+    const failedItemIds = new Set<string>();
+
+    for (const { mp, state, bookId, statusDue, positionDue } of dueBooks) {
+      try {
+        const undoneAt = await this.repo.findReadUndoneAt(user.id, state.absLibraryItemId);
+        const undone = precedesUndoneRead(mp, undoneAt);
+        const outcome = await this.applyProgressToBook(
+          user,
+          bookId,
+          mp,
+          timeZone,
+          { status: statusDue && !undone, position: positionDue && !(undone && mp.isFinished), undoneAt: undoneAt ?? undefined },
+          state.lastSyncedProgressAt,
+          settings.pushPosition,
+          preload,
+        );
+        if (outcome.statusApplied) result.statusApplied++;
+        if (outcome.positionApplied) result.positionApplied++;
+        await this.repo.updateBookState(user.id, state.absLibraryItemId, {
+          lastSyncedAt: new Date(),
+          syncError: null,
+          ...(statusDue ? { lastSyncedAbsUpdate: mp.lastUpdate } : {}),
+          ...(outcome.positionWatermarkAdvanced
+            ? { lastSyncedPositionAbsUpdate: mp.lastUpdate, lastSyncedProgressAt: outcome.positionProgressAt }
+            : {}),
+          ...(outcome.positionPushPending ? { pushPendingAt: new Date() } : {}),
+        });
+        if (outcome.positionPushPending) pushPendingBookIds.add(bookId);
+      } catch (err) {
+        result.failed++;
+        failedItemIds.add(state.absLibraryItemId);
+        const { errorClass, error } = describeError(err);
+        this.logger.warn(
+          `[abs.sync] [fail] userId=${user.id} bookId=${state.bookId} absItemId="${sanitizeLogValue(state.absLibraryItemId)}" durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${error}" - book sync failed`,
+        );
+        await this.repo.updateBookState(user.id, state.absLibraryItemId, { syncError: error });
+      }
+    }
+    return { pushPendingBookIds, failedItemIds };
   }
 
   /**
@@ -533,14 +697,14 @@ export class AudiobookshelfSyncService {
         return { applied: false, watermarkAdvanced: true, pushPending: pushPosition, progressAt: syncedProgressAt, reason: 'local_newer' };
       }
       if (syncedProgressAt == null) {
-        // No shared baseline yet. With push on, newest activity wins like every later run, and a
-        // winning local row stays unsynced and pending until the push lands it on ABS. Without push,
-        // keep the first-sync percentage comparison.
+        // No shared baseline yet. Newest activity wins like every later run; with push on, a winning
+        // local row stays unsynced and pending until the push lands it on ABS. Without push, a local row
+        // that is older but further along is kept too.
         if (pushPosition && local.capturedAt.getTime() > mp.lastUpdate) {
           this.logger.debug(`[abs.sync] userId=${userId} bookId=${bookId} - position skipped: local progress is newer, push pending`);
           return { applied: false, watermarkAdvanced: false, pushPending: true, progressAt: null, reason: 'local_newer' };
         }
-        if (!pushPosition && (local.percentage ?? 0) > mp.progress * 100) {
+        if (!pushPosition && (local.capturedAt.getTime() > mp.lastUpdate || (local.percentage ?? 0) > mp.progress * 100)) {
           this.logger.debug(`[abs.sync] userId=${userId} bookId=${bookId} - position skipped: local progress is newer`);
           return { applied: false, watermarkAdvanced: true, pushPending: false, progressAt: local.updatedAt, reason: 'local_newer' };
         }

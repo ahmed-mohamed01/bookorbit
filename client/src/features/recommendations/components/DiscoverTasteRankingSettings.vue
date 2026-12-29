@@ -1,29 +1,26 @@
 <script setup lang="ts">
+// Fork: Settings › Fork settings › Discovery, the ranking by taste. Admin only.
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { toast } from 'vue-sonner'
-import { Permission, type AiConnection, type AiModelList, type DiscoverTasteRanking } from '@bookorbit/types'
+import type { AiConnection, AiModelList, DiscoverTasteRanking } from '@bookorbit/types'
 import { Button } from '@/components/ui/button'
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { listConnections, listModels } from '@/features/ai/api/ai.api'
-import { usePermissions } from '@/features/auth/composables/usePermissions'
 import SettingsField from '@/features/settings/components/SettingsField.vue'
-import SettingsToggleField from '@/features/settings/components/SettingsToggleField.vue'
-import { fetchTasteRanking, saveTasteRanking } from '../api/tastes'
+import SettingsLoadState from '@/features/settings/fork/SettingsLoadState.vue'
+import SettingsStrip from '@/features/settings/fork/SettingsStrip.vue'
 
 const MAX_MODEL_LENGTH = 200
+defineProps<{ loadFailed: boolean; saving: boolean }>()
+const emit = defineEmits<{ retry: [] }>()
+/** Null until the stored settings are there. */
+const draft = defineModel<DiscoverTasteRanking | null>({ required: true })
 const { t } = useI18n()
-const { hasPermission } = usePermissions()
-// Checked here too, as a page may mount this by itself.
-const allowed = computed(() => hasPermission(Permission.ManageAppSettings))
-const saved = shallowRef<DiscoverTasteRanking | null>(null)
-const draft = ref<DiscoverTasteRanking | null>(null)
 const connections = shallowRef<AiConnection[]>([])
 const models = shallowRef<AiModelList | null>(null)
-const loadFailed = ref(false)
 const connectionsFailed = ref(false)
 const modelsFailed = ref(false)
 const modelAttempt = ref(0)
-const busy = ref(false)
 
 const connectionId = computed(() => draft.value?.connectionId ?? null)
 const model = computed(() => draft.value?.model?.trim() || null)
@@ -33,15 +30,6 @@ const blocked = computed(() => !complete.value && !draft.value?.enabled)
 const incomplete = computed(() => (connectionId.value !== null) !== (model.value !== null))
 /** With one of the two chosen, the model field says what is missing. */
 const unchosen = computed(() => blocked.value || (!complete.value && !incomplete.value))
-const dirty = computed(
-  () => draft.value?.enabled !== saved.value?.enabled || connectionId.value !== saved.value?.connectionId || model.value !== saved.value?.model,
-)
-const canSave = computed(() => dirty.value && !busy.value && !incomplete.value && (!draft.value?.enabled || complete.value))
-
-function keep(settings: DiscoverTasteRanking) {
-  saved.value = settings
-  draft.value = { ...settings }
-}
 
 async function loadConnections() {
   connectionsFailed.value = false
@@ -52,13 +40,8 @@ async function loadConnections() {
   }
 }
 
-async function load() {
-  loadFailed.value = false
-  try {
-    keep(await fetchTasteRanking())
-  } catch {
-    loadFailed.value = true
-  }
+function retry() {
+  emit('retry')
 }
 
 function handleConnectionChange() {
@@ -85,50 +68,34 @@ watch([connectionId, modelAttempt], async ([id], _, onCleanup) => {
   }
 })
 
-async function save() {
-  if (!draft.value || !canSave.value) return
-  busy.value = true
-  try {
-    keep(await saveTasteRanking({ ...draft.value, model: model.value }))
-    toast.success(t('discoverAi.toast.saved'))
-  } catch {
-    toast.error(t('discoverAi.toast.saveFailed'))
-  } finally {
-    busy.value = false
-  }
-}
-
-onMounted(() => {
-  if (!allowed.value) return
-  void load()
-  void loadConnections()
-})
+onMounted(() => void loadConnections())
 </script>
 
 <template>
-  <section v-if="allowed" class="space-y-3" aria-labelledby="fork-discovery">
-    <h3 id="fork-discovery" class="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
-      {{ t('discoverAi.taste.heading') }}
-    </h3>
-    <div v-if="loadFailed" class="flex flex-wrap items-center gap-3" role="alert">
-      <p class="text-sm text-destructive">{{ t('discoverAi.loadFailed') }}</p>
-      <Button size="sm" variant="outline" type="button" @click="load">{{ t('common.retry') }}</Button>
-    </div>
-    <form v-else-if="draft" class="rounded-lg border border-border bg-card shadow-xs" @submit.prevent="save">
-      <fieldset class="space-y-4 p-4" :disabled="busy">
-        <p class="text-sm text-muted-foreground">{{ t('discoverAi.taste.help') }}</p>
-        <SettingsToggleField
-          v-model="draft.enabled"
-          input-id="discover-taste-ranking"
-          :label="t('discoverAi.taste.enabled')"
-          :brief="unchosen ? t('discoverAi.taste.chooseFirst') : undefined"
-          :disabled="busy || blocked"
-        />
+  <section aria-labelledby="discover-taste-title">
+    <SettingsStrip title-id="discover-taste-title" :title="t('discoverAi.taste.heading')">
+      <ToggleSwitch
+        v-if="draft"
+        id="discover-taste-ranking"
+        v-model="draft.enabled"
+        :disabled="saving || blocked"
+        :aria-describedby="unchosen ? 'discover-taste-reason discover-taste-help' : 'discover-taste-help'"
+      />
+    </SettingsStrip>
+    <template v-if="draft">
+      <div class="px-4 py-4 md:px-6">
+        <label for="discover-taste-ranking" class="settings-label">{{ t('discoverAi.taste.enabled') }}</label>
+        <p id="discover-taste-help" class="settings-hint settings-prose">{{ t('discoverAi.taste.help') }}</p>
+        <p v-if="unchosen" id="discover-taste-reason" class="settings-prose mt-2 text-xs text-foreground">
+          {{ t('discoverAi.taste.chooseFirst') }}
+        </p>
+      </div>
+      <div class="space-y-4 border-t border-border px-4 py-4 md:px-6">
         <div v-if="connectionsFailed" class="flex flex-wrap items-center gap-3" role="alert">
           <p class="text-sm text-destructive">{{ t('settings.admin.ai.connections.loadFailed') }}</p>
           <Button size="sm" variant="outline" type="button" @click="loadConnections">{{ t('common.retry') }}</Button>
         </div>
-        <div class="grid gap-4 sm:grid-cols-2">
+        <div class="grid gap-4 @min-[36rem]:grid-cols-2">
           <SettingsField input-id="discover-taste-connection" :label="t('settings.admin.ai.models.provider')">
             <select id="discover-taste-connection" v-model="draft.connectionId" class="settings-control" @change="handleConnectionChange">
               <option :value="null">{{ t('settings.admin.ai.models.none') }}</option>
@@ -167,10 +134,10 @@ onMounted(() => {
             </datalist>
           </SettingsField>
         </div>
-      </fieldset>
-      <div class="flex justify-end border-t border-border px-4 py-3">
-        <Button size="sm" type="submit" :disabled="!canSave">{{ t('common.save') }}</Button>
       </div>
-    </form>
+    </template>
+    <div v-else class="px-4 py-4 md:px-6">
+      <SettingsLoadState :error="loadFailed ? t('discoverAi.loadFailed') : null" @retry="retry" />
+    </div>
   </section>
 </template>

@@ -10,6 +10,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { useRouter, type LocationQueryRaw } from 'vue-router'
 import { fetchDiscoverBrowse, fetchDiscoverSettings, saveDiscoverSettings } from '../api/discover'
 import { refreshVisibleAnswer } from '../lib/discover-books'
+import { listFilter } from '../lib/discover-rows'
 import type { DiscoverSession } from './discover-session'
 import { useDiscoverRoute } from './useDiscoverRoute'
 
@@ -52,6 +53,14 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
     const value = route.query.sort
     return value === 'oldest' || value === 'source' ? value : 'newest'
   })
+  // For you, and the web and book club lists, are not part of the headers this narrows.
+  const narrowed = computed(() => {
+    if (!feedOnly || route.name !== 'recommendations' || route.query.view !== 'lists') return {}
+    const { group, award } = listFilter(route.query)
+    if (group === 'awards') return { group, award: award ?? undefined }
+    return group === 'readers' || group === 'critics' ? { group } : {}
+  })
+  const narrowedKey = computed(() => JSON.stringify(narrowed.value))
   const routeQuery = computed(() =>
     (!feedOnly || (route.name === 'recommendations' && route.query.view === 'lists')) && typeof route.query.q === 'string'
       ? normalizeQuery(route.query.q)
@@ -59,13 +68,14 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
   )
   const library = computed(() => positiveInteger(route.query.library, MAX_LIBRARY_ID))
   const q = ref(routeQuery.value)
-  const browseKey = (currentPage: number) => JSON.stringify([currentPage, sort.value, routeQuery.value, library.value])
+  const browseKey = (currentPage: number) => JSON.stringify([currentPage, sort.value, routeQuery.value, library.value, narrowedKey.value])
   const saved = account?.value ? lastVisit.get(account.value) : undefined
   const cached = saved?.routeKey === browseKey(page.value) ? saved.response : null
   let shownRouteKey = cached ? saved?.routeKey : undefined
   const response = shallowRef<DiscoverBrowseResponse | null>(cached)
   const shownKey = ref(cached ? JSON.stringify([shownRouteKey, settingsKey(cached.settings)]) : undefined)
   const shownQuery = ref(cached ? routeQuery.value : '')
+  const shownNarrowing = ref(cached ? narrowedKey.value : '')
   const settings = shallowRef<DiscoverBrowseSettings | null>(cached?.settings ?? null)
   const reload = ref(0)
   let replaceOnRefresh = false
@@ -177,6 +187,7 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
         shownRouteKey = undefined
         shownKey.value = undefined
         shownQuery.value = ''
+        shownNarrowing.value = ''
         saveError.value = false
         fetchError.value = false
       },
@@ -202,10 +213,10 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
   )
 
   watch(
-    [page, sort, routeQuery, library, saving, reload, () => account?.value, canBrowse],
+    [page, sort, routeQuery, library, saving, reload, () => account?.value, canBrowse, narrowedKey],
     async (
-      [page, sort, q, library, saving, reload, owner, enabled],
-      [previousPage, previousSort, previousQuery, previousLibrary, wasSaving, previousReload, previousOwner],
+      [page, sort, q, library, saving, reload, owner, enabled, narrowing],
+      [previousPage, previousSort, previousQuery, previousLibrary, wasSaving, previousReload, previousOwner, , previousNarrowing],
       onCleanup,
     ) => {
       if (!enabled || saving || (account && !owner)) {
@@ -220,6 +231,7 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
         library === previousLibrary &&
         reload === previousReload &&
         owner === previousOwner &&
+        narrowing === previousNarrowing &&
         !wasSaving
       ) {
         fetching.value = false
@@ -236,7 +248,7 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
       fetching.value = true
       fetchError.value = false
       try {
-        const answer = await fetchDiscoverBrowse({ page, sort, q, library, fullPersonal: feedOnly })
+        const answer = await fetchDiscoverBrowse({ page, sort, q, library, fullPersonal: feedOnly, byYear: feedOnly, ...narrowed.value })
         if (!current) return
         const routeKey = browseKey(answer.page)
         const key = JSON.stringify([routeKey, settingsKey(answer.settings)])
@@ -260,6 +272,7 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
         shownRouteKey = routeKey
         shownKey.value = key
         shownQuery.value = q
+        shownNarrowing.value = narrowing
         response.value = next
         settings.value = answer.settings
         saveError.value = false
@@ -315,7 +328,11 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
     catalogueReady: computed(
       () =>
         !!response.value &&
-        (showsCurrentSelection(response.value) || (!fetching.value && response.value.page === page.value && shownQuery.value === routeQuery.value)),
+        (showsCurrentSelection(response.value) ||
+          (!fetching.value &&
+            response.value.page === page.value &&
+            shownQuery.value === routeQuery.value &&
+            shownNarrowing.value === narrowedKey.value)),
     ),
     page,
     library,

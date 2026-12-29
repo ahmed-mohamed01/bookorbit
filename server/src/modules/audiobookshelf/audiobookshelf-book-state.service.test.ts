@@ -29,6 +29,7 @@ const mockBookService = {
 
 const mockSyncService = {
   pullPositionNow: vi.fn(),
+  syncBook: vi.fn(),
 };
 
 const mockProgressPush = {
@@ -83,6 +84,7 @@ function makeView(overrides: Partial<AbsBookStateView> = {}): AbsBookStateView {
     needsReview: false,
     matchError: null,
     syncExcluded: false,
+    syncIncluded: false,
     syncError: null,
     lastSyncedAt: new Date('2026-01-02T03:04:05.000Z'),
     ...overrides,
@@ -106,7 +108,7 @@ describe('AudiobookshelfBookStateService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockLibraryService.findAccessibleLibraryIds.mockResolvedValue([1, 2]);
-    mockRepo.findSettings.mockResolvedValue({ excludedLibraryIds: [] });
+    mockRepo.findSettings.mockResolvedValue({ enabled: true, excludedLibraryIds: [] });
   });
 
   describe('list', () => {
@@ -138,6 +140,7 @@ describe('AudiobookshelfBookStateService', () => {
             needsReview: false,
             matchError: null,
             syncExcluded: false,
+            syncOn: true,
             syncError: null,
             lastSyncedAt: '2026-01-02T03:04:05.000Z',
           },
@@ -233,7 +236,12 @@ describe('AudiobookshelfBookStateService', () => {
 
       const result = await makeService().confirm(baseUser, 'abs-1');
 
-      expect(mockRepo.updateBookState).toHaveBeenCalledWith(7, 'abs-1', { needsReview: false, matchError: null, manualUnlinked: false });
+      expect(mockRepo.updateBookState).toHaveBeenCalledWith(7, 'abs-1', {
+        needsReview: false,
+        matchError: null,
+        manualUnlinked: false,
+        catchUpPending: true,
+      });
       expect(result.needsReview).toBe(false);
     });
 
@@ -279,6 +287,24 @@ describe('AudiobookshelfBookStateService', () => {
         }),
       );
       expect(result.bookId).toBe(99);
+    });
+
+    const syncMarks = { lastSyncedAbsUpdate: null, lastSyncedPositionAbsUpdate: null, lastSyncedProgressAt: null, pushPendingAt: null };
+
+    it.each([
+      ['starts the sync over for another book', 5, { ...syncMarks, readUndoneAt: null }],
+      ['starts the sync over after an unlink, but keeps a finish that was taken back', null, syncMarks],
+      ['keeps what was synced for the same book', 99, {}],
+    ])('%s', async (_label, previous, reset) => {
+      mockRepo.findBookStateRow.mockResolvedValue({ bookId: previous });
+      mockRepo.findBookStateView.mockResolvedValue(makeView({ bookId: 99 }));
+
+      await makeService().link(baseUser, 'abs-1', 99);
+
+      const patch = mockRepo.updateBookState.mock.calls[0]![2];
+      expect(patch).toMatchObject({ catchUpPending: true, bookId: 99 });
+      const marks = Object.keys({ ...syncMarks, readUndoneAt: null });
+      expect(Object.fromEntries(Object.entries(patch).filter(([key]) => marks.includes(key)))).toEqual(reset);
     });
 
     it('throws NotFound when there is no ABS row for the item', async () => {
@@ -344,14 +370,43 @@ describe('AudiobookshelfBookStateService', () => {
   });
 
   describe('setExclusion', () => {
-    it('toggles syncExcluded', async () => {
-      mockRepo.findBookStateRow.mockResolvedValue({ bookId: 42 });
-      mockRepo.findBookStateView.mockResolvedValue(makeView({ syncExcluded: true }));
+    const connected = { serverUrl: 'https://abs.example.com', apiToken: 'token', excludedLibraryIds: [] };
 
-      const result = await makeService().setExclusion(baseUser, 'abs-1', true);
+    it.each([
+      ['all books', true, true, { syncExcluded: true }],
+      ['all books', true, false, { syncExcluded: false }],
+      ['chosen books', false, true, { syncIncluded: false }],
+      ['chosen books', false, false, { syncExcluded: false, syncIncluded: true }],
+    ])('while %s sync (enabled=%s), exclusion %s writes the right switch', async (_label, enabled, syncExcluded, patch) => {
+      mockRepo.findSettings.mockResolvedValue({ ...connected, enabled });
+      mockRepo.findBookStateRow.mockResolvedValue({ absLibraryItemId: 'abs-1', bookId: 42, needsReview: false });
+      mockRepo.findBookStateView.mockResolvedValue(makeView(patch));
 
-      expect(mockRepo.updateBookState).toHaveBeenCalledWith(7, 'abs-1', { syncExcluded: true });
-      expect(result.syncExcluded).toBe(true);
+      const result = await makeService().setExclusion(baseUser, 'abs-1', syncExcluded);
+
+      expect(mockRepo.updateBookState).toHaveBeenCalledWith(7, 'abs-1', syncExcluded ? patch : { ...patch, catchUpPending: true });
+      expect(result.syncOn).toBe(!syncExcluded);
+      expect(mockSyncService.syncBook).toHaveBeenCalledTimes(syncExcluded ? 0 : 1);
+    });
+
+    it('keeps the switch on when the first sync fails', async () => {
+      mockRepo.findSettings.mockResolvedValue({ ...connected, enabled: false });
+      mockRepo.findBookStateRow.mockResolvedValue({ absLibraryItemId: 'abs-1', bookId: 42, needsReview: false });
+      mockRepo.findBookStateView.mockResolvedValue(makeView({ syncIncluded: true }));
+      mockSyncService.syncBook.mockRejectedValue(new AudiobookshelfApiError('down', 'network'));
+
+      await expect(makeService().setExclusion(baseUser, 'abs-1', false)).resolves.toMatchObject({ syncOn: true });
+      expect(mockRepo.updateBookState).toHaveBeenCalledWith(7, 'abs-1', expect.objectContaining({ catchUpPending: true }));
+    });
+
+    it('does not sync a match still awaiting review', async () => {
+      mockRepo.findSettings.mockResolvedValue({ ...connected, enabled: false });
+      mockRepo.findBookStateRow.mockResolvedValue({ absLibraryItemId: 'abs-1', bookId: 42, needsReview: true });
+      mockRepo.findBookStateView.mockResolvedValue(makeView({ needsReview: true, syncIncluded: true }));
+
+      await makeService().setExclusion(baseUser, 'abs-1', false);
+
+      expect(mockSyncService.syncBook).not.toHaveBeenCalled();
     });
 
     it('throws NotFound when the ABS row is missing', async () => {
@@ -427,7 +482,7 @@ describe('AudiobookshelfBookStateService.findPositionSyncLink', () => {
   });
 
   it.each([
-    ['sync is switched off', { enabled: false }],
+    ['no server is set', { serverUrl: '' }],
     ['the connection is incomplete', { apiToken: null }],
   ])('returns nothing when %s', async (_label, overrides) => {
     mockRepo.findSettings.mockResolvedValue(syncSettings(overrides));
@@ -524,8 +579,7 @@ describe('AudiobookshelfBookStateService.getCoverThumbnail', () => {
 
   it.each([
     ['an item that is not one of the user matches', () => mockRepo.findBookStateRow.mockResolvedValue(undefined)],
-    ['an unmatched item', () => mockRepo.findBookStateRow.mockResolvedValue({ absLibraryItemId: 'abs-1', bookId: null })],
-    ['a disconnected account', () => mockRepo.findSettings.mockResolvedValue({ ...settings, enabled: false })],
+    ['a disconnected account', () => mockRepo.findSettings.mockResolvedValue({ ...settings, apiToken: '' })],
     ['an item without a cover', () => mockClient.getItemCover.mockResolvedValue(null)],
   ])('answers not found for %s', async (_label, arrange) => {
     arrange();
@@ -534,15 +588,18 @@ describe('AudiobookshelfBookStateService.getCoverThumbnail', () => {
   });
 
   it.each([
-    ['no position sync in either direction', () => mockRepo.findSettings.mockResolvedValue({ ...settings, syncPosition: false })],
-    ['an excluded Audiobookshelf library', () => mockRepo.findSettings.mockResolvedValue({ ...settings, excludedLibraryIds: ['lib-1'] })],
-    [
-      'a match awaiting review',
-      () => mockRepo.findBookStateRow.mockResolvedValue({ absLibraryItemId: 'abs-1', bookId: 218, absLibraryId: 'lib-1', needsReview: true }),
-    ],
-  ])('applies the panel gates and never fetches for %s', async (_label, arrange) => {
+    ['a book whose sync is off', { bookId: 218, syncExcluded: true }],
+    ['an unmatched item', { bookId: null }],
+    ['a match awaiting review', { bookId: 218, needsReview: true }],
+  ])('also shows %s, so the settings list has its cover', async (_label, row) => {
+    mockRepo.findBookStateRow.mockResolvedValue({ absLibraryItemId: 'abs-1', ...row });
+
+    await expect(makeService().getCoverThumbnail(baseUser, 'abs-1', 80)).resolves.toBe(cover);
+  });
+
+  it('never fetches for an excluded Audiobookshelf library', async () => {
+    mockRepo.findSettings.mockResolvedValue({ ...settings, excludedLibraryIds: ['lib-1'] });
     mockRepo.findBookStateRow.mockResolvedValue({ absLibraryItemId: 'abs-1', bookId: 218, absLibraryId: 'lib-1' });
-    arrange();
 
     await expect(makeService().getCoverThumbnail(baseUser, 'abs-1', 80)).rejects.toThrow(NotFoundException);
     expect(mockClient.getItemCover).not.toHaveBeenCalled();
@@ -559,6 +616,59 @@ describe('AudiobookshelfBookStateService.getCoverThumbnail', () => {
     mockClient.getItemCover.mockRejectedValue(new AudiobookshelfApiError('down', 'network'));
 
     await expect(makeService().getCoverThumbnail(baseUser, 'abs-1', 80)).rejects.toThrow(BadGatewayException);
+  });
+});
+
+describe('AudiobookshelfBookStateService while only chosen books sync', () => {
+  const settings = {
+    enabled: false,
+    serverUrl: 'https://abs.example.com',
+    apiToken: 'token',
+    syncPosition: true,
+    pushPosition: false,
+    excludedLibraryIds: [],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockLibraryService.findAccessibleLibraryIds.mockResolvedValue([1]);
+    mockRepo.findSettings.mockResolvedValue(settings);
+    mockBookService.verifyBookAccess.mockResolvedValue(undefined);
+  });
+
+  it.each([
+    ['not chosen', false, { syncing: false, pausedReason: 'not_selected' }],
+    ['chosen', true, { syncing: true, pausedReason: null }],
+  ])('keeps the book page row for a book that is %s', async (_label, syncIncluded, expected) => {
+    mockRepo.findBookStateByBookId.mockResolvedValue({ absLibraryItemId: 'abs-1', bookId: 218, syncExcluded: false, syncIncluded });
+
+    await expect(makeService().findPositionSyncLink(baseUser, 218)).resolves.toMatchObject(expected);
+  });
+
+  it('syncs one book that is not chosen, without choosing it', async () => {
+    const row = { absLibraryItemId: 'abs-1', bookId: 218, syncExcluded: false, syncIncluded: false, needsReview: false };
+    mockRepo.findBookStateRow.mockResolvedValue(row);
+    mockRepo.findBookStateView.mockResolvedValue(makeView({ bookId: 218 }));
+    mockSyncService.syncBook.mockResolvedValue({});
+
+    await expect(makeService().syncNow(baseUser, 'abs-1')).resolves.toMatchObject({ syncOn: false });
+
+    expect(mockSyncService.syncBook).toHaveBeenCalledWith(baseUser, settings, row);
+    expect(mockRepo.updateBookState).not.toHaveBeenCalled();
+  });
+
+  it('asks for a review before syncing an unsure match', async () => {
+    mockRepo.findBookStateRow.mockResolvedValue({ absLibraryItemId: 'abs-1', bookId: 218, needsReview: true });
+
+    await expect(makeService().syncNow(baseUser, 'abs-1')).rejects.toThrow(BadRequestException);
+    expect(mockSyncService.syncBook).not.toHaveBeenCalled();
+  });
+
+  it('leaves an Audiobookshelf error as it is, so the answer can name a refused token', async () => {
+    mockRepo.findBookStateRow.mockResolvedValue({ absLibraryItemId: 'abs-1', bookId: 218, needsReview: false });
+    mockSyncService.syncBook.mockRejectedValue(new AudiobookshelfApiError('unauthorized', 'http', 401));
+
+    await expect(makeService().syncNow(baseUser, 'abs-1')).rejects.toThrow(AudiobookshelfApiError);
   });
 });
 

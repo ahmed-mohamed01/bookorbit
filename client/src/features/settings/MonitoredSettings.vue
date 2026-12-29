@@ -1,220 +1,174 @@
 <script setup lang="ts">
+// Fork: Settings › Fork settings › Watchlist. Admin only.
 import { computed, onMounted, ref } from 'vue'
-import { CalendarClock, CalendarSearch, Loader2, RefreshCw } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import type { MonitoredSettings, UpdateMonitoredSettingsRequest } from '@bookorbit/types'
-import { Button } from '@/components/ui/button'
+import { BookOpen, Headphones } from '@lucide/vue'
+import type { MonitoredSettings } from '@bookorbit/types'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
+import { formatDate } from '@/i18n/formatters'
 import { api } from '@/lib/api'
-import SettingsPageHeader from './SettingsPageHeader.vue'
+import SettingsForm from './fork/SettingsForm.vue'
+import SettingsLoadState from './fork/SettingsLoadState.vue'
+import SettingsNumber from './fork/SettingsNumber.vue'
+import SettingsOption from './fork/SettingsOption.vue'
+import SettingsSegmented from './fork/SettingsSegmented.vue'
+import SettingsStrip from './fork/SettingsStrip.vue'
+import { useSettingsDraft } from './fork/useSettingsDraft'
+
+const TEXT = 'settings.system.monitored.'
+const ENDPOINT = '/api/v1/monitored/settings'
+const INTERVALS = [6, 12, 24, 168]
+const INTERVAL_MAX = 168
+const COOLDOWN_MAX = 1440
+const OTHER = 0
+/** The drawn dates: an ebook that comes out two weeks before its audiobook. */
+const FORMATS = [
+  { key: 'ebook', icon: BookOpen, date: new Date(2026, 2, 3) },
+  { key: 'audiobook', icon: Headphones, date: new Date(2026, 2, 17) },
+]
 
 const { t } = useI18n()
-const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
-
-const refreshCooldownMinutes = ref(10)
-const savedRefreshCooldownMinutes = ref(10)
-const syncEnabled = ref(true)
-const savedSyncEnabled = ref(true)
-const syncIntervalHours = ref(12)
-const savedSyncIntervalHours = ref(12)
-const releaseProbeEnabled = ref(true)
-const savedReleaseProbeEnabled = ref(true)
-const loading = ref(true)
+const settings = ref<MonitoredSettings | null>(null)
+const loadFailed = ref(false)
 const saving = ref(false)
+const { draft, unsaved, reset } = useSettingsDraft(() => settings.value)
+/** Set while the interval is typed by hand, even when the number happens to match a segment. */
+const typing = ref(false)
 
-const dirty = computed(
-  () =>
-    refreshCooldownMinutes.value !== savedRefreshCooldownMinutes.value ||
-    syncEnabled.value !== savedSyncEnabled.value ||
-    syncIntervalHours.value !== savedSyncIntervalHours.value ||
-    releaseProbeEnabled.value !== savedReleaseProbeEnabled.value,
-)
+const intervals = computed(() => [
+  ...INTERVALS.map((value) => ({ value, label: t(`${TEXT}intervals.h${value}`) })),
+  { value: OTHER, label: t(`${TEXT}intervals.other`) },
+])
+const interval = computed({
+  get: () => (!typing.value && draft.value && INTERVALS.includes(draft.value.syncIntervalHours) ? draft.value.syncIntervalHours : OTHER),
+  set: (value) => {
+    typing.value = value === OTHER
+    if (draft.value && value !== OTHER) draft.value.syncIntervalHours = value
+  },
+})
 
-function applySettings(settings: MonitoredSettings) {
-  refreshCooldownMinutes.value = settings.refreshCooldownMinutes
-  savedRefreshCooldownMinutes.value = settings.refreshCooldownMinutes
-  syncEnabled.value = settings.syncEnabled
-  savedSyncEnabled.value = settings.syncEnabled
-  syncIntervalHours.value = settings.syncIntervalHours
-  savedSyncIntervalHours.value = settings.syncIntervalHours
-  releaseProbeEnabled.value = settings.releaseProbeEnabled
-  savedReleaseProbeEnabled.value = settings.releaseProbeEnabled
+function inRange(value: number, max: number): boolean {
+  return Number.isInteger(value) && value >= 1 && value <= max
 }
 
-async function loadSettings() {
+const intervalInvalid = computed(() => !!draft.value && !inRange(draft.value.syncIntervalHours, INTERVAL_MAX))
+const cooldownInvalid = computed(() => !!draft.value && !inRange(draft.value.refreshCooldownMinutes, COOLDOWN_MAX))
+
+async function request(init?: RequestInit): Promise<MonitoredSettings> {
+  const response = await (init ? api(ENDPOINT, init) : api(ENDPOINT))
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return response.json()
+}
+
+async function load(): Promise<void> {
+  loadFailed.value = false
   try {
-    const response = await api('/api/v1/monitored/settings')
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    applySettings(await response.json())
+    settings.value = await request()
   } catch {
-    toast.error(t('settings.system.monitored.loadFailed'))
-  } finally {
-    loading.value = false
+    loadFailed.value = true
   }
 }
 
-async function saveSettings() {
-  const value = refreshCooldownMinutes.value
-  if (!Number.isInteger(value) || value < 1 || value > 1440) {
-    toast.error(t('settings.system.monitored.invalidCooldown'))
-    return
-  }
-  const interval = syncIntervalHours.value
-  if (!Number.isInteger(interval) || interval < 1 || interval > 168) {
-    toast.error(t('settings.system.monitored.invalidInterval'))
-    return
-  }
-
+async function save(): Promise<void> {
   saving.value = true
-  const payload: UpdateMonitoredSettingsRequest = {
-    refreshCooldownMinutes: value,
-    syncEnabled: syncEnabled.value,
-    syncIntervalHours: interval,
-    releaseProbeEnabled: releaseProbeEnabled.value,
-  }
   try {
-    const response = await api('/api/v1/monitored/settings', {
+    settings.value = await request({
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(draft.value),
     })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    applySettings(await response.json())
-    toast.success(t('settings.system.monitored.saved'))
+    toast.success(t(`${TEXT}saved`))
   } catch {
-    toast.error(t('settings.system.monitored.saveFailed'))
+    toast.error(t(`${TEXT}saveFailed`))
   } finally {
     saving.value = false
   }
 }
 
-onMounted(loadSettings)
+function discard(): void {
+  reset()
+  typing.value = false
+}
+
+onMounted(load)
 </script>
 
 <template>
-  <SettingsPageHeader
-    v-if="!props.embedded"
-    class="hidden md:flex"
-    :title="t('settings.system.monitored.title')"
-    :subtitle="t('settings.system.monitored.subtitle')"
-  />
-
-  <div v-if="loading" class="settings-loading-state" :class="{ 'mt-5 md:mt-0': !props.embedded }">
-    <Loader2 class="size-5 animate-spin text-muted-foreground" aria-hidden="true" />
-  </div>
-
-  <div v-else class="space-y-4" :class="{ 'mt-5 md:mt-0': !props.embedded }">
-    <section aria-labelledby="monitored-refresh-heading" class="space-y-2">
-      <h2 id="monitored-refresh-heading" class="settings-group-label">
-        {{ t('settings.system.monitored.refreshGroup') }}
-      </h2>
-      <div class="settings-card">
-        <div class="settings-row">
-          <div class="flex items-start gap-3">
-            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-              <RefreshCw :size="16" class="text-primary" aria-hidden="true" />
-            </div>
-            <div class="min-w-0">
-              <label for="monitored-refresh-cooldown" class="settings-label">
-                {{ t('settings.system.monitored.refreshCooldown') }}
-              </label>
-              <p class="settings-hint">
-                {{ t('settings.system.monitored.refreshCooldownHint') }}
-              </p>
-            </div>
-          </div>
-          <div class="flex items-center gap-3">
-            <div class="flex items-center gap-2">
-              <input
-                id="monitored-refresh-cooldown"
-                v-model.number="refreshCooldownMinutes"
-                type="number"
-                min="1"
-                max="1440"
-                class="w-24 rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
-                :disabled="saving"
-              />
-              <span class="text-sm text-muted-foreground">{{ t('settings.system.monitored.minutes') }}</span>
-            </div>
-          </div>
-        </div>
+  <SettingsForm
+    v-if="draft"
+    :unsaved="unsaved"
+    :name="t(`${TEXT}title`)"
+    :saving="saving"
+    :invalid="intervalInvalid || cooldownInvalid"
+    @save="save"
+    @discard="discard"
+  >
+    <section aria-labelledby="monitored-sync-title">
+      <SettingsStrip title-id="monitored-sync-title" :title="t(`${TEXT}syncEnabled`)">
+        <ToggleSwitch v-model="draft.syncEnabled" aria-labelledby="monitored-sync-title" aria-describedby="monitored-sync-hint" />
+      </SettingsStrip>
+      <p id="monitored-sync-hint" class="settings-prose px-4 py-4 text-xs text-muted-foreground md:px-6">{{ t(`${TEXT}syncEnabledHint`) }}</p>
+      <!-- A number that cannot be saved stays in view, or nothing would say why Save is off. -->
+      <div v-if="draft.syncEnabled || intervalInvalid" class="divide-y divide-border border-t border-border">
+        <SettingsOption :label="t(`${TEXT}syncInterval`)" :hint="t(`${TEXT}syncIntervalHint`)">
+          <SettingsSegmented v-model="interval" :options="intervals" :label="t(`${TEXT}syncInterval`)" large />
+        </SettingsOption>
+        <SettingsOption
+          v-if="interval === OTHER"
+          control-id="monitored-sync-interval"
+          :label="t(`${TEXT}intervalHours`)"
+          :hint="t('forkSettings.range', { min: 1, max: INTERVAL_MAX })"
+          :error="intervalInvalid ? t(`${TEXT}invalidInterval`) : null"
+        >
+          <SettingsNumber
+            id="monitored-sync-interval"
+            v-model="draft.syncIntervalHours"
+            :min="1"
+            :max="INTERVAL_MAX"
+            :unit="t(`${TEXT}hours`)"
+            :invalid="intervalInvalid"
+          />
+        </SettingsOption>
       </div>
     </section>
 
-    <section aria-labelledby="monitored-sync-heading" class="space-y-2">
-      <h2 id="monitored-sync-heading" class="settings-group-label">
-        {{ t('settings.system.monitored.syncGroup') }}
-      </h2>
-      <div class="settings-card">
-        <div class="settings-row">
-          <div class="flex items-start gap-3">
-            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-              <CalendarClock :size="16" class="text-primary" aria-hidden="true" />
-            </div>
-            <div class="min-w-0">
-              <span id="monitored-sync-enabled-label" class="settings-label">{{ t('settings.system.monitored.syncEnabled') }}</span>
-              <p class="settings-hint">
-                {{ t('settings.system.monitored.syncEnabledHint') }}
-              </p>
-            </div>
-          </div>
-          <ToggleSwitch
-            v-model="syncEnabled"
-            :disabled="saving"
-            aria-labelledby="monitored-sync-enabled-label"
-            class="self-start md:self-auto md:ml-4"
-          />
-        </div>
-        <div class="settings-row">
-          <div class="min-w-0">
-            <label for="monitored-sync-interval" class="settings-label">
-              {{ t('settings.system.monitored.syncInterval') }}
-            </label>
-            <p class="settings-hint">
-              {{ t('settings.system.monitored.syncIntervalHint') }}
-            </p>
-          </div>
-          <div class="flex items-center gap-2">
-            <input
-              id="monitored-sync-interval"
-              v-model.number="syncIntervalHours"
-              type="number"
-              min="1"
-              max="168"
-              class="w-24 rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
-              :disabled="saving || !syncEnabled"
-            />
-            <span class="text-sm text-muted-foreground">{{ t('settings.system.monitored.hours') }}</span>
-          </div>
-        </div>
-        <div class="settings-row">
-          <div class="flex items-start gap-3">
-            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-              <CalendarSearch :size="16" class="text-primary" aria-hidden="true" />
-            </div>
-            <div class="min-w-0">
-              <span id="monitored-release-probe-label" class="settings-label">{{ t('settings.system.monitored.releaseProbe') }}</span>
-              <p class="settings-hint">
-                {{ t('settings.system.monitored.releaseProbeHint') }}
-              </p>
-            </div>
-          </div>
-          <ToggleSwitch
-            v-model="releaseProbeEnabled"
-            :disabled="saving"
-            aria-labelledby="monitored-release-probe-label"
-            class="self-start md:self-auto md:ml-4"
-          />
-        </div>
-      </div>
+    <section aria-labelledby="monitored-hand-title">
+      <SettingsStrip title-id="monitored-hand-title" :title="t(`${TEXT}refreshGroup`)" />
+      <SettingsOption
+        control-id="monitored-refresh-cooldown"
+        :label="t(`${TEXT}refreshCooldown`)"
+        :hint="t(`${TEXT}refreshCooldownHint`)"
+        :error="cooldownInvalid ? t(`${TEXT}invalidCooldown`) : null"
+      >
+        <SettingsNumber
+          id="monitored-refresh-cooldown"
+          v-model="draft.refreshCooldownMinutes"
+          :min="1"
+          :max="COOLDOWN_MAX"
+          :unit="t(`${TEXT}minutes`)"
+          :invalid="cooldownInvalid"
+        />
+      </SettingsOption>
     </section>
 
-    <div class="flex justify-end">
-      <Button type="button" variant="outline" size="sm" :disabled="saving || !dirty" @click="saveSettings">
-        <Loader2 v-if="saving" class="size-4 animate-spin" aria-hidden="true" />
-        {{ t('settings.system.monitored.save') }}
-      </Button>
-    </div>
-  </div>
+    <section aria-labelledby="monitored-dates-title">
+      <SettingsStrip title-id="monitored-dates-title" :title="t(`${TEXT}releaseDates`)">
+        <ToggleSwitch v-model="draft.releaseProbeEnabled" :aria-label="t(`${TEXT}releaseProbe`)" aria-describedby="monitored-dates-hint" />
+      </SettingsStrip>
+      <div class="flex flex-col gap-x-6 gap-y-3 px-4 py-4 md:px-6 @min-[48rem]:flex-row @min-[48rem]:items-center">
+        <div class="grid w-52 shrink-0 gap-1.5 text-[13px] text-muted-foreground" aria-hidden="true">
+          <span v-for="format in FORMATS" :key="format.key" class="flex items-center gap-2 rounded-md bg-foreground/5 px-3 py-1.5">
+            <component :is="format.icon" :size="14" />
+            {{ t(`${TEXT}formats.${format.key}`) }}
+            <span class="ms-auto font-medium text-foreground transition-opacity" :class="draft.releaseProbeEnabled ? '' : 'opacity-30'">
+              {{ formatDate(format.date, { day: 'numeric', month: 'short' }) }}
+            </span>
+          </span>
+        </div>
+        <p id="monitored-dates-hint" class="settings-prose text-xs text-muted-foreground">{{ t(`${TEXT}releaseProbeHint`) }}</p>
+      </div>
+    </section>
+  </SettingsForm>
+  <SettingsLoadState v-else :error="loadFailed ? t(`${TEXT}loadFailed`) : null" @retry="load" />
 </template>

@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { vi } from 'vitest';
 
 import type { RequestUser } from '../src/common/types/request-user';
@@ -16,6 +16,7 @@ import { AudiobookshelfClientService, type AbsMediaProgress } from '../src/modul
 import { AudiobookshelfSyncService } from '../src/modules/audiobookshelf/audiobookshelf-sync.service';
 import { AudiobookshelfRepository } from '../src/modules/audiobookshelf/audiobookshelf.repository';
 import { audiobookshelfBookState, audiobookshelfUserSettings } from '../src/modules/audiobookshelf/schema/audiobookshelf.schema';
+import { AudiobookService } from '../src/modules/audiobook/audiobook.service';
 import { PutAudiobookPlaybackStateDto } from '../src/modules/audiobook/dto/put-audiobook-playback-state.dto';
 import { BookRepository } from '../src/modules/book/book.repository';
 import { KoreaderRepository } from '../src/modules/koreader/koreader.repository';
@@ -335,7 +336,6 @@ describe('Finishes nobody made (e2e)', { timeout: 60_000 }, () => {
   it.each<[string, Read]>([
     ['entered by hand', { origin: 'manual' }],
     ['brought by Hardcover', { origin: 'hardcover' }],
-    ['linked to Hardcover', { externalProvider: 'hardcover', externalId: randomUUID() }],
     ['closed before the session began', { updatedAt: at('2026-10-05', '20:00') }],
     ['finished on another day', { endedOn: '2026-10-09' }],
   ])('leaves a finish %s', async (_name, read) => {
@@ -345,13 +345,13 @@ describe('Finishes nobody made (e2e)', { timeout: 60_000 }, () => {
 
     expect(await liveReads(night.bookId)).toEqual([expect.objectContaining({ id: night.readId, outcome: 'completed' })]);
     expect((await status(night.bookId))!.status).toBe('read');
-    expect((await audio(night.bookId)).percentage).toBe(100);
+    // The place follows the sessions all the same.
+    expect((await audio(night.bookId)).percentage).toBe(60);
   });
 
   it.each<[string, 'on_hold' | 'reading', Read]>([
     ['on hold', 'on_hold', {}],
-    ['set to Reading by hand', 'reading', { origin: 'manual' }],
-    ['open and linked to Hardcover', 'reading', { externalProvider: 'hardcover', externalId: randomUUID() }],
+    ['set to Reading by hand before that night', 'reading', { origin: 'manual', createdAt: at('2026-10-05', '20:00') }],
   ])('changes nothing for a book %s', async (_name, current, read) => {
     const night = await seedNight();
     const open = await seedRead(night.bookId, { startedOn: '2026-10-07', outcome: null, ...read });
@@ -361,6 +361,226 @@ describe('Finishes nobody made (e2e)', { timeout: 60_000 }, () => {
 
     expect((await liveReads(night.bookId)).map(({ id }) => id)).toEqual([night.readId, open]);
     expect((await status(night.bookId))!.status).toBe(current);
+  });
+
+  it('takes back the finish before a reread the app opened by hand, and the place it restarted from', async () => {
+    const night = await seedNight();
+    // Playing a finished book again asks for the reread, which is stored as one stated by hand.
+    const restart = await seedRead(night.bookId, { startedOn: '2026-10-06', outcome: null, origin: 'manual', startInferred: false });
+    const morning = await seedSession(night.bookId, restart, at('2026-10-06', '08:00'), 9);
+    await ctx.db.update(schema.userBookStatus).set({ status: 'rereading' }).where(eq(schema.userBookStatus.bookId, night.bookId));
+    await ctx.db
+      .update(schema.audiobookProgress)
+      .set({ percentage: 9, capturedAt: at('2026-10-06', '09:00') })
+      .where(eq(schema.audiobookProgress.bookId, night.bookId));
+
+    await sessions.deleteSessions(night.bookId, [morning], user);
+    // The restart goes with its only listening, and the book is as that night left it.
+    expect((await liveReads(night.bookId)).map(({ id }) => id)).toEqual([night.readId]);
+    expect((await status(night.bookId))!.status).toBe('read');
+    expect(await audio(night.bookId)).toMatchObject({ percentage: 100, revision: 6 });
+    await sessions.deleteSessions(night.bookId, night.asleep, user);
+
+    expect(await liveReads(night.bookId)).toEqual([expect.objectContaining({ id: night.readId, outcome: null, startedOn: '2026-10-01' })]);
+    expect((await status(night.bookId))!.status).toBe('reading');
+    expect(await audio(night.bookId)).toMatchObject({ percentage: 60, revision: 7 });
+  });
+
+  it('takes the place of listening minutes old, once the finish before it is deleted too', async () => {
+    const night = await seedNight();
+    // A rated restart stays when its listening goes, so nothing can be put at the end under it.
+    const restart = await seedRead(night.bookId, { startedOn: '2026-10-06', outcome: null, origin: 'manual', startInferred: false, rating: 4 });
+    // Deleted while the finish still stands, so nothing moves then: its place is a minute old, not a player's.
+    const began = new Date(Date.now() - 2 * 60_000);
+    const justNow = await seedSession(night.bookId, restart, began, 9, 1);
+    await ctx.db.update(schema.userBookStatus).set({ status: 'rereading' }).where(eq(schema.userBookStatus.bookId, night.bookId));
+    await ctx.db
+      .update(schema.audiobookProgress)
+      .set({ percentage: 9, capturedAt: new Date(began.getTime() + 60_000) })
+      .where(eq(schema.audiobookProgress.bookId, night.bookId));
+
+    await sessions.deleteSessions(night.bookId, [justNow], user);
+    expect(await audio(night.bookId)).toMatchObject({ percentage: 9, revision: 5 });
+    await sessions.deleteSessions(night.bookId, night.asleep, user);
+
+    expect((await status(night.bookId))!.status).toBe('reading');
+    expect(await audio(night.bookId)).toMatchObject({ percentage: 60, revision: 6 });
+  });
+
+  /** A finished book played again weeks later: the app asked for the reread and listened to 5% and then 9%. */
+  async function seedReplay() {
+    const night = await seedNight();
+    const restart = await seedRead(night.bookId, { startedOn: '2026-10-20', outcome: null, origin: 'manual', startInferred: false });
+    const replay = [
+      await seedSession(night.bookId, restart, at('2026-10-20', '08:00'), 5, 30),
+      await seedSession(night.bookId, restart, at('2026-10-20', '09:00'), 9, 30),
+    ];
+    await ctx.db.update(schema.userBookStatus).set({ status: 'rereading' }).where(eq(schema.userBookStatus.bookId, night.bookId));
+    await ctx.db
+      .update(schema.audiobookProgress)
+      .set({ percentage: 9, capturedAt: at('2026-10-20', '09:30') })
+      .where(eq(schema.audiobookProgress.bookId, night.bookId));
+    return { ...night, restart, replay };
+  }
+
+  it('puts a finished book back as it was once the listening that restarted it is deleted', async () => {
+    const book = await seedReplay();
+
+    await sessions.deleteSessions(book.bookId, book.replay, user);
+
+    expect(await liveReads(book.bookId)).toEqual([expect.objectContaining({ id: book.readId, outcome: 'completed', endedOn: '2026-10-06' })]);
+    expect(await status(book.bookId)).toMatchObject({ status: 'read', finishedAt: new Date('2026-10-06T00:00:00.000Z') });
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 100, revision: 6 });
+    // It was finished on 6 October, not now.
+    expect(statusEvents).toEqual([]);
+  });
+
+  it('keeps the restart while listening is left in it, and takes it with the last of that listening', async () => {
+    const book = await seedReplay();
+
+    await sessions.deleteSessions(book.bookId, [book.replay[1]!], user);
+    expect(await liveReads(book.bookId)).toHaveLength(2);
+    expect((await status(book.bookId))!.status).toBe('rereading');
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 5, revision: 6 });
+    await sessions.deleteSessions(book.bookId, [book.replay[0]!], user);
+
+    expect((await liveReads(book.bookId)).map(({ id }) => id)).toEqual([book.readId]);
+    expect((await status(book.bookId))!.status).toBe('read');
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 100, revision: 7 });
+  });
+
+  it('takes the restart with its listening deleted oldest first, and one whose listening was filed under no read', async () => {
+    const book = await seedReplay();
+    await sessions.deleteSessions(book.bookId, [book.replay[0]!], user);
+    expect((await status(book.bookId))!.status).toBe('rereading');
+    await sessions.deleteSessions(book.bookId, [book.replay[1]!], user);
+    expect((await liveReads(book.bookId)).map(({ id }) => id)).toEqual([book.readId]);
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 100, revision: 6 });
+
+    const unlinked = await seedReplay();
+    await ctx.db.update(schema.readingSessions).set({ attemptId: null }).where(inArray(schema.readingSessions.id, unlinked.replay));
+    await sessions.deleteSessions(unlinked.bookId, unlinked.replay, user);
+    expect((await liveReads(unlinked.bookId)).map(({ id }) => id)).toEqual([unlinked.readId]);
+    expect((await status(unlinked.bookId))!.status).toBe('read');
+    expect(await audio(unlinked.bookId)).toMatchObject({ percentage: 100, revision: 6 });
+  });
+
+  it('stays finished, with no new read, when a player then saves at the end and uploads listening that ends there', async () => {
+    const book = await seedReplay();
+    await sessions.deleteSessions(book.bookId, book.replay, user);
+    const player = ctx.app.get(AudiobookService, { strict: false });
+    const { assets, revision: manifestRevision } = await player.getManifest(book.bookId, user);
+    const { revision: baseRevision } = await audio(book.bookId);
+    statusEvents.length = 0;
+
+    const save = { assetId: assets[1]!.assetId, positionMs: 399_000, capturedAt: new Date().toISOString(), operationId: randomUUID() };
+    await player.putPlaybackState(book.bookId, { ...save, baseRevision, manifestRevision }, user);
+    await sessions.save(
+      book.second,
+      {
+        sessionId: randomUUID(),
+        startedAt: new Date(Date.now() - 120_000).toISOString(),
+        endedAt: new Date().toISOString(),
+        durationSeconds: 60,
+        endProgress: 100,
+      },
+      user,
+    );
+
+    expect(await liveReads(book.bookId)).toEqual([expect.objectContaining({ id: book.readId, outcome: 'completed', endedOn: '2026-10-06' })]);
+    expect(await status(book.bookId)).toMatchObject({ status: 'read', finishedAt: new Date('2026-10-06T00:00:00.000Z') });
+    expect(statusEvents).toEqual([]);
+  });
+
+  it('does not take the push of a place that fell back on a finished book for a reread', async () => {
+    // Finished by hand, so the finish stands when the listening at its end goes, and only the place falls back.
+    const night = await seedNight({ origin: 'manual', startInferred: false });
+    const itemId = await linkAbs(night.bookId);
+    await sessions.deleteSessions(night.bookId, night.asleep, user);
+    expect((await status(night.bookId))!.status).toBe('read');
+    expect(await audio(night.bookId)).toMatchObject({ percentage: 60, revision: 6 });
+    const playing = { isFinished: false, finishedAt: null, progress: 0.6, currentTime: 600 };
+
+    const pushedAt = Date.now() + 60_000;
+    await ctx.app.get(AudiobookshelfRepository, { strict: false }).completePositionPush(userId, itemId, night.bookId, new Date(), pushedAt);
+    await forceSync(absItem(itemId, { ...playing, lastUpdate: pushedAt }));
+
+    expect((await status(night.bookId))!.status).toBe('read');
+    expect((await liveReads(night.bookId)).map(({ id }) => id)).toEqual([night.readId]);
+  });
+
+  // Hardcover sync links every read of a matched book about a second after its status changes.
+  const linked = () => ({ externalProvider: 'hardcover', externalId: String(Math.floor(Math.random() * 1_000_000_000)) });
+  const link = (readId: number, to = linked()) => ctx.db.update(schema.readingAttempts).set(to).where(eq(schema.readingAttempts.id, readId));
+
+  it('puts a book synced to Hardcover back too, and an import from there does not bring the restart back', async () => {
+    const book = await seedReplay();
+    const restartLink = linked();
+    await link(book.readId);
+    await link(book.restart, restartLink);
+
+    await sessions.deleteSessions(book.bookId, book.replay, user);
+
+    expect((await liveReads(book.bookId)).map(({ id }) => id)).toEqual([book.readId]);
+    expect((await status(book.bookId))!.status).toBe('read');
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 100, revision: 6 });
+
+    // Hardcover still lists the read it was sent. Its link stays on the removed one, which keeps it removed.
+    await ctx.app
+      .get(ReadingAttemptService, { strict: false })
+      .importExternalRead(userId, book.bookId, { provider: 'hardcover', externalId: restartLink.externalId, startedOn: '2026-10-20', endedOn: null });
+    expect((await liveReads(book.bookId)).map(({ id }) => id)).toEqual([book.readId]);
+    expect((await status(book.bookId))!.status).toBe('read');
+  });
+
+  it('takes back a finish nobody made on a book synced to Hardcover, alone and under its restart', async () => {
+    const night = await seedNight(linked());
+    await sessions.deleteSessions(night.bookId, night.asleep, user);
+    expect(await liveReads(night.bookId)).toEqual([expect.objectContaining({ id: night.readId, outcome: null, externalProvider: 'hardcover' })]);
+    expect((await status(night.bookId))!.status).toBe('reading');
+    expect(await audio(night.bookId)).toMatchObject({ percentage: 60, revision: 6 });
+
+    const again = await seedNight(linked());
+    const restartLink = linked();
+    const restart = await seedRead(again.bookId, { startedOn: '2026-10-06', outcome: null, origin: 'manual', startInferred: false, ...restartLink });
+    const morning = await seedSession(again.bookId, restart, at('2026-10-06', '08:00'), 9);
+    await ctx.db.update(schema.userBookStatus).set({ status: 'rereading' }).where(eq(schema.userBookStatus.bookId, again.bookId));
+    await ctx.db
+      .update(schema.audiobookProgress)
+      .set({ percentage: 9, capturedAt: at('2026-10-06', '09:00') })
+      .where(eq(schema.audiobookProgress.bookId, again.bookId));
+
+    await sessions.deleteSessions(again.bookId, [morning, ...again.asleep], user);
+
+    // One read is left, open from the first start, under the link the restart was given.
+    expect(await liveReads(again.bookId)).toEqual([
+      expect.objectContaining({ id: restart, outcome: null, startedOn: '2026-10-01', externalId: restartLink.externalId }),
+    ]);
+    expect((await status(again.bookId))!.status).toBe('reading');
+    expect(await audio(again.bookId)).toMatchObject({ percentage: 60, revision: 6 });
+  });
+
+  it('keeps a restart its reader rated, and puts no place at the end under it', async () => {
+    const book = await seedReplay();
+    await ctx.db.update(schema.readingAttempts).set({ rating: 4 }).where(eq(schema.readingAttempts.id, book.restart));
+
+    await sessions.deleteSessions(book.bookId, book.replay, user);
+
+    expect(await liveReads(book.bookId)).toHaveLength(2);
+    expect((await status(book.bookId))!.status).toBe('rereading');
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 9, revision: 5 });
+  });
+
+  it('keeps a read opened by hand when its last session is deleted', async () => {
+    const { bookId } = await seedBook();
+    const readId = await seedRead(bookId, { startedOn: '2026-10-05', outcome: null, origin: 'manual' });
+    const only = await seedSession(bookId, readId, at('2026-10-05', '10:00'), 100);
+    await seedStatus(bookId, 'reading');
+
+    await sessions.deleteSessions(bookId, [only], user);
+
+    expect((await liveReads(bookId)).map(({ id }) => id)).toEqual([readId]);
+    expect((await status(bookId))!.status).toBe('reading');
   });
 
   it('opens the ebook by percentage, and leaves one that stood at the end before that night', async () => {
@@ -725,19 +945,136 @@ describe('Finishes nobody made (e2e)', { timeout: 60_000 }, () => {
     ]);
   });
 
-  it('moves no position on an ordinary delete', async () => {
-    const night = await seedNight({ outcome: null, endedOn: null });
-    await ctx.db.update(schema.userBookStatus).set({ status: 'reading' }).where(eq(schema.userBookStatus.bookId, night.bookId));
-    const end = at('2026-10-06', '00:30');
+  it('takes the place back to the last session left, one delete at a time, and only for the last ones', async () => {
+    const book = await seedBook();
+    const readId = await seedRead(book.bookId, { startedOn: '2026-10-01', endedOn: null, outcome: null, origin: 'manual' });
+    const [first, middle, last] = [
+      await seedSession(book.bookId, readId, at('2026-10-05', '18:00'), 40),
+      await seedSession(book.bookId, readId, at('2026-10-05', '20:00'), 60),
+      await seedSession(book.bookId, readId, at('2026-10-05', '22:00'), 80),
+    ];
+    await seedStatus(book.bookId, 'reading');
+    const end = at('2026-10-05', '23:00');
+    await seedAudio(book.bookId, book.second, 80, end);
     await ctx.db
       .insert(schema.readingProgress)
-      .values({ userId, bookFileId: night.epub, percentage: 80, cfi: 'epubcfi(/6/8)', updatedAt: end, lastReadAt: end, textUpdatedAt: end });
-    await ctx.db.update(schema.audiobookProgress).set({ percentage: 80 }).where(eq(schema.audiobookProgress.bookId, night.bookId));
+      .values({ userId, bookFileId: book.epub, percentage: 80, cfi: 'epubcfi(/6/8)', updatedAt: end, lastReadAt: end, textUpdatedAt: end });
 
-    await sessions.deleteSessions(night.bookId, night.asleep, user);
+    await sessions.deleteSessions(book.bookId, [middle!], user);
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 80, revision: 5 });
+    expect(await ebook(book.epub)).toMatchObject({ percentage: 80, cfi: 'epubcfi(/6/8)' });
 
-    expect(await audio(night.bookId)).toMatchObject({ percentage: 80, revision: 5 });
-    expect((await ebook(night.epub)).percentage).toBe(80);
+    await sessions.deleteSessions(book.bookId, [last!], user);
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 40, currentFileId: book.first, positionSeconds: 400, revision: 6 });
+    expect(await ebook(book.epub)).toMatchObject({ percentage: 40, cfi: null });
+    expect((await status(book.bookId))!.status).toBe('reading');
+    expect(pushRequests).toEqual([book.bookId]);
+
+    // With no session left nothing says where the reader was.
+    await sessions.deleteSessions(book.bookId, [first!], user);
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 40, revision: 6 });
+  });
+
+  it('leaves a place saved before the deleted sessions began, and one a session entered by hand would move', async () => {
+    const book = await seedBook();
+    const readId = await seedRead(book.bookId, { startedOn: '2026-10-01', endedOn: null, outcome: null });
+    await seedSession(book.bookId, readId, at('2026-10-05', '18:00'), 40);
+    const imported = await seedSession(book.bookId, readId, at('2026-10-05', '22:00'), 80);
+    await seedStatus(book.bookId, 'reading');
+    await seedAudio(book.bookId, book.second, 70, at('2026-10-05', '21:00'));
+
+    await sessions.deleteSessions(book.bookId, [imported], user);
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 70, revision: 5 });
+
+    const byHand = await seedSession(book.bookId, readId, at('2026-10-05', '20:30'), 90);
+    await ctx.db
+      .update(schema.readingSessions)
+      .set({ source: 'manual', sessionId: `manual:${randomUUID()}` })
+      .where(eq(schema.readingSessions.id, byHand));
+    await sessions.deleteSessions(book.bookId, [byHand], user);
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 70, revision: 5 });
+  });
+
+  /** An open read with sessions that ended at these places, two hours apart from 18:00, and the audio left at the last known one. */
+  async function seedEvening(...places: (number | null)[]) {
+    const book = await seedBook();
+    const readId = await seedRead(book.bookId, { startedOn: '2026-10-01', endedOn: null, outcome: null, origin: 'manual' });
+    const ids: number[] = [];
+    for (const [index, percentage] of places.entries()) {
+      ids.push(await seedSession(book.bookId, readId, at('2026-10-05', `${18 + index * 2}:00`), percentage));
+    }
+    await seedStatus(book.bookId, 'reading');
+    const last = places.findLastIndex((percentage) => percentage !== null);
+    await seedAudio(book.bookId, book.second, places[last]!, at('2026-10-05', `${19 + last * 2}:00`));
+    return { ...book, ids };
+  }
+
+  it('leaves an ebook place someone saved with no session after the deleted listening', async () => {
+    const book = await seedEvening(40, 80);
+    const read = at('2026-10-05', '23:00');
+    await ctx.db
+      .insert(schema.readingProgress)
+      .values({ userId, bookFileId: book.epub, percentage: 55, cfi: 'epubcfi(/6/8)', updatedAt: read, lastReadAt: read, textUpdatedAt: read });
+
+    await sessions.deleteSessions(book.bookId, [book.ids[1]!], user);
+
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 40, revision: 6 });
+    expect(await ebook(book.epub)).toMatchObject({ percentage: 55, cfi: 'epubcfi(/6/8)', updatedAt: read, lastReadAt: read });
+  });
+
+  it('takes the place of an ebook with no audio back to the session before', async () => {
+    const book = await seedEvening(40, 80);
+    await ctx.db.delete(schema.audiobookProgress).where(eq(schema.audiobookProgress.bookId, book.bookId));
+    await ctx.db.delete(schema.bookFiles).where(inArray(schema.bookFiles.id, [book.first, book.second]));
+    await ctx.db.update(schema.readingSessions).set({ sessionType: 'read' }).where(eq(schema.readingSessions.bookId, book.bookId));
+    const saved = at('2026-10-05', '20:50');
+    await ctx.db
+      .insert(schema.readingProgress)
+      .values({ userId, bookFileId: book.epub, percentage: 80, cfi: 'epubcfi(/6/8)', updatedAt: saved, lastReadAt: saved, textUpdatedAt: saved });
+
+    await sessions.deleteSessions(book.bookId, [book.ids[1]!], user);
+
+    expect(await ebook(book.epub)).toMatchObject({ percentage: 40, cfi: null, lastReadAt: saved });
+  });
+
+  it.each([
+    ['raised', 70],
+    ['cleared', null],
+  ])('leaves the place when the end of the last session is %s', async (_name, endProgress) => {
+    const book = await seedEvening(40, 60);
+
+    await sessions.updateSession(book.bookId, book.ids[1]!, { endProgress }, user);
+
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 60, revision: 5 });
+  });
+
+  it('takes the place to the lowered end of a last session made longer in the same change', async () => {
+    const book = await seedEvening(40, 80);
+
+    await sessions.updateSession(book.bookId, book.ids[1]!, { durationSeconds: 7200, endProgress: 50 }, user);
+
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 50, revision: 6 });
+  });
+
+  it('leaves the place when a later session is left that knows none', async () => {
+    const book = await seedEvening(40, 80, null);
+
+    await sessions.deleteSessions(book.bookId, [book.ids[1]!], user);
+
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 80, revision: 5 });
+  });
+
+  it('refuses a player that still holds the revision from before the place moved', async () => {
+    const book = await seedEvening(40, 80);
+    const player = ctx.app.get(AudiobookService, { strict: false });
+    const { assets, revision: manifestRevision } = await player.getManifest(book.bookId, user);
+    const { revision: baseRevision } = await audio(book.bookId);
+    await sessions.deleteSessions(book.bookId, [book.ids[1]!], user);
+
+    const save = { assetId: assets[1]!.assetId, positionMs: 210_000, capturedAt: new Date().toISOString(), operationId: randomUUID() };
+    await expect(player.putPlaybackState(book.bookId, { ...save, baseRevision, manifestRevision }, user)).rejects.toMatchObject({ status: 409 });
+
+    expect(await audio(book.bookId)).toMatchObject({ percentage: 40, revision: 6 });
   });
 
   it('takes no session entered by hand for the one that finished the read', async () => {

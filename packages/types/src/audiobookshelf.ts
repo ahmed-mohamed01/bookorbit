@@ -1,4 +1,4 @@
-export type AudiobookshelfSyncDisabledReason = "permission_denied" | "missing_config" | "user_disabled";
+export type AudiobookshelfSyncDisabledReason = "permission_denied" | "missing_config";
 
 /**
  * One prefix rewrite from an Audiobookshelf absolute path to the BookOrbit absolute path for the same
@@ -12,7 +12,9 @@ export interface AudiobookshelfPathMapping {
 export interface AudiobookshelfSettings {
   serverUrl: string | null;
   tokenConfigured: boolean;
+  /** Every matched book syncs on its own. When false, only the books turned on one by one do. */
   enabled: boolean;
+  /** The account is connected and allowed to sync, whichever books that covers. */
   effectiveEnabled: boolean;
   disabledReason: AudiobookshelfSyncDisabledReason | null;
   syncStatus: boolean;
@@ -23,6 +25,10 @@ export interface AudiobookshelfSettings {
   pathMappings: AudiobookshelfPathMapping[];
   lastSyncedAt: string | null;
   lastSyncError: string | null;
+  /** Audiobookshelf refused the saved token, so automatic sync waits for a new one or a sync that works. */
+  tokenRejected: boolean;
+  /** Matched books turned on one by one; they are what syncs while `enabled` is false. */
+  selectedBookCount: number;
   /**
    * Removable stale entries counted during the last successful full inventory walk: rows whose
    * Audiobookshelf item was gone and that carry neither a link nor an exclusion, so a cleanup would
@@ -85,7 +91,8 @@ export interface AudiobookshelfConnectionTestResult {
 
 export type AudiobookshelfMatchMethod = "asin" | "isbn" | "path" | "title_author_series" | "manual";
 
-export type AudiobookshelfBookStateBucket = "linked" | "needs-review" | "unmatched";
+/** `selected` is the part of `linked` turned on one by one. */
+export type AudiobookshelfBookStateBucket = "linked" | "selected" | "needs-review" | "unmatched";
 
 export interface AudiobookshelfBookState {
   absLibraryItemId: string;
@@ -105,6 +112,8 @@ export interface AudiobookshelfBookState {
   needsReview: boolean;
   matchError: string | null;
   syncExcluded: boolean;
+  /** Whether the book syncs on its own, given both its own switch and which books the account syncs. */
+  syncOn: boolean;
   syncError: string | null;
   lastSyncedAt: string | null;
 }
@@ -129,7 +138,7 @@ export interface AudiobookshelfLocalProgress {
 
 export type AudiobookshelfReconcileDirection = "push" | "pull";
 
-export type AudiobookshelfSyncPausedReason = "excluded" | "needs_review" | "position_sync_off";
+export type AudiobookshelfSyncPausedReason = "excluded" | "not_selected" | "needs_review" | "position_sync_off";
 
 export interface AudiobookshelfReconcilePayload {
   direction: AudiobookshelfReconcileDirection;
@@ -176,6 +185,7 @@ export interface AudiobookshelfLinkBookPayload {
   bookId: number;
 }
 
+/** The book's own switch. While only chosen books sync, `false` adds the book to them and `true` takes it out. */
 export interface AudiobookshelfExclusionPayload {
   syncExcluded: boolean;
 }

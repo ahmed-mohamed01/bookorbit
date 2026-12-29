@@ -21,6 +21,7 @@ const mockBookStateService = {
   getCoverThumbnail: vi.fn(),
   getLiveSyncStatus: vi.fn(),
   reconcile: vi.fn(),
+  syncNow: vi.fn(),
 };
 
 const mockMatchService = {
@@ -39,6 +40,11 @@ describe('AudiobookshelfBooksController', () => {
 
   it('requires the AudiobookshelfSync permission at the class level', () => {
     expect(Reflect.getMetadata(PERMISSION_KEY, AudiobookshelfBooksController)).toBe(Permission.AudiobookshelfSync);
+  });
+
+  it('syncNow hands the item to the book-state service', async () => {
+    await makeController().syncNow(mockUser as never, 'abs-1');
+    expect(mockBookStateService.syncNow).toHaveBeenCalledWith(mockUser, 'abs-1');
   });
 
   it('findForBook asks the book-state service for the book position sync link', async () => {

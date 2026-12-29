@@ -91,7 +91,10 @@ function setup(count = 38, daily?: TodaysPickService, comingSoon?: Pick<ComingSo
     DiscoverStoreRepository,
     'getState' | 'markViewed' | 'markAllDue' | 'markDue' | 'requestBuild' | 'dismissals' | 'likes' | 'addLike' | 'removeLike'
   >;
-  const awards = { current: vi.fn<AwardStoreRepository['current']>().mockResolvedValue([]) };
+  const awards = {
+    current: vi.fn<AwardStoreRepository['current']>().mockResolvedValue([]),
+    history: vi.fn<AwardStoreRepository['history']>().mockResolvedValue([]),
+  };
   const catalog = { list: vi.fn<AwardCatalogService['list']>(), years: vi.fn<AwardCatalogService['years']>() };
   const learning = {
     rateNext: vi.fn<DiscoverLearningRepository['rateNext']>().mockResolvedValue([{ bookId: 12, title: 'Another book', authors: ['Author'] }]),
@@ -838,6 +841,58 @@ describe('DiscoverBrowseService', () => {
     const { service, learning } = setup(54);
     await service.header(user, 'npr:2025:sff', { page: 2, q: '' });
     expect(learning.recordServed).toHaveBeenCalledExactlyOnceWith(user.id, expect.any(Array), expect.any(Date), false);
+  });
+
+  it('serves earlier award years beside the lists of their year only when asked, and opens one of them', async () => {
+    const { service, awards } = setup();
+    const winner = { title: 'Winner', authors: ['Author B'], result: 'winner' as const };
+    const nominee = { title: 'Nominee', authors: ['Author A'], result: 'nominee' as const };
+    awards.current.mockResolvedValue([
+      { awardId: 'hugo', year: 2026, items: [{ item: unmatchedAwardItem(winner), matched: false }], refreshedAt: new Date() },
+    ]);
+    const past = { books: [nominee, winner], details: [null, null] };
+    awards.history.mockResolvedValue([
+      { awardId: 'hugo', year: 2026, ...past },
+      { awardId: 'hugo', year: 2025, ...past },
+      { awardId: 'nebula', year: 2025, ...past },
+      { awardId: 'rita', year: 2018, ...past },
+    ]);
+    expect((await service.browse(user, browseQuery)).headers.map(({ id }) => id)).toEqual(['award:hugo', 'npr:2025:sff']);
+    expect(awards.history).not.toHaveBeenCalled();
+
+    const byYear = { ...browseQuery, byYear: '1' } as const;
+    const result = await service.browse(user, byYear);
+    expect(result.headers.map(({ id }) => id)).toEqual(['award:hugo', 'npr:2025:sff', 'award:hugo:2025', 'award:nebula:2025', 'award:rita:2018']);
+    expect(result.offered.awards).toEqual(['hugo', 'nebula', 'rita']);
+    expect((await service.browse(user, { ...byYear, group: 'awards', award: 'rita' })).headers.map(({ id }) => id)).toEqual(['award:rita:2018']);
+    expect(result.headers[2].items.map(({ title }) => title)).toEqual(['Winner', 'Nominee']);
+    expect((await service.browse(user, { ...byYear, group: 'critics' })).headers.map(({ id }) => id)).toEqual(['npr:2025:sff']);
+    expect((await service.header(user, 'award:hugo:2025', { page: 1 })).header).toMatchObject({ title: 'Hugo Award 2025', total: 2 });
+    expect((await service.header(user, 'award:hugo:2026', { page: 1 })).header).toMatchObject({ title: 'Hugo Award 2026', total: 1 });
+    expect(awards.history).toHaveBeenCalledOnce();
+  });
+
+  it('reads earlier award years again as soon as an award has a newer one', async () => {
+    const { service, awards } = setup();
+    const winner = { title: 'Winner', authors: ['Author B'], result: 'winner' as const };
+    const current = (year: number) => [
+      { awardId: 'hugo' as const, year, items: [{ item: unmatchedAwardItem(winner), matched: false }], refreshedAt: new Date() },
+    ];
+    const byYear = { ...browseQuery, byYear: '1', group: 'awards' } as const;
+    awards.current.mockResolvedValue(current(2025));
+    await service.browse(user, byYear);
+    awards.current.mockResolvedValue(current(2026));
+    awards.history.mockResolvedValue([{ awardId: 'hugo', year: 2025, books: [winner], details: [null] }]);
+    expect((await service.browse(user, byYear)).headers.map(({ id }) => id)).toEqual(['award:hugo', 'award:hugo:2025']);
+  });
+
+  it('keeps the page when earlier award years cannot be read, and tries again next time', async () => {
+    const { service, awards } = setup();
+    awards.history.mockRejectedValueOnce(new Error('database'));
+    const byYear = { ...browseQuery, byYear: '1' } as const;
+    expect((await service.browse(user, byYear)).headers.map(({ id }) => id)).toEqual(['npr:2025:sff']);
+    await service.browse(user, byYear);
+    expect(awards.history).toHaveBeenCalledTimes(2);
   });
 
   it('pins saved personal and highly recommended rows, hiding dismissed works and using full source counts', async () => {

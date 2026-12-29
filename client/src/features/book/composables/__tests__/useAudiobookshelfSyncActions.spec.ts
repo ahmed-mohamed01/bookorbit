@@ -9,6 +9,7 @@ import type {
   AudiobookshelfReconcileDirection,
 } from '@bookorbit/types'
 import { AudiobookshelfReconcileError } from '@/features/audiobookshelf/api/audiobookshelf.api'
+import { clearSessionState } from '@/lib/session-reset'
 import { useAudiobookshelfSyncActions, type AudiobookshelfSyncHandle } from '../useAudiobookshelfSyncActions'
 
 const toastMocks = vi.hoisted(() => ({ success: vi.fn<(message: string) => void>(), error: vi.fn<(message: string) => void>() }))
@@ -18,6 +19,7 @@ const apiMocks = vi.hoisted(() => ({
   reconcile: vi.fn<(id: string, direction: AudiobookshelfReconcileDirection) => Promise<AudiobookshelfBookSyncLive>>(),
   exclusion: vi.fn<(id: string, excluded: boolean) => Promise<AudiobookshelfBookState>>(),
   confirm: vi.fn<(id: string) => Promise<AudiobookshelfBookState>>(),
+  sync: vi.fn<(id: string) => Promise<AudiobookshelfBookState>>(),
   states: vi.fn<(bucket: string, page: number, pageSize: number, q?: string) => Promise<AudiobookshelfBookStatePage>>(),
   link: vi.fn<(id: string, bookId: number) => Promise<AudiobookshelfBookState>>(),
   unlink: vi.fn<(id: string) => Promise<AudiobookshelfBookState>>(),
@@ -28,6 +30,7 @@ vi.mock('@/features/audiobookshelf/api/audiobookshelf.api', async (importOrigina
   reconcileAudiobookshelfPosition: apiMocks.reconcile,
   updateAudiobookshelfBookExclusion: apiMocks.exclusion,
   confirmAudiobookshelfMatch: apiMocks.confirm,
+  syncAudiobookshelfBook: apiMocks.sync,
   fetchAudiobookshelfBookStates: apiMocks.states,
   linkAudiobookshelfBook: apiMocks.link,
   unlinkAudiobookshelfBook: apiMocks.unlink,
@@ -50,8 +53,8 @@ function makeLink(overrides: Partial<AudiobookshelfBookSyncLink> = {}): Audioboo
 
 const synced: AudiobookshelfBookSyncLive = { status: 'synced', progress: null, local: null, divergedReason: null }
 
-function makeState(id: string): AudiobookshelfBookState {
-  return { absLibraryItemId: id, absTitle: `Item ${id}` } as AudiobookshelfBookState
+function makeState(id: string, overrides: Partial<AudiobookshelfBookState> = {}): AudiobookshelfBookState {
+  return { absLibraryItemId: id, absTitle: `Item ${id}`, syncOn: true, syncError: null, ...overrides } as AudiobookshelfBookState
 }
 
 function createHandle(link: AudiobookshelfBookSyncLink | null = makeLink()) {
@@ -193,12 +196,42 @@ describe('useAudiobookshelfSyncActions', () => {
   it('confirms a match under review and reloads it', async () => {
     const handle = createHandle(makeLink({ syncing: false, pausedReason: 'needs_review' }))
     const actions = mountActions(handle)
-    apiMocks.confirm.mockResolvedValueOnce(makeState('abs-1'))
+    apiMocks.confirm.mockResolvedValueOnce(makeState('abs-1', { syncOn: false }))
 
     await expect(actions.confirm()).resolves.toBe(true)
 
     expect(apiMocks.confirm).toHaveBeenCalledWith('abs-1')
+    expect(apiMocks.exclusion).not.toHaveBeenCalled()
     expect(handle.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a one-time sync failure from the returned state and reloads the row', async () => {
+    const handle = createHandle()
+    const actions = mountActions(handle)
+    apiMocks.sync.mockResolvedValueOnce(makeState('abs-1', { syncError: 'Position pull failed' }))
+
+    await expect(actions.syncNow()).resolves.toBe(false)
+
+    expect(apiMocks.sync).toHaveBeenCalledWith('abs-1')
+    expect(handle.reload).toHaveBeenCalledTimes(1)
+    expect(toastMocks.error).toHaveBeenCalledWith('Last sync failed: Position pull failed')
+    expect(toastMocks.success).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('confirms from the switch when syncOn=%s and turns it on only if needed', async (syncOn) => {
+    const handle = createHandle(makeLink({ syncing: false, pausedReason: 'needs_review' }))
+    const actions = mountActions(handle)
+    apiMocks.confirm.mockResolvedValueOnce(makeState('abs-1', { syncOn }))
+    apiMocks.exclusion.mockResolvedValueOnce(makeState('abs-1'))
+    handle.reload.mockImplementationOnce(async () => {
+      handle.link.value = makeLink()
+    })
+
+    await expect(actions.confirmAndResume()).resolves.toBe(true)
+
+    expect(apiMocks.confirm).toHaveBeenCalledWith('abs-1')
+    expect(apiMocks.exclusion.mock.calls).toEqual(syncOn ? [] : [['abs-1', false]])
+    expect(toastMocks.success).toHaveBeenCalledWith('Syncing with Audiobookshelf.')
   })
 
   it.each([
@@ -230,6 +263,69 @@ describe('useAudiobookshelfSyncActions', () => {
   })
 
   describe('change', () => {
+    it.each([
+      { previous: null, turnOn: true, syncOn: false, excluded: false },
+      { previous: null, turnOn: true, syncOn: true, excluded: null },
+      { previous: makeLink(), turnOn: false, syncOn: false, excluded: false },
+      { previous: makeLink({ syncing: false, pausedReason: 'not_selected' }), turnOn: false, syncOn: false, excluded: null },
+      { previous: makeLink({ syncing: false, pausedReason: 'excluded' }), turnOn: false, syncOn: true, excluded: true },
+    ])('honors the requested switch state when linking %j', async ({ previous, turnOn, syncOn, excluded }) => {
+      const handle = createHandle(previous)
+      const actions = mountActions(handle)
+      apiMocks.unlink.mockResolvedValueOnce(makeState('abs-1'))
+      apiMocks.link.mockResolvedValueOnce(makeState('abs-2', { syncOn }))
+      apiMocks.exclusion.mockResolvedValueOnce(makeState('abs-2', { syncOn: excluded === false }))
+
+      await expect(actions.change(makeState('abs-2'), turnOn)).resolves.toBe(true)
+
+      expect(apiMocks.link).toHaveBeenCalledWith('abs-2', 20)
+      expect(apiMocks.exclusion.mock.calls).toEqual(excluded === null ? [] : [['abs-2', excluded]])
+      expect(handle.reload).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the new link and reloads when turning it on fails', async () => {
+      const handle = createHandle()
+      const actions = mountActions(handle)
+      apiMocks.unlink.mockResolvedValueOnce(makeState('abs-1'))
+      apiMocks.link.mockResolvedValueOnce(makeState('abs-2', { syncOn: false }))
+      apiMocks.exclusion.mockRejectedValueOnce(new Error('Token refused'))
+
+      await expect(actions.change(makeState('abs-2'))).resolves.toBe(true)
+
+      expect(apiMocks.link).toHaveBeenCalledExactlyOnceWith('abs-2', 20)
+      expect(handle.reload).toHaveBeenCalledTimes(1)
+      expect(toastMocks.error).toHaveBeenCalledWith('Token refused')
+      expect(toastMocks.success).not.toHaveBeenCalled()
+    })
+
+    it('reports a catch-up failure even when the switch was saved', async () => {
+      const handle = createHandle(null)
+      const actions = mountActions(handle)
+      apiMocks.link.mockResolvedValueOnce(makeState('abs-2', { syncOn: false }))
+      apiMocks.exclusion.mockResolvedValueOnce(makeState('abs-2', { syncError: 'Session pull failed' }))
+
+      await expect(actions.change(makeState('abs-2'), true)).resolves.toBe(true)
+
+      expect(handle.reload).toHaveBeenCalledTimes(1)
+      expect(toastMocks.error).toHaveBeenCalledWith('Last sync failed: Session pull failed')
+      expect(toastMocks.success).not.toHaveBeenCalled()
+    })
+
+    it('does not send the follow-up switch update when the session cleared during linking', async () => {
+      const handle = createHandle(null)
+      const actions = mountActions(handle)
+      let finish!: (state: AudiobookshelfBookState) => void
+      apiMocks.link.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+      const pending = actions.change(makeState('abs-2'), true)
+      clearSessionState()
+      finish(makeState('abs-2', { syncOn: false }))
+
+      await expect(pending).resolves.toBe(false)
+      expect(apiMocks.exclusion).not.toHaveBeenCalled()
+      expect(handle.reload).not.toHaveBeenCalled()
+      expect(toastMocks.success).not.toHaveBeenCalled()
+    })
+
     it('searches unmatched items, debounced', async () => {
       vi.useFakeTimers()
       const actions = mountActions()

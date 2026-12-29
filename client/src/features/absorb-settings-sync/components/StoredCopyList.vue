@@ -92,7 +92,7 @@ async function handleDelete(): Promise<void> {
       <li
         v-for="(copy, index) in visible"
         :key="copy.id ?? 'latest'"
-        class="flex items-center justify-between gap-2 px-4 py-2.5 sm:gap-4"
+        class="flex items-center justify-between gap-2 px-4 py-2.5 sm:gap-4 md:px-6"
         data-testid="stored-copy"
       >
         <div class="min-w-0">
@@ -128,7 +128,7 @@ async function handleDelete(): Promise<void> {
           </Button>
         </div>
       </li>
-      <li v-if="visible.length < copies.length" class="px-1 py-2">
+      <li v-if="visible.length < copies.length" class="px-1 py-2 md:px-3">
         <Button size="sm" variant="ghost" type="button" data-testid="stored-copy-show-all" @click="unfold">
           {{ t('absorbSettingsSync.showAll', { count: copies.length }) }}
         </Button>

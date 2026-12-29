@@ -1,140 +1,76 @@
 <script setup lang="ts">
-// Fork: Settings › Fork › Audio conversion. Admin only; follows EditionSyncAdminSettings.
-import { computed, onMounted, ref, watch } from 'vue'
+// Fork: Settings › Fork settings › Audio conversion. Admin only.
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import { Loader2, Save } from '@lucide/vue'
+import { ArrowRight, BookAudio, FileMusic, Image, ListOrdered } from '@lucide/vue'
 import {
   AUDIO_CONVERT_BACKUP_DAYS_MAX,
   AUDIO_CONVERT_BACKUP_DAYS_MIN,
   AUDIO_CONVERT_BITRATES,
   AUDIO_CONVERT_NEW_BOOK_QUIET_MINUTES,
-  type AudioConvertBitrate,
   type AudioConvertCodec,
-  type UpdateAudioConvertSettingsPayload,
 } from '@bookorbit/types'
 
-import { Button } from '@/components/ui/button'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
+import SettingsChoices from '@/features/settings/fork/SettingsChoices.vue'
+import SettingsForm from '@/features/settings/fork/SettingsForm.vue'
+import SettingsLoadState from '@/features/settings/fork/SettingsLoadState.vue'
+import SettingsNumber from '@/features/settings/fork/SettingsNumber.vue'
+import SettingsOption from '@/features/settings/fork/SettingsOption.vue'
+import SettingsSegmented from '@/features/settings/fork/SettingsSegmented.vue'
+import SettingsStrip from '@/features/settings/fork/SettingsStrip.vue'
+import SettingsToggleItem from '@/features/settings/fork/SettingsToggleItem.vue'
+import { useSettingsDraft } from '@/features/settings/fork/useSettingsDraft'
 import { useAudioConvertSettings } from '../composables/useAudioConvertSettings'
-import { channelsFromValue, FALLBACK_BACKUP_DAYS, mergeSavedSettings, type AudioConvertSettingsForm, type ChannelsValue } from '../lib/audio-convert'
-import AudioConvertSegmented from './AudioConvertSegmented.vue'
+import { channelsFromValue, settingsToForm, type ChannelsValue } from '../lib/audio-convert'
+
+const TEXT = 'audioConvert.settings.'
+const TRACKS = 5
+const CHAPTERS = 4
+const CODECS: AudioConvertCodec[] = ['auto', 'copy', 'aac']
+const CHANNELS: { value: ChannelsValue; key: string }[] = [
+  { value: 'keep', key: 'keep' },
+  { value: '1', key: 'mono' },
+  { value: '2', key: 'stereo' },
+]
 
 const { t } = useI18n()
-const { settings, loading, saving, error, load, save } = useAudioConvertSettings()
-
-const enabled = ref(false)
-const autoConvert = ref(false)
-const codec = ref<AudioConvertCodec>('auto')
-const bitrate = ref<AudioConvertBitrate>('128k')
-const channels = ref<ChannelsValue>('keep')
-const embedChapters = ref(true)
-const embedMetadata = ref(true)
-const backupDays = ref<number>(FALLBACK_BACKUP_DAYS)
+const { settings, saving, error, load, save } = useAudioConvertSettings()
+const { draft, changes, unsaved, reset } = useSettingsDraft(() => settings.value && settingsToForm(settings.value))
 const confirmNoBackupOpen = ref(false)
 
-function currentForm(): AudioConvertSettingsForm {
-  return {
-    enabled: enabled.value,
-    autoConvert: autoConvert.value,
-    codec: codec.value,
-    bitrate: bitrate.value,
-    channels: channels.value,
-    embedChapters: embedChapters.value,
-    embedMetadata: embedMetadata.value,
-    backupDays: backupDays.value,
-  }
+function reload(): void {
+  void load(true)
 }
 
-function applyForm(form: AudioConvertSettingsForm): void {
-  enabled.value = form.enabled
-  autoConvert.value = form.autoConvert
-  codec.value = form.codec
-  bitrate.value = form.bitrate
-  channels.value = form.channels
-  embedChapters.value = form.embedChapters
-  embedMetadata.value = form.embedMetadata
-  backupDays.value = form.backupDays
-}
+onMounted(reload)
 
-// A reload (or a save) only moves the fields the admin has not touched, so edits in progress stay.
-watch(
-  settings,
-  (value, previous) => {
-    if (value) applyForm(mergeSavedSettings(currentForm(), previous ?? null, value))
-  },
-  { immediate: true },
+const codecs = computed(() =>
+  CODECS.map((value) => ({ key: value, value, label: t(`audioConvert.codec.${value}`), hint: t(`${TEXT}codec.${value}`) })),
 )
+const bitrates = AUDIO_CONVERT_BITRATES.map((value) => ({ value, label: value }))
+const channels = computed(() => CHANNELS.map(({ value, key }) => ({ value, label: t(`audioConvert.channels.${key}`) })))
 
-onMounted(() => void load(true))
-
-const codecOptions = computed(() => [
-  { value: 'auto' as const, label: t('audioConvert.codec.auto') },
-  { value: 'copy' as const, label: t('audioConvert.codec.copy') },
-  { value: 'aac' as const, label: t('audioConvert.codec.aac') },
-])
-
-const backupValid = computed(
-  () => Number.isInteger(backupDays.value) && backupDays.value >= AUDIO_CONVERT_BACKUP_DAYS_MIN && backupDays.value <= AUDIO_CONVERT_BACKUP_DAYS_MAX,
-)
-
-const payload = computed<UpdateAudioConvertSettingsPayload>(() => ({
-  enabled: enabled.value,
-  autoConvert: autoConvert.value,
-  codec: codec.value,
-  bitrate: bitrate.value,
-  channels: channelsFromValue(channels.value),
-  embedChapters: embedChapters.value,
-  embedMetadata: embedMetadata.value,
-  backupDays: backupDays.value,
-}))
-
-const dirty = computed(() => {
-  const saved = settings.value
-  if (!saved) return false
-  const next = payload.value
-  return (
-    saved.enabled !== next.enabled ||
-    saved.autoConvert !== next.autoConvert ||
-    saved.codec !== next.codec ||
-    saved.bitrate !== next.bitrate ||
-    saved.channels !== next.channels ||
-    saved.embedChapters !== next.embedChapters ||
-    saved.embedMetadata !== next.embedMetadata ||
-    saved.backupDays !== next.backupDays
-  )
+const backupInvalid = computed(() => {
+  const days = draft.value?.backupDays ?? 0
+  return !Number.isInteger(days) || days < AUDIO_CONVERT_BACKUP_DAYS_MIN || days > AUDIO_CONVERT_BACKUP_DAYS_MAX
 })
 
-function handleCodec(value: AudioConvertCodec): void {
-  codec.value = value
-}
-
-function handleBitrate(event: Event): void {
-  bitrate.value = (event.target as HTMLSelectElement).value as AudioConvertBitrate
-}
-
-function handleChannels(event: Event): void {
-  channels.value = (event.target as HTMLSelectElement).value as ChannelsValue
-}
-
-function handleBackupDays(event: Event): void {
-  const raw = (event.target as HTMLInputElement).value
-  backupDays.value = raw === '' ? Number.NaN : Number(raw)
-}
-
 async function persist(): Promise<void> {
-  const ok = await save(payload.value)
-  if (ok) toast.success(t('audioConvert.settings.toast.saved'))
+  const { channels: picked, ...rest } = changes.value
+  const ok = await save(picked === undefined ? rest : { ...rest, channels: channelsFromValue(picked) })
+  if (ok) toast.success(t(`${TEXT}toast.saved`))
   else
-    toast.error(t('audioConvert.settings.toast.failed'), {
+    toast.error(t(`${TEXT}toast.failed`), {
       description: error.value ? t('audioConvert.view.httpError', { status: error.value }) : undefined,
     })
 }
 
 /** Turning backups off deletes originals as soon as a conversion is verified, so it asks first. */
 async function handleSave(): Promise<void> {
-  if (backupDays.value === 0 && settings.value?.backupDays !== 0) {
+  if (draft.value?.backupDays === 0 && settings.value?.backupDays !== 0) {
     confirmNoBackupOpen.value = true
     return
   }
@@ -152,136 +88,121 @@ function handleCancelNoBackup(): void {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div v-if="loading" class="settings-loading-state">
-      <Loader2 class="size-5 animate-spin text-muted-foreground" aria-hidden="true" />
-    </div>
-
-    <p v-else-if="!settings && error !== null" class="text-sm text-destructive">{{ t('audioConvert.settings.loadFailed') }}</p>
-
-    <section
-      v-else-if="settings"
-      class="divide-y divide-border rounded-lg border border-border bg-card shadow-xs"
+  <div>
+    <SettingsForm
+      v-if="draft"
       data-testid="audio-convert-settings"
+      :unsaved="unsaved"
+      :name="t(`${TEXT}heading`)"
+      :saving="saving"
+      :invalid="backupInvalid"
+      @save="handleSave"
+      @discard="reset"
     >
-      <div class="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <div class="min-w-0">
-          <p id="audio-convert-enabled-label" class="text-sm">{{ t('audioConvert.settings.enabled.title') }}</p>
-          <p id="audio-convert-enabled-help" class="mt-0.5 text-xs text-muted-foreground">{{ t('audioConvert.settings.enabled.help') }}</p>
+      <section aria-labelledby="audio-convert-enabled-title">
+        <SettingsStrip title-id="audio-convert-enabled-title" :title="t(`${TEXT}enabled.title`)">
+          <ToggleSwitch v-model="draft.enabled" aria-labelledby="audio-convert-enabled-title" aria-describedby="audio-convert-enabled-help" />
+        </SettingsStrip>
+        <div class="flex flex-col gap-x-6 gap-y-3 px-4 py-4 md:px-6 @min-[48rem]:flex-row @min-[48rem]:items-center">
+          <div
+            class="flex shrink-0 items-center gap-2.5 text-muted-foreground transition-opacity"
+            :class="draft.enabled ? '' : 'opacity-50'"
+            aria-hidden="true"
+          >
+            <span class="flex gap-1">
+              <span
+                v-for="track in TRACKS"
+                :key="track"
+                class="grid justify-items-center gap-1 rounded-[4px] bg-foreground/10 px-1.5 py-2 text-[10px] leading-none font-medium"
+              >
+                <FileMusic :size="12" />MP3
+              </span>
+            </span>
+            <ArrowRight :size="18" class="rtl:rotate-180" />
+            <span
+              class="flex h-11.5 items-center gap-2 rounded-md border border-primary/40 bg-primary/15 px-3 text-[13px] font-semibold text-primary"
+            >
+              <BookAudio :size="18" />M4B
+              <span class="hidden gap-0.5 @min-[28rem]:flex">
+                <span v-for="chapter in CHAPTERS" :key="chapter" class="h-1 w-4 bg-primary/70" />
+              </span>
+            </span>
+          </div>
+          <p id="audio-convert-enabled-help" class="settings-prose text-xs text-muted-foreground">{{ t(`${TEXT}enabled.help`) }}</p>
         </div>
-        <ToggleSwitch v-model="enabled" aria-labelledby="audio-convert-enabled-label" aria-describedby="audio-convert-enabled-help" />
-      </div>
+      </section>
 
-      <div class="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <div class="min-w-0">
-          <p id="audio-convert-auto-label" class="text-sm">{{ t('audioConvert.settings.auto.title') }}</p>
-          <p id="audio-convert-auto-help" class="mt-0.5 text-xs text-muted-foreground">
-            {{ t('audioConvert.settings.auto.help', { minutes: AUDIO_CONVERT_NEW_BOOK_QUIET_MINUTES }) }}
+      <section aria-labelledby="audio-convert-auto-title">
+        <SettingsStrip title-id="audio-convert-auto-title" :title="t(`${TEXT}auto.heading`)">
+          <ToggleSwitch v-model="draft.autoConvert" aria-labelledby="audio-convert-auto-label" aria-describedby="audio-convert-auto-help" />
+        </SettingsStrip>
+        <div class="px-4 py-4 md:px-6">
+          <p id="audio-convert-auto-label" class="settings-label">{{ t(`${TEXT}auto.title`) }}</p>
+          <p id="audio-convert-auto-help" class="settings-hint settings-prose">
+            {{ t(`${TEXT}auto.help`, { minutes: AUDIO_CONVERT_NEW_BOOK_QUIET_MINUTES }) }}
           </p>
         </div>
-        <ToggleSwitch v-model="autoConvert" aria-labelledby="audio-convert-auto-label" aria-describedby="audio-convert-auto-help" />
-      </div>
+      </section>
 
-      <div class="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <div class="min-w-0">
-          <p class="text-sm">{{ t('audioConvert.settings.codec.title') }}</p>
-          <p class="mt-0.5 text-xs text-muted-foreground">{{ t('audioConvert.settings.codec.help') }}</p>
+      <section aria-labelledby="audio-convert-codec-title">
+        <SettingsStrip title-id="audio-convert-codec-title" :title="t(`${TEXT}codec.title`)" />
+        <SettingsChoices v-model="draft.codec" name="audio-convert-codec" labelledby="audio-convert-codec-title" :options="codecs" />
+        <div class="divide-y divide-border border-t border-border">
+          <SettingsOption :label="t('audioConvert.confirm.bitrate')" :hint="t(`${TEXT}encoder.help`)">
+            <SettingsSegmented v-model="draft.bitrate" :options="bitrates" :label="t('audioConvert.confirm.bitrate')" large />
+          </SettingsOption>
+          <SettingsOption :label="t('audioConvert.confirm.channels')" :hint="t(`${TEXT}encoder.channelsHelp`)">
+            <SettingsSegmented v-model="draft.channels" :options="channels" :label="t('audioConvert.confirm.channels')" large />
+          </SettingsOption>
         </div>
-        <AudioConvertSegmented
-          class="shrink-0"
-          :model-value="codec"
-          :options="codecOptions"
-          :label="t('audioConvert.settings.codec.title')"
-          @update:model-value="handleCodec"
-        />
-      </div>
+      </section>
 
-      <div class="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <div class="min-w-0">
-          <p class="text-sm">{{ t('audioConvert.settings.encoder.title') }}</p>
-          <p class="mt-0.5 text-xs text-muted-foreground">{{ t('audioConvert.settings.encoder.help') }}</p>
+      <section aria-labelledby="audio-convert-content-title">
+        <SettingsStrip title-id="audio-convert-content-title" :title="t(`${TEXT}content`)" />
+        <div class="grid gap-px bg-border @min-[40rem]:grid-cols-2">
+          <SettingsToggleItem
+            id="audio-convert-chapters"
+            v-model="draft.embedChapters"
+            :icon="ListOrdered"
+            :label="t(`${TEXT}embedChapters.title`)"
+            :hint="t(`${TEXT}embedChapters.help`)"
+          />
+          <SettingsToggleItem
+            id="audio-convert-metadata"
+            v-model="draft.embedMetadata"
+            :icon="Image"
+            :label="t(`${TEXT}embedMetadata.title`)"
+            :hint="t(`${TEXT}embedMetadata.help`)"
+          />
         </div>
-        <div class="flex shrink-0 gap-2">
-          <select
-            :value="bitrate"
-            :aria-label="t('audioConvert.confirm.bitrate')"
-            class="w-24 rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary/50 focus:outline-none"
-            @change="handleBitrate"
-          >
-            <option v-for="value in AUDIO_CONVERT_BITRATES" :key="value" :value="value">{{ value }}</option>
-          </select>
-          <select
-            :value="channels"
-            :aria-label="t('audioConvert.confirm.channels')"
-            class="w-24 rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary/50 focus:outline-none"
-            @change="handleChannels"
-          >
-            <option value="keep">{{ t('audioConvert.channels.keep') }}</option>
-            <option value="1">{{ t('audioConvert.channels.mono') }}</option>
-            <option value="2">{{ t('audioConvert.channels.stereo') }}</option>
-          </select>
-        </div>
-      </div>
+      </section>
 
-      <div class="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <div class="min-w-0">
-          <p id="audio-convert-chapters-label" class="text-sm">{{ t('audioConvert.settings.embedChapters.title') }}</p>
-          <p id="audio-convert-chapters-help" class="mt-0.5 text-xs text-muted-foreground">{{ t('audioConvert.settings.embedChapters.help') }}</p>
-        </div>
-        <ToggleSwitch v-model="embedChapters" aria-labelledby="audio-convert-chapters-label" aria-describedby="audio-convert-chapters-help" />
-      </div>
-
-      <div class="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <div class="min-w-0">
-          <p id="audio-convert-metadata-label" class="text-sm">{{ t('audioConvert.settings.embedMetadata.title') }}</p>
-          <p id="audio-convert-metadata-help" class="mt-0.5 text-xs text-muted-foreground">{{ t('audioConvert.settings.embedMetadata.help') }}</p>
-        </div>
-        <ToggleSwitch v-model="embedMetadata" aria-labelledby="audio-convert-metadata-label" aria-describedby="audio-convert-metadata-help" />
-      </div>
-
-      <div class="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <div class="min-w-0">
-          <label for="audio-convert-backup-days" class="text-sm">{{ t('audioConvert.settings.backupDays.title') }}</label>
-          <p id="audio-convert-backup-help" class="mt-0.5 text-xs" :class="backupValid ? 'text-muted-foreground' : 'text-destructive'">
-            {{
-              backupValid
-                ? t('audioConvert.settings.backupDays.help')
-                : t('audioConvert.settings.backupDays.invalid', { max: AUDIO_CONVERT_BACKUP_DAYS_MAX })
-            }}
-          </p>
-        </div>
-        <div class="flex shrink-0 items-center gap-2">
-          <input
+      <section aria-labelledby="audio-convert-originals-title">
+        <SettingsStrip title-id="audio-convert-originals-title" :title="t(`${TEXT}originals`)" />
+        <SettingsOption
+          control-id="audio-convert-backup-days"
+          :label="t(`${TEXT}backupDays.title`)"
+          :hint="t(`${TEXT}backupDays.help`)"
+          :error="backupInvalid ? t(`${TEXT}backupDays.invalid`, { max: AUDIO_CONVERT_BACKUP_DAYS_MAX }) : null"
+        >
+          <SettingsNumber
             id="audio-convert-backup-days"
-            type="number"
-            inputmode="numeric"
+            v-model="draft.backupDays"
             :min="AUDIO_CONVERT_BACKUP_DAYS_MIN"
             :max="AUDIO_CONVERT_BACKUP_DAYS_MAX"
-            step="1"
-            :value="Number.isNaN(backupDays) ? '' : backupDays"
-            aria-describedby="audio-convert-backup-help"
-            :aria-invalid="backupValid ? undefined : 'true'"
-            class="w-20 rounded-md border border-border bg-background px-2 py-1.5 text-sm tabular-nums focus:ring-2 focus:ring-primary/50 focus:outline-none"
-            @input="handleBackupDays"
+            :unit="t(`${TEXT}backupDays.unit`)"
+            :invalid="backupInvalid"
           />
-          <span class="text-sm text-muted-foreground">{{ t('audioConvert.settings.backupDays.unit') }}</span>
-        </div>
-      </div>
-
-      <div class="flex justify-end px-4 py-3">
-        <Button size="sm" type="button" :disabled="saving || !dirty || !backupValid" data-testid="audio-convert-settings-save" @click="handleSave">
-          <Loader2 v-if="saving" class="size-3.5 animate-spin" />
-          <Save v-else class="size-3.5" />
-          {{ t('common.save') }}
-        </Button>
-      </div>
-    </section>
+        </SettingsOption>
+      </section>
+    </SettingsForm>
+    <SettingsLoadState v-else :error="error === null ? null : t(`${TEXT}loadFailed`)" @retry="reload" />
 
     <ConfirmDialog
       :open="confirmNoBackupOpen"
-      :title="t('audioConvert.settings.noBackupDialog.title')"
-      :description="t('audioConvert.settings.noBackupDialog.description')"
-      :confirm-label="t('audioConvert.settings.noBackupDialog.confirm')"
+      :title="t(`${TEXT}noBackupDialog.title`)"
+      :description="t(`${TEXT}noBackupDialog.description`)"
+      :confirm-label="t(`${TEXT}noBackupDialog.confirm`)"
       :busy="saving"
       @confirm="handleConfirmNoBackup"
       @cancel="handleCancelNoBackup"

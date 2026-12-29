@@ -146,3 +146,12 @@ export function buildSettingsPayload(
   if (withPage && draft.lookupEnabled !== current.lookup.enabled) payload.lookup = { enabled: draft.lookupEnabled }
   return payload
 }
+
+/** How many settings a payload changes. A library and its folder are one choice. */
+export function countChanges(payload: UpdateWebSerialSettingsInput): number {
+  const { manga = {}, novel = {}, ...rest } = payload
+  const perKind = [manga, novel].map(
+    (part) => Object.keys(part).filter((key) => key !== 'targetFolderId' || part.targetLibraryId === undefined).length,
+  )
+  return perKind.reduce((sum, count) => sum + count, Object.keys(rest).length)
+}

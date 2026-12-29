@@ -12,7 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import SelectionCheckbox from '@/features/tools/bulk-rename/components/SelectionCheckbox.vue'
 import type { AudioConvertScope } from '../composables/useAudioConvert'
 import type { AudioConvertReviewGroup, TriState } from '../composables/useAudioConvertReview'
-import AudioConvertSegmented from './AudioConvertSegmented.vue'
+import SettingsSegmented from '@/features/settings/fork/SettingsSegmented.vue'
 
 const props = defineProps<{
   libraries: Library[]
@@ -183,13 +183,7 @@ defineExpose({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <AudioConvertSegmented
-        block
-        :model-value="scope"
-        :options="scopeOptions"
-        :label="t('audioConvert.rail.scope')"
-        @update:model-value="handleScope"
-      />
+      <SettingsSegmented block :model-value="scope" :options="scopeOptions" :label="t('audioConvert.rail.scope')" @update:model-value="handleScope" />
 
       <div
         class="flex h-8 items-center gap-1.5 rounded-md border border-input bg-background px-2 text-muted-foreground focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/35"

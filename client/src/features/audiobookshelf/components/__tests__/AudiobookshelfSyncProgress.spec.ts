@@ -11,6 +11,8 @@ function makeSettings(overrides: Partial<AudiobookshelfSettings> = {}): Audioboo
     enabled: true,
     effectiveEnabled: true,
     disabledReason: null,
+    tokenRejected: false,
+    selectedBookCount: 0,
     syncStatus: true,
     syncPosition: true,
     pushPosition: false,
@@ -25,7 +27,7 @@ function makeSettings(overrides: Partial<AudiobookshelfSettings> = {}): Audioboo
 }
 
 const syncing = ref(false)
-const syncMode = ref<'incremental' | 'full' | null>(null)
+const syncMode = ref<'incremental' | 'all' | 'full' | null>(null)
 const lastResult = ref<AudiobookshelfSyncResult | null>(null)
 const syncError = ref<string | null>(null)
 const settings = ref<AudiobookshelfSettings | null>(makeSettings())

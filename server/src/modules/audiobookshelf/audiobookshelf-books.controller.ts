@@ -1,10 +1,11 @@
 import { Permission } from '@bookorbit/types';
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, Res, UseInterceptors } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import type { RequestUser } from '../../common/types/request-user';
+import { AudiobookshelfErrorInterceptor } from './audiobookshelf-error.interceptor';
 import { AudiobookshelfBookStateService } from './audiobookshelf-book-state.service';
 import { AudiobookshelfMatchService } from './audiobookshelf-match.service';
 import {
@@ -19,6 +20,7 @@ import {
 const AUDIOBOOKSHELF_COVER_THUMBNAIL_WIDTH = 80;
 
 @Controller('audiobookshelf/books')
+@UseInterceptors(AudiobookshelfErrorInterceptor)
 @RequirePermission(Permission.AudiobookshelfSync)
 export class AudiobookshelfBooksController {
   constructor(
@@ -67,6 +69,11 @@ export class AudiobookshelfBooksController {
   @Post(':absLibraryItemId/reconcile')
   reconcile(@CurrentUser() user: RequestUser, @Param('absLibraryItemId') absLibraryItemId: string, @Body() dto: ReconcileAudiobookshelfPositionDto) {
     return this.bookStateService.reconcile(user, absLibraryItemId, dto.direction);
+  }
+
+  @Post(':absLibraryItemId/sync')
+  syncNow(@CurrentUser() user: RequestUser, @Param('absLibraryItemId') absLibraryItemId: string) {
+    return this.bookStateService.syncNow(user, absLibraryItemId);
   }
 
   @Patch(':absLibraryItemId/link')

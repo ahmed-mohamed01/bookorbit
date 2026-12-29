@@ -33,6 +33,7 @@ function bookState(overrides: Partial<AudiobookshelfBookState> = {}): Audiobooks
     needsReview: false,
     matchError: null,
     syncExcluded: false,
+    syncOn: true,
     syncError: null,
     lastSyncedAt: null,
     ...overrides,
@@ -45,11 +46,23 @@ function setBucketItems(bucket: AudiobookshelfBookStateBucket, items: Audiobooks
 
 const pages = reactive<Record<AudiobookshelfBookStateBucket, AudiobookshelfBookStatePage>>({
   linked: emptyPage(),
+  selected: emptyPage(),
   'needs-review': emptyPage(),
   unmatched: emptyPage(),
 })
-const bucketLoading = reactive<Record<AudiobookshelfBookStateBucket, boolean>>({ linked: false, 'needs-review': false, unmatched: false })
-const bucketErrors = reactive<Record<AudiobookshelfBookStateBucket, string | null>>({ linked: null, 'needs-review': null, unmatched: null })
+const bucketLoading = reactive<Record<AudiobookshelfBookStateBucket, boolean>>({
+  linked: false,
+  selected: false,
+  'needs-review': false,
+  unmatched: false,
+})
+const bucketErrors = reactive<Record<AudiobookshelfBookStateBucket, string | null>>({
+  linked: null,
+  selected: null,
+  'needs-review': null,
+  unmatched: null,
+})
+const settings = ref<{ enabled: boolean }>({ enabled: true })
 const searchQuery = ref('')
 const loading = ref(false)
 const rescanning = ref(false)
@@ -64,7 +77,8 @@ const mocks = vi.hoisted(() => ({
   confirmMatch: vi.fn<() => Promise<boolean>>(),
   linkBook: vi.fn<() => Promise<boolean>>(),
   unlinkBook: vi.fn<() => Promise<boolean>>(),
-  setExcluded: vi.fn<() => Promise<boolean>>(),
+  setExcluded: vi.fn<(id: string, excluded: boolean) => Promise<boolean>>(),
+  syncBook: vi.fn<(id: string) => Promise<AudiobookshelfBookState | null>>(),
   rescan: vi.fn<() => Promise<boolean>>(),
   cleanupStale: vi.fn<() => Promise<AudiobookshelfCleanupResult | null>>(),
 }))
@@ -87,7 +101,10 @@ vi.mock('../../composables/useAudiobookshelfLinkedBooks', () => ({
   }),
 }))
 
+vi.mock('../../composables/useAudiobookshelfSettings', () => ({ useAudiobookshelfSettings: () => ({ settings }) }))
+
 vi.mock('../../api/audiobookshelf.api', () => ({
+  audiobookshelfCoverUrl: (id: string) => `/abs-cover/${id}`,
   searchAudiobookshelfLinkCandidates: vi.fn<(query: string, limit?: number) => Promise<BookSearchOption[]>>(() => Promise.resolve([])),
 }))
 
@@ -96,7 +113,7 @@ vi.mock('vue-sonner', () => ({ toast: { success: toastSuccess, error: toastError
 type Wrapper = ReturnType<typeof mount>
 
 function rescanButton(wrapper: Wrapper) {
-  return wrapper.findAll('button').find((button) => button.text().includes('Rescan matches'))!
+  return wrapper.findAll('button').find((button) => /^(Rescan matches|Matching)$/.test(button.text()))!
 }
 
 function tabButton(wrapper: Wrapper, label: string) {
@@ -104,7 +121,7 @@ function tabButton(wrapper: Wrapper, label: string) {
 }
 
 async function mountLinkedBooks() {
-  const wrapper = mount(AudiobookshelfLinkedBooks)
+  const wrapper = mount(AudiobookshelfLinkedBooks, { global: { stubs: { RouterLink: { props: ['to'], template: '<a><slot /></a>' } } } })
   await flushPromises()
   return wrapper
 }
@@ -142,7 +159,7 @@ describe('AudiobookshelfLinkedBooks header actions', () => {
     await flushPromises()
 
     expect(mocks.rescan).toHaveBeenCalledTimes(1)
-    expect(toastSuccess).toHaveBeenCalledWith('Audiobookshelf match rescan completed')
+    expect(toastSuccess).toHaveBeenCalledWith('Matching finished')
   })
 
   it('surfaces the composable error when the rescan fails', async () => {
@@ -184,61 +201,103 @@ describe('AudiobookshelfLinkedBooks item details', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    settings.value = { enabled: true }
     pages.linked = emptyPage()
     pages['needs-review'] = emptyPage()
     pages.unmatched = emptyPage()
   })
 
-  it('shows the Audiobookshelf library, series, and path alongside the linked BookOrbit book', async () => {
-    setBucketItems('linked', [
-      bookState({
-        absLibraryName: 'Library A',
-        absSeriesName: 'Series One',
-        absPath: '/mnt/abs/library-a/series-one/book',
-        bookId: 42,
-        bookTitle: 'Book Title',
-        bookAuthorName: 'Book Author',
-        bookLibraryName: 'BookOrbit Library',
-        bookSeriesName: 'BO Series',
-        bookFolderPath: '/books/library/author/book',
-      }),
-    ])
-    const wrapper = await mountLinkedBooks()
+  const both = {
+    absLibraryName: 'Library A',
+    absSeriesName: 'Series One',
+    absPath: '/mnt/abs/library-a/series-one/book',
+    bookId: 42,
+    bookTitle: 'Book Title',
+    bookAuthorName: 'Book Author',
+    bookLibraryName: 'BookOrbit Library',
+    bookSeriesName: 'BO Series',
+    bookFolderPath: '/books/library/author/book',
+  }
 
-    expect(wrapper.get('[data-testid="abs-pill"]').text()).toBe('ABS')
-    expect(wrapper.get('[data-testid="abs-item-meta"]').text()).toBe('ABS library: Library A · Series One')
-    expect(wrapper.get('[data-testid="abs-item-path"]').text()).toBe('ABS path: /mnt/abs/library-a/series-one/book')
+  it('keeps the paths of a matched book behind its details button', async () => {
+    setBucketItems('linked', [bookState({ ...both, matchMethod: 'path', matchConfidence: 1 })])
+    const wrapper = await mountLinkedBooks()
+    expect(wrapper.find('[data-testid="abs-abs-path"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="abs-details"]').trigger('click')
+
+    expect(wrapper.get('[data-testid="abs-abs-meta"]').text()).toBe('Library A · Series One')
+    expect(wrapper.get('[data-testid="abs-abs-path"]').text()).toBe('/mnt/abs/library-a/series-one/book')
     expect(wrapper.get('[data-testid="abs-book-meta"]').text()).toBe('BookOrbit Library · BO Series')
     expect(wrapper.get('[data-testid="abs-book-path"]').text()).toBe('/books/library/author/book')
+    expect(wrapper.get('[data-testid="abs-matched-by"]').text()).toBe('Matched by folder')
   })
 
-  it('omits the missing half of the meta line when only one of library or series is present', async () => {
-    setBucketItems('linked', [bookState({ absLibraryName: 'Library A', absSeriesName: null, absPath: null })])
+  it('shows both sides at once for a match in doubt, and confirms it', async () => {
+    mocks.confirmMatch.mockResolvedValue(true)
+    setBucketItems('needs-review', [bookState({ ...both, needsReview: true, matchMethod: 'asin', matchConfidence: 0.8 })])
+    const wrapper = await mountLinkedBooks()
+    await tabButton(wrapper, 'Needs review').trigger('click')
+
+    expect(wrapper.findAll('[data-side]')).toHaveLength(2)
+    expect(wrapper.find('[data-testid="abs-book-switch"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="abs-matched-by"]').text()).toBe('Matched by ASIN · 80% sure')
+    await wrapper.get('[data-testid="abs-confirm"]').trigger('click')
+    expect(mocks.confirmMatch).toHaveBeenCalledWith('li-1')
+  })
+
+  it('turns one book on and syncs one book once', async () => {
+    mocks.setExcluded.mockResolvedValue(true)
+    mocks.syncBook.mockResolvedValue(bookState(both))
+    setBucketItems('linked', [bookState({ ...both, syncOn: false })])
     const wrapper = await mountLinkedBooks()
 
-    expect(wrapper.get('[data-testid="abs-item-meta"]').text()).toBe('ABS library: Library A')
-    expect(wrapper.find('[data-testid="abs-item-path"]').exists()).toBe(false)
+    const toggle = wrapper.get('[data-testid="abs-book-switch"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    await toggle.trigger('click')
+    expect(mocks.setExcluded).toHaveBeenCalledWith('li-1', false)
+
+    await wrapper.get('[data-testid="abs-sync-once"]').trigger('click')
+    await flushPromises()
+    expect(mocks.syncBook).toHaveBeenCalledWith('li-1')
+    expect(toastSuccess).toHaveBeenCalledWith('ABS Title synced')
   })
 
-  it('renders no meta line when both the library and series are null', async () => {
-    setBucketItems('linked', [bookState({ absLibraryName: null, absSeriesName: null, absPath: '/mnt/abs/only-path' })])
+  it('shows the reason when a one-time sync returns a partial failure', async () => {
+    const book = bookState(both)
+    setBucketItems('linked', [book])
+    mocks.syncBook.mockResolvedValue({ ...book, syncError: 'Position push refused' })
     const wrapper = await mountLinkedBooks()
 
-    expect(wrapper.find('[data-testid="abs-item-meta"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="abs-item-path"]').text()).toBe('ABS path: /mnt/abs/only-path')
+    await wrapper.get('[data-testid="abs-sync-once"]').trigger('click')
+    await flushPromises()
+    expect(toastError).toHaveBeenCalledWith('Last sync failed: Position push refused')
+    expect(toastSuccess).not.toHaveBeenCalled()
   })
 
-  it('does not render the BookOrbit meta or path lines for an unlinked item', async () => {
-    setBucketItems('unmatched', [
-      bookState({ absLibraryName: 'Library A', absSeriesName: 'Series One', absPath: '/mnt/abs/unmatched', bookId: null }),
-    ])
+  it('has a list of the books turned on only while just those sync', async () => {
+    const wrapper = await mountLinkedBooks()
+    expect(tabButton(wrapper, 'Turned on')).toBeUndefined()
+
+    settings.value = { enabled: false }
+    await flushPromises()
+    expect(mocks.loadBucket).toHaveBeenCalledWith('selected', 0)
+    await tabButton(wrapper, 'Turned on').trigger('click')
+    expect(wrapper.text()).toContain('No books turned on yet')
+
+    settings.value = { enabled: true }
+    await flushPromises()
+    expect(tabButton(wrapper, 'Matched').attributes('aria-selected')).toBe('true')
+  })
+
+  it('offers to link an unmatched book and nothing that needs a match', async () => {
+    setBucketItems('unmatched', [bookState({ absPath: '/mnt/abs/unmatched' })])
     const wrapper = await mountLinkedBooks()
     await tabButton(wrapper, 'Unmatched').trigger('click')
-    await flushPromises()
 
-    expect(wrapper.find('[data-testid="abs-book-meta"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="abs-book-path"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="abs-item-meta"]').text()).toBe('ABS library: Library A · Series One')
-    expect(wrapper.get('[data-testid="abs-item-path"]').text()).toBe('ABS path: /mnt/abs/unmatched')
+    expect(wrapper.get('[data-testid="abs-item-path"]').text()).toBe('/mnt/abs/unmatched')
+    expect(wrapper.find('[data-testid="abs-book-switch"]').exists()).toBe(false)
+    await tabButton(wrapper, 'Link to a book').trigger('click')
+    expect(wrapper.find('#book-search-li-1').exists()).toBe(true)
   })
 })

@@ -13,6 +13,7 @@ describe('row state', () => {
     expect(absRowState(absLink({ syncing: false, pausedReason: 'excluded' }), null)).toBe('paused')
     expect(absRowState(absLink({ syncing: false, pausedReason: null }), null)).toBe('paused')
     expect(absRowState(absLink({ syncing: false, pausedReason: 'needs_review' }), null)).toBe('needsReview')
+    expect(absRowState(absLink({ syncing: false, pausedReason: 'not_selected' }), null)).toBe('notSelected')
     expect(absRowState(absLink({ syncing: false, pausedReason: 'position_sync_off' }), null)).toBe('offInSettings')
     expect(absRowState(absLink(), null)).toBe('linked')
     expect(absRowState(absLink(), absLive())).toBe('linked')
@@ -39,12 +40,20 @@ describe('buildAbsSyncRow', () => {
     expect(row.details).toBe(true)
   })
 
+  it('turns on a book that was not chosen, or syncs it once', () => {
+    const row = buildAbsSyncRow({ link: absLink({ syncing: false, pausedReason: 'not_selected' }), live: null }, t)
+    expect(row.status.text).toBe(`${ROW}status.notSelected`)
+    expect(row.status.issue).toBeNull()
+    expect(row.toggle).toEqual({ on: false, disabled: false, action: 'resume' })
+    expect(row.detailActions?.map((action) => action.id)).toEqual(['sync'])
+  })
+
   it('asks to confirm or change a match that needs review', () => {
     const row = buildAbsSyncRow({ link: absLink({ syncing: false, pausedReason: 'needs_review' }), live: null }, t)
     expect(row.status.tone).toBe('warning')
     expect(row.status.issue).toMatchObject({ tone: 'warning', icon: 'alert', title: `${ROW}status.needsReview`, detail: `${ROW}detail.needsReview` })
     expect(row.status.issue?.actions.map((a) => a.id)).toEqual(['confirm', 'change'])
-    expect(row.toggle).toEqual({ on: false, disabled: false, action: 'confirm' })
+    expect(row.toggle).toEqual({ on: false, disabled: false, action: 'confirmAndResume' })
   })
 
   it('locks the switch and points to the settings when position sync is off there', () => {

@@ -39,7 +39,7 @@ import { EditionSyncRepository } from './edition-sync.repository';
 const FAILED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const BOOK_ID = /^[1-9][0-9]{0,9}$/;
 const MAX_SERIAL = 2_147_483_647;
-const FORK_SETTINGS_URL = '/settings/fork';
+const FORK_SETTINGS_URL = '/settings/fork/edition-sync';
 const BACKLOG_CACHE_MS = 15_000;
 const MAX_BACKLOG_CACHE_ENTRIES = 200;
 const NO_COUNTS: JobCounts = { queue: 0, needsYou: 0, failed: 0, running: 0, queued: 0, paused: 0 };

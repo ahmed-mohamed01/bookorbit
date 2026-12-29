@@ -228,6 +228,14 @@ breaks it). Each is a one-line catch-up; make it rather than carry a red test.
 
 ### Merge log
 
+- **2026-12-29, local `monitored` `f789d132c` into the Discover branch, 5 commits.** 11 conflicts. The taste engine's switch
+  and the critic sites left `ForkAdminSettings.vue`, now the Lectern page, for a page of their own,
+  `settings/DiscoveryEngineSettings.vue` at `/settings/fork/discovery`; monitored's Settings > Library > Discovery is
+  unchanged. `DiscoverAiSettings.vue` and its spec are deleted, as monitored's page covers them. The critic switches
+  follow monitored's save bar. The rest keeps both sides: year order and article counts in Discover's lists, `ClubPicks` beside saved thread
+  comments, award history beside `hiddenWorks`, and both sets of messages and types. Two things merged without a conflict and
+  had to change: `discoverAi.toast.saved` was deleted by monitored while the switch used it, and `discoverCritics.searchNeeded`
+  named a section that moved.
 - **2026-12-26, local `monitored` `8bb028f10` into the Discover branch, 80 commits.** Monitored carries upstream's own
   Discover (`fe556d8ee`, `8142ae303`, `7b7582a3c`), which takes the paths the fork's Discover used. The owner chose one
   Discover page built on the fork's. The fork's Discover moved out of upstream's paths, sub-paths unchanged:
@@ -1153,6 +1161,21 @@ migration SQL", which exists for upstream contributions - fork schema never goes
 - Before returning to the fork, merge it forward to at least the upstream version that
   last ran against the database. Never run older code against a newer schema.
 
+### Which Audiobookshelf books sync
+
+- `audiobookshelf_user_settings.enabled` off means "only the books turned on", not "not set up". Two bootstrap
+  columns carry the rest: `audiobookshelf_book_state.sync_included` and `audiobookshelf_user_settings.token_rejected_at`.
+- A third, `audiobookshelf_book_state.catch_up_pending`, marks a book that still owes its older sessions and unsent
+  position: just turned on, confirmed or linked, or its last own sync failed in part. Full runs work these off, 20 a run.
+- A refused token only delays positions: they are marked as before and the first sync that works sends them.
+- `sync-all` reads sessions from the first page and leaves the account's session cursor and watermark alone. A run
+  saves those only while `enabled` is still what it started with, so switching to every book keeps its history reset.
+- After the update, an account whose schedule was off keeps its setup and syncs nothing by itself until a book is turned on.
+- One book or every book can be synced by hand in either mode (`books/:id/sync`, `sync-all`).
+- `AudiobookshelfErrorInterceptor` turns Audiobookshelf failures into a `502` with a reason.
+- The settings page is built from the shared pieces in `client/src/features/settings/fork/` (see Fork settings pages).
+  Everything is in fork-owned files.
+
 ### Session edits and Audiobookshelf
 
 Audiobookshelf sends the same sessions again on every sync, so ingest follows the rules upstream set for its own
@@ -1196,9 +1219,22 @@ changes from the reading log and the Timeline.
   finishing session under the later one. Such a session still counts for the finished read when it began before the restart
   was opened (`created_at`). A read's own session never takes back the finish before it as well, nor
   does one that undid a read with other sessions left. Only empty reads, which a player bouncing off the end leaves behind, share one.
-- **Never touched:** reads with origin `manual`, `hardcover` or `migration`, reads with an external id, and books whose
-  status is anything but Read (no open read) or Reading/Rereading (open read). An open read that does not qualify
-  protects the finished one before it too. Two reads that both carry a rating are not joined.
+- **Never touched:** finished reads with origin `manual`, `hardcover` or `migration`, and
+  books whose status is anything but Read (no open read) or Reading/Rereading (open read). An open read that does not
+  qualify protects the finished one before it too. Two reads that both carry a rating are not joined.
+- **A restart by hand.** Lectern asks for the reread itself when a finished book is played again
+  (`POST /books/:id/reading-attempts/start-reread`), and upstream stores that read as `manual`. Such an open read no
+  longer protects the finish before it when it was created after the deleted session that reached the end began
+  (`isRestartAfter`): the finish is folded into it like any other restart. One created before that session still
+  protects it. A reread opened by hand over a finished read goes with the last of its listening, as one BookOrbit
+  opened would (`isRestartOfFinished`; owner, 2026-12-28: a finished book played by accident is as it was once that
+  listening is deleted). It stays when it is rated or follows a read that was not finished,
+  and a first read opened by hand is never removed, even with no session left.
+- **Hardcover links.** A link to Hardcover no longer protects a read (owner syncs to Hardcover, 2026-12-28). Its
+  auto-sync links every read of a matched book about a second after a status change (`linkReadingAttempt`), so with the
+  old rule nothing here ever applied to a synced book. Who made a read is told by its origin alone: one Hardcover
+  brought has origin `hardcover`. A removed read keeps its link, as upstream's own delete does, so
+  `importExternalRead` finds it deleted and an import does not bring it back.
 - **Result.** The read is reopened, or folded into the open read after it with upstream's `mergeEarlierRead` and
   `absorb`, once per finish the night made. A read with no sessions left is removed, unless it is rated. An open read whose
   last session is deleted is removed too; it stays while a session of the shared day has no read, since that could be its
@@ -1209,6 +1245,23 @@ changes from the reading log and the Timeline.
   percentage. Where the reading alignment wrote the percentage after the last read
   (`alignment_projected_at` not before `last_read_at`), the reader's own place and times stay and only the percentage moves. With no session left
   that knows its place, nothing moves.
+- **Position follows the last session left** (owner's rule, 2026-12-27: "if I remove the last session, the one before
+  it is the last session and its progress is the stored progress"). Apart from any finish, when the deleted or lowered
+  sessions ended no earlier than every session left in the book (any read, any format), every position saved since the
+  first of them began goes to the end of the last one left that knows its place (`findLastSessionPlace`), wherever it
+  stood (`fallBack`, `movePositionsBack` with `tail`). A session edited to end later counts with its new end. The ebook
+  rules above apply, with one more: an ebook's own place, unlike a percentage the alignment wrote, goes only when saved
+  while the deleted sessions ran or up to 10 minutes after, since readers such as KOReader save places without logging
+  sessions. Nothing moves when: the end of a session was raised or cleared; a session left is later than the deleted
+  ones, even one that knows no place; the last one left reached the finish threshold while a read is open (a place at the end makes the next save a
+  finish, so it goes there only on a book that stands Read with no read open);
+  no session with a place is left; the deleted session was entered by hand or knew no place; or the position was saved
+  before the deleted sessions began (another device recorded them). A position saved in the last 10 minutes
+  (`PLAYER_SAVE_MS`), and more than 10 minutes after the deleted sessions ended, also stays: a player is at it now and
+  its session does not show yet. The exception is a position saved while a session deleted earlier was running
+  (`reading_session_deletions`, ended no sooner than the last session left): deleting test listening while a finish
+  still stands moves nothing, and that place must still go when the finish is deleted minutes later. The status and the reads do not change with it; the log line is
+  `[reading_session.fall_back]`.
 - **Position, one delete at a time.** A position the undo wrote moves on with later deletes until something saves. The
   audio row's `operation_id` is a fixed UUID that ends in the row's own `revision`, so every save ends the mark; it has no
   UUID version, so playback validation refuses it from a player. An ebook row
@@ -1219,10 +1272,37 @@ changes from the reading log and the Timeline.
   - A sync or a player save that is halfway through while the finish is undone can bring it back.
   - An undo made while a sync is paused can hide a real finish that sync had not brought yet.
   - Two separate false finishes undone one by one, oldest first, leave the older one.
-  - With push off and no position pulled before, a forced sync can bring back an old unfinished Audiobookshelf position.
+  - With push off and no position pulled before, a forced sync can bring back an old unfinished Audiobookshelf position
+    when BookOrbit has none, or an older one that is less far along.
   - When only the ebook moves and the status does not change, Hardcover and open pages hear of it at the next change.
   - A sync reads the stamp once per book it applies.
   - Reading chosen by hand on a read activity had opened leaves no trace, so that read can still be removed.
+  - A reread chosen by hand on the web after a finish cannot be told from Lectern's restart, so deleting the session
+    that made that finish folds it into the reread too, and deleting all the listening of that reread removes it.
+  - Sessions deleted before this rule shipped moved nothing, and nothing brings their books back: the owner sets the
+    place and the reads by hand.
+  - Deleting the last sessions of a book whose finish stands (entered by hand, or with no evidence) still moves its
+    position back, so a Read book can hold a place short of the end.
+  - An audio position saved with no session, more than 10 minutes ago, still follows the fallback. Sessions under 10
+    seconds are not logged, and such a position is nearly always the deleted listening carried on.
+  - A session whose times were edited and which is then deleted leaves a position saved at its original time.
+  - Lectern logs a read-along sitting as two rows (`<id>` and `<id>-r`), so the place moves once both are deleted.
+  - With a later session that knows no place, deleting the last one that does and then that later one, one at a time,
+    leaves the position: the first delete is not of the last session, and the second had no place to take back.
+    Deleting both at once moves it (read from the code, not tested).
+  - A restart that is rated stays when its listening is deleted, with the place that listening left: nothing is put
+    at the end under an open read.
+  - Hardcover keeps what it was sent. Upstream's sync never deletes a read there and never clears a finish date
+    (`upsertUserBookRead` leaves out an empty one), so a removed restart stays listed as an unfinished read and a finish
+    taken back stays a finished one, until the reader removes them on Hardcover. An import from Hardcover does not
+    bring them back: it skips a book whose status here is anything but Unread. Only a false finish that was the book's
+    one read leaves it Unread, and an import started by hand then marks it Read again from Hardcover's status.
+  - A book that goes back to Read sends no status event (see Announcing), so Hardcover still shows it as being read
+    until its next status, progress or rating change, or a sync of that book by hand. StoryGraph hears of the moved
+    place (`AUDIOBOOK_PROGRESS_CHANGED_EVENT`) and syncs when its progress sync is on.
+  - A finish is dated the day the server records it. Listening uploaded two days or more after it happened leaves the
+    finish and its session too far apart to be matched, so that finish stands (seen live on 2026-12-27; the position
+    still falls back).
   - Read chosen by hand while a session was playing is undone if that session went on to the end and is deleted.
   - A restart whose only session is the misfiled one is removed with it, until its own sessions arrive.
   - Two real finishes on one day, where the first survives an undo, are stored as one Audiobookshelf finish.
@@ -1232,6 +1312,8 @@ changes from the reading log and the Timeline.
 - **Audiobookshelf.** The service tells registered `ReadUndoParticipant`s on its transaction; the Audiobookshelf one
   stamps `audiobookshelf_book_state.read_undone_at` (bootstrap SQL). A finish dated up to then, or progress updated up to
   then, is ignored, forced syncs included. Our own position push raises the stamp, so it is not taken for listening.
+  A place that falls back with no read open stamps it too: without it the push of that place un-finishes the item, and
+  the next pull opens a reread on a book that stands Read (review, 2026-12-28).
   A finish deleted before the stamp does not block a later one on the same day.
 - **Announcing.** After the commit, as `notifyAutoStatusChanged` does. A book that falls back to an earlier finish only
   reaches Kobo: a `read` status event would count towards achievements as a finish made now.
@@ -1278,7 +1360,7 @@ Before counts are from the previous entries.
 | File                                                                              |     Before |      After | Hook                                                                                                     |
 | --------------------------------------------------------------------------------- | ---------: | ---------: | -------------------------------------------------------------------------------------------------------- |
 | `packages/types/src/index.ts`                                                     |       15/3 |       17/0 | Re-exports the fork recommendations contract.                                                            |
-| `packages/types/src/app-info.ts`                                                  |       2/16 |        9/0 | Advertises `recommendations` in `SERVER_FEATURES`.                                                       |
+| `packages/types/src/app-info.ts`                                                  |       2/16 |       14/0 | Advertises `recommendations` and `author-preview` in `SERVER_FEATURES`.                                  |
 | `server/src/app.module.ts`                                                        |       22/0 |       24/0 | Imports and registers `RecommendationsModule`.                                                           |
 | `client/src/features/recommendations/`                                            | Fork-owned | Fork-owned | Owns the Discover feed, full lists, shared request buttons, archive, tastes and matching settings.       |
 | `server/src/modules/recommendations/discover.service.ts`                          | Fork-owned | Fork-owned | Applies reader filters, annotates picks and schedules faster rebuilds after feedback.                    |
@@ -1311,9 +1393,10 @@ Before counts are from the previous entries.
 | `scripts/e2e/suite-registry.mjs`                                                  |     28/112 |       30/0 | Loads fork suites through the registry.                                                                  |
 | `server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json` | Fork-owned | Fork-owned | Records the fork recommendation routes.                                                                  |
 | `client/src/router/fork-routes.ts`                                                | Fork-owned | Fork-owned | Registers the Discover feed, archive and full list routes.                                               |
-| `client/src/router/index.ts`                                                      |            |       19/1 | Moves upstream Discover to `/beyond-your-library`.                                                       |
+| `client/src/router/index.ts`                                                      |            |       10/2 | Moves upstream Discover to `/beyond-your-library` and opens the fork's Discovery settings page.          |
+| `client/src/features/settings/lib/settings-nav.ts`                                |            |        4/1 | Names the web list and Ollama settings in the Discovery page's search keywords.                          |
 | `client/src/composables/useSidebarNav.ts`                                         |       28/1 |      37/11 | Links Discover to the recommendations routes.                                                            |
-| `client/src/locales/en.json`                                                      |   3609/100 |   3635/100 | Taste controls, matching model, critic sites, AI call limits and review messages.                        |
+| `client/src/locales/en.json`                                                      |   3609/100 |    3787/41 | Taste controls, matching model, critic sites, AI call limits and review messages.                        |
 | `client/src/features/book/components/BookCardHoverPanel.vue`                      |        0/0 |        5/1 | Accepts an absent or disabled primary action and an actions slot.                                        |
 | `packages/types/src/ai.ts`                                                        |       16/1 |       21/1 | Registers `discover-opinions` with a `serverCallsPerDay` limit and `reviewCallsPerDay` kept for reviews. |
 | `server/src/modules/ai/dto/ai-admin.dto.ts`                                       |        0/0 |        8/0 | Accepts `serverCallsPerDay` and `reviewCallsPerDay` among the feature limits.                            |
@@ -1375,7 +1458,7 @@ Measured with `git diff -w --numstat upstream/main`.
 | `server/src/app.module.ts`        |   2/0 | `AbsorbSettingsSyncModule` import and list entry, beside `CoverThumbnailsModule`. |
 | `packages/types/src/index.ts`     |   1/0 | `export * from "./absorb-settings-sync"`.                                         |
 | `client/src/locales/en.json`      |  49/0 | `absorbSettingsSync.*` block, including the export and own-copies strings.        |
-| `settings-nav.spec.ts`            |   1/1 | Plain users now see the Server group, for Fork settings.                          |
+| `settings-nav.spec.ts`            |  33/1 | Plain users now see the Server group, and the Fork settings pages by permission.  |
 | `SettingsNav.spec.ts`             |   2/2 | The same.                                                                         |
 | `SettingsSidebar.spec.ts`         |   2/2 | The same.                                                                         |
 | `uncovered-routes.fork.json`      |   8/0 | Fork-only inventory entries for the sync, version and admin routes.               |
@@ -2281,6 +2364,18 @@ rather than before, so a page settling on that event shows the new dates. Undate
 file touched is `client/src/locales/en.json`, which gains the `monitored.slot.pattern.*` keys (additive,
 inside the fork's `monitored` block).
 
+### Author books without following
+
+`GET /monitored/author-preview?authorName=&localAuthorId=` (`MonitoredAuthorPreviewService`) lists every
+book of an author nobody has to follow. It runs the followed authors' own reconciliation
+(`MonitoredCatalogService.previewCatalog`) with the reader's provider keys and writes nothing: no monitor,
+releases, requests or notifications. The list is kept in memory for a day (an hour when Audible or Goodreads
+failed, 10 minutes when empty), shared by every reader, at most 100 authors and two fetches at a time. A failure
+is kept 15 seconds, for the reader whose keys it came from. Ownership is matched per read, only among books the
+reader's libraries and content filters let through (`MonitoredStoreService.visibleBooksCondition`). A fetch longer than 8 seconds answers
+`fetchState: "fetching"` and the client asks again. Lectern reads it when `SERVER_FEATURES` has
+`author-preview`, which is the only line outside fork-owned files.
+
 ### One book per work across formats
 
 The Watchlist files the formats of a work into one book record, the way the request form's "both" and
@@ -2358,6 +2453,11 @@ The Discover settings routes save hidden sources and awards, page size, and the 
 per reader in the fork-owned `discover_browse_settings` table. The routes add no upstream hooks.
 
 `GET /recommendations/browse` searches, sorts and pages the historical list headers and newest award years.
+With `byYear=1`, which the web page sends, every stored year of every award with known books is a header too,
+ended awards included, and the sources of one year come in turn, undated lists first. `sort` then only picks
+newest or oldest year first. The stored years are cached with the shared rows and read again when an award gets a
+newer year. `group` narrows the headers before paging, and `award` narrows `group=awards` further. Clients that
+do not send `byYear` keep the older answer.
 It has eight books per preview and keeps the rate strip, learning summary and pinned picks on page one.
 The learning summary uses the same reader and content visibility checks as the legacy endpoint.
 List headers on the browse page include every book on the list in Show all, unlike the legacy rows.
@@ -3148,10 +3248,12 @@ same picks, not with the exact page while off, whose seeds, candidates and score
 
 The web client adds Your picks beside Sources on For you and next to Sources in the phone menu.
 It saves the reader's review preference and taste visibility. Individual taste rows use the feed's
-Undo notice and update immediately. The switch is the first of the Discover settings on Settings > Fork settings,
-titled "Discovery" (`DiscoverTasteRankingSettings.vue`, mounted by `ForkAdminSettings.vue`; it needs nothing from
-its parent and checks `ManageAppSettings` itself). It offers an OpenAI-compatible connection and matching model,
-and cannot be turned on until one is chosen.
+Undo notice and update immediately. The switch is the first setting on Settings > Fork settings > Discovery
+(`recommendations/settings/DiscoveryEngineSettings.vue`, route `settings-fork-discovery`, `ManageAppSettings`), above
+the critic sites. It offers an OpenAI-compatible connection and matching model, and cannot be turned on until one is
+chosen. Sources, places, web lists and Ollama stay on Settings > Library > Discovery. The page is one
+`SettingsForm`: `useTasteRankingSettings.ts` and `useCriticSitesSettings.ts` hold the drafts, and a part that fails to load or save
+leaves the other usable.
 For the taste switches, readers without that permission use the presence of saved tastes as the availability
 signal. The review switch does not: every reader gets it while `GET /recommendations/my-reviews` answers
 `available` (ranking by taste and the opinions AI on), tastes or none.
@@ -3359,7 +3461,8 @@ fork-owned files: `feel/reader-reviews.ts`, `feel/record-sources.service.ts`, `f
   from them alone. Book Marks quotes from a critic already in the list are left out. An admin's "off" hides
   a site's saved pages; a block keeps them. Opening a book's details puts that book first in line at each site that is on: the one way a signed-in reader without admin rights causes a request, under the same limits.
 - **Settings.** `GET` and `PUT /recommendations/critic-sites/settings`, `Permission.ManageAppSettings`, on
-  Settings > Fork settings below the Discover settings. They need the search URL set there.
+  Settings > Fork settings > Discovery, saved with the page's save bar. They need the search URL set on Settings >
+  Library > Discovery.
 - **Shared code changed.** `web-page.fetcher.ts` marks a robots.txt it could not read as `unread`, which the web
   lists ignore. `web-search.client.ts` treats an answer without a list of results as a failed search, for the
   web lists too.
@@ -3531,7 +3634,8 @@ with selections in their titles. The refresh spends at most three reads, includi
 one hub read for AI extraction when available. Title picks require no AI or full post. The refresh
 accepts the current and next UTC month, saves picks to their named month, and excludes Short Fiction
 Book Club. The scheduler reserves the weekly slot before the searches so restarting a worker cannot
-repeat them in the same week. All paid requests count toward the shared monthly cap.
+repeat them in the same week. When the AI is down, off or out of calls for the day, the hub stays unread, so the
+refresh keeps the title picks and runs again the next day. All paid requests count toward the shared monthly cap.
 
 The existing `discover_lists` store keeps one latest snapshot per source group per UTC month, and one
 rolling bookshelf per Goodreads group. It uses the usual background list book matcher. Latest reads a
@@ -3585,7 +3689,7 @@ The client pairs the server-provided title with "New and recent audiobooks from 
 ### Web lists (Latest source "web")
 
 A daily job finds book lists on the web and adds them to Latest as list source `web`. It is off until an admin
-sets it up with `PUT /recommendations/web-lists/settings` (`ManageAppSettings`) or on Settings > Fork settings. All of it is
+sets it up with `PUT /recommendations/web-lists/settings` (`ManageAppSettings`) or on Settings > Library > Discovery. All of it is
 fork-owned, under `server/src/modules/recommendations/web/`:
 
 - `web-queries.ts`: up to 10 queries a run, from readers' lanes, moods and recently finished or loved titles.
@@ -3629,8 +3733,11 @@ fork-owned, under `server/src/modules/recommendations/web/`:
   upstream hooks `packages/types/src/ai.ts`, `ai-admin.dto.ts`, `AiFeatureRow.vue` and `en.json`);
   background review summaries have their own 100. Feel and
   threads each rest an hour after the Fast model is down or refuses its key.
-  The settings are edited in `DiscoverAiSettings.vue` on Settings > Fork settings. While the Discovery switch is
-  off, the day stops at 300 calls at most.
+  The settings are edited on Settings > Library > Discovery, a fork page (`client/.../recommendations/settings/`) that
+  the upstream route in `router/index.ts` opens instead of `settings/DiscoverySettings.vue`. It has all of upstream's
+  settings too, so check that file for new ones on a sync. The web list and Ollama settings also need `ManageAppSettings`. Upstream's file and test stay untouched. The upstream
+  `settings-nav.ts` keywords for the page name the new settings.
+  While the Discovery switch is off, the day stops at 300 calls at most.
 - `web-lists.service.ts`: the schedule, a cache lease for one run at a time, and page memory.
   Unreadable pages and their redirect targets wait 30 days. Other failures wait one day and refusals
   wait 90 days. Each run first retries up to 40 due entries, then rereads up to eight old web lists
@@ -4008,8 +4115,8 @@ shown cut shows a small Updating spinner in the header.
 
 **Owned (fork-only) files:** `client/src/features/story-guide-tab/`,
 `packages/types/src/fork-story-recap.ts` and `packages/types/src/fork-story-guide-peek.ts`.
-The Settings > Fork card is `story-guide-tab/components/StoryGuidePipelineSettings.vue`, mounted
-in `client/src/features/settings/ForkSettings.vue`. The cut extends the existing
+The Settings > Fork settings > Story guide page is `story-guide-tab/components/StoryGuidePipelineSettings.vue`,
+a route of its own in `client/src/router/fork-routes.ts`. The cut extends the existing
 `server/src/modules/fork-story-guide/` recap route. The hooks above register the web surface.
 Disabling the page's availability provider falls back to Details, preserving the original card.
 
@@ -4213,7 +4320,7 @@ beside it). Schema: `edition_sync_user_settings`, `edition_sync_book_overrides`,
 | `client/src/features/reader/epub/composables/useFoliate.ts`                             | load handler calls `markIndexSection`; `narrationViaIndex` / `indexNarrationMissing` refs; fragment resume only via `goToIndexSentence` for index books; `keepIndexNarration` open option                                                                                                                                                                                                                                                                                                                                                                              | ~20 lines                                        |
 | `client/src/features/reader/ReaderView.vue`, `media-overlay/lib/media-overlay-range.ts` | resume highlight, start-from-page and in-view checks use every piece (`narratedPieces`); `ensureTtsAvailable` waits for a late index playlist (`listenOnceIndexNarrationLoads`)                                                                                                                                                                                                                                                                                                                                                                                        | ~15 lines                                        |
 | `client/src/features/reader/epub/components/ReaderHeader.vue`                           | `viaIndex` label for Listen                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | ~10 lines                                        |
-| `client/src/features/settings/lib/settings-nav.ts`, `client/src/router/index.ts`        | `fork-settings` nav item and `settings-fork` route (ForkSettings.vue is fork-owned)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | 2 x ~5 lines                                     |
+| `client/src/features/settings/lib/settings-nav.ts`, `client/src/router/index.ts`        | `forkSettingsNav` entry and `forkSettingsRoutes` (see Fork settings pages)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | 2 lines each                                     |
 | `client/src/locales/en.json`                                                            | `editionSync.*`, `book.detail.editionLink.readAloud.viaIndex*` and `reader.header.listenViaTimingIndex*` keys                                                                                                                                                                                                                                                                                                                                                                                                                                                          | additive                                         |
 | `client/src/features/book/lib/sync-chain.ts`, `composables/useSyncChainPanel.ts`        | Whisper connector and build controls removed from the Position sync panel (fork-owned files; listed because the alignment scaffolding they still import is dead)                                                                                                                                                                                                                                                                                                                                                                                                       | n/a                                              |
 | `docker-compose.yml`, `docs/READ_ALOUD.md`                                              | worker image default `ghcr.io/ahmed-mohamed01/bookorbit-read-aloud-worker:latest`; fork timing-index section                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 1 line + section                                 |
@@ -4234,7 +4341,7 @@ pinned lane. Cancel checks for other wanting users before writing an opt-out, an
 changing preferences when someone else wants the book. While the scheduler is idle, a server
 settings administrator can start a manual run from the first row in scope. The scheduler rechecks
 the global queue head when starting and retries after a bounded batch of lost claim races. When
-the server switch is off, pinned rows show Paused and link to `/settings/fork`, and backlog rows are hidden.
+the server switch is off, pinned rows show Paused and link to `/settings/fork/edition-sync`, and backlog rows are hidden.
 
 **Jobs queue drag and drop:** The fork client files `JobReorderHandle.vue`, `JobDragPreview.vue`, `JobDropIndicator.vue`,
 `useJobRowDrag.ts`, `job-reorder.ts` and `job-reorder.api.ts` own the grip, keyboard dispatch and
@@ -4303,7 +4410,7 @@ cover, modelled on Audiobookshelf's "Encode M4B" (`AbMergeManager`): ffmpeg conc
 copies the audio when every file shares codec, sample rate and channels, otherwise encodes AAC.
 Three entry points: **Tools › Convert to M4B** (batch, `manage_libraries`), a button on the book's
 Files tab (also reached from the book ⋮ menu and each audio file's ⋮ menu, which open the Files tab
-with `?convert=1`), and **Settings › Library › Audio conversion** (`/settings/audio-conversion`,
+with `?convert=1`), and **Settings › Fork settings › Audio conversion** (`/settings/fork/audio-conversion`,
 `manage_app_settings`), whose "Convert new MP3
 books" switch sends a book through fill metadata → fetch chapters → convert. A book the Book Dock
 creates with audio enters at once (the dock files a unit only when all its files are in place);
@@ -4348,7 +4455,7 @@ SQL, repository, converter, queue, pipeline, controller, DTOs, tests), `server/t
 | `client/src/features/book/components/detail/files/FilesHeroBar.vue`, `tabs/FilesTab.vue`                                                                          | `actions` slot; FilesTab fills it with `AudioConvertBookButton`, and passes `can-convert` / `@convert` to `FileListCard`                                | ~15 lines                                        |
 | `client/src/features/book/components/detail/files/FileListCard.vue`                                                                                               | `canConvert` prop, `convert` emit, one ⋮ menu item before Delete                                                                                        | ~8 lines                                         |
 | `client/src/features/book/components/detail/tabs/DetailsTab.vue`                                                                                                  | `AudioConvertMenuItem` in the ⋮ menu, gated by `useAudioConvertVisible`                                                                                 | ~6 lines                                         |
-| `client/src/features/settings/lib/settings-nav.ts`, `client/src/router/index.ts`                                                                                  | `audio-conversion` nav item (Library group) and `settings-audio-convert` route                                                                          | ~15 lines                                        |
+| `client/src/features/settings/lib/settings-nav.ts`, `client/src/router/index.ts`                                                                                  | part of `forkSettingsNav` and `forkSettingsRoutes`, see Fork settings pages                                                                             | 2 lines each                                     |
 | `client/src/router/guards/auth.guard.ts`                                                                                                                          | awaits `useAudioConvertEnabled().load()` (cached) for `manage_libraries` users so the tab and button never pop in                                       | 2 lines                                          |
 | `client/src/locales/en.json`                                                                                                                                      | `audioConvert.*` keys                                                                                                                                   | additive                                         |
 
@@ -4367,7 +4474,7 @@ and makes each missing thumbnail one at a time through `BookCoverStore.ensureSlo
 same de-duplicated repair a request uses. It logs `[cover.thumbnail_backfill]` start and end with
 `scanned`, `missing`, `made` and `unresolved` (a slot with no readable cover).
 
-**Settings › Fork › Cover thumbnails** (`manage_app_settings`): a switch for the start-up and daily
+**Settings › Fork settings › General** (`manage_app_settings`): a switch for the start-up and daily
 runs (on by default; turning it off stops a run that is going) and Run now, which works with the
 switch off. The page shows the running counts, polled every 2 s, and the last run. Both live in
 `app_settings` under `fork_cover_thumbnail_backfill_enabled` and `fork_cover_thumbnail_backfill_last_run`
@@ -4387,7 +4494,7 @@ controller, DTO, tests), `server/src/modules/book-cover-store/book-cover-store-e
 **Hooks in upstream files:** `book-cover-store.service.ts` (public `ensureSlotThumbnail`, a
 pass-through to `resolveSlotArtifact`), `metadata/lib/cover.ts` (`THUMBNAIL_JPEG_OPTIONS`),
 `app.module.ts` (module registration), `packages/types/src/index.ts` (one export). Fork-owned files
-touched: `ForkSettings.vue` (the section), `fork-settings-nav.ts` (search keywords), `en.json`
+touched: `fork-routes.ts` (the General page), `fork-settings-nav.ts` (search keywords), `en.json`
 (`coverThumbnails.*`). The first two hooks are generic and good candidates to propose upstream.
 
 ## Dashboard shelf covers overlay
@@ -4445,9 +4552,8 @@ devicePlatform, appVersion, bytes }] }`, newest first and scoped to the caller.
   copies and history. Writes log `[absorb_settings_sync.*]` start, end and fail. Admin writes carry
   `@Auditable` (`AppSettingsUpdate`).
 
-**Settings › Server › Fork settings › Lectern settings sync** (`manage_app_settings`; a fork page of its own,
-route `settings-fork-admin`, nav item `fork-admin-settings` after Manga & Light Novels, not on the Edition sync
-page): the switch, the users with stored settings
+**Settings › Fork settings › Lectern** (`manage_app_settings`; route `settings-fork-admin`, nav item `lectern`,
+last of the fork pages): the switch, the users with stored settings
 (name or username, last updated, latest size, retained copy count and total size, and newest device),
 with a confirmed Purge per user, a confirmed Purge all, and an empty state. The page itself is open to every
 user; only this section needs the permission.
@@ -4468,7 +4574,7 @@ syncs but a file restore applies.
 controller, DTO, tests, retention, and version schema and bootstrap), `packages/types/src/absorb-settings-sync.ts`,
 `client/src/features/absorb-settings-sync/`.
 Fork-owned files touched: `ForkAdminSettings.vue` (new page, one section per fork feature), `fork-routes.ts`
-(route, in `forkWebSerialSettingsRoutes`), `fork-settings-nav.ts` (item, in `forkWebSerialSettingsNav`),
+(route, in `forkSettingsRoutes`), `fork-settings-nav.ts` (item, in `forkSettingsNav`),
 `uncovered-routes.fork.json` (nine routes).
 
 **Hooks in upstream files:** `server/src/app.module.ts` (one import, one list entry),
@@ -4656,9 +4762,37 @@ undefined and need guards at four non-test upstream sites (`ai-budget.service.ts
 that touches those literals, keep the entry; if a test literal is rewritten to spread over
 `AI_FEATURES`, drop it.
 
+## Fork settings pages
+
+Every setting this fork adds, except the sources, web lists and Ollama settings on Discovery (Library group), is behind one
+**Fork settings** entry at the top of the Server group, with one page per feature: General, Audiobookshelf, Edition sync,
+Story guide, Discovery (the engine that picks by taste, and the critic sites), Audio conversion, Watchlist, Manga & Light
+Novels, Lectern. Readers see only the pages with settings of their own. A new fork setting goes on the
+page of its feature, or on General when it belongs to none.
+
+- `client/src/features/settings/lib/fork-settings-nav.ts` (`forkSettingsNav`) holds the entry and its pages, and
+  `client/src/router/fork-routes.ts` (`forkSettingsRoutes`) the routes, plus redirects from the addresses these pages had
+  before. An old address keeps its query and anchor, and an anchor of a section that moved opens that section's own page.
+  Route names did not change. Upstream hooks: one import and one line each in `settings-nav.ts` and `router/index.ts`,
+  plus the `monitored` and `audiobookshelf` lines of the `?tab=` maps in `router/index.ts`.
+- `client/src/features/settings/fork/` holds the shared pieces: `SettingsForm` (card and save bar),
+  `SettingsStrip`, `SettingsChoices`, `SettingsToggleItem`, `SettingsOption`, `SettingsNumber`, `SettingsSegmented`,
+  `SettingsLoadState`, `useSettingsDraft` (keeps edited fields when the stored settings change, and gives only those to
+  save) and `useLeaveWarning` (asks before leaving with unsaved changes). `SettingsForm` reuses upstream's
+  `FieldRulesSaveBar.vue`. Discovery has a form of its own and uses only `SettingsStrip` and `useLeaveWarning`.
+- Upstream's `EmailSegmented.vue` takes only text values, has no counts or full width, and uses the up and down keys, with
+  which Convert to M4B walks its books; `SettingsSegmented` covers those. Upstream's `SettingsRow.vue` has no error text
+  and follows the window's width; `SettingsOption` shows the error and stacks by the width of its card.
+- Edition sync: `EditionSyncScheduleField.vue` sets the start time, the weekday and the run hours, or the hours by a click
+  or drag on the day bar; `lib/run-window.ts` turns them into the cron expression. If the server settings cannot be loaded,
+  a reader's own settings and books stay usable.
+- Nothing saves on its own: every page saves with its save bar. Actions such as Run now and Purge still act at once.
+- `useSettingsDraft` compares fields by value only for plain values, so a page with lists keeps its own draft.
+- `client/src/lib/radio-keys.ts` moves a radio group with the arrow keys.
+
 ## Story guide pipeline switch
 
-Settings > Fork offers Story Guide Plus and Character cards to users with Manage App Settings.
+Settings > Fork settings > Story guide offers Story Guide Plus and Character cards to users with Manage App Settings.
 GET and PUT `/api/v1/app-settings/story-guide` read and replace `{ pipeline, cards }`. The values for
 `pipeline` are `plus` and `upstream`. The managed key stays `ai.fork.story-guide`. At startup only a
 stored `upstream` selects upstream. Missing, invalid and legacy `book-knowledge` values select Plus.
@@ -4682,7 +4816,7 @@ fixes. The existing ETag suffix accounts for that rewrite. An upstream guide may
 Book Knowledge X-Ray viewer and may lack the chronicle cut in recap.
 
 **Plugin removal.** In `story-guides.module.ts`, remove the fork import, `StoryGuideSelectionModule`
-from imports, and `...storyGuideSelectionProviders`. Remove the Settings > Fork card and nav keywords.
+from imports, and `...storyGuideSelectionProviders`. Remove the Story guide route and nav item.
 To remove the entire Plus overlay, follow its removal instructions below. The generic coverage hook
 and its test can go with Plus. Unregister `ForkStoryGuideModule` when removing the fork readers and
 recap as well. Book Knowledge's standalone index and X-Ray build can still run.

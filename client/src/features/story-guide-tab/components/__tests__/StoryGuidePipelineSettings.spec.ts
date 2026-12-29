@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import StoryGuidePipelineSettings from '../StoryGuidePipelineSettings.vue'
@@ -7,66 +7,72 @@ vi.mock('@/lib/api', () => ({ api: vi.fn<typeof api>() }))
 
 const endpoint = '/api/v1/app-settings/story-guide'
 
+const { toastSuccess, toastError } = vi.hoisted(() => ({
+  toastSuccess: vi.fn<(message: string) => void>(),
+  toastError: vi.fn<(message: string) => void>(),
+}))
+vi.mock('vue-sonner', () => ({ toast: { success: toastSuccess, error: toastError } }))
+
+async function mountPage() {
+  const wrapper = mount(StoryGuidePipelineSettings)
+  await flushPromises()
+  return wrapper
+}
+
+async function save(wrapper: Awaited<ReturnType<typeof mountPage>>) {
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === 'Save Story guide')!
+    .trigger('click')
+  await flushPromises()
+}
+
+enableAutoUnmount(afterEach)
+
 describe('StoryGuidePipelineSettings', () => {
   afterEach(() => vi.resetAllMocks())
 
-  it.each(['plus', 'upstream'] as const)('displays the saved %s position', async (pipeline) => {
+  it.each(['plus', 'upstream'] as const)('shows the saved %s guide, with the cards only for Plus', async (pipeline) => {
     vi.mocked(api).mockResolvedValueOnce(Response.json({ pipeline, cards: true }))
-    const wrapper = mount(StoryGuidePipelineSettings)
-    await flushPromises()
+    const wrapper = await mountPage()
 
     expect(api).toHaveBeenCalledWith(endpoint, undefined)
-    expect(wrapper.text()).toContain('Use Story Guide Plus')
-    expect(wrapper.text()).toContain('Character cards')
-    const [plus, cards] = wrapper.findAll('[role="switch"]')
-    expect(plus?.attributes('aria-checked')).toBe(String(pipeline === 'plus'))
-    expect(cards?.attributes('aria-checked')).toBe('true')
-    expect(cards?.element.hasAttribute('disabled')).toBe(pipeline === 'upstream')
-    wrapper.unmount()
+    expect(wrapper.get(`#story-guide-${pipeline}`).attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('#story-guide-cards').exists()).toBe(pipeline === 'plus')
+    expect(wrapper.text().includes('Choose Story Guide Plus to set this.')).toBe(pipeline === 'upstream')
   })
 
-  it('saves both fields when switching to upstream or changing the cards preference', async () => {
+  it('saves both choices together, and only on Save', async () => {
     vi.mocked(api)
       .mockResolvedValueOnce(Response.json({ pipeline: 'plus', cards: true }))
-      .mockResolvedValueOnce(Response.json({ pipeline: 'plus', cards: false }))
       .mockResolvedValueOnce(Response.json({ pipeline: 'upstream', cards: false }))
-    const wrapper = mount(StoryGuidePipelineSettings)
-    await flushPromises()
+    const wrapper = await mountPage()
 
-    const plus = wrapper.get('[aria-labelledby="story-guide-plus-setting"]')
-    const cards = wrapper.get('[aria-labelledby="story-guide-cards-setting"]')
-    await cards.trigger('click')
-    await flushPromises()
-    expect(api).toHaveBeenLastCalledWith(endpoint, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pipeline: 'plus', cards: false }),
-    })
+    await wrapper.get('#story-guide-cards').trigger('click')
+    await wrapper.get('#story-guide-upstream').trigger('click')
+    expect(api).toHaveBeenCalledTimes(1)
+    await save(wrapper)
 
-    await plus.trigger('click')
-    await flushPromises()
     expect(api).toHaveBeenLastCalledWith(endpoint, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pipeline: 'upstream', cards: false }),
     })
-    expect(plus.attributes('aria-checked')).toBe('false')
-    expect(cards.element.hasAttribute('disabled')).toBe(true)
-    wrapper.unmount()
+    expect(toastSuccess).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('No unsaved changes')
   })
 
-  it('keeps the stored selection and shows an error when saving fails', async () => {
+  it('keeps the choice unsaved and says so when saving fails', async () => {
     vi.mocked(api)
       .mockResolvedValueOnce(Response.json({ pipeline: 'plus', cards: true }))
       .mockResolvedValueOnce(new Response(null, { status: 500 }))
-    const wrapper = mount(StoryGuidePipelineSettings)
-    await flushPromises()
+    const wrapper = await mountPage()
+    await wrapper.get('#story-guide-upstream').trigger('click')
+    await save(wrapper)
 
-    const plus = wrapper.get('[aria-labelledby="story-guide-plus-setting"]')
-    await plus.trigger('click')
-    await flushPromises()
-    expect(plus.attributes('aria-checked')).toBe('true')
-    expect(wrapper.get('[role="alert"]').text()).toContain('could not be saved')
-    wrapper.unmount()
+    expect(toastError.mock.calls[0]![0]).toContain('could not be saved')
+    expect(toastSuccess).not.toHaveBeenCalled()
+    expect(wrapper.get('#story-guide-upstream').attributes('aria-checked')).toBe('true')
+    expect(wrapper.text()).not.toContain('No unsaved changes')
   })
 })

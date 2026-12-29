@@ -174,6 +174,19 @@ export class AudiobookshelfClientService {
     return this.request<AbsListeningSessionsResponse>(userId, serverUrl, token, '/api/me/listening-sessions', { page, itemsPerPage });
   }
 
+  /** One item's sessions. Servers older than this route answer 404. */
+  async getItemListeningSessions(
+    userId: number,
+    serverUrl: string,
+    token: string,
+    libraryItemId: string,
+    page: number,
+    itemsPerPage: number,
+  ): Promise<AbsListeningSessionsResponse> {
+    const path = `/api/me/item/listening-sessions/${encodeURIComponent(libraryItemId)}`;
+    return this.request<AbsListeningSessionsResponse>(userId, serverUrl, token, path, { page, itemsPerPage });
+  }
+
   async getLibraries(userId: number, serverUrl: string, token: string): Promise<AbsLibrariesResponse> {
     const response = await this.request<AbsRawLibrariesResponse>(userId, serverUrl, token, '/api/libraries');
     const libraries = Array.isArray(response?.libraries) ? response.libraries : [];

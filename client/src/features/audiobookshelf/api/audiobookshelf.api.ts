@@ -163,6 +163,13 @@ export async function updateAudiobookshelfBookExclusion(
   return response.json()
 }
 
+/** Syncs one matched book now, whether or not it syncs on its own. */
+export async function syncAudiobookshelfBook(absLibraryItemId: string): Promise<AudiobookshelfBookState> {
+  const response = await api(`${BASE}/books/${encodeURIComponent(absLibraryItemId)}/sync`, { method: 'POST' })
+  if (!response.ok) throw await responseError(response, 'Failed to sync this book', 'An Audiobookshelf sync is already running')
+  return response.json()
+}
+
 export async function rescanAudiobookshelfMatches(): Promise<AudiobookshelfRescanResult> {
   const response = await api(`${BASE}/books/rescan`, { method: 'POST' })
   if (!response.ok) {
@@ -188,6 +195,15 @@ export async function searchAudiobookshelfLinkCandidates(query: string, limit = 
 
 export async function startAudiobookshelfSync(): Promise<AudiobookshelfSyncResult> {
   const response = await api(`${BASE}/sync`, { method: 'POST' })
+  if (!response.ok) {
+    throw await responseError(response, 'Failed to sync Audiobookshelf', 'An Audiobookshelf sync is already running')
+  }
+  return response.json()
+}
+
+/** Every matched book this once, for an account that otherwise syncs only chosen books. */
+export async function startAudiobookshelfSyncAll(): Promise<AudiobookshelfSyncResult> {
+  const response = await api(`${BASE}/sync-all`, { method: 'POST' })
   if (!response.ok) {
     throw await responseError(response, 'Failed to sync Audiobookshelf', 'An Audiobookshelf sync is already running')
   }

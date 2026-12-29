@@ -9,6 +9,7 @@ import { formatKeyCode } from '@/features/book/lib/book-formats'
 import { SYNC_STATUS_TEXT_CLASS } from '@/lib/sync-issue'
 import { formatNumber } from '@/i18n/formatters'
 import { EDITION_SYNC_BOOKS_QUERY_MAX_LENGTH, useEditionSyncBooks } from '../composables/useEditionSyncBooks'
+import SettingsStrip from '@/features/settings/fork/SettingsStrip.vue'
 import { useEditionSyncSettings } from '../composables/useEditionSyncSettings'
 import { bookRowView, type BookRowAction } from '../lib/book-row'
 import EditionSyncBookCover from './EditionSyncBookCover.vue'
@@ -128,13 +129,15 @@ function handleRetryLoad() {
 
 <template>
   <section
-    class="space-y-3 rounded-lg border border-border bg-card px-4 py-4 shadow-xs md:px-5 md:py-5"
-    :aria-label="t('editionSync.books.title')"
+    class="@container overflow-clip rounded-lg border border-border bg-card shadow-xs"
+    aria-labelledby="edition-sync-books-title"
     data-testid="edition-sync-books"
   >
-    <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-      <p class="text-sm font-medium">{{ t('editionSync.books.title') }}</p>
-      <div class="relative sm:w-60">
+    <SettingsStrip class="border-t-0" title-id="edition-sync-books-title" :title="t('editionSync.books.title')" />
+    <div
+      class="flex flex-col gap-3 border-b border-border px-4 pt-3 md:px-6 @min-[52rem]:flex-row-reverse @min-[52rem]:items-end @min-[52rem]:justify-between"
+    >
+      <div class="relative @min-[52rem]:mb-2 @min-[52rem]:w-72">
         <label :for="searchId" class="sr-only">{{ t('editionSync.books.search') }}</label>
         <Search class="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
         <input
@@ -143,38 +146,41 @@ function handleRetryLoad() {
           :value="books.query.value"
           :placeholder="t('editionSync.books.search')"
           :maxlength="EDITION_SYNC_BOOKS_QUERY_MAX_LENGTH"
-          class="h-8 w-full rounded-md border border-input bg-background ps-8 pe-2.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring"
+          class="settings-control ps-8"
           data-testid="edition-sync-books-search"
           @input="handleSearch"
         />
       </div>
+      <div role="tablist" :aria-label="t('editionSync.books.filterLabel')" class="-mb-px flex gap-1 overflow-x-auto">
+        <button
+          v-for="tab in TABS"
+          :key="tab"
+          type="button"
+          role="tab"
+          class="flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-[13px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+          :class="books.filter.value === tab ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'"
+          :aria-selected="books.filter.value === tab"
+          :data-filter="tab"
+          data-testid="edition-sync-books-filter"
+          @click="handleTab(tab)"
+        >
+          {{ t(`editionSync.books.filters.${tab}`) }}
+          <span v-if="tabCount(tab) !== null" class="text-xs text-muted-foreground tabular-nums">{{ tabCount(tab) }}</span>
+        </button>
+      </div>
     </div>
 
-    <div class="-mx-1 flex gap-4 overflow-x-auto border-b border-border px-1" role="tablist" :aria-label="t('editionSync.books.filterLabel')">
-      <button
-        v-for="tab in TABS"
-        :key="tab"
-        type="button"
-        role="tab"
-        class="-mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 pb-2 pt-1 text-xs font-medium transition-colors"
-        :class="books.filter.value === tab ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'"
-        :aria-selected="books.filter.value === tab"
-        :data-filter="tab"
-        data-testid="edition-sync-books-filter"
-        @click="handleTab(tab)"
-      >
-        {{ t(`editionSync.books.filters.${tab}`) }}
-        <span v-if="tabCount(tab) !== null" class="tabular-nums text-muted-foreground">{{ tabCount(tab) }}</span>
-      </button>
-    </div>
-
-    <p v-if="books.disabledReason.value === 'user_disabled'" class="text-xs text-muted-foreground" data-testid="edition-sync-books-user-off">
+    <p
+      v-if="books.disabledReason.value === 'user_disabled'"
+      class="px-4 pt-3 text-xs md:px-6 text-muted-foreground"
+      data-testid="edition-sync-books-user-off"
+    >
       {{ t('editionSync.books.userDisabled') }}
     </p>
 
     <div
       v-if="showRetryAll"
-      class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+      class="px-4 pt-3 md:px-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
       data-testid="edition-sync-books-problems-hint"
     >
       <p class="text-xs text-muted-foreground">{{ t('editionSync.books.problemsHint', { count: problemsCount }) }}</p>
@@ -192,11 +198,20 @@ function handleRetryLoad() {
         {{ t('editionSync.books.retryAllFailed') }}
       </Button>
     </div>
-    <p v-else-if="onQueueTab && books.items.value.length > 0" class="text-xs text-muted-foreground" data-testid="edition-sync-books-queue-hint">
+    <p
+      v-else-if="onQueueTab && books.items.value.length > 0"
+      class="px-4 pt-3 text-xs md:px-6 text-muted-foreground"
+      data-testid="edition-sync-books-queue-hint"
+    >
       {{ t('editionSync.books.queueHint') }}
     </p>
 
-    <div v-if="books.error.value" class="flex items-center gap-2 text-xs text-destructive" role="alert" data-testid="edition-sync-books-error">
+    <div
+      v-if="books.error.value"
+      class="px-4 pt-3 md:px-6 flex items-center gap-2 text-xs text-destructive"
+      role="alert"
+      data-testid="edition-sync-books-error"
+    >
       <span>{{ books.error.value }}</span>
       <Button type="button" variant="outline" size="sm" class="h-7 text-xs" @click="handleRetryLoad">{{ t('editionSync.books.retryLoad') }}</Button>
     </div>
@@ -209,8 +224,14 @@ function handleRetryLoad() {
       <p v-else-if="books.items.value.length === 0" class="py-8 text-center text-xs text-muted-foreground" data-testid="edition-sync-books-empty">
         {{ t('editionSync.books.empty') }}
       </p>
-      <ul v-else class="divide-y divide-border/60">
-        <li v-for="row in rows" :key="row.item.bookId" class="py-2.5" :data-status="row.item.status" data-testid="edition-sync-books-row">
+      <ul v-else class="divide-y divide-border">
+        <li
+          v-for="row in rows"
+          :key="row.item.bookId"
+          class="px-4 py-2.5 md:px-6"
+          :data-status="row.item.status"
+          data-testid="edition-sync-books-row"
+        >
           <button
             type="button"
             class="flex w-full items-center gap-3 text-left"
@@ -276,7 +297,7 @@ function handleRetryLoad() {
       </ul>
     </div>
 
-    <div v-if="books.range.value" class="flex items-center gap-2 text-xs text-muted-foreground">
+    <div v-if="books.range.value" class="border-t border-border px-4 py-2.5 md:px-6 flex items-center gap-2 text-xs text-muted-foreground">
       <span class="tabular-nums" data-testid="edition-sync-books-range">
         {{
           t('editionSync.books.range', {

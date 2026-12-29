@@ -3,7 +3,11 @@ import { and, eq, sql } from 'drizzle-orm';
 
 import * as schema from '../src/db/schema';
 import { AudiobookshelfRepository, type AbsBookAccessScope } from '../src/modules/audiobookshelf/audiobookshelf.repository';
-import { audiobookshelfBookState, type NewAudiobookshelfBookState } from '../src/modules/audiobookshelf/schema/audiobookshelf.schema';
+import {
+  audiobookshelfBookState,
+  audiobookshelfUserSettings,
+  type NewAudiobookshelfBookState,
+} from '../src/modules/audiobookshelf/schema/audiobookshelf.schema';
 import { closeE2EContext, createE2EContext, seedLibrary, type E2EContext } from './e2e/app-harness';
 
 const EXCLUDED_ABS_LIBRARY = 'abs-lib-excluded';
@@ -133,6 +137,32 @@ describe('Audiobookshelf position push repository (e2e)', { timeout: 120_000 }, 
     await repo.clearPositionPushPending(userId);
     expect(await pendingAt('eligible')).toBeNull();
     expect(await pendingAt('untagged-library')).toBeNull();
+  });
+
+  it('finds the books that owe a catch-up, only those that sync, the longest untouched first', async () => {
+    await ctx.db.delete(audiobookshelfBookState).where(eq(audiobookshelfBookState.userId, userId));
+    const owed = { catchUpPending: true, syncIncluded: true };
+    await seedState('later', bookIds[0]!, { ...owed, updatedAt: new Date('2026-09-29T10:00:00.000Z') });
+    await seedState('earlier', bookIds[1]!, { ...owed, updatedAt: new Date('2026-09-29T09:00:00.000Z') });
+    await seedState('not-chosen', bookIds[2]!, { catchUpPending: true });
+    await seedState('done', bookIds[3]!, { syncIncluded: true });
+    await seedState('unlinked', null, owed);
+    await seedState('hidden', hiddenLibraryBookId, owed);
+
+    const found = await repo.findCatchUpBooks(userId, { ...scope, selection: 'included' }, [], 10);
+    expect(found.map((row) => row.absLibraryItemId)).toEqual(['earlier', 'later']);
+  });
+
+  it('keeps the history reset when a run that covered only chosen books ends after the switch to all', async () => {
+    await repo.upsertSettings(userId, { serverUrl: 'https://abs.example.com', apiToken: 'e2e', enabled: false, lastSessionWatermark: 100 });
+    await repo.updateSessionProgress(userId, false, { lastSessionWatermark: 200 });
+    expect((await repo.findSettings(userId))!.lastSessionWatermark).toBe(200);
+
+    await repo.updateSettings(userId, { enabled: true, lastSessionWatermark: null });
+    await repo.updateSessionProgress(userId, false, { lastSessionWatermark: 300 });
+
+    expect((await repo.findSettings(userId))!.lastSessionWatermark).toBeNull();
+    await ctx.db.delete(audiobookshelfUserSettings).where(eq(audiobookshelfUserSettings.userId, userId));
   });
 
   it('clears pending for an unchanged progress row even when the stored timestamp has microseconds', async () => {

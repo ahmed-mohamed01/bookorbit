@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import { AlertCircle, Loader2, Play, Square } from '@lucide/vue'
+import { AlertCircle, CircleCheck, Eraser, Loader2, Play, Square } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
+import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import { stageLabelKey } from '@/features/read-aloud/lib/read-aloud'
+import SettingsStrip from '@/features/settings/fork/SettingsStrip.vue'
+import { formatBytes } from '@/lib/formatting'
 import { clampPercent } from '@/lib/sync-issue'
 import { formatDate, formatNumber, formatPercent, formatRelativeFromNow } from '@/i18n/formatters'
 import { injectEditionSyncAdmin } from '../composables/useEditionSyncAdmin'
@@ -12,7 +15,7 @@ import { describeNextRun } from '../lib/next-run'
 import EditionSyncBookCover from './EditionSyncBookCover.vue'
 
 const { t } = useI18n()
-const { status, settings, loading, acting, error, runActive, runNow, stop } = injectEditionSyncAdmin()
+const { status, settings, loading, acting, error, runActive, runNow, stop, clearUnused } = injectEditionSyncAdmin()
 
 const worker = computed(() => status.value?.worker ?? null)
 const workerOk = computed(() => worker.value?.state === 'ok')
@@ -54,10 +57,6 @@ const bodyState = computed<BodyState>(() => {
   return 'idle'
 })
 
-const idleText = computed(() =>
-  nextRunText.value ? t('editionSync.indexing.idle', { when: nextRunText.value }) : t('editionSync.indexing.idleUnscheduled'),
-)
-
 const queueText = computed(() => {
   const backlog = status.value?.backlogEstimate
   if (!backlog) return '-'
@@ -88,6 +87,24 @@ const summary = computed(() => [
   { key: 'lastRun', label: t('editionSync.indexing.summary.lastRun'), value: lastRunText.value },
 ])
 
+const unusedCount = computed(() => status.value?.counts.unusedIndexes ?? 0)
+const clearConfirmOpen = ref(false)
+
+function openClearConfirm() {
+  clearConfirmOpen.value = true
+}
+
+function cancelClear() {
+  clearConfirmOpen.value = false
+}
+
+async function confirmClear() {
+  const result = await clearUnused()
+  clearConfirmOpen.value = false
+  if (result) toast.success(t('editionSync.admin.toast.cleared', { count: result.deleted, size: formatBytes(result.freedBytes) }))
+  else toast.error(t('editionSync.admin.toast.clearFailed'), { description: error.value ?? undefined })
+}
+
 async function handleRun() {
   if (!(await runNow())) toast.error(t('editionSync.admin.toast.runFailed'), { description: error.value ?? undefined })
 }
@@ -99,58 +116,29 @@ async function handleStop() {
 
 <template>
   <section
-    class="space-y-4 rounded-lg border border-border bg-card px-4 py-4 shadow-xs md:px-5 md:py-5"
+    class="@container overflow-clip rounded-lg border border-border bg-card shadow-xs"
     aria-labelledby="edition-sync-indexing-heading"
     data-testid="edition-sync-indexing"
   >
-    <div v-if="loading" class="flex justify-center py-4">
+    <SettingsStrip class="border-t-0" title-id="edition-sync-indexing-heading" :title="t('editionSync.indexing.heading')">
+      <p v-if="worker" class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" data-testid="edition-sync-indexing-worker">
+        <CircleCheck v-if="workerOk" class="size-3.5 shrink-0 text-success" aria-hidden="true" />
+        <AlertCircle v-else class="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+        <span class="truncate">{{ workerText }}</span>
+      </p>
+    </SettingsStrip>
+
+    <div v-if="loading && !status" class="flex justify-center py-8">
       <Loader2 class="size-5 animate-spin text-muted-foreground" aria-hidden="true" />
     </div>
 
+    <div v-else-if="!status" class="px-4 py-4 md:px-6" role="alert">
+      <p class="text-sm text-destructive">{{ t('editionSync.admin.loadFailed') }}</p>
+      <p v-if="error" class="mt-0.5 text-xs text-muted-foreground">{{ error }}</p>
+    </div>
+
     <template v-else>
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <h3 id="edition-sync-indexing-heading" class="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
-            {{ t('editionSync.indexing.heading') }}
-          </h3>
-          <span v-if="worker" class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" data-testid="edition-sync-indexing-worker">
-            <AlertCircle v-if="!workerOk" class="size-3.5 shrink-0 text-warning" aria-hidden="true" />
-            <span class="truncate">{{ workerText }}</span>
-          </span>
-        </div>
-        <template v-if="status">
-          <Button
-            v-if="runActive"
-            variant="outline"
-            size="sm"
-            type="button"
-            :disabled="acting"
-            data-testid="edition-sync-indexing-stop"
-            @click="handleStop"
-          >
-            <Square class="size-3.5" aria-hidden="true" />
-            {{ t('editionSync.indexing.stop') }}
-          </Button>
-          <Button
-            v-else
-            size="sm"
-            type="button"
-            :disabled="acting || !workerOk || !serverOn"
-            data-testid="edition-sync-indexing-run"
-            @click="handleRun"
-          >
-            <Play class="size-3.5" aria-hidden="true" />
-            {{ t('editionSync.indexing.run') }}
-          </Button>
-        </template>
-      </div>
-
-      <div v-if="!status" role="alert">
-        <p class="text-sm text-destructive">{{ t('editionSync.admin.loadFailed') }}</p>
-        <p v-if="error" class="mt-0.5 text-xs text-muted-foreground">{{ error }}</p>
-      </div>
-
-      <template v-else>
+      <div class="space-y-4 px-4 py-4 md:px-6">
         <div v-if="bodyState === 'running' && current" class="flex items-center gap-3" role="status" data-testid="edition-sync-indexing-current">
           <EditionSyncBookCover :book-id="current.bookId" size="md" />
           <div class="min-w-0 flex-1 space-y-1.5">
@@ -179,19 +167,64 @@ async function handleStop() {
           <AlertCircle class="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
           {{ t(`editionSync.indexing.paused.${worker.state}`) }}
         </p>
-        <p v-else class="text-xs text-muted-foreground" data-testid="edition-sync-indexing-body">
-          <template v-if="bodyState === 'serverOff'">{{ t('editionSync.indexing.serverOff') }}</template>
-          <template v-else-if="bodyState === 'active'">{{ t('editionSync.indexing.active') }}</template>
-          <template v-else>{{ idleText }}</template>
+        <p v-else-if="bodyState !== 'idle'" class="text-xs text-muted-foreground" data-testid="edition-sync-indexing-body">
+          {{ t(`editionSync.indexing.${bodyState}`) }}
         </p>
 
-        <dl class="grid gap-3 border-t border-border pt-3 sm:grid-cols-3">
-          <div v-for="entry in summary" :key="entry.key" class="min-w-0" :data-summary="entry.key">
-            <dt class="text-[11px] text-muted-foreground">{{ entry.label }}</dt>
-            <dd class="mt-0.5 truncate text-sm" :title="entry.value">{{ entry.value }}</dd>
-          </div>
-        </dl>
-      </template>
+        <div class="flex flex-col gap-4 @min-[40rem]:flex-row @min-[40rem]:items-start @min-[40rem]:justify-between">
+          <dl class="flex min-w-0 flex-wrap gap-x-10 gap-y-3">
+            <div v-for="entry in summary" :key="entry.key" class="min-w-0" :data-summary="entry.key">
+              <dt class="text-xs text-muted-foreground">{{ entry.label }}</dt>
+              <dd class="mt-0.5 text-sm font-medium">{{ entry.value }}</dd>
+            </div>
+          </dl>
+          <Button
+            v-if="runActive"
+            variant="outline"
+            size="sm"
+            type="button"
+            class="shrink-0 self-start"
+            :disabled="acting"
+            data-testid="edition-sync-indexing-stop"
+            @click="handleStop"
+          >
+            <Square class="size-3.5" aria-hidden="true" />
+            {{ t('editionSync.indexing.stop') }}
+          </Button>
+          <Button
+            v-else
+            size="sm"
+            type="button"
+            class="shrink-0 self-start"
+            :disabled="acting || !workerOk || !serverOn"
+            data-testid="edition-sync-indexing-run"
+            @click="handleRun"
+          >
+            <Play class="size-3.5" aria-hidden="true" />
+            {{ t('editionSync.indexing.run') }}
+          </Button>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between gap-3 border-t border-border py-2 ps-4 pe-2 md:ps-6 md:pe-3">
+        <p class="min-w-0 text-xs text-muted-foreground" data-testid="edition-sync-admin-unused">
+          {{ t('editionSync.admin.unused.summary', { count: unusedCount, size: formatBytes(status.counts.unusedBytes) }) }}
+        </p>
+        <Button variant="ghost" size="sm" type="button" class="shrink-0" :disabled="acting || unusedCount === 0" @click="openClearConfirm">
+          <Eraser class="size-3.5" aria-hidden="true" />
+          {{ t('editionSync.admin.unused.clear') }}
+        </Button>
+      </div>
     </template>
+
+    <ConfirmDialog
+      :open="clearConfirmOpen"
+      :title="t('editionSync.admin.unused.dialog.title')"
+      :description="t('editionSync.admin.unused.dialog.description')"
+      :confirm-label="t('editionSync.admin.unused.clear')"
+      :busy="acting"
+      @confirm="confirmClear"
+      @cancel="cancelClear"
+    />
   </section>
 </template>

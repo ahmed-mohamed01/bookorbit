@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AiError } from '../../ai/ai-client.types';
 import { unmatchedItem } from '../awards/award-matcher.service';
 import type { GoodreadsProvider } from '../../metadata-fetch/providers/goodreads/goodreads.provider';
 import { DiscoverSourceError } from '../providers/discover-source';
@@ -203,15 +204,41 @@ describe('ListRefreshService', () => {
     1_000,
   );
 
+  it('asks for the Reddit clubs again the next day when the AI was down, and logs why', async () => {
+    const claim = { listId: 'refresh:club:fantasy', source: 'book_clubs', at: NOW };
+    threads.clubsEnabled = true;
+    threads.clubPicks.mockRejectedValue(new AiError('provider-auth', 'The provider rejected the key'));
+    store.claim.mockResolvedValue(claim);
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    await service.tick();
+
+    expect(store.finish).toHaveBeenCalledWith(claim, [], [], new Date(NOW.getTime() + 24 * 60 * MINUTE));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('errorClass="AiError" error="The provider rejected the key"'));
+  });
+
+  it('keeps the picks it found but asks again the next day when the club post went unread', async () => {
+    const claim = { listId: 'refresh:club:fantasy', source: 'book_clubs', at: NOW };
+    threads.clubsEnabled = true;
+    threads.clubPicks.mockResolvedValue({ partial: true, books: new Map([['2026-12', [book('December pick')]]]) });
+    store.claim.mockResolvedValue(claim);
+
+    await service.tick();
+
+    const saved = [expect.objectContaining({ listId: 'club:fantasy:2026-12' })];
+    expect(store.finish).toHaveBeenCalledWith(claim, saved, [], new Date(NOW.getTime() + 24 * 60 * MINUTE));
+  });
+
   it('stores each Reddit club pick under its scheduled month', async () => {
     threads.clubsEnabled = true;
     store.claim.mockResolvedValue({ listId: 'refresh:club:fantasy', source: 'book_clubs', at: NOW });
-    threads.clubPicks.mockResolvedValue(
-      new Map([
+    threads.clubPicks.mockResolvedValue({
+      partial: false,
+      books: new Map([
         ['2026-12', [book('December pick')]],
         ['2027-01', [book('January pick')]],
       ]),
-    );
+    });
 
     await service.tick();
 

@@ -1,12 +1,4 @@
-import {
-  forkIntegrationRoutes,
-  forkAudiobookshelfRoutes,
-  forkMonitoredSettingsRoutes,
-  forkWebSerialSettingsRoutes,
-  forkLibraryRoutes,
-  forkToolRoutes,
-  forkJobsActivityRoutes,
-} from './fork-routes'
+import { forkSettingsRoutes, forkLibraryRoutes, forkToolRoutes, forkJobsActivityRoutes } from './fork-routes'
 import {
   createRouter,
   createWebHistory,
@@ -337,8 +329,9 @@ export const routes: RouteRecordRaw[] = [
           {
             path: 'discovery',
             name: 'settings-discovery',
-            component: () => import('@/features/settings/DiscoverySettings.vue'),
+            component: () => import('@/features/recommendations/settings/DiscoverySettingsPage.vue'), // Fork
             meta: {
+              maxWidth: 'max-w-6xl', // Fork
               requiredPermission: Permission.ManageMetadataConfig,
               permissionFallback: 'settings-account-profile',
               title: () => t('discover.settings.title'),
@@ -449,7 +442,7 @@ export const routes: RouteRecordRaw[] = [
             props: { embedded: true },
             meta: { maxWidth: 'max-w-3xl', title: () => t('settings.integrations.tabs.hardcover') },
           },
-          ...forkIntegrationRoutes,
+          ...forkSettingsRoutes,
           {
             path: 'readwise',
             name: 'settings-readwise',
@@ -464,7 +457,6 @@ export const routes: RouteRecordRaw[] = [
             props: { embedded: true },
             meta: { maxWidth: 'max-w-3xl', title: () => t('settings.integrations.tabs.storygraph') },
           },
-          ...forkAudiobookshelfRoutes,
           {
             path: 'tts',
             name: 'settings-tts',
@@ -554,7 +546,6 @@ export const routes: RouteRecordRaw[] = [
             props: { embedded: true },
             meta: { maxWidth: 'max-w-3xl', title: () => t('titles.system.book-dock') },
           },
-          ...forkMonitoredSettingsRoutes,
           {
             path: 'admin/requests',
             name: 'settings-admin-requests',
@@ -562,7 +553,6 @@ export const routes: RouteRecordRaw[] = [
             props: { embedded: true },
             meta: { maxWidth: 'max-w-5xl', title: () => t('titles.system.requests') },
           },
-          ...forkWebSerialSettingsRoutes,
           {
             path: 'admin/audit-log',
             name: 'settings-admin-audit-log',
