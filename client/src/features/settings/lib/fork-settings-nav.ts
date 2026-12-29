@@ -58,7 +58,7 @@ export const forkSettingsNav: SettingsNavItem = {
       labelKey: 'forkSettings.discovery.title',
       descriptionKey: 'forkSettings.discovery.description',
       icon: WandSparkles,
-      keywords: 'fork discovery discover taste ranking matching model critic reviews kirkus book marks ai recommendations',
+      keywords: 'fork discovery discover tastes picks matching model critic reviews kirkus book marks ai recommendations',
       isVisible: canManage,
     },
     {

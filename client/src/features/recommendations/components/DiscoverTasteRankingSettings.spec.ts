@@ -67,6 +67,7 @@ it('says why Save is off when the provider is set to none with the switch on', a
   const wrapper = mount(DiscoveryEngineSettings)
   await flushPromises()
   const ranking = wrapper.get('#discover-taste-ranking')
+  expect(wrapper.get('datalist option').attributes('value')).toBe('test-matcher')
   expect(ranking.attributes('aria-describedby')).toBe('discover-taste-help')
   const none = wrapper.get('select option')
   ;(none.element as HTMLOptionElement).selected = true

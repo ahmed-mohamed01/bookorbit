@@ -24112,7 +24112,7 @@
     },
     "serverCalls": {
       "label": "Background AI calls a day",
-      "brief": "Book profiles, web lists and reader threads share it. While Discovery is off, at most 300 calls a day are made."
+      "brief": "Book profiles, web lists and reader threads share it. While taste ranking is off, at most 300 calls a day are made."
     },
     "reviewCalls": {
       "label": "Calls kept for readers’ reviews",
@@ -25726,7 +25726,7 @@
     },
     "discovery": {
       "title": "Discovery",
-      "description": "Ranking by each reader's tastes and critic review sites. Places and sources are under Library > Discovery."
+      "description": "Picks books by each reader's tastes, with critic review sites. Places and sources are under Library > Discovery."
     },
     "lectern": {
       "title": "Lectern",

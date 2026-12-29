@@ -52,21 +52,25 @@ function retryModels() {
   modelAttempt.value++
 }
 
-watch([connectionId, modelAttempt], async ([id], _, onCleanup) => {
-  models.value = null
-  modelsFailed.value = false
-  if (id === null) return
-  let stale = false
-  onCleanup(() => {
-    stale = true
-  })
-  try {
-    const answer = await listModels(id)
-    if (!stale) models.value = answer
-  } catch {
-    if (!stale) modelsFailed.value = true
-  }
-})
+watch(
+  [connectionId, modelAttempt],
+  async ([id], _, onCleanup) => {
+    models.value = null
+    modelsFailed.value = false
+    if (id === null) return
+    let stale = false
+    onCleanup(() => {
+      stale = true
+    })
+    try {
+      const answer = await listModels(id)
+      if (!stale) models.value = answer
+    } catch {
+      if (!stale) modelsFailed.value = true
+    }
+  },
+  { immediate: true },
+)
 
 onMounted(() => void loadConnections())
 </script>

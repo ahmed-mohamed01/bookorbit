@@ -3138,7 +3138,8 @@ weights. Its last line counts every book the reader has a verdict for by how wel
 `GET`/`PUT /recommendations/taste-ranking` (`ManageAppSettings`, saved at `feel/settings/taste-ranking`) holds the
 switch, a connection and a matching model. Turning it on needs both.
 
-**The Discovery switch.** `enabled` is the one switch for the whole new engine, off by default.
+**The Discovery switch.** This name stands for `enabled`, shown as "Taste ranking" on Settings > Fork settings > Discovery and not to be confused with the switch on
+Settings > Library > Discovery. It is the one switch for the whole new engine, off by default.
 `TasteSettingsService.matchModel()` answers null while it is off, whatever model is chosen, and the candidate pass,
 records, answers, vectors, own-review reading, Goodreads review pages and taste groups all pass through it. A run
 in progress looks again between books and before each AI or embedding request; a request already sent finishes
@@ -4779,7 +4780,7 @@ page of its feature, or on General when it belongs to none.
   `SettingsStrip`, `SettingsChoices`, `SettingsToggleItem`, `SettingsOption`, `SettingsNumber`, `SettingsSegmented`,
   `SettingsLoadState`, `useSettingsDraft` (keeps edited fields when the stored settings change, and gives only those to
   save) and `useLeaveWarning` (asks before leaving with unsaved changes). `SettingsForm` reuses upstream's
-  `FieldRulesSaveBar.vue`. Discovery has a form of its own and uses only `SettingsStrip` and `useLeaveWarning`.
+  `FieldRulesSaveBar.vue`. Settings > Library > Discovery has a form of its own and uses only `SettingsStrip` and `useLeaveWarning`.
 - Upstream's `EmailSegmented.vue` takes only text values, has no counts or full width, and uses the up and down keys, with
   which Convert to M4B walks its books; `SettingsSegmented` covers those. Upstream's `SettingsRow.vue` has no error text
   and follows the window's width; `SettingsOption` shows the error and stacks by the width of its card.
