@@ -1,6 +1,13 @@
-import { computed, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
-import { BOOK_REQUEST_MEDIA_KINDS, Permission, type BookRequestMediaKind, type DiscoverItem, type DiscoverSection } from '@bookorbit/types'
+import {
+  BOOK_REQUEST_MEDIA_KINDS,
+  Permission,
+  type BookRequestMediaKind,
+  type DiscoverArticleBook,
+  type DiscoverItem,
+  type DiscoverSection,
+} from '@bookorbit/types'
 import { i18n } from '@/i18n'
 import { formatNumber } from '@/i18n/formatters'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
@@ -8,7 +15,7 @@ import { useBookRequestVisibility } from '@/features/book-requests/composables/u
 import { useBookRequestSummary } from '@/features/book-requests/composables/useBookRequestSummary'
 import { submitFailureText, useRequestSubmission } from '@/features/book-requests/composables/useRequestSubmission'
 import { bookState, requestableBooks, type DiscoverFormats } from '../lib/discover-books'
-import { discoverRequestPlan, requestCandidate, requestLanguage, submittedFormat } from '../lib/discover-request'
+import { articleRequestKey, discoverRequestPlan, requestCandidate, requestLanguage, submittedFormat } from '../lib/discover-request'
 import { currentBook, isCurrentSession, rememberFormats, useDiscoverSession, type DiscoverSession } from './discover-session'
 import { useDiscoverDestinations } from './useDiscoverDestinations'
 import { isDismissed } from './useDiscoverDismissals'
@@ -18,7 +25,7 @@ export function useDiscoverRequests(options?: { latestBook: (book: DiscoverItem)
   const session = useDiscoverSession()
   const { hasPermission } = usePermissions()
   const { showBookRequests } = useBookRequestVisibility()
-  const { submit, submitPair, lastFailure } = useRequestSubmission()
+  const { submit, submitPair, submitPairFreeText, lastFailure } = useRequestSubmission()
   const { refreshSummary } = useBookRequestSummary()
   const { prompt, prepareDestinations, chooseDestinations, cancelDestinations } = useDiscoverDestinations()
 
@@ -26,6 +33,15 @@ export function useDiscoverRequests(options?: { latestBook: (book: DiscoverItem)
   const progress = computed(() => session.value?.progress.value ?? null)
   const pending = computed(() => session.value?.pending.value ?? null)
   const busy = computed(() => pending.value !== null || progress.value !== null)
+
+  const articleRequests = shallowRef(new Set<string>())
+  watch(
+    session,
+    () => {
+      articleRequests.value = new Set()
+    },
+    { flush: 'sync' },
+  )
 
   watch([session, enabled], cancelDestinations, { flush: 'sync' })
 
@@ -92,6 +108,34 @@ export function useDiscoverRequests(options?: { latestBook: (book: DiscoverItem)
     }
   }
 
+  function articleBookRequested(book: DiscoverArticleBook) {
+    return articleRequests.value.has(articleRequestKey(book))
+  }
+
+  async function requestArticleBook(book: DiscoverArticleBook) {
+    const current = session.value
+    if (!current || busy.value || !maySubmit(current) || articleBookRequested(book)) return
+    const key = articleRequestKey(book)
+    current.pending.value = key
+    try {
+      if (!(await prepareDestinations(current, BOOK_REQUEST_MEDIA_KINDS)) || !maySubmit(current)) return
+      const result = await submitPairFreeText(book, {
+        ebook: { targetLibraryId: current.destinations.ebook?.libraryId, targetFolderId: current.destinations.ebook?.folderId },
+        audiobook: { targetLibraryId: current.destinations.audiobook?.libraryId, targetFolderId: current.destinations.audiobook?.folderId },
+      })
+      if (!isCurrentSession(current)) return
+      if (!result) {
+        toast.error(submitFailureText(lastFailure.value, t) ?? t('bookRequests.search.submitFailed'))
+        return
+      }
+      articleRequests.value = new Set([...articleRequests.value, key])
+      void refreshSummary()
+      toast.success(t('recommendations.requestedBook', { title: book.title }))
+    } finally {
+      current.pending.value = null
+    }
+  }
+
   async function requestAll(section: DiscoverSection) {
     const current = session.value
     if (!current || busy.value || !maySubmit(current)) return
@@ -140,5 +184,17 @@ export function useDiscoverRequests(options?: { latestBook: (book: DiscoverItem)
     if (session.value && enabled.value) chooseDestinations(session.value, destinations)
   }
 
-  return { enabled, pending, busy, progress, requestBook, requestAll, prompt, saveDestinations, cancelDestinations }
+  return {
+    enabled,
+    pending,
+    busy,
+    progress,
+    requestBook,
+    requestArticleBook,
+    articleBookRequested,
+    requestAll,
+    prompt,
+    saveDestinations,
+    cancelDestinations,
+  }
 }

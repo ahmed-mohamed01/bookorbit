@@ -95,7 +95,7 @@ export function sharedFormats(sections: readonly { items: readonly DiscoverItem[
 export function refreshVisibleAnswer(current: DiscoverBrowseResponse, answer: DiscoverBrowseResponse): DiscoverBrowseResponse {
   if (current.restricted !== answer.restricted) return answer
 
-  const fresh = [...answer.pinned, ...answer.headers]
+  const fresh = [...answer.pinned, ...answer.headers, ...(answer.everyone ? [answer.everyone] : [])]
   const formats = sharedFormats(fresh)
   const read = new Set(fresh.flatMap(({ items }) => items.filter((item) => item.read).map(({ workKey }) => workKey)))
   const allowedSections = new Map(fresh.map((section) => [section.id, section]))
@@ -141,6 +141,7 @@ export function refreshVisibleAnswer(current: DiscoverBrowseResponse, answer: Di
     personal: answer.personal,
     pinned,
     headers: updateHeaders(current.headers),
+    ...(answer.everyone ? { everyone: answer.everyone } : {}),
     today: answer.today,
     ...(answer.restricted ? { learned: answer.learned, rateNext: current.rateNext?.filter(({ bookId }) => allowedRateIds.has(bookId)) } : {}),
   }

@@ -28,6 +28,7 @@ import DiscoverHeaderSection from '../components/DiscoverHeaderSection.vue'
 import DiscoverPager from '../components/DiscoverPager.vue'
 import DiscoverPanel from '../components/DiscoverPanel.vue'
 import DiscoverRateStrip from '../components/DiscoverRateStrip.vue'
+import DiscoverReviewsNotice from '../components/DiscoverReviewsNotice.vue'
 import DiscoverTodayCard from '../components/DiscoverTodayCard.vue'
 import DiscoverViewSwitch from '../components/DiscoverViewSwitch.vue'
 import { useDiscoverSession } from '../composables/discover-session'
@@ -44,6 +45,7 @@ import { useDiscoverRequests } from '../composables/useDiscoverRequests'
 import { useDiscoverSaved, useDiscoverSaveToggle } from '../composables/useDiscoverSaved'
 import { isDiscoverAwardId } from '../lib/discover-awards'
 import { fetchDiscoverHeader, fetchDiscoverLatestCard } from '../api/discover'
+import { tasteIdForRow, useDiscoverTastes } from '../composables/useDiscoverTastes'
 import { useDiscoverRoute } from '../composables/useDiscoverRoute'
 import { requestableBooks } from '../lib/discover-books'
 import { feedView, TODAY_SECTION_ID, type DiscoverFeedView } from '../lib/discover-feed'
@@ -72,7 +74,19 @@ const latest = useDiscoverLatest()
 const { feed: latestFeed } = latest
 const header = useDiscoverHeader(session)
 const { rateBooks, submit } = useDiscoverRatings(session, snapshot, () => t('recommendations.picks.skipFailed'))
-const { enabled, pending, busy, requestBook, requestAll, progress, prompt, saveDestinations, cancelDestinations } = useDiscoverRequests({
+const {
+  enabled,
+  pending,
+  busy,
+  requestBook,
+  requestArticleBook,
+  articleBookRequested,
+  requestAll,
+  progress,
+  prompt,
+  saveDestinations,
+  cancelDestinations,
+} = useDiscoverRequests({
   latestBook,
   restricted: () => session.value?.restricted.value === true,
 })
@@ -95,6 +109,47 @@ const view = computed<DiscoverFeedView>(() => {
   if (full.value && route.query.view === undefined) return fullSaved.value ? 'saved' : 'lists'
   return feedView(route.query)
 })
+const {
+  available: picksAvailable,
+  reserved: picksReserved,
+  tastes,
+  reviews,
+  reviewsBusy,
+  pending: pendingTastes,
+  rowHidden: tasteRowHidden,
+  rowSavedHidden: tasteRowSavedHidden,
+  toggleReviews,
+  toggleTaste,
+  hideRow: hideTasteRow,
+  reviewsNotice,
+  markReviewsNoticeShown,
+  acceptReviewsNotice,
+  declineReviewsNotice,
+  leaveReviewsNotice,
+} = useDiscoverTastes(
+  session,
+  () => route.active && (view.value === 'for_you' || (fullHeader.value && !!tasteIdForRow(String(route.params.id)))),
+  () => hasPermission(Permission.ManageAppSettings),
+)
+const picksPlace = computed(() => route.active && view.value === 'for_you' && !full.value)
+const picksControls = computed(() =>
+  picksPlace.value && picksAvailable.value
+    ? { tastes: tastes.value, reviews: reviews.value, reviewsBusy: reviewsBusy.value, pending: pendingTastes.value }
+    : undefined,
+)
+function handleReviewsNoticeAccept() {
+  acceptReviewsNotice()
+  heading.value?.focus({ preventScroll: true })
+}
+async function handleReviewsNoticeDecline() {
+  await declineReviewsNotice()
+  if (!reviewsNotice.value) heading.value?.focus({ preventScroll: true })
+}
+async function handleHideTaste(rowId: string) {
+  void hideTasteRow(rowId)
+  await nextTick()
+  if (tasteRowHidden(rowId)) heading.value?.focus({ preventScroll: true })
+}
 const onSaved = computed(() => view.value === 'saved' && !full.value)
 const savedPage = computed(() => positiveInteger(route.query.savedPage) ?? 1)
 const saved = useDiscoverSaved(() => onSaved.value || fullSaved.value, savedPage)
@@ -146,6 +201,36 @@ function tabLocation(next: DiscoverFeedView): RouteLocationRaw {
 function showView(next: DiscoverFeedView) {
   if (next !== view.value || full.value) void router.push(tabLocation(next))
 }
+// A hidden taste has no page. Replaced, so Back does not return to a blank one.
+watch(
+  () => route.active && fullHeader.value && tasteRowSavedHidden(String(route.params.id)),
+  (hidden) => {
+    if (!hidden) return
+    if (session.value) session.value.focusFeed.value = true
+    void router.replace(tabLocation('for_you'))
+  },
+  { immediate: true },
+)
+watch(
+  [() => session.value?.focusFeed.value, () => route.active && route.name === 'recommendations', heading],
+  ([wanted, shown, target]) => {
+    if (!wanted || !shown || !target || !session.value) return
+    session.value.focusFeed.value = false
+    target.focus({ preventScroll: true })
+  },
+  { flush: 'post' },
+)
+// The server leaves out hidden tastes, so one shown again needs a fresh answer.
+let tastesShown = 0
+watch(
+  [() => session.value?.tasteShown.value ?? 0, browse.canBrowse],
+  ([shown, browsing]) => {
+    if (!browsing || shown === tastesShown) return
+    tastesShown = shown
+    browse.reloadAfterUnhide()
+  },
+  { immediate: true },
+)
 function changeFilter(value: string) {
   const query: LocationQueryRaw = { ...route.query }
   if (view.value === 'lists') {
@@ -225,6 +310,12 @@ const latestRows = computed(() =>
   }),
 )
 const firstCataloguePage = computed(() => browse.page.value === 1 && response.value?.page === 1)
+const everyoneRow = computed(() => {
+  const id = response.value?.everyone?.id
+  if (!id || group.value !== 'all' || !firstCataloguePage.value) return null
+  const header = headers.value.find((header) => header.id === id)
+  return header ? headerRow(header) : null
+})
 const catalogueRows = computed(() =>
   headers.value
     .filter(({ kind, id }) => kind === 'award' || (kind === 'list' && id !== 'guardian:latest'))
@@ -325,6 +416,7 @@ const readyForYou = computed(() => browse.catalogueReady.value && response.value
 const mixedForYou = computed(() =>
   mixedRows(
     personalRows.value
+      .filter(({ id }) => !tasteRowHidden(id))
       .map((row) => {
         const items = row.items.filter(({ workKey }) => workKey !== personalPick.value?.workKey)
         return { ...row, items, total: Math.max(items.length, row.total - (row.items.length - items.length)) }
@@ -352,6 +444,17 @@ const fullRow = computed(() => {
   const books = showBooks(listSearch.results.value ?? latest.items.value)
   const row = cardRow({ ...page.card, books }, !forYou)
   return { ...row, allowSavedPersonal: view.value === 'saved' || isSaved(page.card), items: searchRows([row], query.value, false)[0]?.items ?? [] }
+})
+const fullArticle = computed(() => {
+  const article = latestId.value ? latest.card.value?.article : undefined
+  if (!article) return undefined
+  const needle = query.value.trim()
+  const entries = (listSearch.articleEntries.value ?? article.entries).filter((entry) => {
+    if ('workKey' in entry) return true
+    const book = { title: entry.title, workKey: '', authors: entry.author ? [entry.author] : [], seriesName: entry.series }
+    return !isDismissed(session.value?.dismissals.value, book) && (!needle || matchesBook(book, needle))
+  })
+  return { ...article, entries }
 })
 const rows = computed(() => (view.value === 'for_you' ? forYouRows.value : savedRows.value))
 const ready = computed(() =>
@@ -384,7 +487,13 @@ const notice = computed(() => {
   if (snapshot.value.restricted) return 'restricted'
   return snapshot.value.personal === 'ready' ? null : snapshot.value.personal
 })
-const empty = computed(() => (full.value ? !fullRow.value?.items.length : view.value === 'lists' ? !groupedRows.value.length : !rows.value.length))
+const empty = computed(() =>
+  full.value
+    ? !fullRow.value?.items.length && !fullArticle.value?.entries.some((entry) => !('workKey' in entry))
+    : view.value === 'lists'
+      ? !everyoneRow.value && !groupedRows.value.length
+      : !rows.value.length,
+)
 
 watch(
   [latestId, () => positiveInteger(route.query.cardPage) ?? 1, session],
@@ -572,7 +681,11 @@ useDiscoverHistory(
 
 function openBook(id: string, book: DiscoverItem, trigger: HTMLElement) {
   const row =
-    fullRow.value?.id === id ? fullRow.value : [...rows.value, ...groupedRows.value.flatMap(({ rows }) => rows)].find((row) => row.id === id)
+    fullRow.value?.id === id
+      ? fullRow.value
+      : everyoneRow.value?.id === id
+        ? everyoneRow.value
+        : [...rows.value, ...groupedRows.value.flatMap(({ rows }) => rows)].find((row) => row.id === id)
   selected.value = { row: { id, kind: row?.personal ? 'for_you' : 'list', title: row?.title ?? book.title, items: row?.items ?? [book] }, book }
   picked.value = { sectionId: id, workKey: book.workKey }
   opener = trigger
@@ -597,6 +710,7 @@ watch([session, view, full], closePanel)
 // Discover is kept alive, and an open sheet or question would stay on top of the page the reader went to. Its history
 // entry keeps the sheet, so Back opens it again.
 onDeactivated(() => {
+  leaveReviewsNotice()
   closePanel()
   cancelRequestAll()
 })
@@ -626,6 +740,10 @@ watch(
         @toggle-source="handleSource"
         @toggle-award="handleAward"
         :show-settings="canManageSettings"
+        :picks="picksControls"
+        :reserve-picks="picksPlace && picksReserved"
+        @toggle-reviews="toggleReviews"
+        @toggle-taste="toggleTaste"
         @library="handleLibrary"
         @hidden-changed="refreshAfterUnhide"
       >
@@ -659,6 +777,13 @@ watch(
           {{ t('recommendations.v14.back', { tab: feedName }) }}
         </a>
       </RouterLink>
+      <DiscoverReviewsNotice
+        v-if="reviewsNotice && view === 'for_you' && !full"
+        :busy="reviewsBusy"
+        @seen="markReviewsNoticeShown"
+        @accept="handleReviewsNoticeAccept"
+        @decline="handleReviewsNoticeDecline"
+      />
       <DiscoverTodayCard
         v-if="showHero"
         :book="hero"
@@ -753,7 +878,7 @@ watch(
         </EmptyState>
         <template v-if="full">
           <DiscoverHeaderSection
-            v-if="fullRow"
+            v-if="fullRow && !tasteRowHidden(fullRow.id)"
             :row="fullRow"
             :view-mode="mode"
             :row-density="tableDensity"
@@ -763,6 +888,10 @@ watch(
             full
             @detail="openBook"
             @request="requestBook"
+            @hide-taste="handleHideTaste"
+            :article-books="fullArticle"
+            :article-book-requested="articleBookRequested"
+            @request-article-book="requestArticleBook"
           >
             <template #actions>
               <Button
@@ -795,6 +924,18 @@ watch(
           />
         </template>
         <template v-else-if="view === 'lists'">
+          <DiscoverHeaderSection
+            v-if="everyoneRow"
+            :row="everyoneRow"
+            :to="showAll(everyoneRow)"
+            :view-mode="mode"
+            :row-density="tableDensity"
+            :can-request="canRequest"
+            :busy="busy"
+            :pending="pending"
+            @detail="openBook"
+            @request="requestBook"
+          />
           <section v-for="section in groupedRows" :key="section.name" :data-discover-group="section.name" class="space-y-5">
             <h2 class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
               {{ t(`recommendations.v14.groups.${section.name}`) }}
@@ -827,6 +968,7 @@ watch(
             :row="row"
             :to="showAll(row)"
             :eager="index === 0"
+            @hide-taste="handleHideTaste"
             :view-mode="mode"
             :row-density="tableDensity"
             :can-request="canRequest"

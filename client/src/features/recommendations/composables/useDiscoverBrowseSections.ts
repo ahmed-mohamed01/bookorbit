@@ -20,7 +20,7 @@ export function useDiscoverBrowseSections(
         snapshot.value = null
         return
       }
-      const sections = [...answer.pinned, ...answer.headers].map((header): PanelHeader => ({
+      const sections = [...answer.pinned, ...answer.headers, ...(answer.everyone ? [answer.everyone] : [])].map((header): PanelHeader => ({
         ...header,
         kind: header.kind === 'highly_recommended' ? 'list' : header.kind,
         header,

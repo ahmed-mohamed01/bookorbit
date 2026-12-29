@@ -2202,7 +2202,7 @@
               "privacyConfirmed": "Sending sentences confirmed by {name}, {time}"
             },
             "discover-opinions": {
-              "privacyBody": "sends book descriptions, public reviews, reader threads and web pages",
+              "privacyBody": "Book descriptions, public reviews, reader threads and web pages are sent to the provider you chose. So are readers' own reviews, the notes they write on books, to choose their picks. Each reader can turn that off.",
               "privacyConfirmed": "Sending review text confirmed by {name}, {time}"
             }
           },
@@ -2276,7 +2276,7 @@
             "vision-scan": "sends photos",
             "reading-help": "sends passages",
             "book-knowledge": "sends selected sentences",
-            "discover-opinions": "sends book descriptions, public reviews, reader threads and web pages"
+            "discover-opinions": "sends book descriptions, public reviews, reader threads, web pages and readers' own reviews"
           },
           "stateOn": "On",
           "stateOff": "Off",
@@ -23886,6 +23886,14 @@
     }
   },
   "discoverAi": {
+    "taste": {
+      "heading": "Discovery",
+      "enabled": "Pick books by each reader's tastes",
+      "help": "Off is Discover as it is today. On picks books by each reader's tastes: the server's AI then reads books and readers' own reviews, which can cost money. Readers keep today's page until enough books are read. Turning it off stops the reading and keeps what was read.",
+      "chooseFirst": "Choose a provider and a matching model first.",
+      "model": "Matching model",
+      "connectionUnavailable": "Saved connection unavailable"
+    },
     "heading": "Discover",
     "loadFailed": "Could not load Discover's settings.",
     "enabled": {
@@ -23918,6 +23926,14 @@
       "timeoutHelp": "Then the Fast model does the job, and Ollama rests for an hour.",
       "timeoutRange": "Enter {min} to {max} seconds."
     },
+    "serverCalls": {
+      "label": "Background AI calls a day",
+      "brief": "Book profiles, web lists and reader threads share it. While Discovery is off, at most 300 calls a day are made."
+    },
+    "reviewCalls": {
+      "label": "Calls kept for readers’ reviews",
+      "brief": "Part of the daily calls that only reading readers’ own reviews may use. At the daily limit or more, all other Discover AI calls stop."
+    },
     "jobs": {
       "title": "Ollama does these jobs",
       "reviews": {
@@ -23943,6 +23959,19 @@
       "started": "Search started",
       "notStarted": "The search could not start. Check the search server and that an AI is set.",
       "runFailed": "Could not start the search"
+    }
+  },
+  "discoverCritics": {
+    "heading": "Critic reviews",
+    "loadFailed": "Could not load the critic review settings.",
+    "saveFailed": "Could not save the critic review settings",
+    "searchNeeded": "These need a search server. Set one in “Search server”, in the Discover settings above.",
+    "help": "BookOrbit finds the review through your search server and reads at most 30 pages a day from the site, once per book.",
+    "blocked": "Turned off: the site refused BookOrbit",
+    "failing": "Turned off: the site gave no page BookOrbit could read, three days in a row",
+    "sites": {
+      "kirkus": "Kirkus Reviews",
+      "bookmarks": "Book Marks"
     }
   },
   "absorbSettingsSync": {
@@ -25062,6 +25091,18 @@
     }
   },
   "recommendations": {
+    "taste": {
+      "picks": "Your picks",
+      "reviews": "Use my reviews for picks",
+      "reviewsHelp": "Discover sends the notes you write on books to your server's AI service to improve your picks. Turning this off removes what it learned from them.",
+      "reviewsUnavailable": "Review preference unavailable",
+      "reviewsNotice": "Your own book reviews, the notes you write on books, are sent to your server's AI service to choose your picks.",
+      "reviewsNoticeOff": "Turn off",
+      "reviewsNoticeOk": "OK",
+      "hide": "Not my taste",
+      "hidden": "Taste hidden",
+      "restoreError": "Could not show this taste again."
+    },
     "v14": {
       "settings": "Discover settings",
       "requestAll": "Request all",
@@ -25085,8 +25126,9 @@
       "todayLists": "Today's pick from the lists",
       "fromList": "From {title}",
       "made": "Made for you",
-      "matches": "{count, plural, one {# matches your taste, shown first} other {# match your taste, shown first}}",
+      "matches": "{count, plural, one {# matches your taste} other {# match your taste}}",
       "article": "Read the article",
+      "articleCount": "{shown} of {named} books",
       "previous": "Previous books",
       "next": "Next books",
       "allAwards": "All awards",
@@ -25298,43 +25340,86 @@
         "part": "{label}: {points} of {max}"
       }
     },
+    "panelBackTo": "Back to {title}",
     "opinions": {
       "title": "What readers say",
+      "summaryHeading": "AI summary",
       "summarizing": "Summarizing reviews…",
       "looking": "Looking for reviews…",
       "none": "No reviews found",
+      "failed": "Could not load the reviews",
+      "limit": "Summary limit reached this month",
       "audibleReviews": "{count, plural, one {# Audible review} other {# Audible reviews}}",
       "criticReviews": "{count, plural, one {# critic review} other {# critic reviews}}",
-      "summaryNote": "AI summary of {source}",
-      "summaryNoteBoth": "AI summary of {audible} and {critic}",
-      "guardian": "The Guardian",
-      "npr": "NPR Books We Love",
-      "readReview": "Read the review",
-      "by": "by {name}",
+      "summaryNote": "From {source}",
+      "summaryNoteBoth": "From {audible} and {critic}",
+      "summaryFrom": "From {reviews} on {sources}",
+      "reviewCount": "{count, plural, one {# review} other {# reviews}}",
+      "sourceCount": "{count, plural, one {# source} other {# sources}}",
+      "contentsRatings": "{count, plural, one {{shown} rating} other {{shown} ratings}}",
+      "audibleOnly": "Audible only",
+      "verdict": {
+        "positive": "Positive",
+        "mostlyPositive": "Mostly positive",
+        "mixed": "Mixed",
+        "mostlyNegative": "Mostly negative",
+        "negative": "Negative"
+      },
+      "sources": {
+        "audible": "Audible",
+        "hardcover": "Hardcover",
+        "goodreads": "Goodreads",
+        "reddit": "Reddit",
+        "amazon": "Amazon",
+        "critics": "Critics"
+      },
       "criticsHeading": "Critics",
-      "listenersHeading": "Listeners on Audible",
+      "guardian": "The Guardian",
+      "npr": "NPR",
+      "nprList": "Books We Love",
+      "kirkus": "Kirkus Reviews",
+      "kirkusSite": "Kirkus",
+      "bookmarks": "Book Marks",
+      "starredReview": "(starred)",
+      "quoted": "“{text}”",
+      "by": "by {name}",
+      "otherOutlets": "{count, plural, one {# other outlet} other {# other outlets}}",
+      "readOn": "Read on {site}",
+      "reviewsHeading": "Reviews",
+      "sortedBy": "Sort reviews: {sort}",
       "helpful": "Most helpful",
+      "newest": "Newest",
       "critical": "Most critical",
-      "more": "More",
-      "less": "Less",
-      "allAudible": "All reviews on Audible",
+      "showFrom": "Show reviews from",
+      "ratingOnly": "{ratings}, rating only",
+      "ratingsShown": "{ratings}",
       "story": "Story {rating}",
       "narration": "Narration {rating}",
-      "contentsSummary": "AI summary",
-      "contentsRatings": "{count, plural, one {{shown} rating} other {{shown} ratings}}",
-      "contentsCritics": "{count, plural, one {# critic} other {# critics}}",
-      "contentsReviews": "{count, plural, one {# listener review} other {# listener reviews}}",
-      "limit": "Summary limit reached this month"
+      "showMoreReviews": "Show more reviews ({count})",
+      "more": "More",
+      "less": "Less",
+      "moreOf": "More of {name}",
+      "lessOf": "Less of {name}",
+      "thisReview": "this {source} review",
+      "thisComment": "this comment",
+      "redditSays": "what Reddit says",
+      "commentCount": "{count, plural, one {# comment} other {# comments}}",
+      "threadCount": "{count, plural, one {# thread} other {# threads}}",
+      "commentsInThreads": "{comments} in {threads}",
+      "upvotes": "{count, plural, one {# upvote} other {# upvotes}}",
+      "recommendedIn": "Where it’s recommended",
+      "mentionedIn": "Where it’s mentioned",
+      "warns": "Advises against it",
+      "openThread": "Open the thread on Reddit",
+      "otherComments": "Other comments",
+      "whatTheySay": "What they say",
+      "alsoLiked": "Its readers also liked"
     },
     "sentiment": {
-      "label": "Sentiment",
       "critics": "Critics",
       "listeners": "Listeners",
       "positiveShare": "{percent} positive",
-      "positiveWord": "positive",
       "ratingLabel": "Rated {rating} out of 5",
-      "reviews": "{count, plural, one {{shown} review} other {{shown} reviews}}",
-      "listenerCount": "({count, plural, one {{shown} rating} other {{shown} ratings}})",
       "toneCount": {
         "positive": "{shown} positive",
         "mixed": "{shown} mixed",
@@ -25346,10 +25431,8 @@
         "mixed": "Mixed",
         "negative": "Negative"
       },
-      "filter": "Filter reviews",
       "all": "All",
-      "moreReviews": "More reviews ({count})",
-      "fewerReviews": "Fewer reviews"
+      "fewerReviews": "Show fewer reviews"
     },
     "feed": {
       "views": "Discover view",

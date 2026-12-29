@@ -9,6 +9,7 @@ export interface DiscoverFeedRow {
   title: string
   items: DiscoverItem[]
   total: number
+  articleTotal?: number
   personal?: boolean
   card?: DiscoverLatestCard
   header?: DiscoverBrowseHeader
@@ -46,6 +47,7 @@ export function cardRow(card: DiscoverLatestCard, winnersFirst = true): Discover
     title: card.title,
     items: ordered,
     total: card.total,
+    ...(card.articleTotal !== undefined ? { articleTotal: card.articleTotal } : {}),
     card,
     matched: awards || card.kind === 'made' ? undefined : card.matched,
     personal: card.kind === 'made',
@@ -81,7 +83,7 @@ function fold(value: string) {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase()
 }
 
-export function matchesBook(book: DiscoverItem, query: string) {
+export function matchesBook(book: Pick<DiscoverItem, 'title' | 'authors'>, query: string) {
   const needle = fold(query)
   return fold(book.title).includes(needle) || book.authors.some((author) => fold(author).includes(needle))
 }
@@ -93,6 +95,8 @@ export function searchRows(rows: DiscoverFeedRow[], query: string, searchLists: 
   return rows.flatMap((row) => {
     if (searchLists && (matches(row.title) || (row.card && matches(row.card.sourceName)))) return [row]
     const items = row.items.filter((book) => matchesBook(book, needle))
-    return items.length ? [{ ...row, items, total: items.length, matched: items.filter(({ tasteMatched }) => tasteMatched).length }] : []
+    return items.length
+      ? [{ ...row, items, total: items.length, articleTotal: undefined, matched: items.filter(({ tasteMatched }) => tasteMatched).length }]
+      : []
   })
 }

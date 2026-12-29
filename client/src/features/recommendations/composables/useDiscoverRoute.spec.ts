@@ -1,9 +1,9 @@
-import type { DiscoverLatestCard } from '@bookorbit/types'
+import type { DiscoverBrowseHeader, DiscoverLatestCard } from '@bookorbit/types'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { shallowRef } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { browseAnswer, defaultBrowseSettings, pick, response } from '../__tests__/fixtures'
+import { absent, browseAnswer, defaultBrowseSettings, pick, response, shelf } from '../__tests__/fixtures'
 import DiscoverHeaderView from '../views/DiscoverHeaderView.vue'
 import DiscoverView from '../views/DiscoverView.vue'
 
@@ -43,6 +43,7 @@ async function render(path: string) {
     routes: [
       { path: '/discover', name: 'recommendations', component: DiscoverView },
       { path: '/discover/list/:id', name: 'recommendations-header', component: DiscoverHeaderView },
+      { path: '/book/:bookId', name: 'book-detail', component: { template: '<div />' } },
     ],
   })
   await router.push(path)
@@ -97,6 +98,60 @@ afterEach(() => {
 })
 
 describe('Discover route activity', () => {
+  it('shows the shared row first on Lists and awards and opens it and returns to that tab', async () => {
+    user.value = { id: 43, permissions: [] }
+    const everyone: DiscoverBrowseHeader = {
+      id: 'highly_recommended',
+      kind: 'highly_recommended',
+      source: 'top_picks',
+      title: 'Highly recommended',
+      year: null,
+      items: [pick('Shared recommendation', { ebook: { ...absent, ownedBookId: 7 }, read: true })],
+      total: 2,
+    }
+    const personal = response([
+      { ...shelf('for_you', [pick('Best match')], 'for_you', 'Picked for you'), subtitle: 'Matches from your tastes' },
+      { ...shelf('taste-highly', [pick('Personal recommendation')], 'genre', 'Highly recommended for you'), subtitle: 'Praised widely' },
+      { ...shelf('because', [pick('Related match')], 'because_you_read'), subtitle: 'Similar to a book you read' },
+    ])
+    const fullPath = `${endpoint}/browse/headers/highly_recommended?page=1`
+    const original = api.getMockImplementation()!
+    api.mockImplementation(async (path, init) => {
+      if (path.startsWith(`${endpoint}/browse?`)) return Response.json({ ...browseAnswer(personal), everyone })
+      if (path === fullPath)
+        return Response.json({ header: { ...everyone, items: [...everyone.items, pick('Another recommendation')] }, page: 1, pageCount: 1 })
+      return original(path, init)
+    })
+
+    const { page, router } = await render('/discover')
+    const rowIds = () => page.findAll('[data-discover-shelf]').map((row) => row.attributes('data-discover-shelf'))
+    expect(rowIds()).toEqual(['for_you', id, 'taste-highly', 'because'])
+    expect(page.get('[data-discover-shelf="for_you"]').text()).toContain('Matches from your tastes')
+    expect(page.get('[data-discover-shelf="because"]').text()).toContain('Similar to a book you read')
+
+    await router.push('/discover?view=lists&group=web')
+    await flushPromises()
+    expect(rowIds()).toEqual([id])
+    await router.push('/discover?view=lists')
+    await flushPromises()
+    expect(rowIds()).toEqual([everyone.id, id])
+    const row = page.get('[data-discover-shelf="highly_recommended"]')
+    expect(row.get('h2').text()).toBe(everyone.title)
+    expect(row.text()).toContain('Books that three or more of these lists and awards name')
+    expect(row.get('[data-discover-read]').text()).toBe('Read')
+    expect(row.get('a[aria-label="Open Shared recommendation"]').attributes('href')).toBe('/book/7')
+
+    await row.get('[data-discover-show-all]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.view).toBe('lists')
+    expect(calls(fullPath)).toHaveLength(1)
+    expect(page.find('[data-discover-work="Another recommendation"]').exists()).toBe(true)
+    await page.get('[data-discover-list-back]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/discover?view=lists')
+    expect(rowIds()).toEqual([everyone.id, id])
+  })
+
   it('uses one GET and one opened POST on Show all, with no Browse refresh or hidden feed poll', async () => {
     vi.useFakeTimers()
     const { page, router } = await render('/discover?view=lists&group=web')

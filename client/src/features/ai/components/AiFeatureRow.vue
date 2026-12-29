@@ -18,6 +18,7 @@ import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { formatNumber } from '@/i18n/formatters'
 import { errorMessage } from '@/lib/api-json'
 import { relativeTimestamp } from '@/lib/relative-time'
+import DiscoverAiCallsField from '@/features/recommendations/components/DiscoverAiCallsField.vue'
 import SettingsField from '@/features/settings/components/SettingsField.vue'
 import * as aiApi from '../api/ai.api'
 import AiHoursFields from './AiHoursFields.vue'
@@ -54,9 +55,9 @@ const name = computed(() => featureShortName(props.feature.id))
 const enabled = computed(() => props.feature.settings.enabled)
 const missing = computed(() => props.feature.missingSlots)
 
-type FieldId = 'maxWords' | 'concurrentBuilds' | 'readerMonthlyBudget' | 'readerRequestsPerMonth'
-type LimitId = 'maxWords' | 'concurrentBuilds'
-const LIMIT_IDS: LimitId[] = ['maxWords', 'concurrentBuilds']
+type FieldId = 'maxWords' | 'concurrentBuilds' | 'serverCallsPerDay' | 'reviewCallsPerDay' | 'readerMonthlyBudget' | 'readerRequestsPerMonth'
+type LimitId = 'maxWords' | 'concurrentBuilds' | 'serverCallsPerDay' | 'reviewCallsPerDay'
+const LIMIT_IDS: LimitId[] = ['maxWords', 'concurrentBuilds', 'serverCallsPerDay', 'reviewCallsPerDay']
 
 /** The feature's own limits and per-reader caps. Monthly money and builds limits are under Spending. */
 const rules = computed<Partial<Record<FieldId, NumberFieldRule>>>(() => {
@@ -390,6 +391,14 @@ const icon = computed(() => FEATURE_ICONS[props.feature.id])
             />
           </template>
         </SettingsField>
+        <DiscoverAiCallsField
+          v-if="rules.serverCallsPerDay"
+          v-model="fields.serverCallsPerDay"
+          v-model:reviews="fields.reviewCallsPerDay"
+          :id="id"
+          :error="fieldError('serverCallsPerDay')"
+          :reviews-error="fieldError('reviewCallsPerDay')"
+        />
         <SettingsField
           v-if="rules.readerMonthlyBudget"
           :label="t('settings.admin.ai.features.readerMonthlyBudget')"

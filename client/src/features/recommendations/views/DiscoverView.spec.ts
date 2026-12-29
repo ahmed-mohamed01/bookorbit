@@ -11,7 +11,6 @@ import {
   type DiscoverCriticReview,
   type DiscoverLatestResponse,
   type DiscoverOpinionsResponse,
-  type DiscoverReaderReview,
   type RecommendationsResponse,
 } from '@bookorbit/types'
 import { absent, browseAnswer, defaultBrowseSettings, offered, pick, response, shelf } from '../__tests__/fixtures'
@@ -195,9 +194,294 @@ afterEach(() => {
   unmount()
   user.value = null
   vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 describe('Discover page', () => {
+  const taste = { id: '89a165e4-2abd-4b1c-b36f-17017d2a3fd8', name: 'Quiet mysteries', hidden: false, shares: '', core: [], also: [] }
+  const tastePath = '/api/v1/recommendations/tastes'
+  const reviewsPath = '/api/v1/recommendations/my-reviews'
+  const rankingPath = '/api/v1/recommendations/taste-ranking'
+  const tasteRow = `[data-discover-shelf="taste:${taste.id}"]`
+
+  function mockTastes({
+    entries = [taste],
+    ranking = true,
+    available = undefined as boolean | undefined,
+    hide = Promise.resolve(Response.json({ ...taste, hidden: true })),
+  } = {}) {
+    answer = response([
+      shelf(`taste:${taste.id}`, [pick('The Glass Violin'), pick('The Orchard Cipher')], 'genre', taste.name),
+      shelf('outside-usual', [pick('The Brass Moon')], 'genre', 'Outside your usual'),
+    ])
+    const original = mocks.api.getMockImplementation()!
+    mocks.api.mockImplementation(async (path, init) => {
+      if (path === tastePath) return Response.json({ tastes: entries, alone: [], unknown: [], builtAt: null })
+      if (path === rankingPath) return Response.json({ enabled: ranking, connectionId: 2, model: 'match-small' })
+      if (path === reviewsPath) return Response.json({ enabled: init?.method !== 'PUT', available: available ?? ranking })
+      if (path === `${tastePath}/${taste.id}`) return String(init?.body).includes('true') ? hide : Response.json(taste)
+      return original(path, init)
+    })
+  }
+
+  it('hides a taste row immediately and serializes Undo after the hide request', async () => {
+    const hide = deferredResponse()
+    mockTastes({ hide: hide.promise })
+    const page = render()
+    await flushPromises()
+    expect(page.get('[data-discover-shelf="outside-usual"]').text()).not.toContain('Not my taste')
+    await click(button('Not my taste', page.get(tasteRow).element))
+    expect(page.find(tasteRow).exists()).toBe(false)
+    const action = mocks.toast.mock.calls.at(-1)?.[1].action
+    expect(action?.label).toBe('Undo')
+    action?.onClick()
+    const writes = () => mocks.api.mock.calls.filter(([path]) => path === `${tastePath}/${taste.id}`)
+    expect(writes().map(([, init]) => init?.body)).toEqual(['{"hidden":true}'])
+    hide.resolve(Response.json({ ...taste, hidden: true }))
+    await flushPromises()
+    expect(writes().map(([, init]) => init?.body)).toEqual(['{"hidden":true}', '{"hidden":false}'])
+    expect(page.find(tasteRow).exists()).toBe(true)
+  })
+
+  it('restores the row and shows an error if hiding it fails', async () => {
+    mockTastes({ hide: Promise.resolve(refused()) })
+    const page = render()
+    await flushPromises()
+    await click(button('Not my taste', page.get(tasteRow).element))
+    expect(page.find(tasteRow).exists()).toBe(true)
+    expect(mocks.error).toHaveBeenCalledOnce()
+  })
+
+  const shownPath = `${reviewsPath}/shown`
+  const notice = '[data-discover-reviews-notice]'
+  const shownCalls = () => mocks.api.mock.calls.filter(([path]) => path === shownPath)
+
+  function mockUnshown({ shown = () => Response.json({}), save = () => Response.json({ enabled: false, available: true, shown: true }) } = {}) {
+    mockTastes()
+    const original = mocks.api.getMockImplementation()!
+    mocks.api.mockImplementation(async (path, init) => {
+      if (path === shownPath) return shown()
+      if (path === reviewsPath) return init?.method === 'PUT' ? save() : Response.json({ enabled: true, available: true, shown: false })
+      return original(path, init)
+    })
+  }
+
+  /** Stands in for the browser saying whether the notice is on screen. */
+  function watchNotice(onScreen: boolean) {
+    let report = () => {}
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(private readonly callback: (entries: { isIntersecting: boolean }[]) => void) {}
+        observe(target: Element) {
+          if (!target.hasAttribute('data-discover-reviews-notice')) return
+          report = () => this.callback([{ isIntersecting: true }])
+          if (onScreen) report()
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    return () => report()
+  }
+
+  it('tells a reader once that their reviews are sent, and marks it when it is on screen', async () => {
+    watchNotice(true)
+    mockUnshown()
+    const page = render()
+    await flushPromises()
+    expect(page.get(notice).text()).toContain("sent to your server's AI")
+    expect(shownCalls().map(([, init]) => init?.method)).toEqual(['POST'])
+    await click(button('OK', page.get(notice).element))
+    expect(page.find(notice).exists()).toBe(false)
+    expect(shownCalls()).toHaveLength(1)
+    expect(mocks.api.mock.calls.filter(([, init]) => init?.method === 'PUT')).toEqual([])
+  })
+
+  it('turns reviews off from the notice', async () => {
+    mockUnshown()
+    const page = render()
+    await flushPromises()
+    await click(button('Turn off', page.get(notice).element))
+    expect(mocks.api).toHaveBeenCalledWith(reviewsPath, expect.objectContaining({ method: 'PUT', body: '{"enabled":false}' }))
+    expect(page.find(notice).exists()).toBe(false)
+  })
+
+  it('keeps the notice when turning off fails', async () => {
+    mockUnshown({ save: refused })
+    const page = render()
+    await flushPromises()
+    await click(button('Turn off', page.get(notice).element))
+    expect(page.find(notice).exists()).toBe(true)
+    expect(mocks.error).toHaveBeenCalledOnce()
+  })
+
+  it('does not mark the notice as shown before it is on screen', async () => {
+    const bringIntoView = watchNotice(false)
+    mockUnshown()
+    const page = render()
+    await flushPromises()
+    expect(page.find(notice).exists()).toBe(true)
+    expect(shownCalls()).toHaveLength(0)
+    bringIntoView()
+    await flushPromises()
+    expect(shownCalls()).toHaveLength(1)
+  })
+
+  it('shows no notice to a reader who has been told', async () => {
+    mockTastes()
+    const page = render()
+    await flushPromises()
+    expect(page.find(notice).exists()).toBe(false)
+  })
+
+  it('shows review and taste switches in the bar and saves each separately', async () => {
+    mockTastes({ entries: [{ ...taste, hidden: true }] })
+    const page = render()
+    await flushPromises()
+    expect(page.find(tasteRow).exists()).toBe(false)
+    expect(mocks.api.mock.calls.some(([path]) => path === rankingPath)).toBe(false)
+    await click(button('Your picks'))
+    const reviews = button('Use my reviews for picks')
+    const tasteSwitch = button(taste.name)
+    expect(reviews.getAttribute('role')).toBe('switch')
+    expect(reviews.getAttribute('aria-checked')).toBe('true')
+    expect(document.getElementById(reviews.getAttribute('aria-describedby')!)?.textContent).toContain("server's AI service")
+    expect(tasteSwitch.getAttribute('aria-checked')).toBe('false')
+    await click(reviews)
+    await click(tasteSwitch)
+    expect(reviews.getAttribute('aria-checked')).toBe('false')
+    expect(tasteSwitch.getAttribute('aria-checked')).toBe('true')
+    expect(mocks.api).toHaveBeenCalledWith(reviewsPath, expect.objectContaining({ method: 'PUT', body: '{"enabled":false}' }))
+    expect(page.find(tasteRow).exists()).toBe(true)
+  })
+
+  it('opens Your picks from View options in the 375 px sheet', async () => {
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent: () => false,
+      matches: query.includes('max-width') && Number(query.match(/([\d.]+)px/)?.[1]) >= 375,
+    }))
+    try {
+      mockTastes()
+      render()
+      await flushPromises()
+      const menu = button('View options')
+      menu.focus()
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await flushPromises()
+      const menuItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === 'Your picks')
+      expect(menuItem).toBeDefined()
+      menuItem?.click()
+      await flushPromises()
+      const panel = sheet()
+      expect(panel.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
+      expect(button(taste.name, panel).getAttribute('role')).toBe('switch')
+      await click(button('Close', panel))
+      expect(document.activeElement).toBe(menu)
+    } finally {
+      media.mockRestore()
+    }
+  })
+
+  it('shows the review switch to a reader with no tastes while their notes may be sent', async () => {
+    mockTastes({ entries: [] })
+    render()
+    await flushPromises()
+    await click(button('Your picks'))
+    expect(button('Use my reviews for picks').getAttribute('aria-checked')).toBe('true')
+    expect(mocks.api.mock.calls.some(([path]) => path === rankingPath)).toBe(false)
+  })
+
+  it('keeps the taste switches but drops the review switch while notes would not be sent', async () => {
+    mockTastes({ available: false })
+    render()
+    await flushPromises()
+    await click(button('Your picks'))
+    expect(button(taste.name).getAttribute('role')).toBe('switch')
+    expect(document.body.textContent).not.toContain('Use my reviews for picks')
+    expect(document.body.textContent).not.toContain("server's AI service")
+  })
+
+  it('keeps Your picks out of the bar when tastes are empty or the admin ranking switch is off', async () => {
+    mockTastes({ entries: [], ranking: false })
+    render()
+    await flushPromises()
+    expect(() => button('Your picks')).toThrow('Button not found')
+    unmount()
+
+    user.value = { id: 2, permissions: [Permission.ManageAppSettings] }
+    mockTastes({ ranking: false })
+    render()
+    await flushPromises()
+    expect(() => button('Your picks')).toThrow('Button not found')
+    expect(mocks.api).toHaveBeenCalledWith(rankingPath, undefined)
+  })
+
+  const picksSpace = '[data-discover-picks-space]'
+
+  it('holds the place of Your picks from the first paint, out of reach until there is something to offer', async () => {
+    user.value = { id: 41, permissions: [Permission.BookRequestAccess] }
+    mockTastes()
+    const page = render()
+    const space = page.get(picksSpace)
+    expect(space.text()).toBe('Your picks')
+    expect(space.attributes('aria-hidden')).toBe('true')
+    expect(space.element.tagName).toBe('SPAN')
+    expect(space.classes()).toEqual(expect.arrayContaining(['invisible', 'max-md:hidden', 'h-8', 'px-2.5']))
+    await flushPromises()
+    expect(page.find(picksSpace).exists()).toBe(false)
+    expect(button('Your picks').classList).toContain('h-8')
+  })
+
+  it('leaves no gap on later visits once there turned out to be nothing to offer', async () => {
+    user.value = { id: 42, permissions: [Permission.BookRequestAccess] }
+    mockTastes({ entries: [], ranking: false })
+    const page = render()
+    await flushPromises()
+    expect(page.find(picksSpace).exists()).toBe(true)
+    unmount()
+
+    const again = render()
+    expect(again.find(picksSpace).exists()).toBe(false)
+    await flushPromises()
+    expect(again.find(picksSpace).exists()).toBe(false)
+  })
+
+  it('keeps the shared recommendation first on For you for a fallback build', async () => {
+    const fallback = browseAnswer(answer)
+    browseOverrides.pinned = [
+      {
+        id: 'highly_recommended',
+        kind: 'highly_recommended',
+        source: 'top_picks',
+        title: 'Highly recommended',
+        year: null,
+        items: [pick('Shared pick'), pick('Owned pick', { ebook: { ...absent, ownedBookId: 7 } }), pick('Read pick', { read: true })],
+        total: 3,
+      },
+      ...fallback.pinned,
+    ]
+    const page = render()
+    await flushPromises()
+    expect(page.findAll('[data-discover-shelf]').map((row) => row.attributes('data-discover-shelf'))).toEqual([
+      'highly_recommended',
+      'personal',
+      'because',
+    ])
+    const shared = page.get('[data-discover-shelf="highly_recommended"]')
+    expect(shared.findAll('[data-discover-work]').map((book) => book.attributes('data-discover-work'))).toEqual(['Shared pick'])
+    unmount()
+    const lists = render(allLists)
+    await flushPromises()
+    expect(lists.find('[data-discover-shelf="highly_recommended"]').exists()).toBe(false)
+  })
+
   it('names each Audie shelf by its category', async () => {
     answer = response([
       shelf('award:audie_fantasy', [nova], 'award', 'Audie Award 2026'),
@@ -246,219 +530,53 @@ describe('Discover page', () => {
     expect(awardRows[1]?.find('[data-award-medal="silver"] svg').exists()).toBe(true)
   })
 
-  it('shows a critic-only block with HTTPS Guardian links and stars when supplied', async () => {
-    const unrated = { ...guardianReview, title: 'Another take on Nova', url: `${guardianReview.url}-another`, stars: null }
-    mockOpinions(async () =>
-      Response.json({
-        ...noOpinions,
-        critics: [
-          ...['http://www.theguardian.com/example', 'https://www.theguardian.com.example.test/', 'https://www.theguardian.com:444/example'].map(
-            (url) => ({ ...guardianReview, url }),
-          ),
-          guardianReview,
-          unrated,
-        ],
-      }),
-    )
-    const page = render()
-    await flushPromises()
+  const openReviews = async (page: VueWrapper) => {
     await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-    const toggle = button('What readers say', sheet())
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    const links = [...sheet().querySelectorAll<HTMLAnchorElement>('a[target="_blank"]')]
-    expect(links.map((link) => link.href)).toEqual([guardianReview.url, unrated.url])
-    expect(links.every((link) => link.rel === 'noopener noreferrer' && link.textContent?.includes('The Guardian'))).toBe(true)
-    expect(links[0]?.querySelectorAll('svg')).toHaveLength(6)
-    expect(links[1]?.querySelectorAll('svg')).toHaveLength(1)
-  })
-
-  async function openOpinions(reply: DiscoverOpinionsResponse) {
-    mockOpinions(async () => Response.json(reply))
-    const page = render()
-    await flushPromises()
-    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-    const toggle = button('What readers say', sheet())
-    return { toggle, panel: () => document.getElementById(toggle.getAttribute('aria-controls')!)! }
   }
+  const opinions = () => sheet().querySelector<HTMLElement>('[data-discover-opinions]')!
 
-  const nprReview: DiscoverCriticReview = {
-    source: 'npr',
-    title: 'NPR Books We Love 2021',
-    url: 'https://apps.npr.org/best-books/#year=2021&book=1',
-    byline: 'Jane Doe',
-    excerpt: 'A funny, big-hearted space story.',
-    stars: null,
-    publishedAt: '2021-12-01T00:00:00.000Z',
-  }
-  const longBody = 'A long listener review. '.repeat(20)
-  const readerReviews: DiscoverReaderReview[] = [
-    {
-      source: 'audible',
-      kind: 'helpful',
-      title: 'Best in years',
-      body: longBody,
-      rating: 5,
-      story: 4,
-      performance: 5,
-      submittedAt: '2021-05-10T12:00:00.000Z',
-    },
-    {
-      source: 'audible',
-      kind: 'critical',
-      title: 'Thin characters',
-      body: 'Short and sharp.',
-      rating: 2,
-      story: null,
-      performance: null,
-      submittedAt: '2022-08-10T12:00:00.000Z',
-    },
-  ]
-
-  it('shows Guardian and NPR critic cards with excerpt, byline, month or year only, and the right link text', async () => {
-    const guardian = { ...guardianReview, excerpt: 'An exuberant survival story.', publishedAt: '2021-06-10T12:00:00.000Z', byline: null }
-    const { panel } = await openOpinions({ ...noOpinions, critics: [guardian, nprReview] })
-    const [guardianCard, nprCard] = [...panel().querySelectorAll<HTMLAnchorElement>('a[target="_blank"]')]
-    expect(guardianCard?.textContent).toContain('The Guardian')
-    expect(guardianCard?.textContent).toContain('June 2021')
-    expect(guardianCard?.textContent).toContain('An exuberant survival story.')
-    expect(guardianCard?.textContent).toContain('Read the review')
-    expect(guardianCard?.textContent).not.toContain('by ')
-    expect(nprCard?.href).toBe(nprReview.url)
-    expect(nprCard?.textContent).toContain('NPR Books We Love')
-    expect(nprCard?.textContent).toContain('2021')
-    expect(nprCard?.textContent).not.toContain('December')
-    expect(nprCard?.textContent).toContain('A funny, big-hearted space story.')
-    expect(nprCard?.textContent).toContain('by Jane Doe')
-    expect(nprCard?.textContent).toContain('Read the review')
-    expect(nprCard?.querySelector('p, .line-clamp-3')).not.toBeNull()
-    expect(panel().textContent).toContain('Critics')
-  })
-
-  it('rejects an NPR link that is not on apps.npr.org', async () => {
-    const { panel } = await openOpinions({ ...noOpinions, critics: [{ ...nprReview, url: 'https://evil.example/best-books' }, guardianReview] })
-    expect([...panel().querySelectorAll<HTMLAnchorElement>('a')].map((link) => link.href)).toEqual([guardianReview.url])
-  })
-
-  it('shows reader reviews with More and Less, meta lines, a critical tone and the Audible link', async () => {
-    const { panel } = await openOpinions({ ...noOpinions, audible: audibleRatings, reviews: readerReviews })
-    expect(panel().textContent).toContain('Listeners on Audible')
-    const cards = [...panel().querySelectorAll('article')]
-    expect(cards).toHaveLength(2)
-    expect(cards[0]?.textContent).not.toContain('Most helpful')
-    expect(cards[0]?.textContent).toContain('Best in years')
-    expect(cards[0]?.textContent).toContain('Story 4 · Narration 5 · May 2021')
-    expect(cards[1]?.textContent).toContain('Most critical')
-    expect(cards[1]?.textContent).toContain('Aug 2022')
-    expect(cards[1]?.textContent).not.toContain('Story')
-    expect(cards[1]?.textContent).not.toContain('Narration')
-    expect(cards[1]?.querySelector('.text-warning')?.textContent).toBe('Most critical')
-    expect(cards[0]?.querySelector('.text-warning')).toBeNull()
-    const body = cards[0]!.querySelector('p')!
-    const more = button('More', cards[0] as HTMLElement)
-    expect(body.classList.contains('line-clamp-4')).toBe(true)
-    expect(more.getAttribute('aria-expanded')).toBe('false')
-    await click(more)
-    expect(body.classList.contains('line-clamp-4')).toBe(false)
-    expect(more.textContent?.trim()).toBe('Less')
-    await click(more)
-    expect(body.classList.contains('line-clamp-4')).toBe(true)
-    expect([...cards[1]!.querySelectorAll('button')]).toHaveLength(0)
-    const all = [...panel().querySelectorAll<HTMLAnchorElement>('a')].find((link) => link.textContent?.includes('All reviews on Audible'))
-    expect(all?.href).toBe(audibleRatings.url)
-    expect(all?.target).toBe('_blank')
-  })
-
-  it('leaves out the Audible link when the rating is missing', async () => {
-    const { panel } = await openOpinions({ ...noOpinions, reviews: readerReviews })
-    expect(panel().textContent).toContain('Best in years')
-    expect(panel().textContent).not.toContain('All reviews on Audible')
-  })
-
-  it.each([
-    {
-      label: 'a summary, critics and reviews',
-      reply: { ...opinionsAnswer, critics: [guardianReview, nprReview], reviews: readerReviews },
-      line: 'AI summary · 319K ratings · 2 critics · 2 listener reviews',
-    },
-    { label: 'only reviews', reply: { ...noOpinions, reviews: readerReviews }, line: '2 listener reviews' },
-    { label: 'a summary and one critic', reply: opinionsAnswer, line: 'AI summary · 319K ratings · 1 critic' },
-  ])('lists what is inside on the closed row for $label', async ({ reply, line }) => {
-    const { toggle } = await openOpinions(reply)
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    await click(toggle)
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(toggle.textContent).toBe(`What readers say${line}`)
-  })
-
-  it('asks for the summary on its own once the first answer says it can be written', async () => {
-    const first = deferredResponse()
-    const full = deferredResponse()
-    mockOpinions((path) => (path.endsWith('&summary=skip') ? first.promise : full.promise))
-    const page = render()
-    await flushPromises()
-    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-    const toggle = button('What readers say', sheet())
-    expect(toggle.textContent).toBe('What readers sayLooking for reviews…')
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(opinionReads()).toHaveLength(1)
-    first.resolve(Response.json({ ...opinionsAnswer, summary: null, summaryState: 'deferred' }))
-    await flushPromises()
-    expect(opinionReads().map(([path]) => path)).toEqual([
-      '/api/v1/recommendations/opinions?title=Nova&author=Samuel+Delany&summary=skip',
-      '/api/v1/recommendations/opinions?title=Nova&author=Samuel+Delany',
-    ])
-    const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!
-    expect(panel.querySelector('[role="status"]')?.textContent).toBe('Summarizing reviews…')
-    full.resolve(Response.json(opinionsAnswer))
-    await flushPromises()
-    expect(panel.textContent).toContain(summaryPoints[0])
-    expect(opinionReads()).toHaveLength(2)
-  })
-
-  it('asks for the summary once when details open and the saved answer has none, never again for the book', async () => {
-    const full = deferredResponse()
+  it('shows About above the reviews on one page, and asks for the AI summary once', async () => {
     mockOpinions(async (path) =>
-      path.endsWith('&summary=skip') ? Response.json({ ...opinionsAnswer, summary: null, summaryState: 'deferred' }) : full.promise,
+      Response.json(path.endsWith('&summary=skip') ? { ...opinionsAnswer, summary: null, summaryState: 'deferred' } : opinionsAnswer),
     )
+    answer = response([shelf('personal', [{ ...nova, description: 'A ship and its crew.' }])])
     const page = render()
     await flushPromises()
-    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-    const toggle = button('What readers say', sheet())
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    await openReviews(page)
+    expect(sheet().querySelector('[role="tab"]')).toBeNull()
+    const about = sheet().querySelector('section[aria-label="About"] p')!
+    expect(about.compareDocumentPosition(opinions()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The sources first; the summary only because they came without it.
     expect(opinionReads().map(([path]) => path)).toEqual([
       '/api/v1/recommendations/opinions?title=Nova&author=Samuel+Delany&summary=skip',
       '/api/v1/recommendations/opinions?title=Nova&author=Samuel+Delany',
     ])
-    const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!
-    expect(panel.querySelector('[role="status"]')?.textContent).toBe('Summarizing reviews…')
-    expect(panel.textContent).toContain(guardianReview.title)
-    await click(toggle)
-    await click(toggle)
+    expect(opinions().textContent).toContain(summaryPoints[0])
+    await click(button('Close', sheet()))
+    await openReviews(page)
     expect(opinionReads()).toHaveLength(2)
-    full.resolve(Response.json(opinionsAnswer))
+    expect(sheet().querySelector('[data-discover-actions]')).not.toBeNull()
+  })
+
+  it('asks for no AI summary when the saved one is up to date', async () => {
+    mockOpinions(async () => Response.json(opinionsAnswer))
+    const page = render()
     await flushPromises()
-    expect(panel.querySelector('[role="status"]')).toBeNull()
-    expect(panel.textContent).toContain(summaryPoints[0])
-    expect(toggle.textContent).toBe('What readers sayAI summary · 319K ratings · 1 critic')
-    await click(toggle)
-    await click(toggle)
-    expect(opinionReads()).toHaveLength(2)
+    await openReviews(page)
+    expect(opinionReads()).toHaveLength(1)
+    expect(opinions().textContent).toContain(summaryPoints[0])
   })
 
   it('asks once more without the summary flag when an earlier server refuses it', async () => {
     mockOpinions(async (path) => (path.endsWith('&summary=skip') ? new Response(null, { status: 400 }) : Response.json(opinionsAnswer)))
     const page = render()
     await flushPromises()
-    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-    expect(opinionReads().map(([path]) => path)).toEqual([
-      '/api/v1/recommendations/opinions?title=Nova&author=Samuel+Delany&summary=skip',
-      '/api/v1/recommendations/opinions?title=Nova&author=Samuel+Delany',
-    ])
-    expect(sheet().textContent).toContain(summaryPoints[0])
+    await openReviews(page)
     expect(opinionReads()).toHaveLength(2)
+    expect(opinions().textContent).toContain(summaryPoints[0])
   })
 
-  it('keeps the shown reviews when writing the summary fails and tries again on the next expand', async () => {
+  it('keeps the shown reviews when writing the summary fails and tries again when the book opens again', async () => {
     let fullReads = 0
     mockOpinions(async (path) => {
       if (path.endsWith('&summary=skip')) return Response.json({ ...opinionsAnswer, summary: null, summaryState: 'deferred' })
@@ -467,41 +585,13 @@ describe('Discover page', () => {
     })
     const page = render()
     await flushPromises()
-    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-    const toggle = button('What readers say', sheet())
-    const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    await openReviews(page)
     expect(fullReads).toBe(1)
-    expect(panel.querySelector('[role="status"]')).toBeNull()
-    expect(panel.textContent).toContain(guardianReview.title)
-    expect(panel.textContent).not.toContain(summaryPoints[0])
-    await click(toggle)
-    await click(toggle)
+    expect(opinions().textContent).toContain(guardianReview.title)
+    await click(button('Close', sheet()))
+    await openReviews(page)
     expect(fullReads).toBe(2)
-    expect(panel.textContent).toContain(summaryPoints[0])
-  })
-
-  it('keeps the expanded block and its focus when the written answer has less to show', async () => {
-    mockOpinions(async (path) =>
-      path.endsWith('&summary=skip') ? Response.json({ ...noOpinions, reviews: readerReviews, summaryState: 'deferred' }) : Response.json(noOpinions),
-    )
-    const page = render()
-    await flushPromises()
-    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-    const toggle = button('What readers say', sheet())
-    toggle.focus()
-    await flushPromises()
-    expect(opinionReads()).toHaveLength(2)
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(toggle.isConnected).toBe(true)
-    expect(document.activeElement).toBe(toggle)
-  })
-
-  it('handles older answers without reviews, byline or excerpt', async () => {
-    const { toggle, panel } = await openOpinions({ ...noOpinions, critics: [guardianReview] })
-    expect(toggle.textContent).toBe('What readers sayAI summary'.replace('AI summary', '1 critic'))
-    expect(panel().textContent).toContain(guardianReview.title)
-    expect(panel().textContent).not.toContain('Listeners on Audible')
-    expect(panel().querySelector('article')).toBeNull()
+    expect(opinions().textContent).toContain(summaryPoints[0])
   })
 
   it('reuses a pending lookup and keeps different books and readers separate', async () => {
@@ -514,114 +604,115 @@ describe('Discover page', () => {
     const page = render()
     await flushPromises()
     const personal = page.get('[data-discover-shelf="personal"]').element
-    await click(button('Details for Nova', personal))
+    await openReviews(page)
     await click(button('Close', sheet()))
-    await click(button('Details for Nova', personal))
+    await openReviews(page)
     expect(opinionReads()).toHaveLength(1)
+    expect(opinions().textContent).toBe('Looking for reviews…')
 
     await click(button('Close', sheet()))
     await click(button('Details for Emma', personal))
-    expect(button('What readers say', sheet()).textContent).toBe('What readers sayNo reviews found')
+    expect(opinions().textContent).toBe('No reviews found')
     expect(opinionReads()[1]).toEqual(['/api/v1/recommendations/opinions?title=Emma&author=Jane+Austen&summary=skip'])
 
     await click(button('Close', sheet()))
     user.value = { id: 2, permissions: [Permission.BookRequestAccess] }
     flight.resolve(Response.json(opinionsAnswer))
     await flushPromises()
-    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
+    await openReviews(page)
     expect(opinionReads()).toHaveLength(3)
     expect(sheet().textContent).not.toContain(guardianReview.title)
   })
 
-  it.each(['ai_off', 'limit', 'failed'] as const)('shows critic links without an AI summary when the summary is %s', async (summaryState) => {
+  it.each(['ai_off', 'limit', 'failed'] as const)('shows critics without an AI summary when the summary is %s', async (summaryState) => {
     mockOpinions(async () => Response.json({ ...opinionsAnswer, summaryState }))
     const page = render()
     await flushPromises()
-    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-    expect(sheet().textContent).toContain(guardianReview.title)
-    expect(sheet().querySelector(`a[href="${audibleRatings.url}"]`)).toBeNull()
-    expect(sheet().textContent).not.toContain(summaryPoints[0])
-    expect(sheet().textContent).not.toContain('AI summary')
-    expect(sheet().textContent?.includes('Summary limit reached this month')).toBe(summaryState === 'limit')
+    await openReviews(page)
+    expect(opinions().textContent).toContain(guardianReview.title)
+    expect(opinions().textContent).not.toContain(summaryPoints[0])
+    expect(opinions().textContent?.includes('Summary limit reached this month')).toBe(summaryState === 'limit')
+  })
+
+  it('says "No reviews found" for a server without the route, and does not ask again', async () => {
+    mockOpinions(async () => new Response(null, { status: 404 }))
+    const page = render()
+    await flushPromises()
+    await openReviews(page)
+    expect(opinions().textContent).toBe('No reviews found')
+    await click(button('Close', sheet()))
+    await openReviews(page)
+    expect(opinionReads()).toHaveLength(1)
   })
 
   it.each([
-    { audibleReviews: 1, criticReviews: 0, credit: '1 Audible review', noteTag: 'a', href: audibleRatings.url },
-    { audibleReviews: 0, criticReviews: 1, credit: '1 critic review', noteTag: 'p', href: null },
-  ])('keeps a summary-only block visible and credits $credit', async ({ audibleReviews, criticReviews, credit, noteTag, href }) => {
-    mockOpinions(async () => Response.json({ ...opinionsAnswer, critics: [], summary: { points: summaryPoints, audibleReviews, criticReviews } }))
+    ['server error', async () => new Response(null, { status: 502 })],
+    ['network error', async () => Promise.reject(new TypeError('Failed to fetch'))],
+  ] as const)('says the reviews could not be loaded on a %s and asks again only when told', async (_state, reply) => {
+    mockOpinions(reply)
     const page = render()
     await flushPromises()
-    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-    const toggle = button('What readers say', sheet())
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!
-    expect(panel.querySelector(noteTag)?.textContent).toBe(`AI summary of ${credit}`)
-    expect(panel.querySelector('a')?.getAttribute('href') ?? null).toBe(href)
+    await openReviews(page)
+    expect(opinions().textContent).toContain('Could not load the reviews')
+    expect(opinions().textContent).not.toContain('No reviews found')
+    expect(opinionReads()).toHaveLength(1)
+
+    await click(button('Retry', opinions()))
+    expect(opinionReads()).toHaveLength(2)
+    expect(opinions().textContent).toContain('Could not load the reviews')
+
+    mockOpinions(async () => Response.json(opinionsAnswer))
+    await click(button('Retry', opinions()))
+    expect(opinions().textContent).toContain(guardianReview.title)
+    expect(opinionReads()).toHaveLength(3)
   })
 
-  it('keeps the row when the monthly summary limit is the only content', async () => {
-    mockOpinions(async () => Response.json({ ...noOpinions, summaryState: 'limit' }))
+  it('keeps the focus in the reviews while Retry asks again, and after the answer', async () => {
+    mockOpinions(async () => new Response(null, { status: 502 }))
     const page = render()
     await flushPromises()
-    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-    const toggle = button('What readers say', sheet())
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(toggle.textContent).toBe('What readers saySummary limit reached this month')
-    expect(sheet().textContent).toContain('Summary limit reached this month')
-  })
-
-  it.each([
-    { label: 'no reviews', reply: noOpinions, row: 'No reviews found', header: '' },
-    // The rating still leads the block and names its count: only written reviews are missing.
-    {
-      label: 'only an Audible rating',
-      reply: { ...noOpinions, audible: audibleRatings },
-      row: '319K ratings',
-      header: '4.9Rated 4.9 out of 5Listeners4.9(319K ratings)',
-    },
-  ])('keeps the row and says what it found when loading ends with $label', async ({ reply, row, header }) => {
+    await openReviews(page)
     const flight = deferredResponse()
-    mockOpinions(() => flight.promise)
-    const page = render()
+    mockOpinions(async () => flight.promise)
+    const retry = button('Retry', opinions())
+    await click(retry)
+    expect(retry.isConnected).toBe(true)
+    expect(document.activeElement).toBe(retry)
+    expect(retry.getAttribute('aria-disabled')).toBe('true')
+    expect(opinions().querySelector('[role="alert"]')?.textContent).toContain('Looking for reviews…')
+    await click(retry)
+    expect(opinionReads()).toHaveLength(2)
+
+    flight.resolve(Response.json(opinionsAnswer))
     await flushPromises()
-    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-    const toggle = button('What readers say', sheet())
-    expect(toggle.textContent).toBe('What readers sayLooking for reviews…')
-    toggle.focus()
-    flight.resolve(Response.json(reply))
-    await flushPromises()
-    expect(button('What readers say', sheet())).toBe(toggle)
-    expect(toggle.textContent).toBe(`What readers say${row}`)
-    expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.textContent?.trim()).toBe(`${header}No reviews found`)
-    expect(document.activeElement).toBe(toggle)
+    expect(opinions().textContent).toContain(guardianReview.title)
+    expect(document.activeElement).toBe(opinions())
   })
 
-  it.each([
-    ['404', async () => new Response(null, { status: 404 }), 1],
-    ['server error', async () => new Response(null, { status: 502 }), 2],
-    ['network error', async () => Promise.reject(new TypeError('Failed to fetch')), 2],
-  ] as const)(
-    'keeps the row with "No reviews found" on %s and asks again on the next open unless the route is missing',
-    async (_state, reply, reads) => {
-      mockOpinions(reply)
-      const page = render()
-      await flushPromises()
-      await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-      expect(opinionReads()).toHaveLength(1)
-      const toggle = button('What readers say', sheet())
-      expect(toggle.textContent).toBe('What readers sayNo reviews found')
-      expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.textContent?.trim()).toBe('No reviews found')
-      expect(sheet().textContent).toContain('A space opera.')
-      await click(button('Close', sheet()))
-      mockOpinions(async () => Response.json({ ...noOpinions, reviews: readerReviews }))
-      await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-      expect(opinionReads()).toHaveLength(reads)
-      expect(button('What readers say', sheet()).textContent).toBe(
-        reads === 2 ? 'What readers say2 listener reviews' : 'What readers sayNo reviews found',
-      )
-    },
-  )
+  it('opens a book its readers also liked over this one, and Back returns to the same place', async () => {
+    const salt = pick('salt', { title: 'Salt and Clockwork', authors: ['I. Marlow'] })
+    mockOpinions(async (path) =>
+      Response.json(
+        path.includes('title=Nova')
+          ? { ...noOpinions, reddit: { summary: 'Calm.', threads: [], otherComments: [], alsoLiked: [{ book: salt, threads: 5 }] } }
+          : noOpinions,
+      ),
+    )
+    const page = render()
+    await flushPromises()
+    await openReviews(page)
+    await click(button('More of what Reddit says', sheet()))
+    await click(sheet().querySelector<HTMLButtonElement>('[data-also-liked]')!)
+    const title = () => sheet().querySelector('h2')?.textContent
+    expect(title()).toBe('Salt and Clockwork')
+    await click(button('Back to Nova', sheet()))
+    expect(title()).toBe('Nova')
+    expect(sheet().querySelector('[data-also-liked]')).not.toBeNull()
+    await click(sheet().querySelector<HTMLButtonElement>('[data-also-liked]')!)
+    await click(button('Close', sheet()))
+    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
+    expect(title()).toBe('Nova')
+  })
 
   it('shows a loading state, a retry on failure, and an empty state after retry', async () => {
     const first = deferredResponse()
@@ -1081,279 +1172,6 @@ describe('Discover rating strip', () => {
   })
 })
 
-describe('Discover opinions sentiment and listener filter', () => {
-  const ratings = { rating: 4.6, count: 5_812, url: 'https://www.audible.com/pd/nova' }
-  const readers = { positive: 86, mixed: 7, negative: 7, count: 5_812 }
-  const npr: DiscoverCriticReview = {
-    source: 'npr',
-    title: 'NPR Books We Love 2021',
-    url: 'https://apps.npr.org/best-books/#year=2021&book=1',
-    stars: null,
-    publishedAt: '2021-12-01T00:00:00.000Z',
-  }
-  const roundUp: DiscoverCriticReview = { ...guardianReview, title: 'Round-up', url: `${guardianReview.url}-round-up`, stars: null }
-  const toned = [
-    { ...guardianReview, tone: 'positive' as const },
-    { ...npr, tone: 'positive' as const },
-    { ...roundUp, tone: 'mixed' as const },
-  ]
-  const labelled: DiscoverOpinionsResponse = {
-    ...noOpinions,
-    audible: ratings,
-    readers,
-    critics: toned,
-    criticTone: { positive: 2, mixed: 1, negative: 0 },
-  }
-
-  function listenerReviews(helpful: number, critical: number): DiscoverReaderReview[] {
-    const review = (kind: 'helpful' | 'critical', index: number): DiscoverReaderReview => ({
-      source: 'audible',
-      kind,
-      title: `${kind} ${index + 1}`,
-      body: 'Short review.',
-      rating: kind === 'helpful' ? 5 : 2,
-      story: null,
-      performance: null,
-      submittedAt: '2024-01-10T12:00:00.000Z',
-    })
-    return [...Array.from({ length: helpful }, (_, i) => review('helpful', i)), ...Array.from({ length: critical }, (_, i) => review('critical', i))]
-  }
-
-  async function expand(reply: (path: string) => Promise<Response>) {
-    mockOpinions(reply)
-    const page = render()
-    await flushPromises()
-    await click(button('Details for Nova', page.get('[data-discover-shelf="personal"]').element))
-    const toggle = button('What readers say', sheet())
-    return document.getElementById(toggle.getAttribute('aria-controls')!)!
-  }
-
-  const sentiment = (panel: HTMLElement) => panel.querySelector<HTMLElement>('[role="group"][aria-label="Sentiment"]')
-  const line = (panel: HTMLElement, name: string) => panel.querySelector<HTMLElement>(`[data-sentiment="${name}"]`)
-  const barWidths = (row: HTMLElement) => [...row.querySelectorAll<HTMLElement>('[aria-hidden="true"] > span')].map((part) => part.style.width)
-
-  it('leads with the listener average and share positive, then one split bar, its legend and a line per source', async () => {
-    const panel = await expand(async () => Response.json(labelled))
-    const group = sentiment(panel)!
-    expect(panel.firstElementChild).toBe(group)
-    const score = line(panel, 'score')!
-    expect(score.querySelector('.text-3xl')?.textContent).toBe('4.6')
-    expect(score.querySelector('.sr-only')?.textContent).toBe('Rated 4.6 out of 5')
-    // The counts sit on the Listeners and Critics lines, so the score line gives only the share.
-    expect(score.textContent).toBe('4.6Rated 4.6 out of 586% positive')
-    const split = line(panel, 'split')!
-    expect(barWidths(split)).toEqual(['86%', '7%', '7%'])
-    expect([...split.querySelectorAll('[aria-hidden="true"] > span')].map((part) => part.className)).toEqual([
-      'bg-success',
-      'bg-warning',
-      'bg-destructive',
-    ])
-    expect(split.querySelector('p')?.textContent).toBe('5,000 positive · 408 mixed · 407 negative')
-    const sources = line(panel, 'sources')!
-    expect(sources.classList.contains('border-t')).toBe(true)
-    expect(line(panel, 'listeners')?.textContent).toBe('Listeners4.6(5.8K ratings)')
-    expect(line(panel, 'critics')?.textContent).toBe('Critics2 positive, 1 mixed')
-  })
-
-  it('labels each critic card with its tone on the source line', async () => {
-    const panel = await expand(async () => Response.json(labelled))
-    const cards = [...panel.querySelectorAll<HTMLAnchorElement>('a[target="_blank"]')].filter((link) => link.href !== ratings.url)
-    const tones = cards.map((card) => card.querySelector('[data-tone]'))
-    expect(tones.map((tone) => tone?.textContent)).toEqual(['Positive', 'Positive', 'Mixed'])
-    expect(tones[0]?.classList.contains('text-success')).toBe(true)
-    expect([...panel.querySelectorAll('h3')].map((node) => node.textContent)).toContain('Critics')
-    expect(panel.textContent).not.toContain('more critic')
-    expect(tones[2]?.classList.contains('text-muted-foreground')).toBe(true)
-    // On the source line itself, so a tone arriving late adds no height.
-    expect(tones.every((tone, index) => tone?.parentElement?.parentElement === cards[index]?.firstElementChild)).toBe(true)
-    expect(cards[1]?.children).toHaveLength(3)
-  })
-
-  it('counts critics not yet labelled on their line, but not in the split', async () => {
-    const panel = await expand(async () =>
-      Response.json({ ...noOpinions, audible: ratings, readers: { ...readers, count: 100 }, critics: [guardianReview] }),
-    )
-    expect(line(panel, 'score')?.textContent).not.toContain('100 ratings')
-    expect(line(panel, 'split')?.querySelector('p')?.textContent).toBe('86 positive · 7 mixed · 7 negative')
-    expect(line(panel, 'critics')?.textContent).toBe('Critics1 review')
-    expect(panel.querySelector('[data-tone]')).toBeNull()
-  })
-
-  it('shows the average and the source lines without a split on an older server', async () => {
-    const older = await expand(async () => Response.json({ ...noOpinions, audible: ratings, critics: [guardianReview] }))
-    expect(line(older, 'score')?.querySelector('.text-3xl')?.textContent).toBe('4.6')
-    expect(line(older, 'split')).toBeNull()
-    expect(line(older, 'listeners')?.textContent).toBe('Listeners4.6(5.8K ratings)')
-    expect(line(older, 'critics')?.textContent).toBe('Critics1 review')
-    expect(older.textContent).toContain(guardianReview.title)
-  })
-
-  it('leaves out the sentiment block when there are no critics, no rating and no rating shares', async () => {
-    const panel = await expand(async () => Response.json({ ...noOpinions, reviews: listenerReviews(1, 0) }))
-    expect(sentiment(panel)).toBeNull()
-  })
-
-  it('puts the share positive in the big spot when there is no star rating', async () => {
-    const panel = await expand(async () => Response.json({ ...noOpinions, critics: toned, criticTone: { positive: 2, mixed: 1, negative: 0 } }))
-    const score = line(panel, 'score')!
-    expect(score.querySelector('.text-3xl')?.textContent).toBe('67%')
-    // The figure is hidden from screen readers, so its stand-in reads the share out.
-    expect(score.querySelector('.sr-only')?.textContent).toBe('67% positive')
-    expect(score.textContent).not.toContain('3 critics')
-    expect(line(panel, 'listeners')).toBeNull()
-    expect(line(panel, 'critics')?.textContent).toBe('Critics2 positive, 1 mixed')
-  })
-
-  it('holds the score row and bar at their final height while critics alone are labelled', async () => {
-    const full = deferredResponse()
-    const panel = await expand(async (path) =>
-      path.endsWith('&summary=skip')
-        ? Response.json({ ...noOpinions, critics: [guardianReview, npr, roundUp], summaryState: 'deferred' })
-        : full.promise,
-    )
-    const rows = () => [...sentiment(panel)!.children].map((row) => row.getAttribute('data-sentiment'))
-    expect(rows()).toEqual(['score', 'split', 'sources'])
-    const score = line(panel, 'score')!
-    expect(score.hasAttribute('data-placeholder')).toBe(true)
-    expect(score.getAttribute('aria-hidden')).toBe('true')
-    // No figures shown: the stand-in text is invisible.
-    expect(score.querySelector('.text-3xl .invisible')?.textContent).toBe('00%')
-    expect(line(panel, 'split')?.querySelector('p')?.classList.contains('invisible')).toBe(true)
-    expect(barWidths(line(panel, 'split')!)).toEqual([])
-    expect(line(panel, 'critics')?.textContent).toBe('CriticsReading reviews…')
-    full.resolve(Response.json({ ...noOpinions, critics: toned, criticTone: { positive: 2, mixed: 1, negative: 0 }, summaryState: 'nothing' }))
-    await flushPromises()
-    expect(rows()).toEqual(['score', 'split', 'sources'])
-    expect(line(panel, 'score')?.hasAttribute('data-placeholder')).toBe(false)
-    expect(line(panel, 'score')?.querySelector('.text-3xl')?.textContent).toBe('67%')
-    // Same classes on the filled row as on the stand-in, so the height matches.
-    expect(line(panel, 'score')?.querySelector('.text-3xl')?.classList.contains('leading-none')).toBe(true)
-    expect(line(panel, 'split')?.querySelector('p')?.textContent).toBe('2 positive · 1 mixed · 0 negative')
-  })
-
-  it('names the Audible number as ratings in the closed row, agreeing with the header', async () => {
-    const panel = await expand(async () =>
-      Response.json({ ...labelled, readers: { ...readers, count: 143 }, critics: [toned[0]!], criticTone: { positive: 1, mixed: 0, negative: 0 } }),
-    )
-    expect(button('What readers say', sheet()).textContent).toBe('What readers say143 ratings · 1 critic')
-    expect(line(panel, 'score')?.textContent).not.toContain('143 ratings')
-    expect(line(panel, 'listeners')?.textContent).toBe('Listeners4.6(143 ratings)')
-  })
-
-  it('gives the listeners their share positive when Audible sent no average', async () => {
-    const panel = await expand(async () => Response.json({ ...noOpinions, readers: { ...readers, count: 100 } }))
-    expect(line(panel, 'score')?.querySelector('.text-3xl')?.textContent).toBe('86%')
-    expect(line(panel, 'listeners')?.textContent).toBe('Listeners86% positive(100 ratings)')
-    expect(line(panel, 'critics')).toBeNull()
-  })
-
-  it('keeps the critics line, as a review count, when the summary fails', async () => {
-    const panel = await expand(async (path) =>
-      path.endsWith('&summary=skip')
-        ? Response.json({ ...noOpinions, readers, critics: [guardianReview, npr], summaryState: 'deferred' })
-        : new Response(null, { status: 502 }),
-    )
-    await flushPromises()
-    expect(line(panel, 'critics')?.textContent).toBe('Critics2 reviews')
-  })
-
-  it('keeps an opened listener review open when the block is closed and opened again', async () => {
-    const long = { ...listenerReviews(1, 0)[0]!, body: 'A long listener review. '.repeat(20) }
-    const panel = await expand(async () => Response.json({ ...noOpinions, reviews: [long] }))
-    const toggle = button('What readers say', sheet())
-    await click(button('More', panel.querySelector('article')!))
-    await click(toggle)
-    await click(toggle)
-    const body = panel.querySelector('article p')!
-    expect(body.classList.contains('line-clamp-4')).toBe(false)
-    expect(button('Less', panel.querySelector('article')!).getAttribute('aria-expanded')).toBe('true')
-  })
-
-  it('keeps the block in place while the summary labels the critic reviews', async () => {
-    const full = deferredResponse()
-    const panel = await expand(async (path) =>
-      path.endsWith('&summary=skip')
-        ? Response.json({ ...noOpinions, audible: ratings, readers, critics: [guardianReview, npr, roundUp], summaryState: 'deferred' })
-        : full.promise,
-    )
-    const group = sentiment(panel)!
-    const row = line(panel, 'critics')!
-    expect(row.textContent).toBe('CriticsReading reviews…')
-    expect(line(panel, 'split')?.querySelector('p')?.textContent).toBe('4,998 positive · 407 mixed · 407 negative')
-    full.resolve(Response.json({ ...labelled, summaryState: 'ready', summary: { points: summaryPoints, audibleReviews: 8, criticReviews: 3 } }))
-    await flushPromises()
-    expect(sentiment(panel)).toBe(group)
-    expect(line(panel, 'critics')?.textContent).toBe('Critics2 positive, 1 mixed')
-    expect(line(panel, 'split')?.querySelector('p')?.textContent).toBe('5,000 positive · 408 mixed · 407 negative')
-  })
-
-  it.each([
-    { tone: { positive: 3, mixed: 1, negative: 0 }, lean: 'positive' },
-    { tone: { positive: 1, mixed: 0, negative: 3 }, lean: 'negative' },
-    { tone: { positive: 1, mixed: 2, negative: 0 }, lean: 'mixed' },
-    { tone: { positive: 2, mixed: 0, negative: 2 }, lean: 'mixed' },
-    { tone: { positive: 1, mixed: 1, negative: 0 }, lean: 'mixed' },
-    { tone: { positive: 2, mixed: 1, negative: 1 }, lean: 'mixed' },
-    { tone: { positive: 2, mixed: 0, negative: 1 }, lean: 'positive' },
-    { tone: { positive: 0, mixed: 0, negative: 0 }, lean: null },
-  ])('leans $lean for $tone', async ({ tone, lean }) => {
-    const { criticLean } = await import('../composables/useDiscoverOpinions')
-    expect(criticLean(tone)).toBe(lean)
-  })
-
-  it('lists only the tones critics gave', async () => {
-    const panel = await expand(async () =>
-      Response.json({
-        ...labelled,
-        critics: [
-          { ...guardianReview, tone: 'positive' },
-          { ...npr, tone: 'negative' },
-        ],
-        criticTone: { positive: 1, mixed: 0, negative: 1 },
-      }),
-    )
-    expect(line(panel, 'critics')?.textContent).toBe('Critics1 positive, 1 negative')
-  })
-
-  it('filters listener reviews, shows six, then the rest, and resets when the filter changes', async () => {
-    const panel = await expand(async () => Response.json({ ...noOpinions, audible: ratings, reviews: listenerReviews(10, 5) }))
-    const filter = panel.querySelector<HTMLElement>('[role="group"][aria-label="Filter reviews"]')!
-    const pressed = () => [...filter.querySelectorAll('button')].map((el) => `${el.textContent?.trim()}:${el.getAttribute('aria-pressed')}`)
-    const titles = () => [...panel.querySelectorAll('article h4')].map((title) => title.textContent)
-    const heading = () => [...panel.querySelectorAll('h3')].find((node) => node.textContent?.startsWith('Listeners'))?.textContent
-    expect(pressed()).toEqual(['All:true', 'Most helpful:false', 'Most critical:false'])
-    expect(titles()).toHaveLength(6)
-    expect(heading()).toBe('Listeners on Audible')
-    await click(button('More reviews (9)', panel))
-    expect(titles()).toHaveLength(15)
-    expect(heading()).toBe('Listeners on Audible')
-    expect(titles().at(-1)).toBe('critical 5')
-    await click(button('Fewer reviews', panel))
-    expect(titles()).toHaveLength(6)
-    await click(button('More reviews (9)', panel))
-    await click(button('Most critical', filter))
-    expect(pressed()).toEqual(['All:false', 'Most helpful:false', 'Most critical:true'])
-    expect(titles()).toEqual(['critical 1', 'critical 2', 'critical 3', 'critical 4', 'critical 5'])
-    expect(panel.textContent).not.toContain('Fewer reviews')
-    expect(panel.textContent).not.toContain('More reviews')
-    expect(heading()).toBe('Listeners on Audible')
-    await click(button('Most helpful', filter))
-    expect(titles()).toHaveLength(6)
-    expect(titles().every((title) => title?.startsWith('helpful'))).toBe(true)
-    await click(button('More reviews (4)', panel))
-    expect(titles()).toHaveLength(10)
-    const links = [...panel.querySelectorAll<HTMLAnchorElement>('a')]
-    expect(links.at(-1)?.textContent).toContain('All reviews on Audible')
-  })
-
-  it('leaves out the filter and the more button when there is nothing to filter or add', async () => {
-    const panel = await expand(async () => Response.json({ ...noOpinions, reviews: listenerReviews(3, 0) }))
-    expect(panel.querySelectorAll('article')).toHaveLength(3)
-    expect(panel.querySelector('[aria-label="Filter reviews"]')).toBeNull()
-    expect(panel.textContent).not.toContain('More reviews')
-  })
-})
-
 describe('Discover browse interaction', () => {
   it('shows a recovery action when all sources are off', async () => {
     browseOverrides = {
@@ -1537,6 +1355,7 @@ describe('Discover reader state', () => {
   })
 
   it('renders the server’s Coming soon title, the release subtitle and release dates', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-26T12:00:00Z'), toFake: ['Date'] })
     answer = response([
       {
         ...shelf(

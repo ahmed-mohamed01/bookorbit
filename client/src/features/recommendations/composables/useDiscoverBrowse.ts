@@ -241,11 +241,17 @@ export function useDiscoverBrowse(account?: Ref<Pick<DiscoverSession, 'formatSta
         const routeKey = browseKey(answer.page)
         const key = JSON.stringify([routeKey, settingsKey(answer.settings)])
         // A new build is a new set of rows. Only the same build is merged, so its rows keep their place.
-        const sameBuild = displayed?.generatedAt === answer.generatedAt
+        const sameBuild = displayed?.generatedAt === answer.generatedAt && !!displayed?.everyone === !!answer.everyone
         const next = quiet && sameBuild && !replaceOnRefresh && key === shownKey.value ? refreshVisibleAnswer(displayed, answer) : answer
         replaceOnRefresh = false
         // Items carried forward without fresh annotations keep their previous stamp.
-        for (const { items } of [...answer.pinned, ...answer.headers, ...next.pinned, ...next.headers]) {
+        for (const { items } of [
+          ...answer.pinned,
+          ...answer.headers,
+          ...next.pinned,
+          ...next.headers,
+          ...(answer.everyone ? [answer.everyone] : []),
+        ]) {
           for (const item of items) {
             if (!annotationStamps.has(item)) annotationStamps.set(item, stamp)
           }

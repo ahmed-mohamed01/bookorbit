@@ -2,6 +2,7 @@ import {
   languageSubtagOf,
   type BookRequestAvailability,
   type BookRequestSubmitResult,
+  type DiscoverArticleBook,
   type DiscoverFormatState,
   type DiscoverItem,
   type MetadataCandidate,
@@ -21,6 +22,10 @@ function availability(format: DiscoverFormatState): BookRequestAvailability {
 
 export function discoverRequestPlan(book: DiscoverItem) {
   return pairSubmission({ ebook: availability(book.ebook), audiobook: availability(book.audiobook) })
+}
+
+export function articleRequestKey(book: DiscoverArticleBook) {
+  return JSON.stringify([book.title, book.author])
 }
 
 export function requestCandidate(book: DiscoverItem): MetadataCandidate {

@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { DiscoverAwardId, DiscoverBrowseResponse, DiscoverBrowseSettings, DiscoverBrowseSource } from '@bookorbit/types'
+import { ChevronDown } from '@lucide/vue'
+import type { DiscoverAwardId, DiscoverBrowseResponse, DiscoverBrowseSettings, DiscoverBrowseSource, DiscoverTaste } from '@bookorbit/types'
+import { barButton } from '@/components/browse-header/browse-header'
 import BrowseHeader from '@/components/browse-header/BrowseHeader.vue'
 import BrowseLibraryPicker from '@/components/browse-header/BrowseLibraryPicker.vue'
 import BrowseSearchField from '@/components/browse-header/BrowseSearchField.vue'
@@ -16,8 +18,10 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from '@/components/ui/dropdown-menu'
+import { cn } from '@/lib/utils'
 import { useDisplaySettings, type BookViewMode } from '@/composables/useDisplaySettings'
 import DiscoverHiddenMenu from './DiscoverHiddenMenu.vue'
+import DiscoverPicksMenu from './DiscoverPicksMenu.vue'
 import DiscoverSourcesMenu from './DiscoverSourcesMenu.vue'
 
 const props = defineProps<{
@@ -29,6 +33,9 @@ const props = defineProps<{
   libraries: { id: number; name: string }[]
   viewMode: BookViewMode
   showSettings?: boolean
+  picks?: { reviews: boolean | null | undefined; reviewsBusy: boolean; tastes: DiscoverTaste[]; pending: ReadonlySet<string> }
+  /** Holds the place of "Your picks" while it is not known whether there is anything to offer. */
+  reservePicks?: boolean
 }>()
 const emit = defineEmits<{
   search: [value: string]
@@ -37,11 +44,25 @@ const emit = defineEmits<{
   library: [value: number | null]
   'update:viewMode': [value: BookViewMode]
   hiddenChanged: []
+  toggleReviews: []
+  toggleTaste: [id: string]
 }>()
 const { t } = useI18n()
 const { portraitCoverSize, gridGap, tableDensity } = useDisplaySettings()
 const sources = computed(() => props.offered?.sources ?? [])
 const sourcesOpen = ref(false)
+const picksOpen = ref(false)
+const viewControls = useTemplateRef<InstanceType<typeof BrowseViewControls>>('viewControls')
+let picksFromMobile = false
+watch(
+  () => !!props.picks,
+  (shown) => {
+    if (!shown) {
+      picksOpen.value = false
+      picksFromMobile = false
+    }
+  },
+)
 const hidden = useTemplateRef<InstanceType<typeof DiscoverHiddenMenu>>('hidden')
 const activeLibrary = computed(() => String(props.libraryId ?? props.settings?.libraryId ?? 'all'))
 
@@ -68,6 +89,24 @@ function handleSourcesOpen(value: boolean) {
 }
 function openSources() {
   sourcesOpen.value = true
+}
+function openPicks() {
+  picksFromMobile = true
+  picksOpen.value = true
+}
+async function handlePicksOpen(value: boolean) {
+  picksOpen.value = value
+  if (value || !picksFromMobile) return
+  picksFromMobile = false
+  await nextTick()
+  const controls = viewControls.value?.$el as HTMLElement | undefined
+  controls?.querySelector<HTMLElement>('button[aria-haspopup="menu"]')?.focus()
+}
+function handleReviews() {
+  emit('toggleReviews')
+}
+function handleTaste(id: string) {
+  emit('toggleTaste', id)
 }
 function handleMenuLibrary(value: unknown) {
   emit('library', value === 'all' ? null : Number(value))
@@ -120,13 +159,31 @@ function handleHiddenChanged() {
         @toggle-source="handleSource"
         @toggle-award="handleAward"
       />
+      <DiscoverPicksMenu
+        v-if="picks"
+        v-bind="picks"
+        :open="picksOpen"
+        @update:open="handlePicksOpen"
+        @toggle-reviews="handleReviews"
+        @toggle-taste="handleTaste"
+      />
+      <span v-else-if="reservePicks" data-discover-picks-space aria-hidden="true" :class="cn(barButton, 'invisible max-md:hidden')">
+        {{ t('recommendations.taste.picks') }}
+        <ChevronDown :size="13" class="-ms-0.5" />
+      </span>
       <div
         v-if="libraries.length > 1"
         class="shrink-0 max-md:hidden [&_button>span]:hidden min-[700px]:[&_button>span]:inline min-[700px]:[&_button>span]:max-w-20"
       >
         <BrowseLibraryPicker :libraries="libraries" :model-value="libraryId ?? settings?.libraryId ?? null" @update:model-value="handleLibrary" />
       </div>
-      <BrowseViewControls :view-mode="viewMode" :allowed-view-modes="['grid', 'list']" :show-selection="false" @update:view-mode="handleMode">
+      <BrowseViewControls
+        ref="viewControls"
+        :view-mode="viewMode"
+        :allowed-view-modes="['grid', 'list']"
+        :show-selection="false"
+        @update:view-mode="handleMode"
+      >
         <template #display>
           <ViewHeaderDisplayControls
             v-model:cover-size="portraitCoverSize"
@@ -139,6 +196,7 @@ function handleHiddenChanged() {
           <DropdownMenuItem :disabled="!sources.length || !settings" @select="openSources">{{
             t('recommendations.browse.sourcesLabel')
           }}</DropdownMenuItem>
+          <DropdownMenuItem v-if="picks" @select="openPicks">{{ t('recommendations.taste.picks') }}</DropdownMenuItem>
           <DropdownMenuSub v-if="libraries.length > 1">
             <DropdownMenuSubTrigger>{{ t('components.browseHeader.facets.library') }}</DropdownMenuSubTrigger>
             <DropdownMenuSubContent>

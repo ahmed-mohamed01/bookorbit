@@ -56,6 +56,7 @@ describe('DiscoverAiSettings', () => {
     await flushPromises()
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({ ...SAVED, searchUrl: null, localJobs: ['reviews', 'feel'], localTimeoutSeconds: 60 })
     expect(save.attributes('disabled')).toBeDefined()
+    expect(wrapper.emitted('saved')).toHaveLength(1)
   })
 
   it('does not save a time limit out of range', async () => {

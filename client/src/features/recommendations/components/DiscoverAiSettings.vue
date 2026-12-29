@@ -23,6 +23,7 @@ import {
 const MIN_TIMEOUT = 15
 const MAX_TIMEOUT = 300
 
+const emit = defineEmits<{ saved: [] }>()
 const { t } = useI18n()
 const saved = ref<WebListsSettings | null>(null)
 const draft = ref<WebListsSettings | null>(null)
@@ -75,6 +76,7 @@ async function save(): Promise<void> {
   busy.value = true
   try {
     keep(await saveWebListsSettings(draft.value))
+    emit('saved')
     toast.success(t('discoverAi.toast.saved'))
   } catch (error) {
     toast.error((error instanceof Error && error.message) || t('discoverAi.toast.saveFailed'))

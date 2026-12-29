@@ -1,5 +1,6 @@
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import { defineComponent, h } from 'vue'
 import type { DiscoverAwardMention, DiscoverItem, DiscoverSection } from '@bookorbit/types'
 import DiscoverBookDetails from './DiscoverBookDetails.vue'
 
@@ -31,6 +32,25 @@ describe('DiscoverBookDetails', () => {
     expect(medals()).toBe(6)
     wrapper.unmount()
   })
+  it('gives each open book its own description id', () => {
+    const props = { section, canRequest: false, busy: false, pending: null }
+    const trail = defineComponent(() => () => [
+      h(DiscoverBookDetails, { ...props, book: { ...book('first'), description: 'word '.repeat(200) } as DiscoverItem }),
+      h(DiscoverBookDetails, { ...props, book: { ...book('second'), description: 'word '.repeat(200) } as DiscoverItem }),
+    ])
+    const wrapper = mount(trail, {
+      global: { stubs: { RouterLink: RouterLinkStub, SheetTitle: true, DiscoverCover: true, DiscoverBookAction: true, DiscoverOpinions: true } },
+    })
+    const controls = wrapper
+      .findAll('button[aria-controls]')
+      .filter((button) => button.text() === 'Read more')
+      .map((button) => button.attributes('aria-controls')!)
+    expect(controls).toHaveLength(2)
+    expect(new Set(controls).size).toBe(2)
+    for (const id of controls) expect(wrapper.find(`[id="${id}"]`).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('keeps only the lists in the line under the author when the medals name the awards', () => {
     const mount_ = (awardsShown: DiscoverAwardMention[]) =>
       mount(DiscoverBookDetails, {

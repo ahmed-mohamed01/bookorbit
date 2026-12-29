@@ -13,13 +13,24 @@ function createSession() {
     formats: shallowReactive(new Map<string, { formats: DiscoverFormats; stamp: number }>()),
     formatStamp: 0,
     awards: createAwardCache(),
-    opinions: shallowReactive(new Map<string, DiscoverOpinionsResponse | 'loading' | null>()),
+    opinions: shallowReactive(new Map<string, DiscoverOpinionsResponse | 'loading' | 'failed' | null>()),
     // Works whose AI summary is being written after the reader expanded the block.
     summarizing: shallowReactive(new Set<string>()),
     discoverHistory: new Map<number | string, DiscoverHistoryPosition>(),
     dismissals: shallowRef(new Map<string, DismissedSeries | null>()),
     // Likes changed since the page loaded, over each item's own `liked`.
     likes: shallowReactive(new Map<string, boolean>()),
+    // Shared between the feed and a taste's own page, which are separate components.
+    tasteHidden: shallowReactive(new Map<string, boolean>()),
+    tasteSaving: shallowReactive(new Set<string>()),
+    // Counts saves started, so a list asked for before one is known to be older than its mark.
+    tasteSaves: shallowRef(0),
+    // Counts tastes shown again, whose rows a page loaded meanwhile does not have.
+    tasteShown: shallowRef(0),
+    // Asks the For you page, a separate component, to take the focus once it shows.
+    focusFeed: shallowRef(false),
+    // Set once "Your picks" turned out to have nothing to offer.
+    noPicks: shallowRef(false),
     saved: shallowReactive(new Map<string, boolean>()),
     saving: shallowReactive(new Set<string>()),
     savedBookKeys: new Map<string, string>(),

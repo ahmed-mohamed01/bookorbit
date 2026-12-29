@@ -9,7 +9,7 @@ const { t } = useI18n()
 const ORDER = ['readers', 'taste', 'reception', 'critics', 'awards', 'lane'] as const
 
 const rows = computed(() =>
-  ORDER.map((key) => {
+  ORDER.filter((key) => props.score[key].max !== 0).map((key) => {
     const { points, max } = props.score[key]
     const label = t(`recommendations.picks.score.${key}`)
     return {
