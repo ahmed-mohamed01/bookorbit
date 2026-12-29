@@ -6,9 +6,11 @@ import { DiscoverBrowseService } from '../browse/discover-browse.service';
 import { DiscoverOwnershipService } from '../discover-ownership.service';
 import { RecommendationsService } from '../discover.service';
 import { BROWSE_SHOW_ALL_PAGE_SIZE as PAGE_SIZE } from '../discover.constants';
+import { articlesForReader } from '../latest/latest-article';
 import { LatestFeedService } from '../latest/latest-feed.service';
 import { LATEST_PREVIEW_SIZE, withPreview } from '../latest/latest-preview';
 import { snapshotForReader } from '../latest/latest-snapshot';
+import { savedSwaps, swapArticle, swapBooks, swapCovers, type VolumeSnapshot } from '../latest/named-volume';
 import { workKey } from '../pipeline/work-identity';
 import { ReaderStateRepository } from './reader-state.repository';
 import type { ReaderWork } from './reader-work';
@@ -114,24 +116,53 @@ export class ReaderStateService {
               LATEST_PREVIEW_SIZE,
             )
           : [];
-        return { card, preview, matched, savedAt };
+        return { card, preview, matched, savedAt, article: snapshot.article, volumes: (snapshot as VolumeSnapshot).volumes, inOrder };
+      });
+      const articles = await articlesForReader(
+        shown.flatMap(({ card, article, inOrder }) =>
+          article ? [{ id: card.id, article, matched: new Set(inOrder.map(({ workKey }) => workKey)) }] : [],
+        ),
+        dismissal,
+        user,
+        this.discover,
+      );
+      const swaps = await savedSwaps(
+        shown.map(({ card, inOrder, volumes }) => ({ id: card.id, books: inOrder, volumes })),
+        (drafts) =>
+          this.discover.annotateBrowse(
+            drafts,
+            user,
+            false,
+            libraryId ?? null,
+            Object.assign(() => [], { books: [] }),
+            false,
+          ),
+        dismissal,
+      );
+      const swapped = shown.map(({ card, preview, matched, savedAt }) => {
+        const marked = preview.map((item) => (matched.has(item.workKey) ? { ...item, tasteMatched: true as const } : item));
+        return { card, savedAt, preview: swapBooks(marked, swaps.get(card.id)) };
       });
       const previews = includeBooks
         ? await this.discover.annotateSaved(
-            shown.flatMap(({ preview }) => preview),
+            swapped.flatMap(({ preview }) => preview),
             user,
             libraryId,
           )
         : [];
       const byKey = new Map(previews.map((item) => [item.workKey, item]));
-      for (const { card, preview, matched, savedAt } of shown) {
+      for (const { card, preview, savedAt } of swapped) {
         const books = preview.flatMap((item) => {
           const state = byKey.get(item.workKey);
-          return state
-            ? [{ ...item, ebook: state.ebook, audiobook: state.audiobook, ...(matched.has(item.workKey) ? { tasteMatched: true as const } : {}) }]
-            : [];
+          return state ? [{ ...item, ebook: state.ebook, audiobook: state.audiobook }] : [];
         });
-        lists.push({ ...(includeBooks ? withPreview(card, books) : card), savedAt: savedAt.toISOString() });
+        const article = articles.get(card.id);
+        const served = swapCovers(card, swaps.get(card.id));
+        lists.push({
+          ...(includeBooks ? withPreview(served, books) : served),
+          ...(article ? { articleTotal: swapArticle(article, swaps.get(card.id)).shown } : {}),
+          savedAt: savedAt.toISOString(),
+        });
       }
       rows = await this.state.savedLists(user.id, rows[rows.length - 1]);
     }

@@ -55,7 +55,7 @@ import {
   type FeelMatch,
   type FeelProfile,
 } from './feel';
-import { curatedPart, partPoints, ratingPart, similarPart, totalScore, voteWeight, type ScoreParts } from './score';
+import { curatedPart, partPoints, ratingPart, similarPart, totalScore, voteWeight, type ScoreParts, type ScoreWeights } from './score';
 import type { Seed } from './seed-selection';
 import { seedVoices } from './seed-voices';
 import { authorToken, sameWork, seriesToken, shownTitle, shownWorkKey, workKey, type WorkRef } from './work-identity';
@@ -122,6 +122,10 @@ export interface Pick extends Candidate {
   awards: DiscoverAwardMention[];
   mentions?: ListMention[];
   laneScore?: number;
+  /** The weights it was scored with, when picks are made by taste. */
+  weights?: Required<ScoreWeights>;
+  /** Only its rating speaks for it, so the page says that. */
+  ratingAlone?: true;
 }
 
 export interface ScoreContext {
@@ -165,9 +169,11 @@ export type BuiltItem = Omit<DiscoverItem, 'ebook' | 'audiobook' | 'reason' | 'a
 };
 export interface BuiltSection extends Omit<DiscoverSection, 'items'> {
   items: BuiltItem[];
+  /** The reader's own books that the row's words name, for checking whether they may still see them. Never sent. */
+  names?: SeedWork[];
 }
 
-function voteValue({ seed, position, source, kind, weight, feel = 1 }: Vote): number {
+export function voteValue({ seed, position, source, kind, weight, feel = 1 }: Vote): number {
   if (kind) return (weight ?? 0) * feel;
   return voteWeight(seed.weight, position) * (source === 'goodreads' ? GOODREADS_VOTE_WEIGHT : 1) * feel;
 }
@@ -224,6 +230,14 @@ function awardWeights(awards: DiscoverAwardMention[]) {
   return awards.map(({ awardId, result }) => ({ list: awardId, weight: AWARD_WEIGHTS[result] }));
 }
 
+/** How strongly the reader's books speak for a pick, less those they disliked. */
+export function similarOf({ votes, against, tier }: globalThis.Pick<Candidate, 'votes' | 'against' | 'tier'>): number {
+  return similarPart(
+    [...strongestBySource(votes, ({ voice, seed }) => (voice ?? seed).rank), ...(tier ? [tier.weight] : [])],
+    strongestBySource(against, ({ seed }) => seed.unit).map((value) => -value),
+  );
+}
+
 export function scorePicks(candidates: Candidate[], context: ScoreContext): Pick[] {
   const feel = context.feel ? feelOf(candidates, context.feel) : undefined;
   const tasteRaw = context.tasteRating ? candidates.map(({ title }) => context.tasteRating!(title)) : undefined;
@@ -250,10 +264,7 @@ export function scorePicks(candidates: Candidate[], context: ScoreContext): Pick
     const feelMatch = feel?.[index].match;
     if (feel) [...votes, ...against].forEach((vote, at) => (vote.feel = feel[index].voteFactors[at]));
     const parts: ScoreParts = {
-      similar: similarPart(
-        [...strongestBySource(votes, ({ voice, seed }) => (voice ?? seed).rank), ...(candidate.tier ? [candidate.tier.weight] : [])],
-        strongestBySource(against, ({ seed }) => seed.unit).map((value) => -value),
-      ),
+      similar: similarOf(candidate),
       genre: context.lanes.part(lane),
       rating: receptionPart(tasteParts?.[index] ?? ratingPart(title.rating, title.ratingCount), shares?.[index]),
       curated: curatedPart([...awardWeights(awards), ...mentions]),
@@ -343,14 +354,14 @@ export function collectPicks(
   return picks;
 }
 
-interface RankedPick extends Pick {
+export interface RankedPick extends Pick {
   bestVotes: Map<number, Vote>;
   strongest?: Vote;
   voiceCount: number;
   bestPosition: number;
 }
 
-function rankPick(pick: Pick, voices: ReadonlyMap<number, Seed>): RankedPick {
+export function rankPick(pick: Pick, voices: ReadonlyMap<number, Seed>): RankedPick {
   const bestVotes = new Map<number, Vote>();
   const votingVoices = new Set<number>();
   let strongest: Vote | undefined;
@@ -369,7 +380,7 @@ function rankPick(pick: Pick, voices: ReadonlyMap<number, Seed>): RankedPick {
   return { ...pick, bestVotes, strongest, voiceCount: votingVoices.size, bestPosition };
 }
 
-function withinAuthorCap(title: DiscoverTitle, counts: Map<string, number>): boolean {
+export function withinAuthorCap(title: DiscoverTitle, counts: Map<string, number>): boolean {
   const authors = new Set(title.authors.map(authorToken).filter(Boolean));
   if ([...authors].some((author) => (counts.get(author) ?? 0) >= MAX_FOR_YOU_PER_AUTHOR)) return false;
   for (const author of authors) counts.set(author, (counts.get(author) ?? 0) + 1);
@@ -407,7 +418,7 @@ function typicalLikeness(pool: RankedPick[]): number {
  * Maximal Marginal Relevance: each next pick is the best score less its closeness to what is already chosen, so one
  * series, author or feel can't fill a row. Used only while ranking by feel, when there is a feel to vary.
  */
-function varyByFeel(ranked: RankedPick[], take: number, scoreOf: (pick: RankedPick) => number = ({ score }) => score): RankedPick[] {
+export function varyByFeel(ranked: RankedPick[], take: number, scoreOf: (pick: RankedPick) => number = ({ score }) => score): RankedPick[] {
   if (!ranked.some(({ parts }) => parts.feel !== undefined)) return ranked;
   const pool = ranked.slice(0, MMR_POOL);
   const typical = typicalLikeness(pool);
@@ -482,14 +493,14 @@ function relationSignal(pick: RankedPick, lists: ReadonlyMap<number, SeedList>):
 }
 
 function buildSignals(
-  { title, parts, lane, voiceCount }: RankedPick,
+  { title, parts, lane, voiceCount, weights, ratingAlone }: RankedPick,
   seedTitle: string | undefined,
   list: Extract<DiscoverSignal, { kind: 'list' }> | undefined,
   lanes: LaneFit,
   goodreads?: { title: string; otherSeedCount: number },
   relation?: BuiltSignal,
 ): BuiltSignal[] {
-  const points = partPoints(parts);
+  const points = partPoints(parts, weights);
   const signals: { points: number; signal: BuiltSignal }[] = [];
   const namedByRelation = relation && relation.kind !== 'feel' && 'seedTitle' in relation && relation.seedTitle === seedTitle;
   if (parts.similar > 0 && seedTitle && seedTitle !== goodreads?.title && !namedByRelation)
@@ -499,7 +510,7 @@ function buildSignals(
     signals.push({ points: points.similar, signal });
   }
   if (list) signals.push({ points: points.curated, signal: list });
-  if (title.rating !== null && title.ratingCount > 0 && parts.rating >= MIN_SIGNAL_PART) {
+  if (title.rating !== null && title.ratingCount > 0 && (ratingAlone || parts.rating >= MIN_SIGNAL_PART)) {
     signals.push({ points: points.rating, signal: { kind: 'rating', source: 'audible', average: title.rating, count: title.ratingCount } });
   }
   if (lane && lane !== 'other' && lanes.weights.get(lane)! > 0 && parts.genre >= MIN_SIGNAL_PART) {
@@ -546,7 +557,7 @@ function listSignal(pick: RankedPick): Extract<DiscoverSignal, { kind: 'list' }>
   return first && linkedListSignal(first.list, first.title, first.year, first.result, new Set(mentions.map(({ list }) => list)).size - 1);
 }
 
-function buildItem(pick: RankedPick, source: SeedList | undefined, lanes: LaneFit, lists: ReadonlyMap<number, SeedList>): BuiltItem {
+export function buildItem(pick: RankedPick, source: SeedList | undefined, lanes: LaneFit, lists: ReadonlyMap<number, SeedList>): BuiltItem {
   const readers = pick.votes.filter(({ source }) => source === 'goodreads');
   const best = readers.reduce<Vote | undefined>((best, vote) => (!best || voteValue(vote) > voteValue(best) ? vote : best), undefined);
   const goodreads = best && lists.get(best.seed.rank);
@@ -578,14 +589,13 @@ function buildItem(pick: RankedPick, source: SeedList | undefined, lanes: LaneFi
     ...(goodreads ? { goodreadsSeed: seedWork(goodreads) } : {}),
     ...(pick.mentions?.some(({ list }) => list.startsWith('goodreads-')) ? { goodreads: true as const } : {}),
     ...(source ? { seed: seedWork(source) } : {}),
-    ...(pick.parts.feel === undefined ? {} : { score: scoreBreakdown(pick.parts) }),
+    ...(pick.parts.feel === undefined ? {} : { score: scoreBreakdown(pick.parts, pick.weights) }),
   };
 }
 
-function scoreBreakdown(parts: ScoreParts): DiscoverScoreBreakdown {
-  const points = partPoints(parts);
+function scoreBreakdown(parts: ScoreParts, weights: Required<ScoreWeights> = FEEL_SCORE_WEIGHTS): DiscoverScoreBreakdown {
+  const points = partPoints(parts, weights);
   const part = (value: number | undefined, weight: number) => ({ points: Math.round((value ?? 0) * 10) / 10, max: Math.round(100 * weight) });
-  const weights = FEEL_SCORE_WEIGHTS;
   return {
     readers: part(points.similar, weights.similar),
     taste: part(points.feel, weights.feel),
@@ -652,6 +662,30 @@ const FICTION_LANES = [
   { lane: 'fantasy', title: 'Fantasy' },
 ] as const;
 
+/** Starting books finished in the last month, newest first: those a "Next after" row may follow. */
+export function recentlyFinished(lists: SeedList[], now: Date): SeedList[] {
+  return lists
+    .filter(({ seed }) => {
+      const age = seed.finishedAt ? now.getTime() - seed.finishedAt.getTime() : Infinity;
+      return age >= 0 && age <= BECAUSE_FINISHED_DAYS * DAY_MS;
+    })
+    .sort((a, b) => b.seed.finishedAt!.getTime() - a.seed.finishedAt!.getTime() || a.seed.rank - b.seed.rank);
+}
+
+export function isLighter(moods: DiscoverMood[]): boolean {
+  return !moods.includes('dark') && (moods.includes('light') || moods.includes('funny'));
+}
+
+export function lighterRow(items: BuiltItem[]): BuiltSection | undefined {
+  if (items.length < MIN_LIGHTER_PICKS) return undefined;
+  return { id: 'lighter', kind: 'lighter', title: 'Something lighter', subtitle: 'Funny and lighthearted, between bigger books', items };
+}
+
+export function seriesRow(items: BuiltItem[]): BuiltSection | undefined {
+  if (!items.length) return undefined;
+  return { id: 'series', kind: 'series', title: 'Finish a series you started', subtitle: "The next book in a series you've read", items };
+}
+
 export function buildSections(
   picks: Pick[],
   lists: SeedList[],
@@ -669,12 +703,7 @@ export function buildSections(
   const forYou = pickForYou(ranked);
   const shown = new Set(forYou);
   const remaining = ranked.filter((pick) => !shown.has(pick));
-  const recent = lists
-    .filter(({ seed }) => {
-      const age = seed.finishedAt ? now.getTime() - seed.finishedAt.getTime() : Infinity;
-      return age >= 0 && age <= BECAUSE_FINISHED_DAYS * DAY_MS;
-    })
-    .sort((a, b) => b.seed.finishedAt!.getTime() - a.seed.finishedAt!.getTime() || a.seed.rank - b.seed.rank);
+  const recent = recentlyFinished(lists, now);
   const next = becauseSection(remaining, recent, lanes, byRank, 'next_after');
   const earlier = new Set([...forYou.map(({ title }) => shownWorkKey(title)), ...(next?.items.map(({ workKey }) => workKey) ?? [])]);
   const fives = lists
@@ -688,13 +717,7 @@ export function buildSections(
     'more_like',
   );
   for (const { workKey } of more?.items ?? []) earlier.add(workKey);
-  const lighter = remaining
-    .filter(({ title }) => {
-      if (earlier.has(shownWorkKey(title))) return false;
-      const tags = moods(title);
-      return !tags.includes('dark') && (tags.includes('light') || tags.includes('funny'));
-    })
-    .slice(0, MAX_PICKS_PER_SECTION);
+  const lighter = remaining.filter(({ title }) => !earlier.has(shownWorkKey(title)) && isLighter(moods(title))).slice(0, MAX_PICKS_PER_SECTION);
   const fiction = [...FICTION_LANES].sort((a, b) => lanes.part(b.lane) - lanes.part(a.lane));
   const laneRow = (lane: NonNullable<BuiltSection['lane']>, title: string): BuiltSection | undefined => {
     const sorted = remaining
@@ -713,24 +736,8 @@ export function buildSections(
     forYou.length ? { id: 'for_you', kind: 'for_you' as const, title: FOR_YOU_TITLE, items: forYou.map(item) } : undefined,
     next,
     more,
-    lighter.length >= MIN_LIGHTER_PICKS
-      ? {
-          id: 'lighter',
-          kind: 'lighter',
-          title: 'Something lighter',
-          subtitle: 'Funny and lighthearted, between bigger books',
-          items: lighter.map(item),
-        }
-      : undefined,
-    series.length
-      ? {
-          id: 'series',
-          kind: 'series',
-          title: 'Finish a series you started',
-          subtitle: "The next book in a series you've read",
-          items: series,
-        }
-      : undefined,
+    lighterRow(lighter.map(item)),
+    seriesRow(series),
     first,
     laneRow('nonfiction', nonfictionFinished >= NONFICTION_PERSONAL_MIN ? 'Nonfiction for you' : 'Nonfiction from the lists'),
     ...rest,

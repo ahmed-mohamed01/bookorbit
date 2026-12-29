@@ -3034,6 +3034,7 @@ export class BookService {
         bookId: file.bookId,
         bookFileId: fileId,
         progress: text.percentage,
+        previousProgress: previous?.percentage ?? null,
         source: 'web_reader',
       });
     }

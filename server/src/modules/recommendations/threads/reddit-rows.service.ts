@@ -10,7 +10,7 @@ import { stripBracketedParts, workKey, type WorkRef } from '../pipeline/work-ide
 import { WebListsService } from '../web/web-lists.service';
 import type { RedditReadRun } from './reddit.client';
 import { RedditThreadsService, type ThreadCollection, type ThreadSource } from './reddit-threads.service';
-import type { ThreadBook } from './thread-books';
+import { likeListId, type ThreadBook } from './thread-books';
 
 const PLAN = 'reddit-plan';
 const SUBREDDIT_WEEK = 'reddit-sub';
@@ -71,10 +71,6 @@ const ROW_RETRY_MS = 6 * 60 * 60 * 1000;
 const LOOKUP_FAILED = Symbol('lookup failed');
 /** Page opens start a fill at most this often; a build's plan always starts one. */
 const FILL_GAP_MS = 10 * 60 * 1000;
-
-export function likeListId(key: string): string {
-  return `reddit:like:${key}`;
-}
 
 export function subredditListId(name: string): string {
   return `reddit:sub:${name.toLowerCase()}`;

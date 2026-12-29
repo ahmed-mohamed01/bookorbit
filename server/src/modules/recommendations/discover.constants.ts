@@ -53,6 +53,8 @@ export const MIN_SIGNAL_PART = 0.5;
 
 export const AUDIBLE_ASIN_PATTERN = /^[A-Z0-9]{10}$/;
 export const AUDIBLE_SEARCH_LIMIT = 5;
+/** While the new engine is on: a store can list a series' later volumes before the book asked for. */
+export const AUDIBLE_TASTE_SEARCH_LIMIT = 20;
 /** The most Audible allows. It often has fewer. */
 export const AUDIBLE_SIMILAR_LIMIT = 50;
 export const AUDIBLE_PRODUCTS_BATCH_SIZE = 40;
@@ -125,5 +127,9 @@ export const LIKED_SEED_WEIGHT = SEED_WEIGHTS.ratedFive;
 export const MAX_LIKED_SEEDS = 10;
 /** A like asks for a rebuild after a short wait, so a run of likes becomes one build. */
 export const DISCOVER_LIKE_BUILD_DELAY_MS = 2 * 60 * 1000;
+export const PASS_GAP_MS = 5 * 60 * 1000;
+export const REVIEWS_WAITING_BUILD_DELAY_MS = 15 * 60 * 1000;
+/** No note is sent sooner after the reader was told, so that they can still turn it off. */
+export const REVIEW_NOTICE_WAIT_MS = 10 * 60 * 1000;
 export const RATE_NEXT_DAYS = 60;
 export const RATE_NEXT_LIMIT = 3;

@@ -8,9 +8,15 @@ import { discoverDay } from './discover-day';
 import { DiscoverStoreRepository } from './discover-store.repository';
 import type { BuiltItem, BuiltSection } from './pipeline/pick-scoring';
 import type { DismissedWork } from './pipeline/dismissed-work';
+import { isTasteRow, LATELY_ROW_ID, OUTSIDE_USUAL_ID } from './picking/taste-row-ids';
 
 export function isPersonal({ kind }: Pick<DiscoverSection, 'kind'>): boolean {
   return kind !== 'list' && kind !== 'award';
+}
+
+/** A row outside the reader's tastes never gives the daily pick, nor does the next book of a series while picks are made by taste. */
+function mayLead({ id, kind }: DiscoverSection, personal: readonly DiscoverSection[]): boolean {
+  return id !== OUTSIDE_USUAL_ID && id !== LATELY_ROW_ID && (kind !== 'series' || !personal.some((section) => isTasteRow(section.id)));
 }
 
 export function requiresGoodreads(item: BuiltItem): boolean {
@@ -44,7 +50,7 @@ export class TodaysPickService {
     goodreads?: { hidden: boolean; sections: BuiltSection[] },
   ): Promise<DiscoverTodaysPick | undefined> {
     const personal = sections.filter((section) => isPersonal(section) && section.kind !== 'coming_soon' && section.items.length);
-    const first = personal.find(({ kind }) => kind === 'for_you') ?? personal[0];
+    const first = personal.find(({ kind }) => kind === 'for_you') ?? personal.find((section) => mayLead(section, personal));
     if (!first) return undefined;
 
     const startedAt = Date.now();

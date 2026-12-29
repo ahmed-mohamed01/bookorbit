@@ -49,6 +49,24 @@ function setup(rows: unknown[] = []) {
 }
 
 describe('DiscoverOwnershipService', () => {
+  const work = { title: 'We Are Legion', authors: ['Dennis E. Taylor'], audibleId: null };
+  const copy = { ...owned, title: work.title, authors: work.authors, audibleId: null, formats: [null] };
+
+  it.each([
+    ['hides a book whose only copies this reader may not open', [[], [copy]], true],
+    ['does not hide a book in no library', [[], []], false],
+    ['does not hide a book this reader may open', [[copy]], false],
+  ])('%s', async (_, answers, hidden) => {
+    const { service, query } = setup();
+    for (const rows of answers) query.mockResolvedValueOnce({ rows });
+    expect(await service.hiddenWorks([work], viewer)).toEqual(hidden ? [work] : []);
+    expect(query).toHaveBeenCalledTimes(answers.length);
+    const [permitted, everywhere] = query.mock.calls.map(([{ text }]) => text);
+    expect(permitted).toContain('"books"."library_id" in');
+    expect(permitted).not.toContain('"books"."status"');
+    if (everywhere) expect(everywhere).not.toContain('"books"."library_id" in');
+  });
+
   it('matches an owned book by Audible ID in another case', async () => {
     const { service, query } = setup([owned]);
     const [pick] = await service.annotate([item], viewer);
@@ -355,5 +373,22 @@ describe('DiscoverOwnershipService', () => {
     const [pick] = await service.annotate([item], { ...viewer, permissions: [] });
     expect(pick).toMatchObject({ ebook: unowned, audiobook: unowned });
     expect(checkAvailability).not.toHaveBeenCalled();
+  });
+});
+
+describe('DiscoverOwnershipRepository.savedSiteData', () => {
+  it('reads the ids and site ratings of the given books only, in one query', async () => {
+    const query = vi
+      .fn<(config: { text: string }, params: unknown[]) => Promise<{ rows: unknown[] }>>()
+      .mockResolvedValue({ rows: [[7, 'Legion', null, '55', 'goodreads', 4.1, 12]] });
+    const repository = new DiscoverOwnershipRepository(drizzle({ client: { query } as never }));
+    expect(await repository.savedSiteData([])).toEqual([]);
+    expect(query).not.toHaveBeenCalled();
+    expect(await repository.savedSiteData([7, 9])).toEqual([
+      { bookId: 7, title: 'Legion', audibleId: null, goodreadsId: '55', provider: 'goodreads', rating: 4.1, count: 12 },
+    ]);
+    expect(query).toHaveBeenCalledOnce();
+    expect(query.mock.calls[0][0].text).toContain('where "book_metadata"."book_id" in ($4, $5)');
+    expect(query.mock.calls[0][1]).toEqual(['hardcover', 'goodreads', 'amazon', 7, 9]);
   });
 });

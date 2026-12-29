@@ -15,6 +15,7 @@ import { authorToken, sameWork, seriesToken, workKey, workTitleParts, type WorkR
 import { normalizeDiscoverAsin } from '../providers/audible-similar.client';
 import { coverSearched, DiscoverCoverCheck } from '../pipeline/cover-check';
 import type { AwardBook } from './award-parser';
+import { agreedFirstTitle, firstSeriesCandidates, webCandidates, type WebMatchOptions } from '../web/web-match';
 import { AWARD_LANGUAGE } from './award.config';
 
 // The registration groups for books published in English: 978-0, 978-1 and 979-8.
@@ -32,7 +33,7 @@ function englishIsbn13(isbn: string | null | undefined): string | null {
   return isbn13 && ENGLISH_ISBN.test(isbn13) ? isbn13 : null;
 }
 
-function isSameBook({ provider, mediaKind, title, subtitle, authors, language }: MetadataCandidate, book: WorkRef): boolean {
+function eligible({ provider, mediaKind, title, subtitle, language }: MetadataCandidate, book: WorkRef): boolean {
   return (
     // Another language means a translation.
     (languageSubtagOf(language) ?? AWARD_LANGUAGE) === AWARD_LANGUAGE &&
@@ -40,8 +41,7 @@ function isSameBook({ provider, mediaKind, title, subtitle, authors, language }:
     mediaKind !== 'comic' &&
     !!title &&
     !EXCLUDED_PICK_TITLE_PATTERN.test(title) &&
-    (!COMPANION.test(`${title} ${subtitle ?? ''}`) || COMPANION.test(book.title)) &&
-    sameWork(book, { title, authors: authors ?? [] })
+    (!COMPANION.test(`${title} ${subtitle ?? ''}`) || COMPANION.test(book.title))
   );
 }
 
@@ -106,13 +106,32 @@ export class AwardMatcherService {
    * The title of a series' first book, as the fast providers number it, when a page names only the series. The
    * candidate must be volume 1 of a series of that name by one of the authors, so a later volume never stands in.
    */
-  async firstInSeries(series: string, authors: string[]): Promise<string | null> {
+  firstInSeries(series: string, authors: string[]): Promise<string | null>;
+  firstInSeries(series: string, authors: string[], web: { entryTitle?: string }): Promise<MatchResult>;
+  async firstInSeries(series: string, authors: string[], web?: { entryTitle?: string }): Promise<string | null | MatchResult> {
     const keys = this.providers
       ?.all()
       .map(({ key }) => key)
       .filter((key) => key !== MetadataProviderKey.GOODREADS && !SLOW_PROVIDERS.has(key));
     const params = { title: series, author: authors[0], mediaKind: 'ebook' as const, includeAudiobookProviders: true };
-    const events = await firstValueFrom((keys ? this.metadata.search(params, keys) : this.metadata.search(params)).pipe(toArray()));
+    const search = (author?: string) => {
+      const input = { ...params, author };
+      return firstValueFrom((keys ? this.metadata.search(input, keys) : this.metadata.search(input)).pipe(toArray()));
+    };
+    const events = await search(params.author);
+    if (web) {
+      const book = { title: series, authors };
+      const select = (candidates: MetadataCandidate[]) => firstSeriesCandidates(series, authors, candidates, web.entryTitle);
+      const results = (events: MetadataSearchEvent[]) =>
+        events.flatMap((event) => (event.kind === 'candidate' && eligible(event.candidate, book) ? [event.candidate] : []));
+      if (params.author && !select(results(events)).length) events.push(...(await search()));
+      const first = agreedFirstTitle(select(results(events)));
+      const candidate = first[0];
+      const target = { title: candidate?.title ?? series, authors: candidate?.authors ?? authors };
+      return this.merge(target, unmatchedItem(target, { kind: 'list', listTitle: series, otherListCount: 0 }), [], events, () =>
+        first.filter((entry) => hasExactTitle(entry, target)),
+      );
+    }
     const wanted = seriesToken(series);
     const people = new Set(authors.map(authorToken).filter(Boolean));
     const first = events.find(
@@ -126,7 +145,7 @@ export class AwardMatcherService {
     return first?.kind === 'candidate' ? (first.candidate.title ?? null) : null;
   }
 
-  async matchTitle(book: WorkRef, fallback: BuiltItem, rejectedCovers: string[] = []): Promise<MatchResult> {
+  async matchTitle(book: WorkRef, fallback: BuiltItem, rejectedCovers: string[] = [], web?: WebMatchOptions): Promise<MatchResult> {
     const params = {
       title: book.title,
       author: book.authors[0],
@@ -138,27 +157,41 @@ export class AwardMatcherService {
       ?.all()
       .map(({ key }) => key)
       .filter((key) => key !== MetadataProviderKey.GOODREADS);
-    const search = (from?: MetadataProviderKey[]) =>
-      firstValueFrom((from ? this.metadata.search(params, from) : this.metadata.search(params)).pipe(toArray()));
-    if (!keys) return this.merge(book, fallback, rejectedCovers, await search());
-
-    const slow = keys.filter((key) => SLOW_PROVIDERS.has(key));
-    const events = await search(keys.filter((key) => !SLOW_PROVIDERS.has(key)));
-    const result = await this.merge(book, fallback, rejectedCovers, events);
+    const search = (from?: MetadataProviderKey[], author: string | null | undefined = params.author) => {
+      const input = { ...params, author: author ?? undefined };
+      return firstValueFrom((from ? this.metadata.search(input, from) : this.metadata.search(input)).pipe(toArray()));
+    };
+    const select = web ? (candidates: MetadataCandidate[]) => webCandidates(book, candidates, web) : undefined;
+    const fast = keys?.filter((key) => !SLOW_PROVIDERS.has(key));
+    const events = await search(fast);
+    let result = await this.merge(book, fallback, rejectedCovers, events, select);
+    if (web && params.author && !result.matched) {
+      events.push(...(await search(fast, null)));
+      result = await this.merge(book, fallback, rejectedCovers, events, select);
+    }
+    const slow = keys?.filter((key) => SLOW_PROVIDERS.has(key));
     const { coverUrl, description, audibleId, isbn13 } = result.item;
     // Google's cover is a last resort, so another is still worth asking for.
     const complete = result.matched && !coverSearched(coverUrl) && !!description && !!(audibleId || isbn13);
-    if (complete || !slow.length) return result;
+    if ((complete && (!web || params.author)) || !slow?.length) return result;
     // One book at a time, however many are looked up at once.
     const more = this.slowSearch.then(() => search(slow));
     this.slowSearch = more.catch(() => undefined);
-    return this.merge(book, fallback, rejectedCovers, [...events, ...(await more)]);
+    return this.merge(book, fallback, rejectedCovers, [...events, ...(await more)], select);
   }
 
-  private async merge(book: WorkRef, fallback: BuiltItem, rejectedCovers: string[], events: MetadataSearchEvent[]): Promise<MatchResult> {
+  private async merge(
+    book: WorkRef,
+    fallback: BuiltItem,
+    rejectedCovers: string[],
+    events: MetadataSearchEvent[],
+    select?: (candidates: MetadataCandidate[]) => MetadataCandidate[],
+  ): Promise<MatchResult> {
     const { fields } = await this.preferences.getGlobal();
-    const accepted = events
-      .flatMap((event) => (event.kind === 'candidate' && isSameBook(event.candidate, book) ? [event.candidate] : []))
+    const candidates = events.flatMap((event) => (event.kind === 'candidate' && eligible(event.candidate, book) ? [event.candidate] : []));
+    const accepted = (
+      select ? select(candidates) : candidates.filter(({ title, authors }) => sameWork(book, { title: title!, authors: authors ?? [] }))
+    )
       // Providers answer in any order, so those a field's rule leaves out need a fixed one.
       .sort((a, b) => a.provider.localeCompare(b.provider));
     const exact = new Set(accepted.filter((candidate) => hasExactTitle(candidate, book)));

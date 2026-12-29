@@ -1,6 +1,6 @@
 import { languageSubtagOf, parseSeriesIndex } from '@bookorbit/types';
 
-import { EXCLUDED_PICK_TITLE_PATTERN, OTHER_EDITION_PATTERN, PODCAST_DELIVERY_TYPE_PATTERN } from '../discover.constants';
+import { EXCLUDED_PICK_TITLE_PATTERN, FIRST_SERIES_INDEX, OTHER_EDITION_PATTERN, PODCAST_DELIVERY_TYPE_PATTERN } from '../discover.constants';
 import type { DiscoverTitle } from '../providers/audible-similar.client';
 import { normalizeTitleText } from '../../../common/text-match/title-match';
 import type { KnownBooks } from './seed-selection';
@@ -29,6 +29,17 @@ export function isShowable(title: DiscoverTitle, languages: ReadonlySet<string>)
     !PODCAST_DELIVERY_TYPE_PATTERN.test(title.deliveryType ?? '') &&
     isOffered(title)
   );
+}
+
+/** Whether a series, if it is in one, begins with this book. */
+export function opensItsSeries(title: DiscoverTitle): boolean {
+  const series = primarySeries(title);
+  return !series || series.index === FIRST_SERIES_INDEX || !!series.opens;
+}
+
+/** Showable to someone who reads its language. Which languages a reader reads is for the picks to decide. */
+export function isOfferedTitle(title: DiscoverTitle): boolean {
+  return title.language !== null && isShowable(title, new Set([title.language]));
 }
 
 export function primarySeries(title: DiscoverTitle): DiscoverTitle['series'][number] | null {

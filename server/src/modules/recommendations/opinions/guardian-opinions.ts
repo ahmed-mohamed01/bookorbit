@@ -169,16 +169,51 @@ function creditsAuthor(text: string, title: string, author: string[]): boolean {
   return surname >= 0 && sameGivenName(credited.slice(0, surname), author.slice(0, -1));
 }
 
-export function guardianOpinions(rows: unknown[], book: OpinionBook): GuardianOpinion[] {
+/** The book's names, and what counts as listing it as reviewed outside a headline. */
+function listingRules(book: OpinionBook) {
   const wanted = normalizeTitleText(book.title);
   const author = firstAuthorTokens(book.author);
   const surname = author.at(-1) ?? '';
-  const needsSurname = significantTokens(tokenizeTitleText(wanted)).length <= 2 || wanted.length <= 12;
   const short = surname ? shortTitle(book.title) : null;
   const main = short ? normalizeTitleText(short.main) : '';
   // Only a subtitle that merely describes the book ("A Novel") leaves the main part a full name for it. Otherwise the
   // main part may be the first book of a series ("The Hunger Games: Mockingjay").
   const ownName = short && !short.subtitleWords.length ? main : null;
+  // "Title by Author" must open a sentence or list entry, or a longer title that ends the same way would pass for it.
+  const opensWithOwnName = (text: string) => {
+    const plain = normalizeTitleText(text);
+    return !!ownName && plain.startsWith(`${ownName} by `) && creditsAuthor(text, ownName, author);
+  };
+  const credited = (text: string) =>
+    !!surname && (reviewedBy(normalizeTitleText(text), wanted, surname) || text.split(ENTRY_BREAK).some(opensWithOwnName));
+  // Outside the headline the book must be listed as reviewed: "Title by Author" anywhere, or a text that opens "Author's Title".
+  // Further in, "in Author's Title" only names it in passing, as a review of another book does.
+  const listsBook = (text: string) => {
+    const plain = `${normalizeTitleText(text)} `;
+    return credited(text) || (!!surname && [author.join(' '), surname].some((name) => plain.startsWith(`${name} s ${wanted} `)));
+  };
+  return { wanted, author, surname, short, main, ownName, opensWithOwnName, listsBook };
+}
+
+/**
+ * Saved Guardian reviews without those an older rule matched on a passing "in Author's Title". A new search never removes them,
+ * so each is judged again by its own saved headline and text; one that may be about the book stays.
+ */
+export function withoutPassingMentions(saved: GuardianOpinion[], book: OpinionBook): GuardianOpinion[] {
+  if (!saved.length) return saved;
+  const { wanted, surname, short, main, listsBook } = listingRules(book);
+  const names = [wanted, ...(short ? [main, normalizeTitleText(short.subtitle)] : [])];
+  return saved.filter(({ review, excerpt }) => {
+    if (review.source !== 'guardian' || review.excerpt || !surname) return true;
+    const headline = normalizeTitleText(review.title);
+    if (names.some((name) => containsPhrase(headline, name))) return true;
+    return !containsPhrase(normalizeTitleText(excerpt), `${surname} s ${wanted}`) || listsBook(excerpt);
+  });
+}
+
+export function guardianOpinions(rows: unknown[], book: OpinionBook): GuardianOpinion[] {
+  const { wanted, author, surname, short, main, ownName, opensWithOwnName, listsBook } = listingRules(book);
+  const needsSurname = significantTokens(tokenizeTitleText(wanted)).length <= 2 || wanted.length <= 12;
   const names = ownName ? [wanted, ownName] : [wanted];
   const mentionsBook = (head: string, context: string, summary: string) => {
     const books = headlineBooks(head);
@@ -194,20 +229,6 @@ export function guardianOpinions(rows: unknown[], book: OpinionBook): GuardianOp
     return (
       (unsplit.has(main) && says(short.subtitleWords) && creditsAuthor(head, main, author)) ||
       (!!short.subtitleWords.length && unsplit.has(subtitle) && says(short.mainWords) && creditsAuthor(head, subtitle, author))
-    );
-  };
-  // "Home by Toni Morrison" must open a sentence or list entry, or "Coming Home by Toni Morrison" would pass for it.
-  const opensWithOwnName = (text: string) => {
-    const plain = normalizeTitleText(text);
-    return !!ownName && plain.startsWith(`${ownName} by `) && creditsAuthor(text, ownName, author);
-  };
-  // Outside the headline the book must be listed as reviewed, "Title by Author" or "Author's Title", so a round-up that only
-  // names it in passing ("from the author of The Martian") is not taken for a review of it.
-  const listsBook = (text: string) => {
-    const plain = ` ${normalizeTitleText(text)} `;
-    return (
-      !!surname &&
-      (reviewedBy(plain, wanted, surname) || plain.includes(` ${surname} s ${wanted} `) || text.split(ENTRY_BREAK).some(opensWithOwnName))
     );
   };
   // A round-up gives each book an entry that opens "Title by Author (Publisher, £price)", so a paragraph opening that

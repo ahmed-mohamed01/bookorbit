@@ -8,6 +8,7 @@ import type {
   DiscoverLatestResponse,
   DiscoverSection,
   DiscoverSignal,
+  DiscoverWebArticle,
 } from '@bookorbit/types';
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 
@@ -22,10 +23,8 @@ import { listLink } from '../lists/list-link';
 import type { StoredList } from '../lists/list-store.repository';
 import { DiscoverOpinionsService } from '../opinions/discover-opinions.service';
 import { workKey } from '../pipeline/work-identity';
-import type { DismissedWork } from '../pipeline/dismissed-work';
 import { writeReaderState } from '../reader-state/reader-state-log';
 import { ReaderStateRepository } from '../reader-state/reader-state.repository';
-import type { SavedListSnapshot } from '../schema/discover.schema';
 import { isTaken, latestGroup, latestPick, LATEST_PREVIEW_SIZE, withPreview } from './latest-preview';
 import { snapshotForReader } from './latest-snapshot';
 import {
@@ -42,8 +41,22 @@ import {
   type LatestSeen,
   type LatestStoredCard,
 } from './latest-cards';
+import { articleForDisplay, articlesForReader } from './latest-article';
 import { LatestStateRepository } from './latest-state.repository';
 import { logDiscoverRead } from './discover-read-log';
+import {
+  lateSince,
+  namedVolumes,
+  savedSwaps,
+  swapArticle,
+  swapBooks,
+  swapCovers,
+  swapMatches,
+  volumeSwaps,
+  type NamedVolumes,
+  type VolumeSnapshot,
+  type VolumeSwaps,
+} from './named-volume';
 import { fitOf, listLift, type TasteFit } from './taste-fit';
 import { CLUB_PAST_ID, clubMonth } from '../lists/book-clubs';
 import { webConsensus } from './web-consensus';
@@ -212,6 +225,10 @@ function hiddenAward(cardId: string, settings: LatestRows['settings']): boolean 
   return !!award && (settings.sourcesOff?.includes('awards') || settings.awardsOff?.includes(award.id) || false);
 }
 
+function swappedPage(article: DiscoverWebArticle, page: DiscoverWebArticle['entries'], swaps: VolumeSwaps | undefined): DiscoverWebArticle {
+  return { ...swapArticle(article, swaps), entries: swapArticle({ ...article, entries: page }, swaps).entries };
+}
+
 @Injectable()
 export class LatestFeedService {
   private readonly logger = new Logger(LatestFeedService.name);
@@ -219,7 +236,10 @@ export class LatestFeedService {
   constructor(
     @Inject(DiscoverBrowseService) private readonly browse: Pick<DiscoverBrowseService, 'latestRows' | 'catalogueRow'>,
     @Inject(RecommendationsService)
-    private readonly discover: Pick<RecommendationsService, 'annotateBrowse' | 'feedItems' | 'isRestricted' | 'visibleSaved' | 'annotateSaved'>,
+    private readonly discover: Pick<
+      RecommendationsService,
+      'annotateBrowse' | 'feedItems' | 'isRestricted' | 'visibleSaved' | 'annotateSaved' | 'visibleArticleWorks'
+    >,
     @Inject(DiscoverOpinionsService) private readonly opinions: Pick<DiscoverOpinionsService, 'forItems'>,
     @Inject(LatestStateRepository) private readonly store: Pick<LatestStateRepository, 'state' | 'saveState' | 'opens' | 'markOpened' | 'see'>,
     @Inject(ReaderStateRepository) private readonly readerState: Pick<ReaderStateRepository, 'savedCardIds' | 'savedList' | 'saveList'>,
@@ -237,37 +257,74 @@ export class LatestFeedService {
     );
     const { unread, opened } = splitOpened(ranked.cards, opens, saved);
     const restricted = this.discover.isRestricted(user);
+    const ids = new Set([...unread, ...opened].map(({ id }) => id));
+    const webArticles = new Map(rows.lists.flatMap(({ listId, webArticle }) => (webArticle ? [[listId, webArticle] as const] : [])));
+    const selected = drafts.filter(({ draft, row }) => ids.has(draft.id) && (includeBooks || webArticles.has(row.id)));
+    const counted = selected.length ? await this.counted(user, rows, selected) : new Map<string, AnnotatedMatch[]>();
+    const eligible = new Map(
+      selected.map(({ draft, row }) => [draft.id, (counted.get(row.id) ?? []).filter(({ item }) => !rows.build.dismissal(item))]),
+    );
+    const articles = await articlesForReader(
+      selected.flatMap(({ draft, row }) => {
+        const article = webArticles.get(row.id);
+        if (!article) return [];
+        const matched = new Set(eligible.get(draft.id)?.map(({ item }) => item.workKey));
+        return [{ id: draft.id, article: articleForDisplay(article), matched }];
+      }),
+      rows.build.dismissal,
+      user,
+      this.discover,
+    );
+    const swaps = await volumeSwaps(
+      selected.map(({ draft, row }) => {
+        const books = eligible.get(draft.id) ?? [];
+        return {
+          id: draft.id,
+          volumes: namedVolumes(webArticles.get(row.id)),
+          read: new Set(books.flatMap(({ item }) => (item.read ? [item.workKey] : []))),
+          keys: new Set(books.map(({ item }) => item.workKey)),
+        };
+      }),
+      this.annotator(user, rows),
+      rows.build.dismissal,
+    );
+    const shown = new Map([...eligible].map(([id, books]) => [id, swapMatches(books, swaps.get(id))]));
+    const serveCard = (card: DiscoverLatestCard) => {
+      const article = articles.get(card.id);
+      const served = swapCovers(card, swaps.get(card.id));
+      return forReader(article ? { ...served, articleTotal: swapArticle(article, swaps.get(card.id)).shown } : served, restricted);
+    };
     const response: DiscoverLatestResponse = {
       rankedAt: ranked.rankedAt.toISOString(),
       personal: rows.build.personal,
       restricted,
-      cards: unread.map((card) => forReader(saved.has(card.id) ? { ...card, saved: true } : card, restricted)),
-      opened: opened.map((card) => forReader({ ...card, openedAt: opens.get(card.id)!.toISOString() }, restricted)),
+      cards: unread.map((card) => serveCard(saved.has(card.id) ? { ...card, saved: true } : card)),
+      opened: opened.map((card) => serveCard({ ...card, openedAt: opens.get(card.id)!.toISOString() })),
     };
     return includeBooks
       ? logDiscoverRead(
           this.logger,
           'discover.latest_previews',
           user.id,
-          () => this.previews(user, rows, drafts, response, now),
+          () => this.previews(user, rows, selected, shown, response, now),
           ({ cards, opened, pick }) => `cards=${cards.length} opened=${opened.length} pick=${!!pick}`,
         )
       : response;
   }
 
+  private annotator(user: RequestUser, rows: LatestRows) {
+    return (drafts: BrowseHeaderDraft[]) =>
+      this.discover.annotateBrowse(drafts, user, rows.build.hideGoodreads, rows.libraryId, rows.mentions, false);
+  }
+
   private async previews(
     user: RequestUser,
     rows: LatestRows,
-    drafts: ReturnType<LatestFeedService['drafts']>,
+    selected: ReturnType<LatestFeedService['drafts']>,
+    eligible: Map<string, AnnotatedMatch[]>,
     response: DiscoverLatestResponse,
     now: Date,
   ): Promise<DiscoverLatestResponse> {
-    const ids = new Set([...response.cards, ...response.opened].map(({ id }) => id));
-    const selected = drafts.filter(({ draft }) => ids.has(draft.id));
-    const counted = await this.counted(user, rows, selected);
-    const eligible = new Map(
-      selected.map(({ draft, row }) => [draft.id, (counted.get(row.id) ?? []).filter(({ item }) => !rows.build.dismissal(item))]),
-    );
     const withSeed = ({ item, by, fit }: AnnotatedMatch): DiscoverItem => ({
       ...item,
       ...(fit !== undefined ? { tasteMatched: true } : {}),
@@ -342,11 +399,19 @@ export class LatestFeedService {
     if (!draft) {
       const saved = await this.readerState.savedList(user.id, cardId);
       if (!saved) throw new NotFoundException('Unknown Latest card');
-      return this.snapshotPage(user, saved, page, rows.build.dismissal, now);
+      return this.snapshotPage(user, saved, page, rows, now);
     }
     const [live, saved] = await Promise.all([this.liveCard(user, rows, draft, now, page), this.readerState.savedCardIds(user.id, [cardId])]);
-    const { card, best, rest, page: current, pageCount, restricted } = live;
-    return { card: saved.has(cardId) ? { ...card, saved: true } : card, best, rest, page: current, pageCount, restricted };
+    const { card, best, rest, article, page: current, pageCount, restricted } = live;
+    return {
+      card: saved.has(cardId) ? { ...card, saved: true } : card,
+      best,
+      rest,
+      ...(article ? { article } : {}),
+      page: current,
+      pageCount,
+      restricted,
+    };
   }
 
   async save(user: RequestUser, cardId: string, now = new Date()): Promise<void> {
@@ -363,9 +428,17 @@ export class LatestFeedService {
           (result) => `found=${!!result}`,
         ));
       if (!found) throw new NotFoundException('Unknown Latest card');
-      const { card, best, rest, matchedKeys } = await this.liveCard(user, rows, found, now);
+      const { card, best, rest, matchedKeys, article, volumes } = await this.liveCard(user, rows, found, now);
       const group = latestGroup(card.source, card.id);
-      await this.readerState.saveList(user.id, { card: { ...card, ...(group ? { group } : {}) }, best, rest, matchedKeys });
+      const snapshot: VolumeSnapshot = {
+        card: { ...card, ...(group ? { group } : {}) },
+        best,
+        rest,
+        matchedKeys,
+        ...(article ? { article } : {}),
+        ...(volumes ? { volumes } : {}),
+      };
+      await this.readerState.saveList(user.id, snapshot);
     });
   }
 
@@ -391,11 +464,12 @@ export class LatestFeedService {
 
   private async snapshotPage(
     user: RequestUser,
-    snapshot: SavedListSnapshot,
+    snapshot: VolumeSnapshot,
     page: number,
-    dismissal: (work: DismissedWork) => boolean,
+    rows: LatestRows,
     now: Date,
   ): Promise<DiscoverLatestCardPage> {
+    const { dismissal } = rows.build;
     const visible = new Set(
       await this.discover.visibleSaved(
         [...snapshot.best, ...snapshot.rest].filter((item) => !dismissal(item)),
@@ -404,16 +478,32 @@ export class LatestFeedService {
     );
     const restricted = this.discover.isRestricted(user);
     const { card, best, rest } = snapshotForReader(snapshot, visible, restricted);
-    const pageCount = Math.max(1, Math.ceil(rest.length / PAGE_SIZE));
+    const articles = snapshot.article
+      ? await articlesForReader(
+          [{ id: card.id, article: snapshot.article, matched: new Set(rest.map(({ workKey }) => workKey)) }],
+          dismissal,
+          user,
+          this.discover,
+        )
+      : undefined;
+    const article = articles?.get(card.id);
+    const swaps = (
+      await savedSwaps([{ id: card.id, books: [...best, ...rest], volumes: snapshot.volumes }], this.annotator(user, rows), dismissal)
+    ).get(card.id);
+    const pageCount = Math.max(1, Math.ceil((article?.entries.length ?? rest.length) / PAGE_SIZE));
     const current = Math.min(page, pageCount);
+    const articlePage = article?.entries.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
     const shownBest = current === 1 ? best : [];
-    const shownRest = rest.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
-    const annotated = await this.discover.annotateSaved([...shownBest, ...shownRest], user);
+    const shownRest = articlePage
+      ? rest.filter(({ workKey }) => articlePage.some((entry) => 'workKey' in entry && entry.workKey === workKey))
+      : rest.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
+    const annotated = await this.discover.annotateSaved(swapBooks([...shownBest, ...shownRest], swaps), user);
     const { sections } = await this.discover.feedItems([{ id: card.id, kind: 'list', title: card.title, items: annotated }], user, now);
-    const bestKeys = new Set(shownBest.map(({ workKey }) => workKey));
+    const bestKeys = new Set(swapBooks(shownBest, swaps).map(({ workKey }) => workKey));
     const items = sections[0]?.items ?? [];
+    const servedCard = swapCovers(card, swaps);
     return {
-      card,
+      card: article ? { ...servedCard, articleTotal: swapArticle(article, swaps).shown } : servedCard,
       best: items.filter(({ workKey }) => bestKeys.has(workKey)),
       rest: items
         .filter(({ workKey }) => !bestKeys.has(workKey))
@@ -422,6 +512,7 @@ export class LatestFeedService {
           delete copy.matchSeed;
           return copy;
         }),
+      ...(article && articlePage ? { article: swappedPage(article, articlePage, swaps) } : {}),
       page: current,
       pageCount,
       restricted,
@@ -434,7 +525,7 @@ export class LatestFeedService {
     found: { draft: LatestDraft; row: BrowseHeaderDraft; catalogue?: boolean },
     now: Date,
     page?: number,
-  ): Promise<DiscoverLatestCardPage & { matchedKeys: string[] }> {
+  ): Promise<DiscoverLatestCardPage & { matchedKeys: string[]; volumes?: NamedVolumes }> {
     const cardId = found.draft.id;
     // Every list is seen, not just this one, so a card opened before any feed load cannot leave a partial baseline.
     const drafts = this.drafts(rows);
@@ -444,7 +535,17 @@ export class LatestFeedService {
     const made = found.draft.kind === 'made';
     const marked = made ? counted.map((book) => ({ ...book, fit: book.fit ?? 0 })) : counted;
     const club = found.draft.source === 'book_clubs';
-    const { best, rest } = found.draft.kind === 'web_consensus' || club ? { best: [], rest: marked } : splitMatches(marked, PAGE_SIZE);
+    const webArticle = rows.lists.find(({ listId }) => listId === found.row.id)?.webArticle;
+    const articles = webArticle
+      ? await articlesForReader(
+          [{ id: cardId, article: articleForDisplay(webArticle), matched: new Set(counted.map(({ item }) => item.workKey)) }],
+          rows.build.dismissal,
+          user,
+          this.discover,
+        )
+      : undefined;
+    const article = articles?.get(cardId);
+    const { best, rest } = article || found.draft.kind === 'web_consensus' || club ? { best: [], rest: marked } : splitMatches(marked, PAGE_SIZE);
     const stored = state?.cards.find(({ id }) => id === cardId);
     const known = made ? this.madeSeen(state?.madeSeen, found.draft.id, now) : seen.get(found.draft.id);
     const fresh = forReader(latestCandidate(found.draft, counted, known, now, opens.get(cardId), true)!, this.discover.isRestricted(user));
@@ -452,24 +553,53 @@ export class LatestFeedService {
     const card = stored
       ? { ...fresh, kind: stored.kind, datedAt: stored.datedAt, dated: stored.dated, ...(stored.added !== undefined ? { added: stored.added } : {}) }
       : fresh;
-    const pageCount = Math.max(1, Math.ceil(rest.length / PAGE_SIZE));
+    const pageCount = Math.max(1, Math.ceil((article?.entries.length ?? rest.length) / PAGE_SIZE));
     const current = Math.max(1, Math.min(page ?? 1, pageCount));
     const shownBest = current === 1 ? best : [];
-    const shownRest = page === undefined ? rest : rest.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
+    const articlePage = article && (page === undefined ? article.entries : article.entries.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE));
+    const shownRest =
+      page === undefined
+        ? rest
+        : articlePage
+          ? rest.filter(({ item }) => articlePage.some((entry) => 'workKey' in entry && entry.workKey === item.workKey))
+          : rest.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
     const restricted = this.discover.isRestricted(user);
+    const volumes = namedVolumes(webArticle);
+    // A save keeps the first books, so what is shown in their place follows the reader's later reading.
+    const swaps =
+      page === undefined
+        ? undefined
+        : (
+            await volumeSwaps(
+              [
+                {
+                  id: cardId,
+                  volumes,
+                  read: new Set(counted.flatMap(({ item }) => (item.read ? [item.workKey] : []))),
+                  keys: new Set(counted.map(({ item }) => item.workKey)),
+                },
+              ],
+              this.annotator(user, rows),
+              rows.build.dismissal,
+            )
+          ).get(cardId);
+    const matchable = swapMatches(page === undefined || article ? marked : shownBest, swaps);
     const items = await this.served(
       user,
       rows,
       found.row,
-      [...shownBest, ...shownRest],
+      swapMatches([...shownBest, ...shownRest], swaps),
       now,
       !restricted && !club,
-      restricted ? new Set<string>() : new Set((page === undefined ? marked : shownBest).map(({ item }) => item.workKey)),
+      restricted ? new Set<string>() : new Set(matchable.map(({ item }) => item.workKey)),
     );
     const openedAt = opens.get(cardId);
     const group = found.catalogue ? latestGroup(card.source, card.id) : undefined;
-    const plain = { ...withoutRanking(card), ...(group ? { group } : {}) };
-    const bestKeys = new Set(shownBest.map(({ item }) => item.workKey));
+    const plain = swapCovers(
+      { ...withoutRanking(card), ...(group ? { group } : {}), ...(article ? { articleTotal: swapArticle(article, swaps).shown } : {}) },
+      swaps,
+    );
+    const bestKeys = new Set(swapMatches(shownBest, swaps).map(({ item }) => item.workKey));
     return {
       card: openedAt ? { ...plain, openedAt: openedAt.toISOString() } : plain,
       best: items.filter(({ workKey }) => bestKeys.has(workKey)),
@@ -477,6 +607,8 @@ export class LatestFeedService {
       page: current,
       pageCount,
       restricted,
+      ...(article && articlePage ? { article: swappedPage(article, articlePage, swaps) } : {}),
+      ...(page === undefined && Object.keys(volumes).length ? { volumes } : {}),
       matchedKeys: marked.filter(({ fit }) => fit !== undefined).map(({ item }) => item.workKey),
     };
   }
@@ -497,8 +629,14 @@ export class LatestFeedService {
   }
 
   private see(rows: LatestRows, drafts: { draft: LatestDraft; row: BrowseHeaderDraft }[], now: Date): Promise<Map<string, LatestSeen>> {
+    const late = new Map(rows.lists.map(({ listId, webArticle }) => [listId, lateSince(webArticle)]));
     return this.store.see(
-      drafts.filter(({ draft }) => draft.kind !== 'made').map(({ draft, row }) => ({ id: draft.id, entries: rows.entries.get(row.id) ?? [] })),
+      drafts
+        .filter(({ draft }) => draft.kind !== 'made')
+        .map(({ draft, row }) => {
+          const seen = late.get(row.id);
+          return { id: draft.id, entries: rows.entries.get(row.id) ?? [], ...(seen ? { seen } : {}) };
+        }),
       now,
     );
   }

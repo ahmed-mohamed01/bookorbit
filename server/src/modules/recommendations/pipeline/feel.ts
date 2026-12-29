@@ -4,6 +4,8 @@ export const FEEL_AXES = ['tone', 'humour', 'stakes', 'pace', 'density', 'emotio
 export type FeelAxis = (typeof FEEL_AXES)[number];
 
 export const FEEL_VERSION = 1;
+/** Where feel profiles, book records and Hardcover's rating are saved in the feel cache, by work key. */
+export const FEEL_PROFILES = 'v1';
 export const MIN_SHARED_AXES = 4;
 /** A profile read from the blurb alone can't be surer than this, so one word in a description can't decide a match. */
 export const BLURB_CONFIDENCE_CAP = 0.5;
@@ -64,7 +66,7 @@ export interface FeelAnchor {
 const clamp = (value: number, low = 0, high = 1) => Math.min(high, Math.max(low, value));
 
 /** Null when the two books share fewer than MIN_SHARED_AXES axes: too little to call them alike or not. */
-export function feelSimilarity(a: FeelProfile | undefined, b: FeelProfile | undefined): number | null {
+export function feelSimilarity(a: Pick<FeelProfile, 'axes'> | undefined, b: Pick<FeelProfile, 'axes'> | undefined): number | null {
   if (!a || !b) return null;
   let weighted = 0;
   let total = 0;

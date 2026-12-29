@@ -23,6 +23,8 @@ import { AwardStoreRepository } from './awards/award-store.repository';
 import { AWARDS, type AwardId } from './awards/award.config';
 import type { BrowseHeaderDraft } from './browse/browse-header';
 import type { ItemWithSignalSeeds } from './discover-builder.service';
+import type { LatelyItem } from './picking/lately';
+import { LATELY_ROW_ID, leastItems } from './picking/taste-row-ids';
 import { TodaysPickService, isPersonal, requiresGoodreads } from './todays-pick';
 import { withoutSeriesPicks } from './pipeline/series-picks';
 import { moodsOf } from './pipeline/moods';
@@ -55,6 +57,8 @@ import { ReaderStateRepository } from './reader-state/reader-state.repository';
 import { ComingSoonService } from './releases/coming-soon.service';
 import type { ReaderWork } from './reader-state/reader-work';
 import { sameWork, workKey } from './pipeline/work-identity';
+import { isTasteRow } from './picking/taste-row-ids';
+import { TasteSettingsService } from './tastes/taste-settings.service';
 
 type DiscoverApiStore = Pick<
   DiscoverStoreRepository,
@@ -84,8 +88,8 @@ function annotationKey(item: Pick<BuiltItem, 'workKey' | 'audibleId'>): string {
   return `${item.workKey}:${item.audibleId ?? ''}`;
 }
 
-function asBuiltSection({ id, kind, title, subtitle, seed, sourceUrl, items }: BrowseHeaderDraft): BuiltSection {
-  return { id, kind: kind === 'highly_recommended' ? 'award' : kind, title, subtitle, seed, sourceUrl, items };
+function asBuiltSection({ id, kind, title, subtitle, seed, sourceUrl, items, names }: BrowseHeaderDraft): BuiltSection {
+  return { id, kind: kind === 'highly_recommended' ? 'award' : kind, title, subtitle, seed, sourceUrl, items, ...(names ? { names } : {}) };
 }
 
 function hasNamedSeed({ kind }: BuiltSection): boolean {
@@ -97,8 +101,8 @@ function latest(generatedAt: Date, attemptedAt: Date | null): Date {
   return attemptedAt && attemptedAt > generatedAt ? attemptedAt : generatedAt;
 }
 
-function rotateHead(items: BuiltItem[], exposure: (key: string, strength: number) => number): BuiltItem[] {
-  if (items.length <= EXPOSURE_ROTATION_HEAD) return items;
+function rotateHead(items: BuiltItem[], exposure: (key: string, strength: number) => number, lately = false): BuiltItem[] {
+  if (!lately && items.length <= EXPOSURE_ROTATION_HEAD) return items;
   const window = items.slice(0, EXPOSURE_ROTATION_WINDOW).map((item, index) => {
     const strength = item.score
       ? Math.max(0.01, Math.min(1, Object.values(item.score).reduce((total, { points }) => total + points, 0) / 100))
@@ -107,6 +111,9 @@ function rotateHead(items: BuiltItem[], exposure: (key: string, strength: number
     return { item, index, factor, rank: strength * factor };
   });
   if (window.every(({ factor }) => factor === 1)) return items;
+  if (lately && items.length <= EXPOSURE_ROTATION_HEAD) {
+    return window.sort((a, b) => b.factor - a.factor || a.index - b.index).map(({ item }) => item);
+  }
   const head = window
     .sort((a, b) => b.rank - a.rank || a.index - b.index)
     .slice(0, EXPOSURE_ROTATION_HEAD)
@@ -119,11 +126,14 @@ function rotateHead(items: BuiltItem[], exposure: (key: string, strength: number
 export class RecommendationsService {
   private readonly logger = new Logger(RecommendationsService.name);
   private readonly visibility = new Map<string, { at: number; checked: Map<string, boolean> }>();
+  /** Readers already put first since the engine was last seen on. */
+  private readonly putFirst = new Set<number>();
 
   constructor(
     @Inject(DiscoverStoreRepository) private readonly store: DiscoverApiStore,
     @Inject(ProviderConfigService) private readonly providerConfig: AudibleConfigReader,
-    @Inject(DiscoverOwnershipService) private readonly ownership: Pick<DiscoverOwnershipService, 'annotate' | 'isRestricted' | 'visibleWorks'>,
+    @Inject(DiscoverOwnershipService)
+    private readonly ownership: Pick<DiscoverOwnershipService, 'annotate' | 'hiddenWorks' | 'isRestricted' | 'visibleWorks'>,
     @Inject(AwardStoreRepository) private readonly awards: Pick<AwardStoreRepository, 'current'>,
     @Inject(AwardCatalogService) private readonly catalog: Pick<AwardCatalogService, 'list' | 'years'>,
     @Inject(AwardMentionsService) private readonly mentions: Pick<AwardMentionsService, 'lookup'>,
@@ -140,6 +150,7 @@ export class RecommendationsService {
     @Optional() private readonly permissions?: PermissionService,
     @Optional() private readonly todaysPick?: TodaysPickService,
     @Optional() @Inject(ComingSoonService) private readonly comingSoon?: Pick<ComingSoonService, 'section'>,
+    @Optional() @Inject(TasteSettingsService) private readonly tastes?: Pick<TasteSettingsService, 'get' | 'read'>,
   ) {}
 
   async get(user: RequestUser): Promise<RecommendationsResponse> {
@@ -208,7 +219,10 @@ export class RecommendationsService {
       const expired = !state?.generatedAt || now.getTime() - state.generatedAt.getTime() > DISCOVER_MAX_BUILD_AGE_MS;
       if (serving) {
         if (expired || state.state === 'source_off' || (usedGoodreads && hideGoodreads)) await this.store.requestBuild(user.id, now);
-        else if (state.generatedAt && (await this.learning?.opinionsChangedSince(user.id, latest(state.generatedAt, state.attemptedAt)))) {
+        // Dated at the start of time, so that a reader who is here goes ahead of those the switch marked.
+        else if (await this.leftOverFromTastes(user.id, state.sections)) {
+          if (await this.store.requestBuild(user.id, new Date(0))) this.putFirst.add(user.id);
+        } else if (state.generatedAt && (await this.learning?.opinionsChangedSince(user.id, latest(state.generatedAt, state.attemptedAt)))) {
           await this.store.requestBuild(user.id, new Date(now.getTime() + DISCOVER_LIKE_BUILD_DELAY_MS));
         }
       }
@@ -223,11 +237,14 @@ export class RecommendationsService {
       items: section.items.filter((item) => !dismissal(item) && (!hideGoodreads || !requiresGoodreads(item))),
     }));
     if (serving && this.learning) {
-      const rotating = picks.filter((section) => isPersonal(section) && section.kind !== 'series' && section.items.length > EXPOSURE_ROTATION_HEAD);
+      const rotating = picks.filter(
+        (section) =>
+          isPersonal(section) && section.kind !== 'series' && (section.items.length > EXPOSURE_ROTATION_HEAD || section.id === LATELY_ROW_ID),
+      );
       const keys = [...new Set(rotating.flatMap(({ items }) => items.slice(0, EXPOSURE_ROTATION_WINDOW).map(({ workKey }) => workKey)))];
       if (keys.length) {
         const exposure = await this.learning.exposures(user.id, now, keys);
-        for (const section of rotating) section.items = rotateHead(section.items, exposure);
+        for (const section of rotating) section.items = rotateHead(section.items, exposure, section.id === LATELY_ROW_ID);
       }
     }
     const releases = serving ? await this.comingSoon?.section(user, now, dismissal) : undefined;
@@ -245,6 +262,15 @@ export class RecommendationsService {
       laneWeights: state?.summary?.weights,
       fit: personal === 'ready' ? state?.summary?.fit : undefined,
     };
+  }
+
+  /** A saved page made by taste, now that the engine is off, for a reader not yet put first. A failed read keeps the page. */
+  private async leftOverFromTastes(userId: number, sections: BuiltSection[] | null | undefined): Promise<boolean> {
+    const byTaste = sections?.some(({ id, items }) => isTasteRow(id) || items.some((item) => 'latelyTaste' in item));
+    if (!byTaste || !this.tastes) return false;
+    const enabled = (await this.tastes.read().catch(() => null))?.enabled;
+    if (enabled) this.putFirst.delete(userId);
+    return enabled === false && !this.putFirst.has(userId);
   }
 
   async readerDismissals(userId: number) {
@@ -377,10 +403,11 @@ export class RecommendationsService {
 
     const personal = rows.filter(({ source }) => source === 'for_you').map(asBuiltSection);
     const mayNameSeed = personal.length ? await this.seedVisibility(personal, user) : () => true;
-    return rows.flatMap((row) => {
+    return rows.flatMap(({ names, ...row }) => {
+      if (names && !names.every(mayNameSeed)) return [];
       const items = visible ? row.items.filter((item) => visible.has(annotationKey(item))) : row.items;
       if (hasNamedSeed(asBuiltSection(row)) && !row.items.every(({ reason, seed }) => reason.kind !== 'seeds' || mayNameSeed(seed))) return [];
-      if (row.source === 'for_you' && row.kind !== 'highly_recommended' && items.length < MIN_ITEMS[row.kind]) return [];
+      if (row.source === 'for_you' && row.kind !== 'highly_recommended' && items.length < leastItems(row.id, MIN_ITEMS[row.kind])) return [];
       return [{ ...row, items }];
     });
   }
@@ -422,6 +449,10 @@ export class RecommendationsService {
       const state = byKey.get(annotationKey(item));
       return state ? [{ ...item, ebook: state.ebook, audiobook: state.audiobook }] : [];
     });
+  }
+
+  async visibleArticleWorks<T extends DismissedWork & { audibleId: null }>(works: T[], user: RequestUser): Promise<T[]> {
+    return this.isRestricted(user) ? this.ownership.visibleWorks(works, user) : works;
   }
 
   async visibleSaved<T extends DiscoverItem>(items: T[], user: RequestUser): Promise<T[]> {
@@ -621,11 +652,12 @@ export class RecommendationsService {
     const liked = likedFilter(likes);
     const annotated = new Map(items.map((item) => [annotationKey(item), item]));
     const mayName = ({ reason, seed }: BuiltItem) => reason.kind !== 'seeds' || mayNameSeed(seed);
-    return sections.flatMap((section) => {
+    return sections.flatMap(({ names, ...section }) => {
+      if (names && !names.every(mayNameSeed)) return [];
       const sources = new Set<string>();
       const listSources = new Map<DiscoverSource, number>();
       if (hasNamedSeed(section) && !section.items.every(mayName)) return [];
-      const items = (section.items as ItemWithSignalSeeds[]).flatMap(({ signalSeeds, tierReasonSeeds, tierReason, ...item }) => {
+      const items = (section.items as (ItemWithSignalSeeds & LatelyItem)[]).flatMap(({ signalSeeds, tierReasonSeeds, tierReason, ...item }) => {
         const state = annotated.get(annotationKey(item));
         if (!state) return [];
         if (
@@ -663,9 +695,11 @@ export class RecommendationsService {
         delete shown.goodreadsSeed;
         delete shown.voteSources;
         delete shown.listSources;
+        delete shown.latelyScore;
+        delete shown.latelyTaste;
         return [shown];
       });
-      if (!browse && enforceMinimum && items.length < MIN_ITEMS[section.kind]) return [];
+      if (!browse && enforceMinimum && items.length < leastItems(section.id, MIN_ITEMS[section.kind])) return [];
       const voteSources = (['audible', 'goodreads'] as const).filter((source) => sources.has(source) && (!hideGoodreads || source !== 'goodreads'));
       // A row no reader votes filled, such as nonfiction from the lists, names its lists instead, most used first.
       const fromLists = [...listSources].sort(([, a], [, b]) => b - a).map(([source]) => source);
@@ -679,19 +713,29 @@ export class RecommendationsService {
     });
   }
 
-  /** Content filters can hide a book its reader finished earlier, and then no pick may name it. */
+  /** Content filters or library access can hide a book its reader finished earlier, and then no pick may name it. */
   private async seedVisibility(sections: BuiltSection[], user: RequestUser): Promise<(seed: BuiltItem['seed']) => boolean> {
     if (!this.learning && !this.ownership.isRestricted(user)) return () => true;
     const seeds = new Map(
-      sections.flatMap(({ items }) =>
-        (items as ItemWithSignalSeeds[]).flatMap(({ seed, goodreadsSeed, signalSeeds, tierReasonSeeds }) =>
-          [seed, goodreadsSeed, ...(signalSeeds ?? []), ...(tierReasonSeeds ?? [])].flatMap((work) =>
-            work ? [[JSON.stringify(work), work] as const] : [],
-          ),
-        ),
+      sections.flatMap(({ items, names = [] }) =>
+        [
+          ...names,
+          ...(items as ItemWithSignalSeeds[]).flatMap(({ seed, goodreadsSeed, signalSeeds, tierReasonSeeds }) => [
+            seed,
+            goodreadsSeed,
+            ...(signalSeeds ?? []),
+            ...(tierReasonSeeds ?? []),
+          ]),
+        ].flatMap((work) => (work ? [[JSON.stringify(work), work] as const] : [])),
       ),
     );
-    const visible = new Set((await this.ownership.visibleWorks([...seeds.values()], user)).map((seed) => JSON.stringify(seed)));
-    return (seed) => !!seed && visible.has(JSON.stringify(seed));
+    const keys = async (works: Promise<unknown[]>) => new Set((await works).map((work) => JSON.stringify(work)));
+    if (!(await this.tastes?.get())?.enabled) {
+      const visible = await keys(this.ownership.visibleWorks([...seeds.values()], user));
+      return (seed) => !!seed && visible.has(JSON.stringify(seed));
+    }
+    // A row made by taste may name a liked book that is in no library.
+    const hidden = await keys(this.ownership.hiddenWorks([...seeds.values()], user));
+    return (seed) => !!seed && !hidden.has(JSON.stringify(seed));
   }
 }

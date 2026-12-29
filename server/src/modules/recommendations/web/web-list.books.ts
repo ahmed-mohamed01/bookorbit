@@ -47,13 +47,77 @@ export function mentionsAnchor(anchor: BookAnchor, text: string): boolean {
   );
 }
 
+export function entryKey(book: CheckedBook): string {
+  return [book.title, book.author, book.series ?? ''].map(normalizeText).join('|');
+}
+
+export function compatibleEntry(left: CheckedBook, right: CheckedBook): boolean {
+  return (
+    normalizeText(left.title) === normalizeText(right.title) &&
+    (!left.author || !right.author || normalizeText(left.author) === normalizeText(right.author)) &&
+    (!left.series || !right.series || normalizeText(left.series) === normalizeText(right.series))
+  );
+}
+
+export function addArticleEntry(books: CheckedBook[], book: CheckedBook): boolean {
+  const exact = entryKey(book);
+  const duplicates = books.filter((previous) => compatibleEntry(previous, book));
+  const previous = duplicates.find((entry) => entryKey(entry) === exact) ?? (duplicates.length === 1 ? duplicates[0] : undefined);
+  if (previous) {
+    previous.author ||= book.author;
+    previous.series ??= book.series;
+    return false;
+  }
+  books.push(book);
+  return true;
+}
+
+const NUMBERED_HEADING = /^(?:#(\d+)|(\d+)[.)]?)(?:\s+|$)(.*)$/;
+const QUOTED_TITLE = /^(?:‘(.+)’|“(.+)”|'(.+)'|"(.+)")$/;
+const BYLINE = /\s+(?:by\s+|[-\u2013\u2014]\s+)([\p{L}\p{N}][\p{L}\p{N}.'’ -]*)$/iu;
+
+export function namedCount(entries: CheckedBook[], headings: string[], text = ''): number {
+  const known = new Set(entries.map((entry) => normalizeText(entry.title)));
+  // A complete run of headings can distinguish an article's entries from a numbered contents list.
+  const headingCount = numberedCount(headings, known, entries.length, false);
+  if (headingCount > entries.length) return headingCount;
+  return numberedCount(text.split('\n'), known, entries.length, true);
+}
+
+function numberedCount(lines: string[], known: Set<string>, minimum: number, adjacent: boolean): number {
+  const numbers = new Set<number>();
+  const seen = new Set<string>();
+  for (const [index, line] of lines.entries()) {
+    const match = NUMBERED_HEADING.exec(line);
+    if (!match) continue;
+    const label = match[3] || (adjacent ? lines[index + 1] : undefined);
+    if (!label || (!match[3] && NUMBERED_HEADING.test(label))) continue;
+    const number = Number(match[1] ?? match[2]);
+    const byline = BYLINE.exec(label);
+    const name = byline ? label.slice(0, byline.index) : label;
+    const quoted = QUOTED_TITLE.exec(name);
+    const key = normalizeText(quoted?.slice(1).find(Boolean) ?? name);
+    // A missed entry needs independent title evidence. A bare numbered step is not enough.
+    if (!known.has(key) && !quoted && !byline) continue;
+    if (numbers.has(number) || seen.has(key)) continue;
+    numbers.add(number);
+    seen.add(key);
+  }
+  const sequence = [...numbers];
+  const ascending = sequence[0] === 1;
+  return sequence.length >= minimum &&
+    [...known].every((key) => seen.has(key)) &&
+    sequence.every((number, index) => number === (ascending ? index + 1 : sequence.length - index))
+    ? sequence.length
+    : minimum;
+}
+
 /**
  * Keeps only what the page itself says. A title must be on the page word for word; a credited author too, or the
  * book goes, as a made-up author means a made-up entry. A series the page does not name is forgotten, not trusted.
  */
 export function checkExtraction(extraction: Extraction, text: string): CheckedPage {
   const page = normalizeText(text);
-  const seen = new Set<string>();
   const books: CheckedBook[] = [];
   const dropped: DroppedBook[] = [];
   const drop = (book: ExtractedBook, reason: DroppedBook['reason']) => dropped.push({ title: book.title, reason });
@@ -62,14 +126,8 @@ export function checkExtraction(extraction: Extraction, text: string): CheckedPa
     else if (!onPage(book.title, page)) drop(book, 'not_on_page');
     else if (book.author && !onPage(book.author, page)) drop(book, 'author_not_on_page');
     else {
-      const key = normalizeText(book.series || book.title);
-      if (seen.has(key)) {
-        drop(book, 'duplicate');
-        continue;
-      }
-      seen.add(key);
       const series = book.series && onPage(book.series, page) ? book.series : null;
-      books.push({ title: book.title, author: book.author, series });
+      if (!addArticleEntry(books, { title: book.title, author: book.author, series })) drop(book, 'duplicate');
     }
   }
   return { isList: extraction.isList && books.length >= WEB_MIN_BOOKS, books, dropped };

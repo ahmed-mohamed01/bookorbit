@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hash } from 'bcryptjs';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { DiscoverAwardsResponse, DiscoverAwardYearsResponse, RecommendationsResponse } from '@bookorbit/types';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -14,6 +14,9 @@ import { AWARDS } from '../src/modules/recommendations/awards/award.config';
 import { DiscoverLearningRepository } from '../src/modules/recommendations/discover-learning.repository';
 import { DiscoverRefreshService } from '../src/modules/recommendations/discover-refresh.service';
 import { DiscoverStoreRepository } from '../src/modules/recommendations/discover-store.repository';
+import { DISCOVER_LIKE_BUILD_DELAY_MS, REVIEWS_WAITING_BUILD_DELAY_MS } from '../src/modules/recommendations/discover.constants';
+import { ListStoreRepository } from '../src/modules/recommendations/lists/list-store.repository';
+import { MyReviewsRepository } from '../src/modules/recommendations/my-reviews/my-reviews.repository';
 import { OpinionWarmRepository } from '../src/modules/recommendations/opinions/opinion-warm.repository';
 import type { DiscoverTitle } from '../src/modules/recommendations/providers/audible-similar.client';
 import { DiscoverSchemaBootstrap } from '../src/modules/recommendations/schema/discover-schema-bootstrap';
@@ -23,6 +26,7 @@ import {
   discoverDismissals,
   discoverExposures,
   discoverLists,
+  discoverMyReviews,
   discoverUserState,
 } from '../src/modules/recommendations/schema/discover.schema';
 import { ProviderConfigService } from '../src/modules/metadata-preferences/provider-config.service';
@@ -174,6 +178,165 @@ describe('Discover (e2e)', { timeout: 60_000 }, () => {
     await expect(findMissingTables(ctx.db, tables)).resolves.toEqual([]);
     await expect(ctx.app.get(DiscoverSchemaBootstrap).onApplicationBootstrap()).resolves.toBeUndefined();
     await expect(findMissingTables(ctx.db, tables)).resolves.toEqual([]);
+    const listId = 'web:article-schema';
+    const [legacy] = await ctx.db
+      .insert(discoverLists)
+      .values({
+        listId,
+        source: 'web',
+        title: 'Article schema',
+        url: 'https://example.org/',
+        books: [],
+        details: [],
+        refreshedAt: new Date(),
+        dueAt: new Date(),
+      })
+      .returning({ article: discoverLists.webArticle });
+    expect(legacy.article).toBeNull();
+    const lists = ctx.app.get(ListStoreRepository);
+    expect(await lists.saved([listId])).toEqual([]);
+    expect(await lists.savedWebListForRead(listId)).toMatchObject({ listId, webArticle: null });
+    const article = {
+      count: 1,
+      entries: [{ title: 'An article-only book', author: '', series: null, retryAt: new Date().toISOString(), misses: 0 }],
+    };
+    const [updated] = await ctx.db
+      .update(discoverLists)
+      .set({ webArticle: article })
+      .where(eq(discoverLists.listId, listId))
+      .returning({ article: discoverLists.webArticle, books: discoverLists.books, details: discoverLists.details });
+    expect(updated).toEqual({ article, books: [], details: [] });
+    await ctx.db.delete(discoverLists).where(eq(discoverLists.listId, listId));
+  });
+
+  it('takes an interrupted reread up again when due and counts the tries that got nowhere', async () => {
+    const listId = 'web:unfinished-reread';
+    const now = new Date();
+    const due = new Date(now.getTime() - 60_000);
+    await ctx.db.insert(discoverLists).values({
+      listId,
+      source: 'web',
+      title: 'Unfinished reread',
+      url: 'https://example.org/unfinished',
+      books: [],
+      details: [],
+      refreshedAt: now,
+      attemptedAt: now,
+      dueAt: due,
+      webArticle: { count: null, entries: [], unfinished: 1 },
+    });
+    const lists = ctx.app.get(ListStoreRepository);
+    const selected = async (at: Date) => (await lists.legacyWebLists(at, 50)).some((list) => list.listId === listId);
+    expect(await selected(now)).toBe(true);
+    const later = new Date(now.getTime() + 86_400_000);
+    await lists.deferLegacyWebList(listId, now, later);
+    expect(await selected(now)).toBe(false);
+    await lists.deferLegacyWebList(listId, now, later, true);
+    expect((await lists.savedWebListForRead(listId))?.webArticle).toMatchObject({ unfinished: 2 });
+    expect(await selected(later)).toBe(true);
+    await ctx.db
+      .update(discoverLists)
+      .set({ webArticle: { count: 0, entries: [] } })
+      .where(eq(discoverLists.listId, listId));
+    expect(await selected(later)).toBe(false);
+    await ctx.db.delete(discoverLists).where(eq(discoverLists.listId, listId));
+  });
+
+  it('schedules rebuilds when a note change removes review evidence and allows user deletion', async () => {
+    const library = await seedLibrary(ctx.db, { rootPath: `${root}/review-trigger`, mode: 'book_per_folder' });
+    const bookId = await createBook(library, 'Review trigger book', 'Review author');
+    const { id: userId } = await createReader([library]);
+    const notes = schema.userBookNotes;
+    const note = and(eq(notes.userId, userId), eq(notes.bookId, bookId));
+    const state = eq(discoverUserState.userId, userId);
+    const user = eq(schema.users.id, userId);
+    const evidence = eq(discoverMyReviews.userId, userId);
+    const saveEvidence = () =>
+      ctx.db.insert(discoverMyReviews).values({ userId, bookId, workKey: 'review-work', reviewHash: 'review', recordHash: 'record' });
+    const databaseTime = async () => {
+      const { rows } = await ctx.db.execute<{ at: string }>(sql`select clock_timestamp()::text as at`);
+      return Date.parse(rows[0].at);
+    };
+    const changeNote = (text: string) => ctx.db.update(notes).set({ note: text }).where(note);
+    const due = async () => (await ctx.db.select({ at: discoverUserState.dueAt }).from(discoverUserState).where(state))[0]?.at;
+    const expectDueAfter = async (change: () => PromiseLike<unknown>, delay: number) => {
+      const before = await databaseTime();
+      await change();
+      const after = await databaseTime();
+      const dueAt = (await due())?.getTime();
+      expect(dueAt).toBeGreaterThanOrEqual(before + delay);
+      expect(dueAt).toBeLessThanOrEqual(after + delay);
+      expect(await ctx.db.select().from(discoverMyReviews).where(evidence)).toEqual([]);
+    };
+
+    try {
+      await ctx.db.insert(discoverUserState).values({ userId, state: 'ready' });
+      await ctx.db.insert(notes).values({ userId, bookId, note: 'A review without saved evidence yet.' });
+      await changeNote('Another note without saved evidence.');
+      expect(await due()).toBeNull();
+
+      await saveEvidence();
+      await expectDueAfter(() => changeNote('Brief edit'), REVIEWS_WAITING_BUILD_DELAY_MS);
+
+      await saveEvidence();
+      await expectDueAfter(() => changeNote(' \t\n '), DISCOVER_LIKE_BUILD_DELAY_MS);
+
+      const earlier = new Date('2000-01-01T00:00:00Z');
+      await ctx.db.update(discoverUserState).set({ dueAt: earlier }).where(state);
+      await saveEvidence();
+      await changeNote('This edit should keep the earlier due time.');
+      expect(await due()).toEqual(earlier);
+      expect(await ctx.db.select().from(discoverMyReviews).where(evidence)).toEqual([]);
+
+      await ctx.db.update(discoverUserState).set({ dueAt: null }).where(state);
+      await saveEvidence();
+      await expectDueAfter(() => ctx.db.delete(notes).where(note), DISCOVER_LIKE_BUILD_DELAY_MS);
+      expect(await ctx.db.select().from(notes).where(note)).toEqual([]);
+
+      await ctx.db.insert(notes).values({ userId, bookId, note: 'A review removed by user deletion.' });
+      await saveEvidence();
+      expect(await ctx.db.delete(schema.users).where(user).returning({ id: schema.users.id })).toEqual([{ id: userId }]);
+      expect(await ctx.db.select().from(notes).where(note)).toEqual([]);
+      expect(await ctx.db.select().from(discoverMyReviews).where(evidence)).toEqual([]);
+      expect(await due()).toBeUndefined();
+    } finally {
+      await ctx.db.delete(schema.users).where(user);
+      await ctx.db.delete(schema.libraries).where(eq(schema.libraries.id, library.libraryId));
+    }
+  });
+
+  it('scans unread reviews newest first and returns an edited review after its evidence is removed', async () => {
+    const library = await seedLibrary(ctx.db, { rootPath: `${root}/unread-reviews`, mode: 'book_per_folder' });
+    const older = await createBook(library, 'Older review', 'Review author');
+    const newer = await createBook(library, 'Newer review', 'Review author');
+    const { id: userId } = await createReader([library]);
+    const notes = schema.userBookNotes;
+    const repository = ctx.app.get(MyReviewsRepository);
+    const unread = async () => (await repository.scanUnread(100)).filter((row) => row.userId === userId).map((row) => row.bookId);
+
+    try {
+      await ctx.db.insert(notes).values([
+        { userId, bookId: older, note: 'This was the older note.', updatedAt: new Date('2026-01-01') },
+        { userId, bookId: newer, note: 'This was the newer note.', updatedAt: new Date('2026-01-02') },
+      ]);
+      expect(await unread()).toEqual([]);
+      await repository.markShown(userId);
+      expect(await unread()).toEqual([]);
+      await ctx.db.execute(sql`update discover_my_review_settings set shown_at = now() - interval '1 hour' where user_id = ${userId}`);
+      expect(await unread()).toEqual([newer, older]);
+
+      await ctx.db.insert(discoverMyReviews).values({ userId, bookId: older, workKey: 'review-work', reviewHash: 'review', recordHash: 'record' });
+      expect(await unread()).toEqual([newer]);
+
+      await ctx.db
+        .update(notes)
+        .set({ note: 'This is the edited note.', updatedAt: new Date('2026-01-03') })
+        .where(and(eq(notes.userId, userId), eq(notes.bookId, older)));
+      expect(await unread()).toEqual([older, newer]);
+    } finally {
+      await ctx.db.delete(schema.users).where(eq(schema.users.id, userId));
+      await ctx.db.delete(schema.libraries).where(eq(schema.libraries.id, library.libraryId));
+    }
   });
 
   it('projects only opinion fields from saved pages and keeps reader, section and item order', async () => {

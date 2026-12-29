@@ -85,6 +85,8 @@ export interface SavedSentiment extends DiscoverItemSentiment {
   summarized: boolean;
   /** True when the saved summary was written before critic tones and has critic reviews, so the warm-up rewrites it. Absent on older records. */
   needsTones?: boolean;
+  /** True when the critic lean comes only from the sites' own verdicts, with no AI tone in it. Absent on a summary's lean and on older records. */
+  fromSites?: true;
 }
 
 export function itemSentiment(saved: SavedSentiment): DiscoverItemSentiment {

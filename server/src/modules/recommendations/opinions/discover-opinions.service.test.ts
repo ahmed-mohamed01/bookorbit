@@ -11,6 +11,7 @@ import { AiError } from '../../ai/ai-client.types';
 import { AiLedgerRepository } from '../../ai/ai-ledger.repository';
 import { AiSettingsService } from '../../ai/ai-settings.service';
 import { ProviderConfigService } from '../../metadata-preferences/provider-config.service';
+import { CriticPagesService } from '../critics/critic-pages.service';
 import { isKeptCacheKind, MemoryDiscoverCache } from '../discover-cache';
 import { DiscoverStoreRepository } from '../discover-store.repository';
 import { DiscoverTitlesService } from '../discover-titles.service';
@@ -22,7 +23,7 @@ import audibleFixture from './__fixtures__/audible-reviews-project-hail-mary.jso
 import { AudibleOpinionsService } from './audible-opinions.service';
 import { DiscoverOpinionsService, opinionKey } from './discover-opinions.service';
 import { NprWriteupsService } from './npr-writeups.service';
-import type { AudibleOpinions, AudibleReview } from './opinion-sources';
+import type { AudibleOpinions, AudibleReview, GuardianOpinion, OpinionBook } from './opinion-sources';
 import { DiscoverAiClient } from '../discover-ai.client';
 import { OpinionsSummaryService } from './opinions-summary.service';
 
@@ -54,6 +55,7 @@ describe('DiscoverOpinionsService', () => {
   const guardian = { enabled: false, reviews: vi.fn<() => Promise<unknown[]>>() };
   const npr = { detail: vi.fn<NprClient['detail']>() };
   let writeups: NprWriteupsService;
+  const criticPages = { open: vi.fn(), forBook: vi.fn<CriticPagesService['forBook']>() };
   const enableAi = (feature: object = {}) =>
     settings.snapshot.mockResolvedValue({
       slots: { fast: { connectionId: 1, model: 'fast' } },
@@ -67,6 +69,7 @@ describe('DiscoverOpinionsService', () => {
     ai.complete.mockResolvedValue({ json: { points } } as Awaited<ReturnType<DiscoverAiClient['complete']>>);
     guardian.reviews.mockResolvedValue([]);
     npr.detail.mockResolvedValue(null);
+    criticPages.forBook.mockResolvedValue([]);
     const module = await Test.createTestingModule({
       providers: [
         DiscoverOpinionsService,
@@ -82,6 +85,7 @@ describe('DiscoverOpinionsService', () => {
         { provide: DiscoverStoreRepository, useValue: new MemoryDiscoverCache() },
         NprWriteupsService,
         { provide: NprClient, useValue: npr },
+        { provide: CriticPagesService, useValue: criticPages },
         { provide: appConfig.KEY, useValue: { nodeEnv: 'test' } },
       ],
     }).compile();
@@ -92,6 +96,13 @@ describe('DiscoverOpinionsService', () => {
     audible = { get: vi.spyOn(listeners, 'get').mockResolvedValue(audibleAnswer) };
   });
 
+  it("puts a book a reader opens first in line for its critic pages, and never the warm-up's", async () => {
+    await service.warm(book, true);
+    expect(criticPages.open).not.toHaveBeenCalled();
+    await service.get(book, 1, true);
+    expect(criticPages.open).toHaveBeenCalledExactlyOnceWith(book);
+  });
+
   describe('summary prompt', () => {
     const system = () => ai.complete.mock.calls[0][0].system;
 
@@ -100,14 +111,15 @@ describe('DiscoverOpinionsService', () => {
       expect(system()).toContain('No critic reviews are included');
       expect(system()).not.toContain('There are no critic reviews');
       expect(system()).toContain('do not mention critics');
-      expect(system()).not.toContain('Distinguish critic opinions');
+      expect(system()).not.toContain('Weigh the sources together');
       expect(system()).not.toContain('tone of each critic review');
     });
 
-    it('asks to tell critics from listeners and to label each critic review when both are sent', async () => {
+    it('asks to name a source only where it differs and to label each critic review when both are sent', async () => {
       guardian.reviews.mockResolvedValue([{ ...guardianArticle, fields: { trailText: 'A triumph' } }]);
       await service.get(book, 1);
-      expect(system()).toContain('Distinguish critic opinions from listener opinions.');
+      expect(system()).toContain('name a source only where it differs from the others.');
+      expect(system()).toContain('Audible listener reviews (audible), critic reviews (critics). Mention no other source.');
       expect(system()).toContain('the tone of each critic review by its index');
       expect(system()).not.toContain('No critic reviews are included');
     });
@@ -117,7 +129,7 @@ describe('DiscoverOpinionsService', () => {
       guardian.reviews.mockResolvedValue([{ ...guardianArticle, fields: { trailText: 'A triumph' } }]);
       await service.get(book, 1);
       expect(system()).toContain('No listener reviews are included');
-      expect(system()).not.toContain('Distinguish critic opinions');
+      expect(system()).not.toContain('Weigh the sources together');
       expect(system()).toContain('the tone of each critic review by its index');
     });
   });
@@ -150,7 +162,7 @@ describe('DiscoverOpinionsService', () => {
       readers: null,
       criticTone: null,
       summaryState: 'ready',
-      summary: { points, audibleReviews: 1, criticReviews: 0 },
+      summary: { points, audibleReviews: 1, criticReviews: 0, sources: { audible: 1, hardcover: 0, goodreads: 0, reddit: 0, critics: 0 } },
     });
     enableAi({ readerRequestsPerMonth: 1 });
     ledger.readerSpend.mockResolvedValue({ requests: 1 });
@@ -413,6 +425,23 @@ describe('DiscoverOpinionsService', () => {
     }
   });
 
+  it('fetches the Audible half alone for a candidate, and starts a later full answer from it', async () => {
+    guardian.enabled = true;
+    try {
+      await service.warmListeners(book);
+      await service.warmListeners(book);
+      expect(audible.get).toHaveBeenCalledOnce();
+      expect(guardian.reviews).not.toHaveBeenCalled();
+      expect(await service.savedSources(book)).toBeUndefined();
+      expect(await service.savedSources(book, true)).toMatchObject({ audible: { helpful: [review] }, critics: [] });
+      guardian.reviews.mockResolvedValueOnce([{ ...guardianArticle, fields: { trailText: 'Space' } }]);
+      expect(await service.get(book, 1, true)).toMatchObject({ audible: rating, critics: [{ source: 'guardian' }] });
+      expect(audible.get).toHaveBeenCalledOnce();
+    } finally {
+      guardian.enabled = false;
+    }
+  });
+
   it('logs a cache failure with the error class and a message', async () => {
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     try {
@@ -463,11 +492,12 @@ describe('DiscoverOpinionsService', () => {
     expect(request.user.length).toBeGreaterThan(12_000);
     expect(payload).toContain('\\u003c/review_text\\u003e');
     expect(payload).not.toContain('</review_text>');
-    const parsed = JSON.parse(payload!) as { helpful: string[]; critical: string[] };
+    const { audible: parsed } = JSON.parse(payload!) as { audible: { helpful: string[]; critical: string[] } };
     expect(parsed.helpful[0]).toContain(injection);
     expect(parsed.helpful).toHaveLength(10);
     expect(parsed.critical).toHaveLength(10);
-    expect(Math.abs(JSON.stringify(parsed.helpful).length - JSON.stringify(parsed.critical).length)).toBeLessThan(500);
+    const sentLength = (texts: string[]) => JSON.stringify(texts).replaceAll(/[<>]/g, '\\u003c').length;
+    expect(Math.abs(sentLength(parsed.helpful) - sentLength(parsed.critical))).toBeLessThan(500);
   });
 
   describe('sentiment', () => {
@@ -496,11 +526,11 @@ describe('DiscoverOpinionsService', () => {
       expect(answer.critics.map(({ tone }) => tone)).toEqual(['positive', 'mixed']);
       expect(answer.criticTone).toEqual({ positive: 1, mixed: 1, negative: 0 });
       const payload = JSON.parse(ai.complete.mock.calls[0][0].user.match(/<review_text>\n(.*)\n<\/review_text>$/u)![1]) as {
-        critics: { index: number; text: string }[];
+        critics: { index: number; source: string; text: string }[];
       };
       expect(payload.critics).toEqual([
-        { index: 0, text: 'A triumph' },
-        { index: 1, text: 'Fine but slow' },
+        { index: 0, source: 'The Guardian', text: 'A triumph' },
+        { index: 1, source: 'The Guardian', text: 'Fine but slow' },
       ]);
       expect(ai.complete.mock.calls[0][0].schema).toMatchObject({ required: ['points', 'critics'] });
 
@@ -570,6 +600,186 @@ describe('DiscoverOpinionsService', () => {
       expect((await service.savedState([book])).get(opinionKey(book))).toEqual({ sourcesDue: false, summarized: false, needsTones: false });
       const other = { title: 'Other', author: 'Writer' };
       expect((await service.savedState([other])).get(opinionKey(other))).toEqual({ sourcesDue: true, summarized: false, needsTones: false });
+    });
+  });
+
+  describe('Kirkus and Book Marks', () => {
+    const site = (source: 'kirkus' | 'bookmarks', review: Partial<GuardianOpinion['review']> = {}): GuardianOpinion => ({
+      excerpt: `Text for the record from ${source}`,
+      review: { source, title: book.title, url: `https://${source}.test/hail`, byline: null, stars: null, publishedAt: '', tone: null, ...review },
+    });
+    const guardianReview = { ...guardianArticle, fields: { trailText: 'A triumph' } };
+    const item = { workKey: 'w', title: book.title, authors: [book.author], audibleId: null };
+    const cardLean = async () => (await service.forItems([item])).get('w')?.critics ?? null;
+    const state = async () => (await service.savedState([book])).get(opinionKey(book));
+    const summaryKeys = (set: MockInstance<MemoryDiscoverCache['set']>) =>
+      set.mock.calls.flatMap(([kind, domain, key]) => (kind === 'opinion-summary' && domain === 'opinions' ? [key] : []));
+
+    it('join the answer after the others and are read by the summary, which cannot change their verdict', async () => {
+      guardian.reviews.mockResolvedValue([guardianReview]);
+      const said = [0, 1, 2].map((index) => ({ index, tone: 'mixed' }));
+      ai.complete.mockResolvedValue({ json: { points, critics: said } } as Awaited<ReturnType<DiscoverAiClient['complete']>>);
+      criticPages.forBook.mockResolvedValue([
+        site('kirkus', { tone: 'positive', starred: true, excerpt: 'Read it.' }),
+        site('bookmarks', { tone: 'negative' }),
+      ]);
+      const answer = await service.get(book, 1);
+      expect(answer.critics.map(({ source, tone }) => [source, tone])).toEqual([
+        ['guardian', 'mixed'],
+        ['kirkus', 'positive'],
+        ['bookmarks', 'negative'],
+      ]);
+      expect(answer.critics[1]).toMatchObject({ starred: true, excerpt: 'Read it.' });
+      expect(answer.criticTone).toEqual({ positive: 1, mixed: 1, negative: 1 });
+      expect(answer.summary).toMatchObject({ criticReviews: 3, sources: { critics: 3 } });
+      expect(JSON.stringify(ai.complete.mock.calls[0])).toContain('Text for the record from kirkus');
+      expect(criticPages.forBook).toHaveBeenCalledWith(book);
+    });
+
+    it("keep the summary key, and cost one new summary when the first critic appears, on a reader's request only", async () => {
+      const set = vi.spyOn(MemoryDiscoverCache.prototype, 'set');
+      onTestFinished(() => set.mockRestore());
+      const before = await service.get(book, 1);
+      const [key] = summaryKeys(set);
+      criticPages.forBook.mockResolvedValue([site('kirkus', { tone: 'positive' })]);
+      await service.warm(book, true);
+      const skipped = await service.get(book, 1, true);
+      expect(skipped).toMatchObject({ summary: before.summary, summaryState: 'deferred', criticTone: { positive: 1 } });
+      expect(ai.complete).toHaveBeenCalledOnce();
+      expect(await service.get(book, 1)).toMatchObject({ summary: { criticReviews: 1 }, summaryState: 'ready' });
+      expect(ai.complete).toHaveBeenCalledTimes(2);
+      criticPages.forBook.mockResolvedValue([site('kirkus', { tone: 'positive' }), site('bookmarks')]);
+      await service.get(book, 1);
+      criticPages.forBook.mockResolvedValue([]);
+      await service.get(book, 1);
+      criticPages.forBook.mockResolvedValue([site('bookmarks')]);
+      await service.get(book, 1);
+      expect(ai.complete).toHaveBeenCalledTimes(2);
+      expect(summaryKeys(set)).toEqual([key, key]);
+
+      // The same book first summarized with the page already there gets the same key.
+      set.mockRestore();
+      const other = new MemoryDiscoverCache();
+      const otherSet = vi.spyOn(other, 'set');
+      Object.assign(service, { cache: other });
+      await service.get(book, 1);
+      expect(summaryKeys(otherSet)).toEqual([key]);
+    });
+
+    it('send their verdict, and only theirs, before any summary', async () => {
+      guardian.reviews.mockResolvedValue([guardianReview]);
+      criticPages.forBook.mockResolvedValue([site('kirkus', { tone: 'positive' }), site('bookmarks')]);
+      const answer = await service.get(book, 1, true);
+      expect(answer.summaryState).toBe('deferred');
+      expect(answer.critics[0]).not.toHaveProperty('tone');
+      expect(answer.critics.slice(1).map(({ tone }) => tone)).toEqual(['positive', null]);
+      expect(answer.criticTone).toEqual({ positive: 1, mixed: 0, negative: 0 });
+      expect(await cardLean()).toBe('positive');
+      expect(await state()).toMatchObject({ summarized: false, needsTones: false });
+    });
+
+    it('alone are enough for a summary, and without text leave nothing to summarize', async () => {
+      audible.get.mockResolvedValue(null);
+      criticPages.forBook.mockResolvedValue([{ ...site('kirkus', { tone: 'negative' }), excerpt: '' }]);
+      expect(await service.warm(book, true)).toMatchObject({ summaryCalled: false, summaryState: 'nothing' });
+      expect(ai.complete).not.toHaveBeenCalled();
+      expect(await cardLean()).toBe('negative');
+      expect(await state()).toMatchObject({ summarized: true, needsTones: false });
+
+      criticPages.forBook.mockResolvedValue([site('kirkus', { tone: 'negative' })]);
+      expect(await service.warm(book, true)).toMatchObject({ summaryCalled: true, summaryState: 'ready' });
+      expect(await cardLean()).toBe('negative');
+      expect(await state()).toMatchObject({ summarized: true, needsTones: false });
+    });
+
+    it('set the card with the AI off, follow a second verdict, and never replace a lean from a summary', async () => {
+      guardian.reviews.mockResolvedValue([guardianReview]);
+      enableAi({ enabled: false });
+      criticPages.forBook.mockResolvedValue([site('kirkus', { tone: 'positive' })]);
+      await service.get(book, 1);
+      expect(await cardLean()).toBe('positive');
+      criticPages.forBook.mockResolvedValue([site('kirkus', { tone: 'positive' }), site('bookmarks', { tone: 'negative' })]);
+      await service.get(book, 1);
+      expect(await cardLean()).toBe('mixed');
+
+      enableAi();
+      criticPages.forBook.mockResolvedValue([]);
+      ai.complete.mockResolvedValue({ json: { points, critics: [{ index: 0, tone: 'negative' }] } } as Awaited<
+        ReturnType<DiscoverAiClient['complete']>
+      >);
+      await service.get(book, 1);
+      enableAi({ enabled: false });
+      criticPages.forBook.mockResolvedValue([site('kirkus', { tone: 'positive' })]);
+      await service.get(book, 1);
+      expect(await cardLean()).toBe('negative');
+    });
+
+    it('set the card when only listeners were summed up and the AI is off since', async () => {
+      await service.get(book, 1);
+      enableAi({ enabled: false });
+      criticPages.forBook.mockResolvedValue([site('kirkus', { tone: 'positive' })]);
+      await service.get(book, 1);
+      expect(await cardLean()).toBe('positive');
+      criticPages.forBook.mockResolvedValue([site('kirkus', { tone: 'positive' }), site('bookmarks', { tone: 'negative' })]);
+      await service.get(book, 1);
+      expect(await cardLean()).toBe('mixed');
+      expect(await state()).toMatchObject({ summarized: true });
+    });
+
+    it('clear the card when the admin turns the site off with the AI off', async () => {
+      guardian.reviews.mockResolvedValue([guardianReview]);
+      enableAi({ enabled: false });
+      criticPages.forBook.mockResolvedValue([site('kirkus', { tone: 'positive' })]);
+      await service.get(book, 1);
+      expect(await cardLean()).toBe('positive');
+      criticPages.forBook.mockResolvedValue([]);
+      await service.get(book, 1);
+      expect(await cardLean()).toBeNull();
+    });
+
+    it('do not replace the lean of a summary whose reviews changed since, with the AI off', async () => {
+      const now = Date.now();
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+      onTestFinished(() => clock.mockRestore());
+      guardian.reviews.mockResolvedValue([guardianReview]);
+      ai.complete.mockResolvedValue({ json: { points, critics: [{ index: 0, tone: 'negative' }] } } as Awaited<
+        ReturnType<DiscoverAiClient['complete']>
+      >);
+      await service.get(book, 1);
+      clock.mockReturnValue(now + 31 * 86_400_000);
+      audible.get.mockResolvedValue({ ...audibleAnswer, helpful: [{ ...review, id: 'review-2' }] });
+      await service.warm(book, false);
+      expect(await state()).toMatchObject({ summarized: false });
+      enableAi({ enabled: false });
+      criticPages.forBook.mockResolvedValue([site('kirkus', { tone: 'positive' })]);
+      await service.get(book, 1);
+      await service.get(book, 1);
+      expect(await cardLean()).toBe('negative');
+    });
+
+    it("leave out Book Marks' Kirkus quote beside Kirkus' own page", async () => {
+      const quotes = [
+        { outlet: 'Kirkus', text: 'Rich.' },
+        { outlet: 'NPR', text: 'Funny.' },
+      ];
+      criticPages.forBook.mockResolvedValue([site('kirkus', { excerpt: 'Read it.' }), site('bookmarks', { quotes })]);
+      const { critics } = await service.get(book, 1, true);
+      expect(critics.map(({ source, excerpt, quotes: shown }) => [source, excerpt, shown])).toEqual([
+        ['kirkus', 'Read it.', undefined],
+        ['bookmarks', 'NPR: Funny.', [quotes[1]]],
+      ]);
+      criticPages.forBook.mockResolvedValue([site('bookmarks', { quotes })]);
+      expect((await service.get(book, 1, true)).critics[0].quotes).toEqual(quotes);
+    });
+
+    it("leave out Book Marks' Guardian quote beside the Guardian's own review", async () => {
+      guardian.reviews.mockResolvedValue([guardianReview]);
+      const quotes = [
+        { outlet: 'The Guardian (UK)', text: 'A triumph.' },
+        { outlet: 'NPR', text: 'Funny.' },
+      ];
+      criticPages.forBook.mockResolvedValue([site('bookmarks', { quotes })]);
+      expect((await service.get(book, 1, true)).critics[1].quotes).toEqual([quotes[1]]);
     });
   });
 
@@ -744,7 +954,7 @@ describe('DiscoverOpinionsService', () => {
       expect(ai.complete).toHaveBeenCalledTimes(2);
     });
 
-    it('keeps a summary from an older version on show until the sources are refreshed, then rewrites it once', async () => {
+    it('keeps a summary from an older version on show until a reader asks for a new one, then rewrites it once', async () => {
       const store = (service as unknown as { cache: MemoryDiscoverCache }).cache;
       const key = opinionKey(book);
       const savedAt = now - DAY;
@@ -757,16 +967,110 @@ describe('DiscoverOpinionsService', () => {
       await store.set('opinion-summary', 'opinions', unversioned, old);
       await store.set('opinion-summary', 'opinions:latest', key, { ...old, sourcesSavedAt: savedAt });
 
-      expect(await service.get(book, 2)).toMatchObject({ summaryState: 'ready', summary: { points: ['Old short point.'] } });
+      expect(await service.get(book, 2, true)).toMatchObject({ summaryState: 'deferred', summary: { points: ['Old short point.'] } });
       expect(ai.complete).not.toHaveBeenCalled();
       await service.warm(book, false);
       expect(audible.get).toHaveBeenCalledOnce();
-      expect(await service.get(book, 2, true)).toMatchObject({ summaryState: 'ready', summary: { points: ['Old short point.'] } });
+      expect(await service.get(book, 2, true)).toMatchObject({ summaryState: 'deferred', summary: { points: ['Old short point.'] } });
       expect(ai.complete).not.toHaveBeenCalled();
 
       expect(await service.get(book, 2)).toMatchObject({ summaryState: 'ready', summary: { points } });
       expect(await service.get(book, 2)).toMatchObject({ summary: { points } });
       expect(ai.complete).toHaveBeenCalledOnce();
+    });
+
+    describe('saved as empty before the ID was checked', () => {
+      const own = { ...book, audibleId: 'B01NAE4H74' };
+      const key = opinionKey(own);
+      const empty = { rating: null, readers: null, helpful: [], critical: [], reviews: [] };
+      const invented = { ...empty, rating: { ...rating, rating: 5, count: 1 }, readers: { positive: 100, mixed: 0, negative: 0, count: 1 } };
+      const critics = [{ excerpt: 'Saved', review: { source: 'guardian', title: 'Saved', url: 'https://g.test/1', byline: null, stars: null } }];
+      const store = () => (service as unknown as { cache: MemoryDiscoverCache }).cache;
+      const save = (value: object) => store().set('opinion-sources', 'com:guardian', key, { critics, savedAt: now - DAY, version: 3, ...value });
+      const isDue = async (asked: OpinionBook = own) => (await service.savedState([asked])).get(opinionKey(asked))?.sourcesDue;
+
+      beforeEach(() => {
+        guardian.enabled = true;
+      });
+      afterEach(() => {
+        guardian.enabled = false;
+      });
+
+      it('asks Audible only, once, and keeps the saved Guardian review', async () => {
+        await save({ audible: invented });
+        expect(await isDue()).toBe(true);
+        expect((await service.savedState([own])).get(key)?.idCheckDue).toBe(true);
+        expect(await service.warm(own, false)).toMatchObject({ guardianAsked: false, audibleOnly: true });
+        expect(await service.savedSources(own)).toEqual({ audible: audibleAnswer, critics, savedAt: now, version: 3 });
+        expect(await isDue()).toBe(false);
+        expect((await service.savedState([own])).get(key)).not.toHaveProperty('idCheckDue');
+        expect(await service.warm(own, false)).not.toHaveProperty('audibleOnly');
+        expect(audible.get).toHaveBeenCalledOnce();
+        expect(guardian.reviews).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['an invented rating', invented],
+        ['an old real rating', { ...empty, rating }],
+      ])('saves that the lookup found nothing, over %s, until the answer expires', async (_label, saved) => {
+        await save({ audible: saved });
+        audible.get.mockResolvedValue({ ...empty, checked: true });
+        await service.warm(own, false);
+        expect((await service.savedSources(own))?.audible).toEqual({ ...empty, checked: true });
+        clock.mockReturnValue(now + 29 * DAY);
+        expect(await isDue()).toBe(false);
+        await service.warm(own, false);
+        expect(audible.get).toHaveBeenCalledOnce();
+        clock.mockReturnValue(now + 30 * DAY);
+        expect(await isDue()).toBe(true);
+      });
+
+      it('never shows the invented rating to a reader, and fetches in the background', async () => {
+        await save({ audible: invented });
+        const pending = Promise.withResolvers<AudibleOpinions>();
+        audible.get.mockReturnValueOnce(pending.promise);
+        expect(await service.get(own, 1, true)).toMatchObject({ audible: null, readers: null, critics: [{ url: 'https://g.test/1' }] });
+        pending.resolve(audibleAnswer);
+        await vi.waitFor(async () => expect((await service.get(own, 1, true)).audible).toEqual(rating));
+        expect(audible.get).toHaveBeenCalledOnce();
+        expect(guardian.reviews).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['fails', () => Promise.reject(new Error('Audible down'))],
+        ['could not check every store', () => Promise.resolve(empty)],
+      ])('keeps the saved copy and waits a day when the fetch %s', async (_label, answer) => {
+        const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        onTestFinished(() => warn.mockRestore());
+        await save({ audible: invented });
+        audible.get.mockImplementation(answer);
+        await service.warm(own, false);
+        await service.warm(own, false);
+        expect(audible.get).toHaveBeenCalledOnce();
+        expect(await service.savedSources(own)).toMatchObject({ critics, savedAt: now - DAY });
+        expect(await isDue()).toBe(true);
+      });
+
+      it('leaves saved reviews and books without an ID alone, without loading review text', async () => {
+        const getMany = vi.spyOn(MemoryDiscoverCache.prototype, 'getManyEmptied');
+        onTestFinished(() => getMany.mockRestore());
+        for (const list of ['helpful', 'critical', 'reviews']) {
+          await save({ audible: { ...empty, [list]: [review] } });
+          expect(await isDue()).toBe(false);
+        }
+        await save({ audible: null });
+        expect(await isDue()).toBe(false);
+        await store().set('opinion-sources', 'com:guardian', opinionKey(book), { audible: empty, critics, savedAt: now, version: 3 });
+        expect(await isDue(book)).toBe(false);
+        expect(getMany).toHaveBeenCalledTimes(5);
+      });
+
+      it('asks Audible again when only the answer without the Guardian was saved', async () => {
+        await store().set('opinion-sources', 'com:off', key, { audible: invented, critics: [], savedAt: now - DAY, version: 3 });
+        expect((await service.get(own, 1, true)).audible).toEqual(rating);
+        expect(audible.get).toHaveBeenCalledOnce();
+        expect(guardian.reviews).toHaveBeenCalledOnce();
+      });
     });
 
     it('fetches a copy saved in the older shape again in the background while still showing it', async () => {
@@ -782,7 +1086,7 @@ describe('DiscoverOpinionsService', () => {
   });
 });
 
-// The removed opinions source stays gone; Discover's "books like X" threads (threads/) are a separate, current source.
+// The removed opinions source stays gone; Discover's "books like X" threads, shown on the reviews page too, are a separate, current source.
 it('contains no legacy feature source, locale keys or environment configuration', () => {
   const root = resolve(import.meta.dirname, '../../../../..');
   const token = ['red', 'dit'].join('');
@@ -797,8 +1101,10 @@ it('contains no legacy feature source, locale keys or environment configuration'
     );
   }
   const threadsSource = (path: string) =>
-    (path.startsWith('server/src/modules/recommendations/') && !path.startsWith('server/src/modules/recommendations/opinions/')) ||
-    path.startsWith('client/src/features/recommendations/lib/') ||
+    path.startsWith('server/src/modules/recommendations/') ||
+    path.startsWith('client/src/features/recommendations/') ||
+    path === 'client/src/locales/en.json' ||
+    path === 'packages/types/src/recommendations.ts' ||
     path === 'server/src/scripts/replay-discover-feel.ts' ||
     path === `server/src/scripts/seed-${token}-reads.ts`;
   const currentEnv = new RegExp(`^${token.toUpperCase()}APIS_(?:KEY|MONTHLY_READS)=.*$`, 'gmu');

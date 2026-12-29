@@ -7,17 +7,16 @@ import { clubMonth, REDDIT_CLUB } from '../lists/book-clubs';
 import { cleanClubText, splitSeriesTitle, type ListBook } from '../lists/list-book';
 import { DiscoverAiClient } from '../discover-ai.client';
 import { FeelAiService, isAiOutage } from '../feel/feel-ai.service';
-import { workKey, type WorkRef } from '../pipeline/work-identity';
+import { authorToken, workKey, type WorkRef } from '../pipeline/work-identity';
 import { asRecord } from '../providers/discover-source';
 import { WebListsService } from '../web/web-lists.service';
 import { SearxngSearchClient } from '../web/web-search.client';
 import { RedditClient, REDDIT_READS_PER_RUN, type RedditReadRun } from './reddit.client';
 import { redditPreview, type RedditComment, type RedditThread } from './reddit-data';
-import { threadConsensus, type ThreadBook, type ThreadMention } from './thread-books';
+import { SAVED_THREADS, SAVED_THREADS_VERSION, threadConsensus, type ThreadBook, type ThreadMention } from './thread-books';
+import { addThreadWords, type NamedComment } from './thread-words';
 
-const DOMAIN = 'threads';
 const DAILY = 'threads-daily';
-const VERSION = 1;
 const THREADS_PER_ANCHOR = 5;
 const COMMENTS_PER_THREAD = 60;
 const MAX_COMMENT_CHARACTERS = 500;
@@ -149,6 +148,8 @@ export class RedditThreadsService {
   /** After a run failed, most often because the AI is down: page opens would otherwise spend reads on the same failure. */
   private failedAt = -Infinity;
   private readingClubs?: Promise<Map<string, ListBook[]> | null>;
+  /** One save at a time: two threads naming the same book would otherwise drop each other's comments. */
+  private savingWords: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly cache: DiscoverStoreRepository,
@@ -173,13 +174,14 @@ export class RedditThreadsService {
     try {
       const { searchUrl } = await this.webLists.settings();
       if (!searchUrl && !this.reddit.enabled) return found;
-      const saved = await this.cache.getMany<SavedThreads>('feel', DOMAIN, anchors.map(workKey));
+      const saved = await this.cache.getMany<SavedThreads>('feel', SAVED_THREADS, anchors.map(workKey));
       const due: RedditThreadAnchor[] = [];
       for (const anchor of anchors) {
         const entry = saved.get(workKey(anchor));
-        if (entry?.version === VERSION) found.set(workKey(anchor), { books: entry.books, sources: entry.sources ?? [], savedAt: entry.savedAt });
+        if (entry?.version === SAVED_THREADS_VERSION)
+          found.set(workKey(anchor), { books: entry.books, sources: entry.sources ?? [], savedAt: entry.savedAt });
         const retry = entry?.degraded ? DEGRADED_RETRY_MS[Math.min(entry.degradedTries ?? 1, DEGRADED_RETRY_MS.length) - 1] : REFRESH_MS;
-        if (entry?.version !== VERSION || Date.now() - (entry.triedAt ?? entry.savedAt) >= retry) due.push(anchor);
+        if (entry?.version !== SAVED_THREADS_VERSION || Date.now() - (entry.triedAt ?? entry.savedAt) >= retry) due.push(anchor);
       }
       if (due.length && Date.now() - this.failedAt >= FAILED_RUN_WAIT_MS) {
         this.filling ??= this.fill(due, searchUrl, saved)
@@ -309,12 +311,13 @@ export class RedditThreadsService {
         }
         const previous = saved.get(key);
         const now = Date.now();
-        let entry: SavedThreads = { version: VERSION, savedAt: now, ...result };
+        let entry: SavedThreads = { version: SAVED_THREADS_VERSION, savedAt: now, ...result };
         if (result.degraded) {
-          if (previous?.version === VERSION && previous.books.length > result.books.length) entry = { ...previous, degraded: true, triedAt: now };
-          entry.degradedTries = previous?.version === VERSION && previous.degraded ? (previous.degradedTries ?? 1) + 1 : 1;
+          if (previous?.version === SAVED_THREADS_VERSION && previous.books.length > result.books.length)
+            entry = { ...previous, degraded: true, triedAt: now };
+          entry.degradedTries = previous?.version === SAVED_THREADS_VERSION && previous.degraded ? (previous.degradedTries ?? 1) + 1 : 1;
         }
-        await this.cache.set('feel', DOMAIN, key, entry);
+        await this.cache.set('feel', SAVED_THREADS, key, entry);
         this.logger.log(
           `[discover.reddit_threads] [end] anchor=${key} durationMs=${Date.now() - startedAt} books=${result.books.length} - read threads for one anchor`,
         );
@@ -474,6 +477,7 @@ export class RedditThreadsService {
     preview: boolean,
   ): Promise<ThreadMention[] | null> {
     const scores = new Map<string, number>();
+    const wordsByBook = new Map<string, Map<string, ThreadMention['sentiment']>>();
     let budget = MAX_THREAD_CHARACTERS;
     const shown = comments.flatMap(({ id, body, score }) => {
       const text = body.slice(0, MAX_COMMENT_CHARACTERS);
@@ -494,23 +498,58 @@ export class RedditThreadsService {
       return null;
     });
     if (!rows) return null;
-    return rows.flatMap((row): ThreadMention[] => {
-      const { title, author, sentiment, comments: ids } = row;
+    const mentionsFound = rows.flatMap((row): ThreadMention[] => {
+      const { title, author: writtenAuthor, sentiment, comments: ids } = row;
       if (typeof title !== 'string' || !title.trim() || (sentiment !== 'recommend' && sentiment !== 'warn')) return [];
       const named = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string' && scores.has(id)) : [];
       // A book no shown comment names was made up or came from the asker, so it doesn't count.
       if (!named.length) return [];
+      const author =
+        typeof writtenAuthor === 'string' && writtenAuthor.trim() && !/^unknown( author)?$/i.test(writtenAuthor.trim()) ? writtenAuthor.trim() : null;
+      if (author && authorToken(author) && !preview) {
+        const key = workKey({ title, authors: [author] });
+        const says = wordsByBook.get(key) ?? new Map<string, ThreadMention['sentiment']>();
+        // A comment listed under both praises the book with a warning, so it counts as a recommendation.
+        for (const id of named) says.set(id, says.get(id) === 'recommend' ? 'recommend' : sentiment);
+        wordsByBook.set(key, says);
+      }
       return [
         {
           threadId: thread.id,
           title: title.trim(),
-          author: typeof author === 'string' && author.trim() && !/^unknown( author)?$/i.test(author.trim()) ? author.trim() : null,
+          author,
           sentiment,
           ...(preview ? { preview } : {}),
           score: Math.max(...named.map((id) => scores.get(id) ?? 0)),
         },
       ];
     });
+    const { id, title, subreddit, score } = thread;
+    const named = new Map(
+      [...wordsByBook].map(([key, says]) => [
+        key,
+        comments.flatMap((comment): NamedComment[] => {
+          const said = says.get(comment.id);
+          return said ? [{ ...comment, thread: { id, title, subreddit, score }, says: said }] : [];
+        }),
+      ]),
+    );
+    if (named.size) this.savingWords = this.savingWords.then(() => this.saveWords(thread.id, named));
+    return mentionsFound;
+  }
+
+  /** Keeps what readers said about each book for its record. Never throws. */
+  private async saveWords(threadId: string, named: Map<string, NamedComment[]>): Promise<void> {
+    const startedAt = Date.now();
+    try {
+      await addThreadWords(this.cache, named);
+    } catch (error) {
+      // Only the class is logged: a database error's message can repeat the comments.
+      const errorClass = error instanceof Error ? error.name : 'UnknownError';
+      this.logger.warn(
+        `[discover.thread_words_save] [fail] threadId=${threadId} books=${named.size} durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="save failed" - could not keep a thread's comments for book records`,
+      );
+    }
   }
 
   private async bookRows(choice: AiSlotChoice, schema: JsonSchema, system: string, input: unknown): Promise<Record<string, unknown>[] | null> {

@@ -1,3 +1,5 @@
+import { DISCOVER_RETRY_MS } from './discover.constants';
+import type { BuiltSection } from './pipeline/pick-scoring';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -71,6 +73,17 @@ describe('DiscoverStoreRepository', () => {
     expect(statement(2).params).toEqual([new Date(at.getTime() + 50_000).toISOString(), 'opinion-warm', 'lease', 'turn', until.toISOString()]);
   });
 
+  it('pages and counts the saved keys of one kind and domain', async () => {
+    const { store, statement, query } = setup();
+    query.mockResolvedValueOnce({ rows: [['b'], ['c']] });
+    await expect(store.keysAfter('feel', 'vectors', 'a', 2)).resolves.toEqual(['b', 'c']);
+    expect(statement().sql).toMatch(/"key" > \$3\) order by "discover_provider_cache"\."key" limit \$4$/);
+    expect(statement().params).toEqual(['feel', 'vectors', 'a', 2]);
+    query.mockResolvedValueOnce({ rows: [{ count: '7' }] });
+    await expect(store.countKeys('feel', 'vectors')).resolves.toBe(7);
+    expect(statement(1).params).toEqual(['feel', 'vectors']);
+  });
+
   it('reads a cache entry only inside its TTL and scopes it by kind, domain and key', async () => {
     vi.useFakeTimers({ now: at });
     try {
@@ -129,6 +142,23 @@ describe('DiscoverStoreRepository', () => {
     );
     expect(statement().params.slice(0, 2)).toEqual(['{audible,reviews}', '{critics}']);
     await expect(store.getManyEmptied('opinion-sources', 'com:off', [], [['critics']])).resolves.toEqual(new Map());
+    expect(query).toHaveBeenCalledOnce();
+  });
+
+  it('finds the entries with a value at a path in the database, without loading them', async () => {
+    const { store, statement, query } = setup();
+    query.mockResolvedValueOnce({ rows: [['book']] });
+    const paths = [
+      ['audible', 'helpful', '0'],
+      ['audible', 'critical', '0'],
+    ];
+    await expect(store.keysWithAny('opinion-sources', 'com:off', ['book', 'other'], paths)).resolves.toEqual(new Set(['book']));
+    expect(statement().sql).toMatch(/^select "key" from /);
+    expect(statement().sql).toContain(
+      '("discover_provider_cache"."payload"::jsonb #> $5::text[]) is not null or ("discover_provider_cache"."payload"::jsonb #> $6::text[]) is not null',
+    );
+    expect(statement().params).toEqual(['opinion-sources', 'com:off', 'book', 'other', '{audible,helpful,0}', '{audible,critical,0}']);
+    await expect(store.keysWithAny('opinion-sources', 'com:off', [], paths)).resolves.toEqual(new Set());
     expect(query).toHaveBeenCalledOnce();
   });
 
@@ -262,14 +292,44 @@ describe('DiscoverStoreRepository', () => {
     expect(statement().sql).toMatch(new RegExp(`"summary" = ${keep} "discover_user_state"\\."summary" else excluded\\.summary end`));
   });
 
+  it('does not keep a saved page made by taste for a build with no answers made while off', async () => {
+    const { store, statement } = setup();
+    const sections = [{ id: 'genre:fantasy', items: [] }] as unknown as BuiltSection[];
+    await store.saveBuild(42, { state: 'ready', sections, picks: [], seeds: [], noAnswers: true, replacesTastePage: true }, startedAt, at);
+    const { sql, params } = statement();
+    expect(sql).toMatch(/"sections" = case when .*"discover_user_state"\."sections" !~ \$\d+ then/);
+    const mark = new RegExp(params.find((param) => typeof param === 'string' && param.includes('latelyTaste')) as string);
+    for (const id of ['taste:east', 'taste-highly', 'outside-usual', 'taste-lately']) expect(JSON.stringify([{ id, items: [] }])).toMatch(mark);
+    expect(JSON.stringify([{ id: 'for-you', items: [{ latelyTaste: 0 }] }])).toMatch(mark);
+    expect(JSON.stringify([{ id: 'for-you', items: [{ title: 'Of "id":"taste: and latelyTaste":' }] }])).not.toMatch(mark);
+  });
+
+  it('keeps a page made by taste over an empty one, and tries again after the wait for a failure', async () => {
+    const { store, statement } = setup();
+    await store.saveBuild(42, { state: 'ready', sections: [], picks: [], seeds: [], noAnswers: true, replacesTastePage: true }, startedAt, at);
+    const { sql, params } = statement();
+    expect(sql).not.toContain('!~');
+    expect(sql).toMatch(
+      /case when "discover_user_state"\."sections" <> '\[\]' and .* "discover_user_state"\."sections" ~ \$\d+ then \$\d+::timestamptz else excluded\.due_at end/,
+    );
+    expect(params).toContain(new Date(at.getTime() + DISCOVER_RETRY_MS).toISOString());
+  });
+
   it('asks for a build without cutting short a claim or a wait after a failure', async () => {
     const { store, statement } = setup();
     await store.requestBuild(42, at);
     expect(statement().sql).toBe(
-      'update "discover_user_state" set "due_at" = $1 where ("discover_user_state"."user_id" = $2 and ("discover_user_state"."due_at" is null or "discover_user_state"."due_at" > $3) and ("discover_user_state"."due_at" between "discover_user_state"."attempted_at" and "discover_user_state"."attempted_at" + make_interval(secs => $4)) is not true)',
+      'update "discover_user_state" set "due_at" = $1 where ("discover_user_state"."user_id" = $2 and ("discover_user_state"."due_at" is null or "discover_user_state"."due_at" > $3) and ("discover_user_state"."due_at" between "discover_user_state"."attempted_at" and "discover_user_state"."attempted_at" + make_interval(secs => $4)) is not true) returning "user_id"',
     );
     // A claim holds a row for 60 minutes, and a user deferred at its end waits up to 65 more.
     expect(statement().params).toEqual([at.toISOString(), 42, at.toISOString(), 125 * 60]);
+  });
+
+  it('tells whether the build was asked for', async () => {
+    const { store, query } = setup();
+    await expect(store.requestBuild(42, at)).resolves.toBe(false);
+    query.mockResolvedValueOnce({ rows: [[42]] });
+    await expect(store.requestBuild(42, at)).resolves.toBe(true);
   });
 
   it('preserves the last build when the source is off', async () => {

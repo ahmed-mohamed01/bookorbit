@@ -77,7 +77,7 @@ function setup(overrides?: Partial<DiscoverUserState>) {
     markViewed: vi.fn<DiscoverStoreRepository['markViewed']>().mockResolvedValue(undefined),
     markAllDue: vi.fn<DiscoverStoreRepository['markAllDue']>().mockResolvedValue(undefined),
     markDue: vi.fn<DiscoverStoreRepository['markDue']>().mockResolvedValue(undefined),
-    requestBuild: vi.fn<DiscoverStoreRepository['requestBuild']>().mockResolvedValue(undefined),
+    requestBuild: vi.fn<DiscoverStoreRepository['requestBuild']>().mockResolvedValue(true),
     dismissals: vi.fn<DiscoverStoreRepository['dismissals']>().mockResolvedValue([]),
     hideBook: vi.fn<ReaderStateRepository['hideBook']>().mockImplementation((_userId, work) => {
       liked.delete(work.workKey);
@@ -106,12 +106,17 @@ function setup(overrides?: Partial<DiscoverUserState>) {
   };
   const config = { getConfig: vi.fn().mockResolvedValue({ audible: { enabled: true } }) };
   const visibleWorks = vi.fn<DiscoverOwnershipService['visibleWorks']>().mockResolvedValue([]);
+  const hiddenWorks = vi.fn<DiscoverOwnershipService['hiddenWorks']>().mockImplementation(async (works, user) => {
+    const seen = await visibleWorks(works, user);
+    return works.filter((work) => !seen.includes(work));
+  });
   const ownership = {
     annotate: vi
       .fn<DiscoverOwnershipService['annotate']>()
       .mockImplementation((items) => Promise.resolve(items.map((pick) => ({ ...pick, ebook: format, audiobook: format })))),
     isRestricted: vi.fn<DiscoverOwnershipService['isRestricted']>().mockReturnValue(false),
     visibleWorks: visibleWorks as typeof visibleWorks & DiscoverOwnershipService['visibleWorks'],
+    hiddenWorks: hiddenWorks as typeof hiddenWorks & DiscoverOwnershipService['hiddenWorks'],
   };
   const awards = { current: vi.fn<AwardStoreRepository['current']>().mockResolvedValue([]) };
   const catalog = { list: vi.fn<AwardCatalogService['list']>(), years: vi.fn<AwardCatalogService['years']>() };
@@ -483,6 +488,41 @@ describe('RecommendationsService', () => {
     expect(ownership.visibleWorks).toHaveBeenCalledExactlyOnceWith([seen, hidden], user);
   });
 
+  it('shows a taste row of three, and not to a reader who may not see the books its words name', async () => {
+    const own = (title: string) => ({ title, authors: ['A. Writer'], audibleId: null });
+    const row = (id: string, count: number, ...names: string[]): BuiltSection => ({
+      ...section,
+      id,
+      kind: 'genre',
+      title: id,
+      items: others.slice(0, count),
+      ...(names.length ? { names: names.map(own) } : {}),
+    });
+    const sections = [
+      row('taste:1', 3, 'Seen', 'Seen too'),
+      row('taste:2', 3, 'Seen', 'Hidden'),
+      row('taste:3', 2, 'Seen'),
+      row('taste-highly', 1),
+      row('outside-usual', 1),
+      row('genre:fantasy', 3),
+    ];
+    const { service, ownership } = setup({ sections });
+    const browsed = (rows: BuiltSection[]) =>
+      service.browseVisible(
+        rows.map((built) => ({ ...built, source: 'for_you', year: null }) as unknown as BrowseHeaderDraft),
+        user,
+      );
+    const open = await service.get(user);
+    expect(open.sections.map(({ id }) => id)).toEqual(['taste:1', 'taste:2', 'taste-highly', 'outside-usual']);
+    expect((await browsed(sections)).map(({ id }) => id)).toEqual(['taste:1', 'taste:2', 'taste-highly', 'outside-usual']);
+    expect(JSON.stringify([open, await browsed(sections)])).not.toContain('"names"');
+
+    ownership.isRestricted.mockReturnValue(true);
+    ownership.visibleWorks.mockImplementation((works) => Promise.resolve(works.filter(({ title }) => title !== 'Hidden')));
+    expect((await service.get(user)).sections.map(({ id }) => id)).toEqual(['taste:1', 'taste-highly', 'outside-usual']);
+    expect((await browsed(sections)).map(({ id }) => id)).toEqual(['taste:1', 'taste-highly', 'outside-usual']);
+  });
+
   it('drops sections with no picks after ownership filtering and propagates ownership errors', async () => {
     const { service, ownership } = setup({});
     ownership.annotate.mockResolvedValueOnce([]);
@@ -614,7 +654,10 @@ describe('RecommendationsService award rows', () => {
 });
 
 describe('RecommendationsService with learning and lists', () => {
-  function withLearning(overrides?: Partial<DiscoverUserState>, daily?: TodaysPickService) {
+  function withLearning(
+    overrides?: Partial<DiscoverUserState>,
+    { daily, switchedOn = false }: { daily?: TodaysPickService; switchedOn?: boolean } = {},
+  ) {
     const base = setup(overrides);
     const learning = {
       exposures: vi.fn<DiscoverLearningRepository['exposures']>().mockResolvedValue(() => 1),
@@ -632,6 +675,8 @@ describe('RecommendationsService with learning and lists', () => {
     };
     const permissions = { userHas: () => true } as unknown as PermissionService;
     const owners = new Map<string, number>();
+    const answer = () => Promise.resolve({ enabled: switchedOn, connectionId: 1, model: 'm' });
+    const tastes = { get: vi.fn(answer), read: vi.fn(answer) };
     base.ownership.annotate.mockImplementation(async (items, _user, select) => {
       const visible = items.map((pick) => ({ ...pick, ebook: { ...format, ownedBookId: owners.get(pick.title) ?? null }, audiobook: format }));
       return select ? select(visible) : visible;
@@ -649,9 +694,75 @@ describe('RecommendationsService with learning and lists', () => {
       lists,
       permissions,
       daily,
+      undefined,
+      tastes,
     );
-    return { ...base, service, learning, lists, owners };
+    return { ...base, service, learning, lists, owners, tastes };
   }
+
+  it.each([false, true])('keeps a row that names a liked book in no library, restricted=%s, on the page and in browse', async (restricted) => {
+    const own = (title: string) => ({ title, authors: ['A. Writer'], audibleId: null });
+    const row = (id: string, ...names: string[]): BuiltSection => ({
+      ...section,
+      id,
+      kind: 'genre',
+      title: id,
+      items: others.slice(0, 3),
+      names: names.map(own),
+    });
+    const sections = [row('taste:unowned', 'Liked, in no library'), row('taste:hidden', 'Hidden')];
+    const { service, ownership } = withLearning({ sections }, { switchedOn: true });
+    ownership.isRestricted.mockReturnValue(restricted);
+    ownership.visibleWorks.mockImplementation((works) => Promise.resolve(works));
+    ownership.hiddenWorks.mockImplementation((works) => Promise.resolve(works.filter(({ title }) => title === 'Hidden')));
+    expect((await service.get(user)).sections.map(({ id }) => id)).toEqual(['taste:unowned']);
+    const browsed = await service.browseVisible(
+      sections.map((built) => ({ ...built, source: 'for_you', year: null }) as unknown as BrowseHeaderDraft),
+      user,
+    );
+    expect(browsed.map(({ id }) => id)).toEqual(['taste:unowned']);
+  });
+
+  it('names a row’s books as it did before while the new engine is off', async () => {
+    const own = (title: string) => ({ title, authors: ['A. Writer'], audibleId: null });
+    const row: BuiltSection = { ...section, id: 'taste:named', kind: 'genre', title: 'named', items: others.slice(0, 3), names: [own('Seen')] };
+    const { service, ownership } = withLearning({ sections: [row] });
+    ownership.visibleWorks.mockImplementation((works) => Promise.resolve(works.filter(({ title }) => title === 'Seen')));
+    expect((await service.get(user)).sections.map(({ id }) => id)).toEqual(['taste:named']);
+    ownership.visibleWorks.mockResolvedValue([]);
+    ownership.visibleWorks.mockClear();
+    const [browsed] = await service.browseVisible([{ ...row, source: 'for_you', year: null } as unknown as BrowseHeaderDraft], user);
+    expect(browsed).toBeUndefined();
+    expect(ownership.hiddenWorks).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a taste row', { ...section, id: 'taste:east', kind: 'genre' as const }],
+    ['a For you row made by taste', { ...section, items: section.items.map((one) => ({ ...one, latelyTaste: 0 })) }],
+  ])('asks for a new build at once on a visit to %s saved before the engine was switched off', async (_, saved) => {
+    const { service, store } = withLearning({ sections: [saved], generatedAt: new Date() });
+    await service.get(user);
+    expect(store.requestBuild).toHaveBeenCalledExactlyOnceWith(user.id, new Date(0));
+  });
+
+  it('puts a reader first only once after the switch is turned off, however long the taste page stays', async () => {
+    const taste: BuiltSection = { ...section, id: 'taste:east', kind: 'genre' };
+    const { service, store } = withLearning({ sections: [taste], generatedAt: new Date() });
+    for (let visit = 0; visit < 3; visit++) await service.get(user);
+    expect(store.requestBuild).toHaveBeenCalledExactlyOnceWith(user.id, new Date(0));
+  });
+
+  it('leaves a saved page alone while the engine is on, and a page made without tastes while it is off', async () => {
+    const taste: BuiltSection = { ...section, id: 'taste:east', kind: 'genre' };
+    for (const [sections, switchedOn] of [
+      [[taste], true],
+      [[section], false],
+    ] as const) {
+      const { service, store } = withLearning({ sections: [...sections], generatedAt: new Date() }, { switchedOn });
+      await service.get(user);
+      expect(store.requestBuild).not.toHaveBeenCalled();
+    }
+  });
 
   it('serves saved moods once for old personal and award rows with feel ranking off', async () => {
     const { service, awards, feel } = withLearning({});
@@ -690,7 +801,7 @@ describe('RecommendationsService with learning and lists', () => {
           { ...section, id: 'genre', kind: 'genre', items },
         ],
       },
-      daily,
+      { daily },
     );
     const head = new Set(items.slice(0, 4).map(({ workKey }) => workKey));
     learning.exposures.mockResolvedValue((key) => (head.has(key) ? 0.35 : 1));
@@ -764,7 +875,7 @@ describe('RecommendationsService with learning and lists', () => {
   it('keeps today in its row, so older clients that ignore today still see the book', async () => {
     const daily = new TodaysPickService(new MemoryDiscoverCache());
     const storedAward = award('hugo', 2025, item);
-    const { service, store, awards, state } = withLearning({}, daily);
+    const { service, store, awards, state } = withLearning({}, { daily });
     awards.current.mockResolvedValue([storedAward]);
     const first = await service.get(user);
     expect(first.today?.item.workKey).toBe(item.workKey);
@@ -779,7 +890,7 @@ describe('RecommendationsService with learning and lists', () => {
   it('replaces a saved Goodreads pick when Goodreads is turned off after a same-day rebuild', async () => {
     const daily = new TodaysPickService(new MemoryDiscoverCache());
     const fromGoodreads = { ...item, voteSources: ['goodreads' as const] };
-    const { service, store, lists, state } = withLearning({ sections: [{ ...section, items: [fromGoodreads, ...others] }] }, daily);
+    const { service, store, lists, state } = withLearning({ sections: [{ ...section, items: [fromGoodreads, ...others] }] }, { daily });
     expect((await service.get(user)).today?.item.workKey).toBe(item.workKey);
 
     store.getState.mockResolvedValue({ ...state!, sections: [{ ...section, items: others }] });
@@ -795,7 +906,7 @@ describe('RecommendationsService with learning and lists', () => {
       voteSources: ['audible' as const, 'goodreads' as const],
       signals: [{ kind: 'seeds' as const, seedTitle: 'Another seed', otherSeedCount: 0, source: 'goodreads' as const }],
     };
-    const { service, store, lists, state, ownership } = withLearning({ sections: [{ ...section, items: [fromAudible, ...others] }] }, daily);
+    const { service, store, lists, state, ownership } = withLearning({ sections: [{ ...section, items: [fromAudible, ...others] }] }, { daily });
     ownership.visibleWorks.mockImplementation((works) => Promise.resolve(works));
     expect((await service.get(user)).today?.item).toMatchObject({ workKey: item.workKey, signals: fromAudible.signals });
 
@@ -833,6 +944,16 @@ describe('RecommendationsService with learning and lists', () => {
     expect((await get()).picks[0].items).toEqual(items);
     await service.dismiss(user, items[0]);
     expect((await get()).picks[0].items).toEqual(items.slice(1));
+  });
+
+  it('applies exposure to a four-book lately row without removing any book', async () => {
+    const items = Array.from({ length: 4 }, (_, index) => ({ ...pick(`Paper Harbour ${index}`), latelyScore: 50, latelyTaste: index }));
+    const { service, learning } = withLearning({ sections: [{ ...section, id: 'taste-lately', kind: 'genre', items }] });
+    learning.exposures.mockResolvedValue((key) => (key === items[0].workKey ? 0.5 : 1));
+    const shown = await service.get(user);
+    expect(shown.sections[0].items.map(({ workKey }) => workKey)).toEqual([...items.slice(1), items[0]].map(({ workKey }) => workKey));
+    expect(shown.sections[0].items.every((item) => !('latelyScore' in item) && !('latelyTaste' in item))).toBe(true);
+    expect(learning.recordServed).toHaveBeenCalled();
   });
 
   it('uses saved score for rotation and keeps the saved order before any head has been shown', async () => {

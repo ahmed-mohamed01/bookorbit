@@ -165,6 +165,11 @@ describe('AudibleSimilarClient', () => {
     expect(url.searchParams.get('title')).toBe('A & B');
     expect(url.searchParams.get('author')).toBe('A. Writer');
     expect(url.searchParams.get('num_results')).toBe('5');
+    fetchMock.mockResolvedValueOnce(Response.json({ products: [] }));
+    const wider = client.search('A & B', 'A. Writer', DOMAIN, undefined, 20);
+    await vi.advanceTimersByTimeAsync(300);
+    await wider;
+    expect(requestUrl(fetchMock.mock.calls[1][0]).searchParams.get('num_results')).toBe('20');
   });
 
   it.each(['similar', 'search'] as const)(

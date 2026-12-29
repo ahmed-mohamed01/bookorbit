@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { readSearxng, searchFailing } from './web-search.client';
+import { readSearxng, searchFailing, WebSearchError } from './web-search.client';
 
 describe('readSearxng', () => {
   it('keeps http and https results once each, without fragments', () => {
@@ -30,9 +30,12 @@ describe('readSearxng', () => {
     expect(results[1]).not.toHaveProperty('snippet');
   });
 
-  it('reads an empty or odd body as no results', () => {
-    expect(readSearxng(null)).toEqual({ results: [], failedEngines: 0, engines: 0 });
-    expect(readSearxng({ results: 'x' })).toEqual({ results: [], failedEngines: 0, engines: 0 });
+  it('reads an empty list as no results', () => {
+    expect(readSearxng({ results: [] })).toEqual({ results: [], failedEngines: 0, engines: 0 });
+  });
+
+  it.each([[null], [{}], [{ results: 'x' }], [[]]])('takes %j, which has no list of results, as a failed search', (body) => {
+    expect(() => readSearxng(body)).toThrow(WebSearchError);
   });
 });
 

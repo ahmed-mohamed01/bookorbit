@@ -53,6 +53,14 @@ describe('DiscoverTitlesService', () => {
 
   afterEach(() => vi.useRealTimers());
 
+  it('asks for more search results only while the new engine is on', async () => {
+    client.search.mockResolvedValue([]);
+    await service.matchTitle({ ...seed, audibleId: null }, DOMAIN);
+    expect(client.search.mock.calls[0]).toHaveLength(3);
+    await new DiscoverTitlesService(client, new MemoryDiscoverCache(), () => Promise.resolve(true)).matchTitle({ ...seed, audibleId: null }, DOMAIN);
+    expect(client.search).toHaveBeenLastCalledWith(seed.title, seed.authors[0], DOMAIN, undefined, 20);
+  });
+
   it('uses the stored Audible ID when it resolves to the same work', async () => {
     client.products.mockResolvedValueOnce([book]);
     expect(await service.matchSeed(seed, DOMAIN)).toBe(book);

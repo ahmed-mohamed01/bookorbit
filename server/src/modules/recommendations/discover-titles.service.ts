@@ -1,7 +1,13 @@
 import { normalizeAudibleDomain } from '../../common/utils/metadata-provider-hosts.utils';
 
 import type { DiscoverCache, DiscoverCacheKind } from './discover-cache';
-import { AUDIBLE_PRODUCTS_BATCH_SIZE, DISCOVER_CACHE_VERSION, FIRST_SERIES_INDEX, READER_TITLE_DOMAINS } from './discover.constants';
+import {
+  AUDIBLE_PRODUCTS_BATCH_SIZE,
+  AUDIBLE_TASTE_SEARCH_LIMIT,
+  DISCOVER_CACHE_VERSION,
+  FIRST_SERIES_INDEX,
+  READER_TITLE_DOMAINS,
+} from './discover.constants';
 import { isOtherEdition } from './pipeline/pick-filter';
 import type { Seed } from './pipeline/seed-selection';
 import { sameWork, seriesToken, stripBracketedParts, workHash, workTitleParts, type WorkRef } from './pipeline/work-identity';
@@ -16,6 +22,7 @@ export class DiscoverTitlesService {
   constructor(
     private readonly client: Pick<AudibleSimilarClient, 'products' | 'search' | 'similar' | 'seriesBooks'>,
     private readonly cache: DiscoverCache,
+    private readonly wideSearch: () => Promise<boolean> = () => Promise.resolve(false),
   ) {}
 
   matchSeed(seed: Seed, domain: string): Promise<DiscoverTitle | null> {
@@ -50,7 +57,10 @@ export class DiscoverTitlesService {
   }
 
   private async searchEditions(work: WorkRef, region: string, accepts: (title: DiscoverTitle) => boolean): Promise<DiscoverTitle[]> {
-    const results = await this.client.search(stripBracketedParts(work.title), work.authors[0] ?? '', region);
+    const [title, author] = [stripBracketedParts(work.title), work.authors[0] ?? ''];
+    const results = (await this.wideSearch())
+      ? await this.client.search(title, author, region, undefined, AUDIBLE_TASTE_SEARCH_LIMIT)
+      : await this.client.search(title, author, region);
     const wanted = workTitleParts(work.title);
     const isExact = ({ title }: DiscoverTitle) => {
       const { full, volume } = workTitleParts(title);

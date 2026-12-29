@@ -7,12 +7,17 @@ import type {
   DiscoverAwardYearsResponse,
   DiscoverBrowseResponse,
   DiscoverBrowseSettings,
+  DiscoverCriticSettings,
   DiscoverHeaderPage,
   DiscoverLatestCardPage,
   DiscoverLatestResponse,
   DiscoverLibraryAwardsResponse,
   DiscoverListsResponse,
   DiscoverOpinionsResponse,
+  DiscoverMyReviewsSettings,
+  DiscoverTaste,
+  DiscoverTasteRanking,
+  DiscoverTastesResponse,
   RecommendationsResponse,
 } from '@bookorbit/types';
 import { Permission } from '@bookorbit/types';
@@ -22,6 +27,8 @@ import { RequirePermission } from '../../common/decorators/require-permission.de
 import type { RequestUser } from '../../common/types/request-user';
 import { LibraryAwardsService } from './awards/library-awards.service';
 import { DiscoverBrowseService } from './browse/discover-browse.service';
+import { CriticPagesService } from './critics/critic-pages.service';
+import { criticSettings, saveCriticSite } from './critics/critic-settings';
 import { RecommendationsService } from './discover.service';
 import { CreateDiscoverDismissalDto } from './dto/create-discover-dismissal.dto';
 import { CreateDiscoverLikeDto } from './dto/create-discover-like.dto';
@@ -29,15 +36,23 @@ import { CreateDiscoverRateSkipDto } from './dto/create-discover-rate-skip.dto';
 import { DiscoverAwardParamDto, DiscoverAwardYearsQueryDto } from './dto/discover-award-years.dto';
 import { DiscoverBrowseQueryDto, DiscoverHeaderQueryDto } from './dto/discover-browse-query.dto';
 import { DiscoverBrowseSettingsDto } from './dto/discover-browse-settings.dto';
+import { DiscoverCriticSiteDto } from './dto/discover-critic-site.dto';
 import { DiscoverDismissalParamDto } from './dto/discover-dismissal-param.dto';
 import { DiscoverFeelRankingDto } from './dto/discover-feel-ranking.dto';
 import { DiscoverLatestCardParamDto, DiscoverLatestPageQueryDto, DiscoverLatestQueryDto, DiscoverSavedQueryDto } from './dto/discover-latest.dto';
 import { DiscoverBookStateParamDto, DiscoverMuteQueryDto, SaveDiscoverBookDto } from './dto/discover-reader-state.dto';
 import { ReaderStateService } from './reader-state/reader-state.service';
+import { DiscoverTasteParamDto } from './dto/discover-taste-param.dto';
+import { DiscoverTasteDto } from './dto/discover-taste.dto';
+import { DiscoverTasteRankingDto } from './dto/discover-taste-ranking.dto';
 import { DiscoverWebListsSettingsDto } from './dto/discover-web-lists.dto';
 import { LatestFeedService } from './latest/latest-feed.service';
+import { MyReviewsSettingsDto } from './my-reviews/my-reviews.dto';
+import { MyReviewsService } from './my-reviews/my-reviews.service';
 import { DiscoverOpinionsQueryDto } from './opinions/dto/discover-opinions-query.dto';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
+import { ReaderTastesService } from './tastes/reader-tastes.service';
+import { TasteSettingsService } from './tastes/taste-settings.service';
 import type { WebListsSettings } from './web/web-lists.settings';
 import { WebListsService, type WebListsStatus } from './web/web-lists.service';
 
@@ -51,11 +66,15 @@ export class RecommendationsController {
     private readonly latestFeed: LatestFeedService,
     private readonly webLists: WebListsService,
     private readonly readerState: ReaderStateService,
+    private readonly criticPages: CriticPagesService,
+    private readonly tasteSettings: TasteSettingsService,
+    private readonly tastes: ReaderTastesService,
+    private readonly myReviews: MyReviewsService,
   ) {}
 
   @Get('opinions')
   opinions(@Query() { summary, ...book }: DiscoverOpinionsQueryDto, @CurrentUser() user: RequestUser): Promise<DiscoverOpinionsResponse> {
-    return this.opinionsService.get(book, user.id, summary === 'skip');
+    return this.opinionsService.get(book, user.id, summary === 'skip', user);
   }
 
   @Get()
@@ -83,6 +102,21 @@ export class RecommendationsController {
     return this.discoverBrowse.saveSettings(user.id, dto);
   }
 
+  @Get('my-reviews')
+  myReviewSettings(@CurrentUser() user: RequestUser): Promise<DiscoverMyReviewsSettings> {
+    return this.myReviews.settings(user.id);
+  }
+
+  @Post('my-reviews/shown')
+  markMyReviewsShown(@CurrentUser() user: RequestUser): Promise<DiscoverMyReviewsSettings> {
+    return this.myReviews.markShown(user.id);
+  }
+
+  @Put('my-reviews')
+  saveMyReviewSettings(@CurrentUser() user: RequestUser, @Body() dto: MyReviewsSettingsDto): Promise<DiscoverMyReviewsSettings> {
+    return this.myReviews.setEnabled(user.id, dto.enabled);
+  }
+
   @Get('feel-ranking')
   @RequirePermission(Permission.ManageAppSettings)
   async feelRanking(): Promise<{ enabled: boolean }> {
@@ -94,6 +128,33 @@ export class RecommendationsController {
   @RequirePermission(Permission.ManageAppSettings)
   async setFeelRanking(@Body() { enabled }: DiscoverFeelRankingDto): Promise<{ enabled: boolean }> {
     return this.discover.setFeelRanking(enabled);
+  }
+
+  @Get('taste-ranking')
+  @RequirePermission(Permission.ManageAppSettings)
+  tasteRanking(): Promise<DiscoverTasteRanking> {
+    return this.tasteSettings.get();
+  }
+
+  /** The matching model may be chosen before this is turned on, but turning it on needs one. */
+  @Put('taste-ranking')
+  @RequirePermission(Permission.ManageAppSettings)
+  setTasteRanking(@Body() dto: DiscoverTasteRankingDto): Promise<DiscoverTasteRanking> {
+    return this.tasteSettings.set(dto);
+  }
+
+  @Get('tastes')
+  readerTastes(@CurrentUser() user: RequestUser): Promise<DiscoverTastesResponse> {
+    return this.tastes.list(user.id);
+  }
+
+  @Put('tastes/:id')
+  setTasteHidden(
+    @CurrentUser() user: RequestUser,
+    @Param() { id }: DiscoverTasteParamDto,
+    @Body() { hidden }: DiscoverTasteDto,
+  ): Promise<DiscoverTaste> {
+    return this.tastes.setHidden(user.id, id, hidden);
   }
 
   @Get('web-lists/settings')
@@ -120,6 +181,19 @@ export class RecommendationsController {
   @HttpCode(HttpStatus.ACCEPTED)
   runWebLists(): Promise<{ started: boolean }> {
     return this.webLists.start();
+  }
+
+  @Get('critic-sites/settings')
+  @RequirePermission(Permission.ManageAppSettings)
+  criticSitesSettings(): Promise<DiscoverCriticSettings> {
+    return criticSettings(this.criticPages, this.webLists);
+  }
+
+  /** Turns one site on or off. Each is off until an admin turns it on: its pages are then searched for and read outside the network. */
+  @Put('critic-sites/settings')
+  @RequirePermission(Permission.ManageAppSettings)
+  saveCriticSitesSettings(@Body() dto: DiscoverCriticSiteDto): Promise<DiscoverCriticSettings> {
+    return saveCriticSite(this.criticPages, this.webLists, dto);
   }
 
   @Get('awards')

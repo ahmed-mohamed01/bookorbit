@@ -45,8 +45,9 @@ export class LatestStateRepository {
   /**
    * Records lists and books not seen before and returns what is known of each card. A card first seen while
    * nothing has been seen yet is a baseline one. A book keeps the time it was first seen: existing keys win.
+   * `seen` dates a book its list had before it could be matched, so it does not count as added.
    */
-  async see(cards: { id: string; entries: string[] }[], now: Date): Promise<Map<string, LatestSeen>> {
+  async see(cards: { id: string; entries: string[]; seen?: Record<string, string> }[], now: Date): Promise<Map<string, LatestSeen>> {
     if (!cards.length) return new Map();
     const table = discoverLatestSeen;
     return this.db.transaction(async (tx) => {
@@ -56,14 +57,14 @@ export class LatestStateRepository {
       const baseline = !known.size && !(await tx.select({ id: table.cardId }).from(table).limit(1)).length;
       const at = now.toISOString();
       const result = new Map<string, LatestSeen>();
-      for (const { id, entries } of cards) {
+      for (const { id, entries, seen } of cards) {
         const row = known.get(id);
         const fresh = entries.filter((key) => !row?.entries[key]);
         if (row && !fresh.length) {
           result.set(id, row);
           continue;
         }
-        const additions = Object.fromEntries(fresh.map((key) => [key, at]));
+        const additions = Object.fromEntries(fresh.map((key) => [key, seen?.[key] && seen[key] < at ? seen[key] : at]));
         const merged = { ...additions, ...row?.entries };
         if (row)
           await tx

@@ -1,8 +1,13 @@
+import { MetadataProviderKey, type MetadataCandidate } from '@bookorbit/types';
+import { from } from 'rxjs';
+import { createHash } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { MatchResult } from '../awards/award-matcher.service';
+import type { MetadataSearchEvent } from '../../metadata-fetch/metadata-fetch.service';
+import { MetadataPreferenceResolver } from '../../metadata-preferences/metadata-preference-resolver';
+import { AwardMatcherService, type MatchResult } from '../awards/award-matcher.service';
 import { MemoryDiscoverCache } from '../discover-cache';
 import { GOODREADS_CACHE_VERSION } from '../discover.constants';
 import { DiscoverWebListsSettingsDto } from '../dto/discover-web-lists.dto';
@@ -10,7 +15,7 @@ import type { StoredList } from '../lists/list-store.repository';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import { workKey } from '../pipeline/work-identity';
 import type { BookAnchorEvidence } from './web-book-anchors';
-import { WebModelError, type Extraction } from './web-list.extractor';
+import { WebListReader, WebModelError, type Extraction } from './web-list.extractor';
 import { canonicalUrl, WebListsService } from './web-lists.service';
 import type { PageOutcome } from './web-page.fetcher';
 import type { WebSearchAnswer } from './web-search.client';
@@ -90,21 +95,37 @@ class Cache extends MemoryDiscoverCache {
 }
 
 function setup(
-  options: { pages?: Record<string, PageOutcome>; search?: () => Promise<WebSearchAnswer>; extract?: (text: string) => Promise<Extraction> } = {},
+  options: {
+    pages?: Record<string, PageOutcome>;
+    search?: () => Promise<WebSearchAnswer>;
+    extract?: (text: string) => Promise<Extraction>;
+    candidateSearch?: (input: { title: string }) => MetadataSearchEvent[];
+  } = {},
 ) {
   const cache = new Cache();
   const saved: StoredList[] = [];
   const lists = {
     coveredGuardianLists: vi.fn(() => Promise.resolve(new Set<string>())),
     pruneWebLists: vi.fn(() => Promise.resolve()),
-    saveWebList: vi.fn((list: StoredList) => {
+    saveWebList: vi.fn<(list: StoredList, nextCheck: Date) => Promise<void>>((list) => {
       const index = saved.findIndex(({ listId }) => listId === list.listId);
       if (index === -1) saved.push(list);
       else saved[index] = list;
       return Promise.resolve();
     }),
-    saved: vi.fn((ids: string[]) => Promise.resolve(saved.filter(({ listId }) => ids.includes(listId)))),
-    webLists: vi.fn(() => Promise.resolve(saved)),
+    savedWebListForRead: vi.fn((id: string) => Promise.resolve(saved.find(({ listId }) => id === listId))),
+    webLists: vi.fn(() => Promise.resolve(saved.filter(({ books }) => books.length >= 4))),
+    dueWebBooks: vi.fn((now: Date) =>
+      Promise.resolve(
+        saved.filter(({ webArticle }) => webArticle?.entries.some((entry) => 'retryAt' in entry && entry.retryAt <= now.toISOString())),
+      ),
+    ),
+    saveWebRetry: vi.fn((previous: StoredList, update: Pick<StoredList, 'books' | 'details' | 'webArticle'>) => {
+      Object.assign(previous, update);
+      return Promise.resolve(true);
+    }),
+    legacyWebLists: vi.fn<() => Promise<StoredList[]>>(() => Promise.resolve([])),
+    deferLegacyWebList: vi.fn(() => Promise.resolve()),
   };
   const search = {
     search: vi.fn<(baseUrl: string, query: string) => Promise<WebSearchAnswer>>(
@@ -156,22 +177,37 @@ function setup(
             }
           : { isList: false, books: [{ title: 'The Salt King', author: 'Natasha Pulley', series: '' }] },
       ));
-  const reader = { extract: vi.fn((text: string) => extract(text)), hasCloud: vi.fn(() => Promise.resolve(false)) };
+  const reader = new WebListReader({} as never, {} as never);
+  vi.spyOn(reader, 'extract').mockImplementation(extract);
+  vi.spyOn(reader, 'hasCloud').mockResolvedValue(false);
   const matcher = {
-    firstInSeries: vi.fn((series: string) => Promise.resolve(series === 'The Runelords' ? 'The Sum of All Men' : null)),
+    firstInSeries: vi.fn((series: string): Promise<MatchResult> =>
+      Promise.resolve(
+        series === 'The Runelords'
+          ? matched(item('The Sum of All Men', REAL.get('the sum of all men')))
+          : { item: item(series), matched: false, failed: false },
+      ),
+    ),
     matchTitle: vi.fn((book: { title: string }): Promise<MatchResult> => {
       const known = REAL.get(book.title.toLowerCase());
       return Promise.resolve(known ? matched(item(book.title, known)) : { item: item(book.title), matched: false, failed: false });
     }),
   };
   const reddit = { status: vi.fn(() => Promise.resolve({ enabled: true, month: '2026-12', reads: 1000, cap: 1000, stopped: 'cap' as const })) };
+  const matchProviders = options.candidateSearch;
+  const realMatcher =
+    matchProviders &&
+    new AwardMatcherService(
+      { search: (input) => from(matchProviders(input)) },
+      { getGlobal: () => Promise.resolve(new MetadataPreferenceResolver().getDefaultPreferences()) },
+    );
   const service = new WebListsService(
     cache as never,
     lists as never,
     search,
     pages,
     reader,
-    matcher,
+    realMatcher ?? (matcher as never),
     {
       nodeEnv: 'development',
     } as never,
@@ -198,17 +234,21 @@ function listPage(title: string, entries: string[][], intro = '', url = 'https:/
     extract: () => Promise.resolve({ isList: true, books }),
   });
   result.cache.summaries = [];
-  result.matcher.matchTitle.mockImplementation((book: { title: string }) => Promise.resolve(matched(item(book.title))));
+  result.matcher.matchTitle.mockImplementation((book: { title: string; authors?: string[] }) =>
+    Promise.resolve(matched(item(book.title, { authors: book.authors }))),
+  );
   return result;
 }
 
 describe('WebListsService', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
     for (const level of ['log', 'warn'] as const) vi.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it('is off until an admin turns it on with both servers', async () => {
@@ -285,9 +325,11 @@ describe('WebListsService', () => {
     await service.saveSettings(SETTINGS);
     await service.runNow(NOW);
     pages.page.mockClear();
-    await service.runNow(new Date(NOW.getTime() + 2 * 86_400_000));
+    vi.setSystemTime(NOW.getTime() + 2 * 86_400_000);
+    await service.runNow();
     expect(pages.page).not.toHaveBeenCalled();
-    await service.runNow(new Date(NOW.getTime() + 31 * 86_400_000));
+    vi.setSystemTime(NOW.getTime() + 31 * 86_400_000);
+    await service.runNow();
     expect(pages.page.mock.calls.map(([url]) => url)).toEqual(['https://reviews.example/best-fantasy', 'https://news.example/one-review']);
   });
 
@@ -369,7 +411,7 @@ describe('WebListsService', () => {
       failedEngines: 0,
       engines: 2,
     });
-    reader.extract.mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'));
+    vi.mocked(reader.extract).mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'));
     await service.saveSettings(SETTINGS);
     const report = (await service.runNow(NOW))!;
     expect(report.pages.map(({ outcome, reason }) => [outcome, reason])).toEqual([
@@ -380,9 +422,11 @@ describe('WebListsService', () => {
     expect(saved.map(({ url }) => url)).toEqual([secondUrl]);
 
     pages.page.mockClear();
-    await service.runNow(new Date(NOW.getTime() + 12 * 3_600_000));
+    vi.setSystemTime(NOW.getTime() + 86_400_000);
+    expect(await service.runNow()).not.toBeNull();
     expect(pages.page).not.toHaveBeenCalled();
-    await service.runNow(new Date(NOW.getTime() + 2 * 86_400_000));
+    vi.setSystemTime(NOW.getTime() + 86_400_000 + 1);
+    await service.runNow();
     expect(pages.page.mock.calls.map(([url]) => url)).toEqual(['https://reviews.example/best-fantasy']);
   });
 
@@ -407,7 +451,8 @@ describe('WebListsService', () => {
     const memory = remember.mock.calls.find(([, domain]) => domain === 'page')?.[2];
     expect([...(memory?.values() ?? [])]).toEqual(Array(2).fill({ at: NOW.toISOString(), status: 'failed', reason: 'unreadable page' }));
     pages.page.mockClear();
-    await service.runNow(new Date(NOW.getTime() + 2 * 86_400_000));
+    vi.setSystemTime(NOW.getTime() + 2 * 86_400_000);
+    expect(await service.runNow()).not.toBeNull();
     expect(pages.page).not.toHaveBeenCalled();
   });
 
@@ -418,8 +463,8 @@ describe('WebListsService', () => {
       failedEngines: 0,
       engines: 2,
     });
-    reader.extract.mockRejectedValueOnce(new WebModelError('model answered with no JSON'));
-    reader.extract.mockRejectedValueOnce(new DOMException('Aborted', 'AbortError'));
+    vi.mocked(reader.extract).mockRejectedValueOnce(new WebModelError('model answered with no JSON'));
+    vi.mocked(reader.extract).mockRejectedValueOnce(new DOMException('Aborted', 'AbortError'));
     await service.saveSettings(SETTINGS);
     const report = (await service.runNow(NOW))!;
     expect(report.stopped).toBe('model');
@@ -438,19 +483,14 @@ describe('WebListsService', () => {
     await service.saveSettings({ modelUrl: SETTINGS.modelUrl, localJobs: ['reviews'] });
     expect(await service.start()).toEqual({ started: false });
     expect(search.search).not.toHaveBeenCalled();
-    reader.hasCloud.mockResolvedValue(true);
+    vi.mocked(reader.hasCloud).mockResolvedValue(true);
     await service.runNow(NOW);
     expect(saved).toHaveLength(1);
   });
 
   it.each([null, '0.5'])('drops a later volume when the proposed first book has index %s', async (seriesIndex) => {
     const { service, saved, matcher } = setup();
-    const matchTitle = matcher.matchTitle.getMockImplementation()!;
-    matcher.matchTitle.mockImplementation((book) =>
-      book.title === 'The Sum of All Men'
-        ? Promise.resolve(matched(item(book.title, { seriesName: 'The Runelords', seriesIndex })))
-        : matchTitle(book),
-    );
+    matcher.firstInSeries.mockResolvedValue(matched(item('The Sum of All Men', { seriesName: 'The Runelords', seriesIndex })));
     await service.saveSettings(SETTINGS);
     const report = (await service.runNow(NOW))!;
     expect(saved[0].books.map(({ title }) => title)).not.toContain('Sons of the Oak');
@@ -477,32 +517,31 @@ describe('WebListsService', () => {
     const title = 'Sons of the Oak';
     const series = 'The Runelords';
     const { service, saved, matcher } = listPage('Reading list', [[title, 'David Farland'], ...FANTASY_ENTRIES]);
-    matcher.firstInSeries.mockResolvedValue(null);
-    matcher.matchTitle.mockResolvedValueOnce(matched(item(title, { seriesName: series, seriesIndex: '5' })));
+    matcher.firstInSeries.mockResolvedValue({ item: item('unknown'), matched: false, failed: false });
+    matcher.matchTitle.mockResolvedValueOnce(matched(item(title, { seriesName: series, seriesIndex: '5', authors: ['David Farland'] })));
 
     await service.saveSettings(SETTINGS);
     const report = (await service.runNow(NOW))!;
 
-    expect(matcher.firstInSeries).toHaveBeenCalledExactlyOnceWith(series, ['David Farland']);
-    expect(saved[0].books.map((book) => book.title)).not.toContain(title);
-    expect(report.pages[0].dropped).toEqual([{ title, reason: 'not_first' }]);
+    expect(matcher.firstInSeries).toHaveBeenCalledExactlyOnceWith(series, ['David Farland'], { entryTitle: undefined });
+    expect(saved[0].books.map((book) => book.title)).toContain(title);
+    expect(report.pages[0].dropped).toEqual([]);
   });
 
   it.each([null, '1', '4'])('checks a series-name match with index %s when volume one was not found', async (seriesIndex) => {
     const title = 'Dungeon Crawler Carl';
     const { service, saved, matcher } = listPage('Reading list', [[title, 'Matt Dinniman', title], ...FANTASY_ENTRIES]);
-    matcher.firstInSeries.mockResolvedValue(null);
-    matcher.matchTitle.mockResolvedValueOnce(matched(item(title, { seriesName: title, seriesIndex })));
+    matcher.firstInSeries.mockResolvedValue({ item: item('unknown'), matched: false, failed: false });
+    matcher.matchTitle.mockResolvedValueOnce(matched(item(title, { seriesName: title, seriesIndex, authors: ['Matt Dinniman'] })));
 
     await service.saveSettings(SETTINGS);
     const report = (await service.runNow(NOW))!;
 
-    expect(matcher.firstInSeries).toHaveBeenCalledExactlyOnceWith(title, ['Matt Dinniman']);
+    expect(matcher.firstInSeries).toHaveBeenCalledExactlyOnceWith(title, ['Matt Dinniman'], { entryTitle: title });
     expect(matcher.matchTitle.mock.calls[0][0].title).toBe(title);
     expect(matcher.firstInSeries).toHaveBeenCalledBefore(matcher.matchTitle);
-    const accepted = seriesIndex !== '4';
-    expect(saved[0].books.map((book) => book.title)).toEqual([...(accepted ? [title] : []), ...FANTASY_ENTRIES.map(([name]) => name)]);
-    expect(report.pages[0].dropped).toEqual(accepted ? [] : [{ title, reason: 'not_first' }]);
+    expect(saved[0].books.map((book) => book.title)).toEqual([title, ...FANTASY_ENTRIES.map(([name]) => name)]);
+    expect(report.pages[0].dropped).toEqual([]);
   });
 
   it('looks up the bare title and uses the series from a Goodreads-style suffix', async () => {
@@ -520,7 +559,7 @@ describe('WebListsService', () => {
     await service.saveSettings(SETTINGS);
     await service.runNow(NOW);
     expect(matcher.matchTitle.mock.calls[0][0].title).toBe('The Salt King');
-    expect(matcher.firstInSeries).toHaveBeenCalledWith('Salt', []);
+    expect(matcher.firstInSeries).toHaveBeenCalledWith('Salt', [], { entryTitle: undefined });
   });
 
   it('cases a title printed in capitals and keeps a match a slow provider did not finish', async () => {
@@ -548,15 +587,18 @@ describe('WebListsService', () => {
     expect(saved[0].title).toBe('reviews.example: Best fantasy');
   });
 
-  it('tries a page again tomorrow when the lookups failed, rather than calling it no list', async () => {
-    const { service, matcher, pages } = setup();
+  it('retries failed book lookups before rereading the page the next day', async () => {
+    const { service, matcher, pages, lists } = setup();
     matcher.matchTitle.mockResolvedValue({ item: item('x'), matched: false, failed: true });
     await service.saveSettings(SETTINGS);
     const report = (await service.runNow(NOW))!;
     expect(report.pages[0]).toMatchObject({ outcome: 'too_few', reason: 'lookups failed' });
     pages.page.mockClear();
-    await service.runNow(new Date(NOW.getTime() + 2 * 86_400_000));
+    vi.setSystemTime(NOW.getTime() + 86_400_000 + 1);
+    await service.runNow();
     expect(pages.page.mock.calls.map(([url]) => url)).toContain('https://reviews.example/best-fantasy');
+    expect(lists.saveWebRetry).toHaveBeenCalledOnce();
+    expect(lists.saveWebRetry).toHaveBeenCalledBefore(pages.page);
   });
 
   it.each([true, false])('handles sixteen failed lookups with an existing twenty-book list: %s', async (hasSavedList) => {
@@ -574,26 +616,22 @@ describe('WebListsService', () => {
       Promise.resolve(available.has(title) ? matched(item(title)) : { item: item(title), matched: false, failed: true }),
     );
 
-    const report = (await service.runNow(new Date(NOW.getTime() + 31 * 86_400_000)))!;
+    vi.setSystemTime(NOW.getTime() + 31 * 86_400_000);
+    const report = (await service.runNow())!;
     expect(saved[0].books).toHaveLength(hasSavedList ? 20 : 4);
-    expect(lists.saveWebList).toHaveBeenCalledTimes(hasSavedList ? 0 : 1);
-    expect(report.pages[0].outcome).toBe(hasSavedList ? 'failed' : 'listed');
+    expect(lists.saveWebList).toHaveBeenCalledExactlyOnceWith(saved[0], new Date('2027-02-25T12:00:00.000Z'));
+    expect(report.pages[0].outcome).toBe('listed');
     const memory = remember.mock.calls.filter(([, domain]) => domain === 'page').at(-1)?.[2];
-    expect([...(memory?.values() ?? [])]).toMatchObject([{ status: hasSavedList ? 'failed' : 'listed' }]);
+    expect([...(memory?.values() ?? [])]).toMatchObject([{ status: 'listed' }]);
   });
 
   it.each(['series lookup', 'first-book lookup'])('counts a failed %s toward a partial refresh', async (failure) => {
     const { service, matcher } = setup();
     const series = 'The Runelords';
     if (failure === 'series lookup') matcher.firstInSeries.mockRejectedValueOnce(new Error('Provider unavailable'));
-    else {
-      const lookup = matcher.matchTitle.getMockImplementation()!;
-      matcher.matchTitle.mockImplementation((book) =>
-        book.title === 'The Sum of All Men' ? Promise.resolve({ item: item(book.title), matched: false, failed: true }) : lookup(book),
-      );
-    }
+    else matcher.firstInSeries.mockResolvedValueOnce({ item: item('The Sum of All Men'), matched: false, failed: true });
 
-    const result = await service.resolve([{ title: 'The Runelords Book Two', author: 'David Farland', series }]);
+    const result = await service.resolveArticle([{ title: 'The Runelords Book Two', author: 'David Farland', series }]);
     expect(result).toMatchObject({ books: [], failures: 1 });
   });
 
@@ -602,10 +640,7 @@ describe('WebListsService', () => {
     ['Red Rising: Golden Son', 'Pierce Brown', 'Red Rising'],
   ])('drops %s when the provider only matches the main title', async (title, author, providerTitle) => {
     const { service, saved, matcher } = listPage('Reading list', [[title, author], ...FANTASY_ENTRIES]);
-    matcher.matchTitle.mockResolvedValueOnce({
-      ...matched(item(title, { authors: [author] })),
-      candidate: { title: providerTitle, authors: [author.split(',')[0]], exact: false },
-    });
+    matcher.matchTitle.mockResolvedValueOnce({ item: item(providerTitle), matched: false, failed: false });
     await service.saveSettings(SETTINGS);
     const report = (await service.runNow(NOW))!;
     expect(saved[0].books.map((book) => book.title)).toEqual(FANTASY_ENTRIES.map(([name]) => name));
@@ -675,14 +710,415 @@ describe('WebListsService', () => {
     expect((await service.status()).last).toBeNull();
   });
 
-  it('does not save a page whose books mostly do not exist', async () => {
-    const { service, saved, matcher } = setup();
+  it('keeps unknown entries for retry while hiding a page below the matched minimum', async () => {
+    const { service, saved, matcher, lists } = setup();
     matcher.matchTitle.mockResolvedValue({ item: item('x'), matched: false, failed: false });
     await service.saveSettings(SETTINGS);
     const report = (await service.runNow(NOW))!;
     expect(report.pages[0].outcome).toBe('too_few');
+    expect(saved[0].books.map(({ title }) => title)).toEqual(['The Sum of All Men']);
+    expect(saved[0].details).toHaveLength(1);
+    expect(saved[0].webArticle?.entries).toHaveLength(6);
+    expect(lists.saveWebList.mock.calls[0][1]).toEqual(new Date('2027-01-25T12:00:00.000Z'));
+    expect(await service.shownLists(NOW)).toEqual([]);
+  });
+
+  it.each([
+    { visible: false, days: 1, outcome: 'too_few', status: 'failed' },
+    { visible: true, days: 30, outcome: 'listed', status: 'listed' },
+  ])('rechecks a fully read $outcome page after $days days when a lookup fails', async ({ visible, days, outcome, status }) => {
+    const url = 'https://reviews.example/list';
+    const entries = visible ? [...FANTASY_ENTRIES, ['Harbor Road', 'Test Author']] : FANTASY_ENTRIES;
+    const { service, matcher, lists, cache, saved } = listPage('Books of 2026', entries);
+    matcher.matchTitle.mockResolvedValueOnce({ item: item('unavailable'), matched: false, failed: true });
+    await service.saveSettings(SETTINGS);
+    const report = await service.runNow(NOW);
+    expect(report?.pages[0].outcome).toBe(outcome);
+    expect(saved[0].webArticle?.count).toBe(entries.length);
+    expect(lists.saveWebList.mock.calls[0][1]).toEqual(new Date(NOW.getTime() + days * 86_400_000));
+    const key = createHash('sha256').update(url).digest('hex').slice(0, 24);
+    expect(await cache.get('web-lists', 'page', key)).toMatchObject({ status });
+  });
+
+  it('keeps the saved list and schedules a reread in one day when a lookup fails', async () => {
+    const { service, matcher, lists, cache } = listPage('Books of 2026', FANTASY_ENTRIES);
+    const legacy: StoredList = {
+      listId: 'web:legacy',
+      source: 'web',
+      title: 'Older books',
+      url: 'https://reviews.example/list',
+      lane: null,
+      year: null,
+      publishedAt: null,
+      refreshedAt: new Date('2026-11-25T12:00:00.000Z'),
+      books: ['Old Book One', 'Old Book Two', 'Old Book Three', 'Old Book Four'].map((title) => item(title)),
+      details: [],
+      webArticle: null,
+    };
+    lists.legacyWebLists.mockResolvedValueOnce([legacy]);
+    matcher.matchTitle.mockResolvedValueOnce({ item: item('unavailable'), matched: false, failed: true });
+    await service.saveSettings(SETTINGS);
+
+    const report = await service.runNow(NOW);
+    expect(report?.pages[0]).toMatchObject({ outcome: 'listed', kept: 7, listId: legacy.listId });
+    expect(lists.saveWebList.mock.calls[0][0].books.map(({ title }) => title)).toEqual(
+      expect.arrayContaining(legacy.books.map(({ title }) => title)),
+    );
+    expect(lists.saveWebList.mock.calls[0][0].webArticle?.unfinished).toBe(1);
+    expect(lists.saveWebList.mock.calls[0][1]).toEqual(new Date('2026-12-27T12:00:00.000Z'));
+    const key = createHash('sha256').update(legacy.url).digest('hex').slice(0, 24);
+    expect(await cache.get('web-lists', 'page', key)).toMatchObject({ status: 'failed' });
+  });
+
+  it('keeps all 54 entries, promotes due ones in article order, and keeps the list date', async () => {
+    const titles = Array.from({ length: 54 }, (_, index) => `Series Pick ${index + 1}`);
+    const { service, saved, matcher, search, lists, pages } = listPage(
+      'Books of 2026',
+      titles.map((title) => [title, 'Test Author']),
+    );
+    let available = false;
+    matcher.matchTitle.mockImplementation(({ title }) =>
+      Promise.resolve(title === titles[2] && !available ? { item: item(title), matched: false, failed: true } : matched(item(title))),
+    );
+    await service.saveSettings(SETTINGS);
+    await service.runNow(NOW);
+    expect(saved[0].books.map(({ title }) => title)).toEqual(titles.slice(0, 40).filter((_, index) => index !== 2));
+    expect(saved[0].details).toHaveLength(39);
+    expect(saved[0].webArticle?.count).toBe(54);
+    expect(saved[0].webArticle?.entries[2]).toMatchObject({ title: titles[2], retryAt: '2026-12-27T12:00:00.000Z', misses: 0 });
+    expect(saved[0].webArticle?.entries[40]).toMatchObject({ title: titles[40], retryAt: '2026-12-27T12:00:00.000Z', misses: 0 });
+
+    available = true;
+    search.search.mockClear();
+    pages.page.mockClear();
+    await service.runNow(new Date('2026-12-27T12:00:00.001Z'));
+    expect(lists.saveWebRetry).toHaveBeenCalledBefore(search.search);
+    expect(pages.page).not.toHaveBeenCalled();
+    expect(saved[0].books.map(({ title }) => title)).toEqual(titles);
+    expect(saved[0].webArticle?.entries.every((entry) => 'key' in entry && !('retryAt' in entry))).toBe(true);
+    expect(saved[0].refreshedAt).toEqual(NOW);
+  });
+
+  it('stores a null count from an article truncated at 80,000 characters', async () => {
+    const url = 'https://reviews.example/list';
+    const headings = FANTASY_ENTRIES.map(([title, author], index) => `<p>${index + 1}. ${title} by ${author}</p>`).join('');
+    const { service, saved, pages, lists, cache } = listPage('Books of 2026', FANTASY_ENTRIES);
+    pages.page.mockResolvedValueOnce({ kind: 'page', url, html: `<article>${headings}<p>${'x'.repeat(81_000)}</p></article>` });
+    await service.saveSettings(SETTINGS);
+    await service.runNow(NOW);
+    expect(saved[0].books).toHaveLength(4);
+    expect(saved[0].webArticle).toMatchObject({ count: null });
+    expect(lists.saveWebList.mock.calls[0][1]).toEqual(new Date('2027-01-25T12:00:00.000Z'));
+    const pageKey = createHash('sha256').update(url).digest('hex').slice(0, 24);
+    expect(await cache.get('web-lists', 'page', pageKey)).toMatchObject({ status: 'listed' });
+  });
+
+  it('limits the retries for due entries across a run to forty', async () => {
+    const { service, lists, matcher } = listPage('Books of 2026', FANTASY_ENTRIES);
+    const entries = Array.from({ length: 51 }, (_, index) => ({
+      title: `Unmatched ${index}`,
+      author: '',
+      series: null,
+      retryAt: index === 50 ? '2026-12-25T12:00:00.000Z' : NOW.toISOString(),
+      misses: 0,
+    }));
+    lists.dueWebBooks.mockResolvedValueOnce([
+      {
+        listId: 'web:due',
+        source: 'web',
+        title: 'Due',
+        url: 'https://other.example/list',
+        lane: null,
+        year: null,
+        publishedAt: null,
+        refreshedAt: NOW,
+        books: [],
+        details: [],
+        webArticle: { entries, count: 51 },
+      },
+    ]);
+    await service.saveSettings(SETTINGS);
+    const report = await service.runNow(NOW);
+    expect(report?.retries).toEqual({ lists: 1, attempted: 40, matched: 40, failed: 0, conflicts: 0 });
+    expect(Logger.prototype.log).toHaveBeenCalledWith(expect.stringContaining('[discover.web_lists_retry] [start] limit=40'));
+    expect(Logger.prototype.log).toHaveBeenCalledWith(expect.stringMatching(/\[discover.web_lists_retry\] \[end\].*attempted=40 matched=40/));
+    expect(lists.saveWebRetry.mock.calls[0][1].books).toHaveLength(40);
+    expect(lists.saveWebRetry.mock.calls[0][1].books.at(-1)?.title).toBe('Unmatched 50');
+    expect(lists.saveWebRetry.mock.calls[0][1].webArticle?.entries.filter((entry) => 'retryAt' in entry)).toHaveLength(11);
+    expect(matcher.matchTitle).toHaveBeenCalledTimes(44);
+  });
+
+  it('rereads existing lists before search and keeps their id and lane even after a redirect', async () => {
+    const { service, lists, pages, search, saved, cache } = setup();
+    const legacy: StoredList = {
+      listId: 'web:legacy',
+      source: 'web',
+      title: 'Legacy fantasy',
+      url: 'https://older.example/list',
+      lane: 'science_fiction',
+      year: null,
+      publishedAt: null,
+      refreshedAt: new Date('2026-12-11'),
+      books: [],
+      details: [],
+      webArticle: null,
+    };
+    saved.push(legacy);
+    const cachedRefusal = { ...legacy, listId: 'web:wait', url: 'https://wait.example/list', title: 'Recently refused' };
+    const pageKey = (url: string) => createHash('sha256').update(url).digest('hex').slice(0, 24);
+    await cache.set('web-lists', 'page', pageKey(legacy.url), { at: NOW.toISOString(), status: 'failed', reason: 'unreadable page' });
+    await cache.set('web-lists', 'page', pageKey(cachedRefusal.url), { at: NOW.toISOString(), status: 'refused' });
+    lists.legacyWebLists.mockResolvedValueOnce([
+      legacy,
+      { ...legacy, listId: 'web:refused', url: 'https://refuses.example/list', title: 'Refused list' },
+      cachedRefusal,
+    ]);
+    pages.page.mockResolvedValueOnce({ kind: 'page', url: 'https://reviews.example/best-fantasy', html: LIST_PAGE });
+    await service.saveSettings(SETTINGS);
+    const answer = await service.runNow(NOW);
+    expect(pages.page).toHaveBeenCalledBefore(search.search);
+    expect(answer?.pages.slice(0, 3)).toMatchObject([
+      { reread: 'Legacy fantasy', outcome: 'listed', listId: 'web:legacy' },
+      { reread: 'Refused list', outcome: 'refused' },
+      { reread: 'Recently refused', outcome: 'skipped' },
+    ]);
+    expect(pages.page).not.toHaveBeenCalledWith(cachedRefusal.url);
+    expect(answer?.pages[0]).not.toHaveProperty('query');
+    expect(answer?.rereads).toEqual({ due: 3, attempted: 2, listed: 1, skipped: 1, failed: 0 });
+    expect(Logger.prototype.log).toHaveBeenCalledWith(expect.stringContaining('[discover.web_lists_reread] [start] limit=8'));
+    expect(Logger.prototype.log).toHaveBeenCalledWith(expect.stringMatching(/\[discover.web_lists_reread\] \[end\].*attempted=2 listed=1/));
+    expect(saved[0]).toMatchObject({ listId: 'web:legacy', lane: 'science_fiction', webArticle: { count: 6 } });
+    expect(lists.deferLegacyWebList).toHaveBeenCalledWith('web:refused', NOW, new Date('2027-03-26T12:00:00.000Z'));
+  });
+
+  it.each([
+    ['Foundation', 'Isaac Asimov', 'Foundation', '3'],
+    ['Daggerbound', 'T. Kingfisher', 'Swordheart', '2'],
+    ['Radiant Star', 'Ann Leckie', 'Imperial Radch', '4'],
+  ])('keeps %s by its exact author when volume one is unavailable', async (title, author, series, seriesIndex) => {
+    const { service, matcher } = setup();
+    matcher.matchTitle.mockResolvedValueOnce(matched(item(title, { authors: [author], seriesName: series, seriesIndex })));
+    const read = await service.resolveArticle([{ title, author, series: null }], NOW);
+    expect(read.books).toEqual([{ title, authors: [author], seriesName: series, seriesIndex }]);
+  });
+
+  it('does not look up or save a complete article with three verified entries', async () => {
+    const { service, saved, matcher } = listPage('Books of 2026', FANTASY_ENTRIES.slice(0, 3));
+    await service.saveSettings(SETTINGS);
+    const report = await service.runNow(NOW);
+    expect(report?.pages[0]).toMatchObject({ outcome: 'not_list', kept: 3 });
+    expect(matcher.matchTitle).not.toHaveBeenCalled();
+    expect(matcher.firstInSeries).not.toHaveBeenCalled();
     expect(saved).toEqual([]);
   });
+
+  it.each(['text', 'entry'])('rejects three verified entries at the permanent %s cap', async (cap) => {
+    const url = 'https://reviews.example/list';
+    const entries = FANTASY_ENTRIES.slice(0, 3);
+    const { service, pages, reader, lists, matcher } = listPage('Books of 2026', entries);
+    if (cap === 'text') {
+      const lines = entries.map(([title, author]) => `<p>${title} by ${author}</p>`).join('');
+      pages.page.mockResolvedValueOnce({ kind: 'page', url, html: `<article>${lines}<p>${'x'.repeat(81_000)}</p></article>` });
+    } else {
+      const books = entries.map(([title, author]) => ({ title, author, series: '' }));
+      vi.mocked(reader.extract).mockResolvedValueOnce({ isList: true, books: [...books, ...Array(57).fill(books[0])] });
+    }
+    await service.saveSettings(SETTINGS);
+    const report = await service.runNow(NOW);
+    expect(report?.pages[0]).toMatchObject({ outcome: 'not_list', kept: 3 });
+    expect(matcher.matchTitle).not.toHaveBeenCalled();
+    expect(matcher.firstInSeries).not.toHaveBeenCalled();
+    expect(lists.saveWebList).not.toHaveBeenCalled();
+  });
+
+  it('waits 30 days after a part reaches the 60-book cap', async () => {
+    const titles = Array.from({ length: 60 }, (_, index) => [`Recommended Book ${index + 1}`, 'Test Author']);
+    const { service, saved, lists, matcher, cache } = listPage('Books of 2026', titles);
+    matcher.matchTitle.mockImplementation(({ title }) => Promise.resolve(matched(item(title))));
+    await service.saveSettings(SETTINGS);
+    await service.runNow(NOW);
+    expect(saved[0].webArticle?.count).toBeNull();
+    expect(lists.saveWebList.mock.calls[0][1]).toEqual(new Date('2027-01-25T12:00:00.000Z'));
+    const key = createHash('sha256').update(saved[0].url).digest('hex').slice(0, 24);
+    expect(await cache.get('web-lists', 'page', key)).toMatchObject({ status: 'listed' });
+  });
+
+  it('keeps the first part and retries in a day after a failed later part', async () => {
+    const url = 'https://reviews.example/list';
+    const { service, pages, lists, saved, reader } = listPage('Books of 2026', FANTASY_ENTRIES);
+    const books = FANTASY_ENTRIES.map(([title, author]) => ({ title, author, series: '' }));
+    pages.page.mockResolvedValueOnce({
+      kind: 'page',
+      url,
+      html: `<article><p>${books.map(({ title, author }) => `${title} by ${author}`).join(' ')}</p>${'x'.repeat(17_000)}</article>`,
+    });
+    vi.mocked(reader.extract).mockResolvedValueOnce({ isList: true, books }).mockRejectedValueOnce(new WebModelError('bad answer'));
+    await service.saveSettings(SETTINGS);
+    const report = await service.runNow(NOW);
+    expect(report?.pages[0]).toMatchObject({ outcome: 'listed', modelFailure: true });
+    expect(saved[0].webArticle?.count).toBeNull();
+    expect(lists.saveWebList.mock.calls[0][1]).toEqual(new Date('2026-12-27T12:00:00.000Z'));
+  });
+
+  it('keeps the saved work after a definitive provider miss on reread', async () => {
+    const { service, saved, matcher } = listPage('Books of 2026', FANTASY_ENTRIES);
+    await service.saveSettings(SETTINGS);
+    await service.runNow(NOW);
+    const first = saved[0];
+    matcher.matchTitle.mockResolvedValue({ item: item('unknown'), matched: false, failed: false });
+    await service.runNow(new Date('2027-01-26T12:00:00Z'));
+    expect(saved[0].refreshedAt).not.toEqual(first.refreshedAt);
+    expect(saved[0].books).toEqual(first.books);
+    expect(saved[0].details).toEqual(first.details);
+  });
+
+  it('stops after two consecutive model failures in legacy rereads', async () => {
+    const { service, lists, reader, search } = setup();
+    lists.legacyWebLists.mockResolvedValueOnce(
+      [1, 2, 3].map((n) => ({
+        listId: `web:legacy-${n}`,
+        source: 'web',
+        title: `Legacy ${n}`,
+        url: `https://reviews.example/legacy-${n}`,
+        lane: null,
+        publishedAt: null,
+        books: [],
+        details: [],
+        refreshedAt: NOW,
+      })),
+    );
+    vi.mocked(reader.extract)
+      .mockRejectedValueOnce(new WebModelError('bad answer'))
+      .mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'));
+    await service.saveSettings(SETTINGS);
+    const report = await service.runNow(NOW);
+    expect(report?.stopped).toBe('model');
+    expect(report?.pages.map(({ reread, reason }) => [reread, reason])).toEqual([
+      ['Legacy 1', 'model answer'],
+      ['Legacy 2', 'model timeout'],
+    ]);
+    expect(report?.rereads).toEqual({ due: 3, attempted: 2, listed: 0, skipped: 0, failed: 2 });
+    expect(lists.deferLegacyWebList).toHaveBeenCalledTimes(2);
+    expect(Logger.prototype.warn).toHaveBeenCalledWith(expect.stringMatching(/\[discover.web_lists_reread\] \[fail\].*failed=2 errorClass=Error/));
+    expect(search.search).not.toHaveBeenCalled();
+  });
+
+  it('reports and logs a retry that raced with a row update', async () => {
+    const { service, lists, matcher, saved } = listPage('Books of 2026', FANTASY_ENTRIES);
+    await service.saveSettings(SETTINGS);
+    matcher.matchTitle.mockResolvedValueOnce({ item: item('unknown'), matched: false, failed: true });
+    await service.runNow(NOW);
+    lists.saveWebRetry.mockResolvedValueOnce(false);
+    const report = await service.runNow(new Date('2026-12-27T12:00:00.000Z'));
+    expect(report?.retries).toEqual({ lists: 1, attempted: 1, matched: 0, failed: 0, conflicts: 1 });
+    expect(Logger.prototype.warn).toHaveBeenCalledWith(expect.stringContaining(`listId="${saved[0].listId}"`));
+    expect(Logger.prototype.warn).toHaveBeenCalledWith(expect.stringMatching(/\[discover.web_lists_retry\] \[fail\].*errorClass=ConcurrentUpdate/));
+  });
+
+  const providerBook = (
+    title: string,
+    author: string,
+    seriesName?: string,
+    seriesIndex?: string,
+    provider = MetadataProviderKey.AUDIBLE,
+  ): MetadataSearchEvent => ({
+    kind: 'candidate',
+    candidate: { provider, providerId: title, title, authors: [author], seriesName, seriesIndex } satisfies MetadataCandidate,
+  });
+
+  it('tries the provider series after the article series fails, including an authorless citation', async () => {
+    const candidateSearch = vi.fn(({ title }: { title: string }) => {
+      if (title === 'Platform Decay') return [providerBook(title, 'Martha Wells', 'Murderbot Diaries', '8')];
+      if (title === 'Murderbot Diaries') return [providerBook('All Systems Red', 'Martha Wells', title, '1')];
+      return [];
+    });
+    const { service } = setup({ candidateSearch });
+    const result = await service.resolveArticle([{ title: 'Platform Decay', author: '', series: 'Murderbot' }], NOW);
+    expect(candidateSearch.mock.calls.map(([{ title }]) => title)).toEqual(['Platform Decay', 'Murderbot', 'Murderbot', 'Murderbot Diaries']);
+    expect(result.books).toMatchObject([{ title: 'All Systems Red', seriesIndex: '1' }]);
+  });
+
+  it.each(['Other', 'Witchery Saga'])('rejects an authorless title whose series is %s instead of The Witcher', async (series) => {
+    const candidateSearch = vi.fn(({ title }: { title: string }) => {
+      if (title === 'The Last Wish') return [providerBook(title, 'Another Writer', series, '4')];
+      if (title === series) return [providerBook('First Other', 'Another Writer', series, '1')];
+      return [];
+    });
+    const { service } = setup({ candidateSearch });
+    const result = await service.resolveArticle([{ title: 'The Last Wish', author: '', series: 'The Witcher' }], NOW);
+    expect(result.books).toEqual([]);
+    expect(result.entries[0]).toMatchObject({ title: 'The Last Wish', misses: 1 });
+    expect(candidateSearch.mock.calls.map(([{ title }]) => title)).not.toContain(series);
+  });
+
+  it('can match an authorless exact title from a provider without series metadata', async () => {
+    const { service } = setup({ candidateSearch: () => [providerBook('The Last Wish', 'Test Author')] });
+    const result = await service.resolveArticle([{ title: 'The Last Wish', author: '', series: 'The Witcher' }], NOW);
+    expect(result.books).toMatchObject([{ title: 'The Last Wish' }]);
+  });
+
+  it.each([
+    ['Dungeon Crawler Carl', '', 'Matt Dinniman', 'Dungeon Crawler Carl', '1', 'Dungeon Crawler Carl'],
+    ['Dungeon Crawler Carl', 'Matt Diniman', 'Matt Dinniman', 'Dungeon Crawler Carl', '1', 'Dungeon Crawler Carl'],
+    ['Mother of Learning', 'Domagoj Kurmaic', 'Domagoj Kurmaic', 'Mother of Learning: ARC 1', undefined, 'Mother of Learning: ARC 1'],
+    [
+      'He Who Fights with Monsters',
+      'Shirtaloon',
+      'Shirtaloon',
+      'He Who Fights with Monsters: A LitRPG Adventure',
+      '1',
+      'He Who Fights with Monsters: A LitRPG Adventure',
+    ],
+    ['Mother of Learning', 'Domagoj Kurmaic', 'Domagoj Kurmaic', 'Mother of Learning: ARC 2', '2', undefined],
+  ])('uses a supported title fallback for series name %s with credit %s', async (title, author, credit, candidateTitle, index, expected) => {
+    const { service } = setup({ candidateSearch: () => [providerBook(candidateTitle, credit, author ? undefined : title, index)] });
+    const result = await service.resolveArticle([{ title, author, series: title }], NOW);
+    expect(result.books.map((book) => book.title)).toEqual(expected ? [expected] : []);
+  });
+
+  it.each([
+    ['The Inheritance Trilogy', 'Jemisin', 'The Inheritance Trilogy', 'The Inheritance Cycle', 'Eragon', 'Eldest', undefined],
+    ['The Rusted Mind', 'John Doe', 'Murderbot', 'Murderbot', 'All Systems Red', 'Network Effect', undefined],
+    ['Network Effect', 'John Doe', 'Murderbot', 'Murderbot', 'All Systems Red', 'Network Effect', 'All Systems Red'],
+  ])(
+    'requires the full series name and a cited work from that series for %s',
+    async (title, author, series, providerSeries, first, later, expected) => {
+      const { service } = setup({
+        candidateSearch: () => [providerBook(first, 'Test Author', providerSeries, '1'), providerBook(later, 'Test Author', providerSeries, '2')],
+      });
+      const result = await service.resolveArticle([{ title, author, series }], NOW);
+      expect(result.books.map((book) => book.title)).toEqual(expected ? [expected] : []);
+    },
+  );
+
+  it('selects the first-volume title supported by the most distinct providers and excludes collections', async () => {
+    const author = 'Will Wight';
+    const series = 'Cradle';
+    const { service } = setup({
+      candidateSearch: () => [
+        providerBook('Cradle Collection: Books One to Three', author, series, '1'),
+        providerBook('Cradle Box Set', author, series, '1'),
+        providerBook('Cradle Omnibus', author, series, '1'),
+        providerBook('Alternate Title', author, series, '1'),
+        providerBook('Alternate Title', author, series, '1'),
+        providerBook('Alternate Title', author, series, '1'),
+        providerBook('Unsouled', author, series, '1', MetadataProviderKey.HARDCOVER),
+        providerBook('Unsouled', author, series, '1', MetadataProviderKey.KOBO),
+      ],
+    });
+    const result = await service.resolveArticle([{ title: series, author, series }], NOW);
+    expect(result.books).toMatchObject([{ title: 'Unsouled', seriesIndex: '1' }]);
+  });
+
+  it.each(['Cradle Collection', 'Cradle Box Set', 'Cradle Omnibus', 'Books One to Three'])(
+    'rejects %s even when it is the only reported first volume',
+    async (title) => {
+      const series = 'Cradle';
+      const author = 'Will Wight';
+      const { service } = setup({ candidateSearch: () => [providerBook(title, author, series, '1')] });
+      expect((await service.resolveArticle([{ title: series, author, series }], NOW)).books).toEqual([]);
+    },
+  );
 
   it('batches book evidence and uses only a clear book lane in the query and stored list', async () => {
     const { service, search, cache, saved, pages } = setup();
@@ -812,14 +1248,15 @@ describe('WebListsService', () => {
     ['Example Part 2', 'Example', null, null],
   ])('looks for volume one instead of keeping %s', async (title, series, index, firstTitle) => {
     const { service, saved, matcher } = listPage('Reading list', [[title, 'Test Author'], ...FANTASY_ENTRIES]);
-    matcher.matchTitle.mockResolvedValueOnce(matched(item(title, { seriesName: index ? series : null, seriesIndex: index })));
-    matcher.firstInSeries.mockResolvedValue(firstTitle);
-    if (firstTitle) {
-      matcher.matchTitle.mockResolvedValueOnce(matched(item(firstTitle, { seriesName: series, seriesIndex: '1' })));
-    }
+    const providerTitle = firstTitle ? title : `${title}: Unverified Subtitle`;
+    matcher.matchTitle.mockResolvedValueOnce(matched(item(providerTitle, { seriesName: index ? series : null, seriesIndex: index })));
+    matcher.firstInSeries.mockResolvedValue(
+      firstTitle ? matched(item(firstTitle, { seriesName: series, seriesIndex: '1' })) : { item: item(series), matched: false, failed: false },
+    );
+
     await service.saveSettings(SETTINGS);
     const report = (await service.runNow(NOW))!;
-    expect(matcher.firstInSeries).toHaveBeenCalledExactlyOnceWith(series, ['Test Author']);
+    expect(matcher.firstInSeries).toHaveBeenCalledExactlyOnceWith(series, ['Test Author'], { entryTitle: undefined });
     expect(saved[0].books.map((book) => book.title)).toEqual([...(firstTitle ? [firstTitle] : []), ...FANTASY_ENTRIES.map(([name]) => name)]);
     expect(report.pages[0].dropped).toEqual(firstTitle ? [] : [{ title, reason: 'not_first' }]);
   });
@@ -890,6 +1327,274 @@ describe('WebListsService', () => {
     const [first, second] = await Promise.all([service.runNow(NOW), service.runNow(NOW)]);
     expect([first, second].filter(Boolean)).toHaveLength(1);
     expect(search.search).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('WebListsService rereads, refusals and named volumes', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+    for (const level of ['log', 'warn'] as const) vi.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  const url = 'https://reviews.example/list';
+  const keyOf = (address: string) => createHash('sha256').update(address).digest('hex').slice(0, 24);
+  const day = 86_400_000;
+  const after = (days: number) => new Date(NOW.getTime() + days * day);
+  const savedList = (titles: string[], change: Partial<StoredList> = {}): StoredList => ({
+    listId: 'web:legacy',
+    source: 'web',
+    title: 'Older books',
+    url,
+    lane: null,
+    year: null,
+    publishedAt: null,
+    refreshedAt: new Date('2026-11-25T12:00:00.000Z'),
+    books: titles.map((title) => ({ title, authors: ['Old Author'], seriesName: null, seriesIndex: null })),
+    details: titles.map((title) => item(title, { authors: ['Old Author'] })),
+    webArticle: null,
+    ...change,
+  });
+  const extracted = (entries: string[][]) => entries.map(([title, author, series = null]) => ({ title, author, series }));
+  const oldTitles = Array.from({ length: 10 }, (_, index) => `Kept Story ${index + 1}`);
+
+  it('loses no saved book when the first reread with entries is not complete', async () => {
+    const { service } = listPage('Books of 2026', FANTASY_ENTRIES);
+    const saved = savedList(oldTitles);
+    const read = [...extracted(FANTASY_ENTRIES), ...extracted([['Kept Story 2', 'Old Author']])];
+    const resolved = await service.resolveArticle(read, NOW, saved, false);
+    const titles = [...FANTASY_ENTRIES.map(([title]) => title), 'Kept Story 2', ...oldTitles.filter((title) => title !== 'Kept Story 2')];
+    expect(resolved.books.map(({ title }) => title)).toEqual(titles);
+    expect(resolved.details).toHaveLength(titles.length);
+    expect(resolved.entries).toHaveLength(titles.length);
+
+    const again = await service.resolveArticle(
+      extracted(FANTASY_ENTRIES),
+      NOW,
+      { ...saved, ...resolved, webArticle: { count: null, entries: resolved.entries } },
+      false,
+    );
+    expect(again.books.map(({ title }) => title).sort()).toEqual([...titles].sort());
+
+    const replaced = await service.resolveArticle(extracted(FANTASY_ENTRIES), NOW, saved, true);
+    expect(replaced.books.map(({ title }) => title)).toEqual(FANTASY_ENTRIES.map(([title]) => title));
+  });
+
+  it('keeps saved books when the lookups of a reread run out of time', async () => {
+    const { service } = listPage('Books of 2026', FANTASY_ENTRIES);
+    const resolved = await service.resolveArticle(extracted(FANTASY_ENTRIES), NOW, savedList(oldTitles), true, () => true);
+    expect(resolved.books.map(({ title }) => title)).toEqual(oldTitles);
+  });
+
+  function interrupted(saved: StoredList) {
+    const result = listPage('Books of 2026', FANTASY_ENTRIES);
+    const books = FANTASY_ENTRIES.map(([title, author]) => ({ title, author, series: '' }));
+    const html = `<article><p>${books.map(({ title, author }) => `${title} by ${author}`).join(' ')}</p>${'x'.repeat(17_000)}</article>`;
+    result.pages.page.mockResolvedValue({ kind: 'page', url, html });
+    vi.mocked(result.reader.extract).mockImplementation((_text, index) =>
+      index ? Promise.reject(new WebModelError('bad answer')) : Promise.resolve({ isList: true, books }),
+    );
+    result.search.search.mockResolvedValue({ results: [], failedEngines: 0, engines: 2 });
+    result.saved.push(saved);
+    return result;
+  }
+
+  it('marks an interrupted reread as unfinished, tries it daily three times, then waits, and clears the mark when done', async () => {
+    const { service, saved, lists, cache, reader } = interrupted(savedList(oldTitles));
+    await service.saveSettings(SETTINGS);
+    const waits: number[] = [];
+    for (let run = 0; run < 3; run++) {
+      lists.legacyWebLists.mockResolvedValueOnce([saved[0]]);
+      const at = after(run * 2);
+      vi.setSystemTime(at);
+      await service.runNow(at);
+      expect(saved[0].webArticle?.unfinished).toBe(run + 1);
+      expect(saved[0].books).toHaveLength(14);
+      waits.push((lists.saveWebList.mock.calls.at(-1)![1].getTime() - at.getTime()) / day);
+    }
+    expect(waits).toEqual([1, 1, 30]);
+    expect(await cache.get('web-lists', 'page', keyOf(url))).toMatchObject({ status: 'listed' });
+
+    vi.mocked(reader.extract).mockResolvedValue({ isList: true, books: FANTASY_ENTRIES.map(([title, author]) => ({ title, author, series: '' })) });
+    lists.legacyWebLists.mockResolvedValueOnce([saved[0]]);
+    vi.setSystemTime(after(40));
+    await service.runNow(after(40));
+    expect(saved[0].webArticle).not.toHaveProperty('unfinished');
+    expect(saved[0].books.map(({ title }) => title)).toEqual(FANTASY_ENTRIES.map(([title]) => title));
+  });
+
+  const complete = extracted(FANTASY_ENTRIES);
+  const fantasyTitles = FANTASY_ENTRIES.map(([title]) => title);
+
+  /** An interrupted first reread, then one that reads the whole article. */
+  async function reread(second: (context: ReturnType<typeof interrupted>) => void) {
+    const context = interrupted(savedList(oldTitles));
+    const { service, saved, lists, reader } = context;
+    await service.saveSettings(SETTINGS);
+    lists.legacyWebLists.mockResolvedValueOnce([saved[0]]);
+    await service.runNow(NOW);
+    vi.mocked(reader.extract).mockResolvedValue({ isList: true, books: FANTASY_ENTRIES.map(([title, author]) => ({ title, author, series: '' })) });
+    second(context);
+    lists.legacyWebLists.mockResolvedValueOnce([saved[0]]);
+    vi.setSystemTime(after(2));
+    await service.runNow(after(2));
+    return context;
+  }
+
+  it('keeps every saved book and the mark when the lookups of a complete reread fail', async () => {
+    const { saved, lists } = await reread(({ matcher }) =>
+      matcher.matchTitle.mockImplementation(({ title }) => Promise.resolve({ item: item(title), matched: false, failed: true })),
+    );
+    expect(saved[0].books.map(({ title }) => title).sort()).toEqual([...fantasyTitles, ...oldTitles].sort());
+    expect(saved[0].webArticle?.unfinished).toBe(2);
+    expect(lists.saveWebList.mock.calls.at(-1)![1]).toEqual(after(3));
+  });
+
+  it('keeps the saved books when a retry in the same run failed just before the reread, at the three-tries pace', async () => {
+    const { service, saved, lists, reader, matcher } = interrupted(savedList(oldTitles));
+    matcher.matchTitle.mockImplementation(({ title }) => Promise.resolve({ item: item(title), matched: false, failed: true }));
+    await service.saveSettings(SETTINGS);
+    lists.legacyWebLists.mockResolvedValueOnce([saved[0]]);
+    await service.runNow(NOW);
+    vi.mocked(reader.extract).mockResolvedValue({ isList: true, books: FANTASY_ENTRIES.map(([title, author]) => ({ title, author, series: '' })) });
+
+    const waits: number[] = [];
+    for (const days of [2, 4, 35]) {
+      lists.legacyWebLists.mockResolvedValueOnce([saved[0]]);
+      vi.setSystemTime(after(days));
+      const report = await service.runNow(after(days));
+      expect(report?.retries?.failed).toBe(FANTASY_ENTRIES.length);
+      expect(saved[0].books.map(({ title }) => title)).toEqual(oldTitles);
+      waits.push((lists.saveWebList.mock.calls.at(-1)![1].getTime() - after(days).getTime()) / day);
+    }
+    expect(waits).toEqual([1, 30, 30]);
+    expect(saved[0].webArticle?.unfinished).toBe(4);
+
+    matcher.matchTitle.mockImplementation(({ title }) => Promise.resolve(matched(item(title))));
+    lists.legacyWebLists.mockResolvedValueOnce([saved[0]]);
+    vi.setSystemTime(after(70));
+    await service.runNow(after(70));
+    expect(saved[0].books.map(({ title }) => title)).toEqual(fantasyTitles);
+    expect(saved[0].webArticle).not.toHaveProperty('unfinished');
+  });
+
+  it('replaces the list and clears the mark after a complete reread with every lookup made', async () => {
+    const { saved } = await reread(() => undefined);
+    expect(saved[0].books.map(({ title }) => title)).toEqual(fantasyTitles);
+    expect(saved[0].webArticle).not.toHaveProperty('unfinished');
+  });
+
+  it.each([
+    ['no time is left', complete, () => true],
+    ['there are over 40 lookups', extracted(Array.from({ length: 45 }, (_, index) => [`Fresh Pick ${index + 1}`, 'Test Author'])), () => false],
+  ])('keeps every saved book of an unfinished list when %s', async (_case, books, overBudget) => {
+    const { service } = listPage('Books of 2026', FANTASY_ENTRIES);
+    const first = await service.resolveArticle(complete, NOW, savedList(oldTitles), false);
+    const unfinished = savedList([], {
+      books: first.books,
+      details: first.details,
+      webArticle: { count: null, entries: first.entries, unfinished: 1 },
+    });
+    const again = await service.resolveArticle(books, NOW, unfinished, true, overBudget);
+    expect(again.clean).toBe(false);
+    expect(again.books.map(({ title }) => title)).toEqual(expect.arrayContaining(first.books.map(({ title }) => title)));
+    expect(new Set(again.books.map(({ title }) => title)).size).toBe(again.books.length);
+    const keys = again.entries.flatMap((entry) => ('key' in entry ? [entry.key] : []));
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('keeps the matched books of a list read complete before when lookups fail on a reread', async () => {
+    const { service, matcher } = listPage('Books of 2026', FANTASY_ENTRIES);
+    const first = await service.resolveArticle(complete, NOW);
+    const before = savedList([], { books: first.books, details: first.details, webArticle: { count: 4, entries: first.entries } });
+    matcher.matchTitle.mockImplementation(({ title }) => Promise.resolve({ item: item(title), matched: false, failed: true }));
+    const again = await service.resolveArticle(extracted([['Renamed Entry', 'Test Author']]), NOW, before);
+    expect(again.books.map(({ title }) => title)).toEqual(fantasyTitles);
+  });
+
+  it('counts a failed reread of an unfinished list as a try', async () => {
+    const list = savedList(oldTitles, { webArticle: { count: null, entries: [], unfinished: 2 } });
+    const { service, lists, pages, search } = setup();
+    search.search.mockResolvedValue({ results: [], failedEngines: 0, engines: 2 });
+    pages.page.mockResolvedValue({ kind: 'failed', reason: 'timeout' });
+    lists.legacyWebLists.mockResolvedValueOnce([list]);
+    await service.saveSettings(SETTINGS);
+    await service.runNow(NOW);
+    expect(lists.deferLegacyWebList).toHaveBeenCalledExactlyOnceWith(list.listId, NOW, after(30), true);
+  });
+
+  it.each([
+    ['a server error', { kind: 'refused', reason: 'robots', unread: true, status: 503 }],
+    ['a timeout', { kind: 'refused', reason: 'robots', unread: true }],
+  ] as const)('tries again in a day when robots.txt could not be read after %s', async (_case, outcome) => {
+    const { service, lists, cache, pages, search } = setup();
+    search.search.mockResolvedValue({ results: [{ url, title: 'Books' }], failedEngines: 0, engines: 2 });
+    pages.page.mockResolvedValue(outcome);
+    lists.legacyWebLists.mockResolvedValueOnce([savedList(oldTitles, { url: 'https://older.example/list' })]);
+    await service.saveSettings(SETTINGS);
+    const report = await service.runNow(NOW);
+    expect(report?.pages.map((page) => page.outcome)).toEqual(['failed', 'failed']);
+    expect(lists.deferLegacyWebList).toHaveBeenCalledExactlyOnceWith('web:legacy', NOW, after(1));
+    expect(await cache.get('web-lists', 'page', keyOf(url))).toMatchObject({ status: 'failed' });
+    pages.page.mockClear();
+    vi.setSystemTime(after(2));
+    await service.runNow(after(2));
+    expect(pages.page).toHaveBeenCalledWith(url);
+  });
+
+  it('checks the address a redirect lands on against the sources already read, before the model sees the page', async () => {
+    const { service, pages, reader, search, cache, lists } = listPage('Books of 2026', FANTASY_ENTRIES);
+    const short = 'https://short.example/go';
+    search.search.mockResolvedValue({ results: [{ url: short, title: 'Books' }], failedEngines: 0, engines: 2 });
+    pages.page.mockResolvedValue({ kind: 'page', url: 'https://www.amazon.com/list', html: LIST_PAGE });
+    await service.saveSettings(SETTINGS);
+    const report = await service.runNow(NOW);
+    expect(report?.pages).toEqual([{ url: short, query: expect.any(String) as string, outcome: 'skipped', reason: 'covered by Amazon store' }]);
+    expect(reader.extract).not.toHaveBeenCalled();
+    expect(lists.saveWebList).not.toHaveBeenCalled();
+    expect(await cache.get('web-lists', 'page', keyOf(short))).toMatchObject({ status: 'skipped' });
+  });
+
+  it('keeps the later volume an entry names beside the first book, also when a later lookup of it fails', async () => {
+    const { service, matcher } = setup();
+    const books = extracted([['The Runelords: Sons of the Oak', 'David Farland', 'The Runelords']]);
+    const first = await service.resolveArticle(books, NOW);
+    expect(first.books.map(({ title }) => title)).toEqual(['The Sum of All Men']);
+    expect(first.entries[0]).toMatchObject({ volume: { title: 'Sons of the Oak', seriesIndex: '5' } });
+
+    matcher.matchTitle.mockResolvedValueOnce({ item: item('unavailable'), matched: false, failed: true });
+    const saved = savedList([], { books: first.books, details: first.details, webArticle: { count: 1, entries: first.entries } });
+    const again = await service.resolveArticle(books, NOW, saved);
+    expect(again.entries[0]).toMatchObject({ volume: { title: 'Sons of the Oak' } });
+  });
+
+  it('keeps no named volume for a first book or for a match of another number', async () => {
+    const { service, matcher } = setup();
+    const plain = await service.resolveArticle(extracted([['The Salt King', 'Natasha Pulley']]), NOW);
+    expect(plain.entries[0]).not.toHaveProperty('volume');
+    matcher.matchTitle.mockResolvedValueOnce(matched(item('Sons of the Oak', REAL.get('the runelords: sons of the oak'))));
+    const other = await service.resolveArticle(extracted([['The Runelords, Book 3', 'David Farland', 'The Runelords']]), NOW);
+    expect(other.entries[0]).not.toHaveProperty('volume');
+  });
+
+  it('dates a book matched by a retry from when the article first had it', async () => {
+    const { service, saved, matcher, search } = listPage('Books of 2026', [...FANTASY_ENTRIES, ['Late Arrival', 'Test Author']]);
+    matcher.matchTitle.mockImplementation(({ title, authors }: { title: string; authors?: string[] }) =>
+      Promise.resolve(title === 'Late Arrival' ? { item: item(title), matched: false, failed: true } : matched(item(title, { authors }))),
+    );
+    await service.saveSettings(SETTINGS);
+    await service.runNow(NOW);
+    expect(saved[0].webArticle?.entries[4]).toMatchObject({ seenAt: NOW.toISOString() });
+    delete (saved[0].webArticle!.entries[4] as { seenAt?: string }).seenAt;
+    matcher.matchTitle.mockImplementation(({ title }) => Promise.resolve(matched(item(title))));
+    search.search.mockResolvedValue({ results: [], failedEngines: 0, engines: 2 });
+    vi.setSystemTime(after(3));
+    await service.runNow(after(3));
+    expect(saved[0].webArticle?.entries[4]).toMatchObject({ key: expect.any(String) as string, seenAt: NOW.toISOString() });
   });
 });
 

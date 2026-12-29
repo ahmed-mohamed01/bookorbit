@@ -20,7 +20,11 @@ export class DiscoverOpinionsQueryDto {
   @Matches(AUDIBLE_ASIN_PATTERN)
   audibleId?: string;
 
-  /** "skip" writes no new AI summary: a saved one is returned, else summaryState "deferred". */
+  /**
+   * "skip" writes no new AI summary: a saved one is returned, else summaryState "deferred". A saved one that has not
+   * read a kind of source with text now also comes with "deferred": ask again without "skip" for the new one, and show its text
+   * until then. After a failed try, or at a limit, it comes with "ready".
+   */
   @IsOptional()
   @IsIn(['skip'])
   summary?: 'skip';

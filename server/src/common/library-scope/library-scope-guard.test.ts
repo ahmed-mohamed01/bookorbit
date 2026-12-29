@@ -22,6 +22,7 @@ const ALLOWED: Record<string, string> = {
   'modules/achievement/achievement.repository.ts': 'account-level achievement evaluation, which runs for the account, not a request',
   'modules/recommendations/discover-store.repository.ts':
     'the daily web list search, which runs for many readers and keeps each to their own libraries',
+  'scripts/replay-saved.ts': 'offline replay script, which reads only a local test copy',
   'scripts/seed-apple-source-stats.ts': 'development seed script',
 };
 

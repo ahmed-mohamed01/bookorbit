@@ -32,6 +32,18 @@ describe('TodaysPickService', () => {
     expect(cacheTtlMs('todays-pick', a)).toBe(3 * DAY_MS);
   });
 
+  it('never falls back to a book outside the reader’s tastes, nor to a next volume while picks are made by taste', async () => {
+    const service = new TodaysPickService(new MemoryDiscoverCache());
+    const id = (section: DiscoverSection, id: string) => ({ ...section, id });
+    const outside = id(section('genre', 'far'), 'outside-usual');
+    const pick = (reader: number, ...sections: DiscoverSection[]) =>
+      service.pick({ ...user, id: reader }, sections, new Date(), dismissalFilter([]), vi.fn()).then((today) => today?.item.workKey);
+    expect(await pick(1, outside)).toBeUndefined();
+    expect(await pick(2, outside, section('series', 'next'))).toBeUndefined();
+    expect(await pick(3, outside, id(section('genre', 'fits'), 'taste:1'))).toBe('fits');
+    expect(await pick(4, section('series', 'next'))).toBe('next');
+  });
+
   it('leaves the daily pick empty when there are only list and award rows', async () => {
     const cache = new MemoryDiscoverCache();
     const read = vi.spyOn(cache, 'get');

@@ -7,6 +7,7 @@ import { CommonModule } from '../../common/common.module';
 import { DbModule } from '../../db/db.module';
 import { AchievementModule } from '../achievement/achievement.module';
 import { AiModule } from '../ai/ai.module';
+import { AiHttpService } from '../ai/ai-network';
 import { BookRequestModule } from '../book-request/book-request.module';
 import { AppSettingsModule } from '../app-settings/app-settings.module';
 import { MonitoredModule } from '../monitored/monitored.module';
@@ -38,6 +39,9 @@ import { HardcoverListsClient } from './lists/hardcover-lists.client';
 import { ListRefreshService } from './lists/list-refresh.service';
 import { ListStoreRepository } from './lists/list-store.repository';
 import { discoverListsConfig } from './lists/list.config';
+import { CriticPagesService } from './critics/critic-pages.service';
+import { CRITIC_SITES } from './critics/critic-site';
+import { CRITIC_SITE_CONFIGS } from './critics/critic-sites';
 import { WebListReader } from './web/web-list.extractor';
 import { WebListsService } from './web/web-lists.service';
 import { WebPageFetcher } from './web/web-page.fetcher';
@@ -54,6 +58,7 @@ import { RecommendationsController } from './discover.controller';
 import { RecommendationsService } from './discover.service';
 import { AudibleSimilarClient } from './providers/audible-similar.client';
 import { GoodreadsReaderListsService } from './providers/goodreads-reader-lists.service';
+import { GoodreadsReviewsService } from './providers/goodreads-reviews.service';
 import { GoodreadsSimilarClient, GoodreadsSimilarService } from './providers/goodreads-similar.client';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
 import { OpinionsSummaryService } from './opinions/opinions-summary.service';
@@ -61,12 +66,30 @@ import { AudibleOpinionsService } from './opinions/audible-opinions.service';
 import { NprWriteupsService } from './opinions/npr-writeups.service';
 import { OpinionWarmRepository } from './opinions/opinion-warm.repository';
 import { OpinionWarmService } from './opinions/opinion-warm.service';
+import { SavedReviewsService } from './reviews/saved-reviews.service';
 import { DiscoverSchemaBootstrap } from './schema/discover-schema-bootstrap';
 import { DiscoverAiClient } from './discover-ai.client';
 import { FeelAiService } from './feel/feel-ai.service';
 import { FeelWarmService } from './feel/feel-warm.service';
 import { FeelService } from './feel/feel.service';
 import { HardcoverFeelClient } from './feel/hardcover-feel.client';
+import { RecordSourcesService } from './feel/record-sources.service';
+import { BookVectorsService } from './tastes/book-vectors.service';
+import { CommonnessService } from './tastes/commonness.service';
+import { MyReviewAiService } from './my-reviews/my-review-ai.service';
+import { MyReviewsRepository } from './my-reviews/my-reviews.repository';
+import { MyReviewsService } from './my-reviews/my-reviews.service';
+import { MatchModelClient } from './tastes/match-model.client';
+import { TastePicksService } from './picking/taste-picks.service';
+import { ReaderTastesService } from './tastes/reader-tastes.service';
+import { CandidateFillService } from './candidates/candidate-fill.service';
+import { LibraryBooksRepository } from './candidates/library-books.repository';
+import { LibraryListsService } from './candidates/library-lists.service';
+import { ReadyBuildsService } from './candidates/ready-builds.service';
+import { CandidateTitles } from './candidates/candidate-titles.service';
+import { TasteNamesService } from './tastes/taste-names.service';
+import { TasteStoreRepository } from './tastes/taste-store.repository';
+import { TasteSettingsService } from './tastes/taste-settings.service';
 import { RedditReadsRepository } from './threads/reddit-reads.repository';
 import { RedditClient } from './threads/reddit.client';
 import { TierAdminController } from './tiers/tier-admin.controller';
@@ -109,7 +132,10 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     WebPageFetcher,
     SearxngSearchClient,
     WebListReader,
+    { provide: CRITIC_SITES, useValue: CRITIC_SITE_CONFIGS },
+    CriticPagesService,
     DiscoverAiClient,
+    SavedReviewsService,
     DiscoverOpinionsService,
     OpinionsSummaryService,
     AudibleOpinionsService,
@@ -124,8 +150,26 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     OpinionWarmService,
     HardcoverFeelClient,
     FeelAiService,
+    RecordSourcesService,
     FeelService,
     FeelWarmService,
+    CandidateTitles,
+    CandidateFillService,
+    MyReviewAiService,
+    MyReviewsRepository,
+    MyReviewsService,
+    LibraryBooksRepository,
+    LibraryListsService,
+    ReadyBuildsService,
+    TasteSettingsService,
+    AiHttpService,
+    MatchModelClient,
+    BookVectorsService,
+    CommonnessService,
+    TasteNamesService,
+    TasteStoreRepository,
+    ReaderTastesService,
+    TastePicksService,
     RedditReadsRepository,
     RedditClient,
     RedditThreadsService,
@@ -147,10 +191,25 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
         new GoodreadsPagesClient(provider, budget, robots),
     },
     {
+      provide: GoodreadsSimilarClient,
+      inject: [GoodreadsBudget, GoodreadsRobots],
+      useFactory: (budget: GoodreadsBudget, robots: GoodreadsRobots) => new GoodreadsSimilarClient(budget, robots),
+    },
+    {
       provide: GoodreadsSimilarService,
-      inject: [DiscoverStoreRepository, ListStoreRepository, GoodreadsBudget, GoodreadsRobots],
-      useFactory: (cache: DiscoverStoreRepository, lists: ListStoreRepository, budget: GoodreadsBudget, robots: GoodreadsRobots) =>
-        new GoodreadsSimilarService(cache, new GoodreadsSimilarClient(budget, robots), () => lists.goodreadsEnabled(undefined, true)),
+      inject: [DiscoverStoreRepository, ListStoreRepository, GoodreadsSimilarClient],
+      useFactory: (cache: DiscoverStoreRepository, lists: ListStoreRepository, client: GoodreadsSimilarClient) =>
+        new GoodreadsSimilarService(cache, client, () => lists.goodreadsEnabled(undefined, true)),
+    },
+    {
+      provide: GoodreadsReviewsService,
+      inject: [DiscoverStoreRepository, ListStoreRepository, GoodreadsSimilarClient, TasteSettingsService],
+      useFactory: (cache: DiscoverStoreRepository, lists: ListStoreRepository, client: GoodreadsSimilarClient, tastes: TasteSettingsService) =>
+        new GoodreadsReviewsService(
+          cache,
+          client,
+          async () => (await tastes.matchModel().catch(() => null)) !== null && lists.goodreadsEnabled(undefined, true),
+        ),
     },
     {
       provide: GoodreadsReaderListsService,
@@ -176,8 +235,9 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     AwardRefreshService,
     {
       provide: DiscoverTitlesService,
-      inject: [AudibleSimilarClient, DiscoverStoreRepository],
-      useFactory: (client: AudibleSimilarClient, store: DiscoverStoreRepository) => new DiscoverTitlesService(client, store),
+      inject: [AudibleSimilarClient, DiscoverStoreRepository, TasteSettingsService],
+      useFactory: (client: AudibleSimilarClient, store: DiscoverStoreRepository, tastes: TasteSettingsService) =>
+        new DiscoverTitlesService(client, store, async () => (await tastes.matchModel().catch(() => null)) !== null),
     },
   ],
 })

@@ -285,6 +285,8 @@ export interface AiSlotHealth {
 export interface AiFeatureLimits {
   maxWords?: number;
   concurrentBuilds?: number;
+  serverCallsPerDay?: number;
+  reviewCallsPerDay?: number;
 }
 
 /**
@@ -383,7 +385,10 @@ export const AI_FEATURE_DEFINITIONS = {
   "discover-opinions": {
     id: "discover-opinions",
     slots: ["fast"],
-    limits: {},
+    limits: {
+      serverCallsPerDay: { default: 2_000, min: 50, max: 20_000 },
+      reviewCallsPerDay: { default: 20, min: 0, max: 20_000 },
+    },
     runs: "requests",
     perReader: true,
   },

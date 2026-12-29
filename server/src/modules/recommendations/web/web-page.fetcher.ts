@@ -8,12 +8,29 @@ import { robotsAllows } from '../lists/goodreads-robots';
 import { ListStoreRepository } from '../lists/list-store.repository';
 import { DiscoverSourceError } from '../providers/discover-source';
 import { isGoodreadsHost } from './web-source-coverage';
-import { WEB_DAY_MS, WEB_MAX_REDIRECTS, WEB_PAGE_MAX_BYTES, WEB_PAGE_TIMEOUT_MS, WEB_ROBOTS_MAX_BYTES, WEB_USER_AGENT } from './web-lists.config';
+import {
+  WEB_DAY_MS,
+  WEB_HOUR_MS,
+  WEB_MAX_REDIRECTS,
+  WEB_PAGE_MAX_BYTES,
+  WEB_PAGE_TIMEOUT_MS,
+  WEB_ROBOTS_MAX_BYTES,
+  WEB_USER_AGENT,
+} from './web-lists.config';
+
+interface Refused {
+  kind: 'refused';
+  reason: 'robots' | 'status';
+  /** With `unread`: the server error robots.txt was answered with. */
+  status?: number;
+  /** robots.txt could not be read, so the site did not refuse. */
+  unread?: true;
+}
 
 export type PageOutcome =
   | { kind: 'page'; url: string; html: string }
   /** The site said no: robots.txt, or a status that means "not for you". Never worked around. */
-  | { kind: 'refused'; reason: 'robots' | 'status'; status?: number }
+  | Refused
   /** Not something to read: a private address, another content type, too large, too many redirects. */
   | { kind: 'skipped'; reason: 'address' | 'type' | 'size' | 'redirects' | 'scheme' }
   | { kind: 'skipped'; reason: 'goodreads_budget'; detail: string }
@@ -22,6 +39,13 @@ export type PageOutcome =
 const REFUSING_STATUSES = new Set([401, 402, 403, 407, 429, 451]);
 const HTML_TYPES = /^(?:text\/html|application\/xhtml\+xml)\b/i;
 
+interface Robots {
+  /** Null when nothing may be read. */
+  rules: string | null;
+  unread?: true;
+  status?: number;
+}
+
 interface Fetched {
   response: Response;
   url: URL;
@@ -29,7 +53,11 @@ interface Fetched {
 
 class RedirectLimitError extends Error {}
 class SchemeError extends Error {}
-class RobotsRefusal extends Error {}
+class RobotsRefusal extends Error {
+  constructor(readonly outcome: Refused) {
+    super();
+  }
+}
 
 /**
  * Reads pages that search results point at. Every hop is checked the same way: http or https only, the address it
@@ -38,7 +66,7 @@ class RobotsRefusal extends Error {}
  */
 @Injectable()
 export class WebPageFetcher {
-  private readonly robots = new Map<string, { rules: string | null; until: number }>();
+  private readonly robots = new Map<string, Robots & { until: number }>();
 
   constructor(
     @Inject(GoodreadsBudget) private readonly goodreadsBudget: GoodreadsBudget,
@@ -54,9 +82,10 @@ export class WebPageFetcher {
     }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return { kind: 'skipped', reason: 'scheme' };
     try {
-      if (!(await this.allowed(url))) return { kind: 'refused', reason: 'robots' };
+      const refused = await this.robotsRefusal(url);
+      if (refused) return refused;
       // Each redirect target must be allowed too, before it is asked for.
-      const { response, url: finalUrl } = await this.get(url, 'text/html,application/xhtml+xml', (next) => this.allowed(next));
+      const { response, url: finalUrl } = await this.get(url, 'text/html,application/xhtml+xml', (next) => this.robotsRefusal(next));
       if (REFUSING_STATUSES.has(response.status) || response.status === 503) {
         await cancel(response);
         return { kind: 'refused', reason: 'status', status: response.status };
@@ -75,34 +104,36 @@ export class WebPageFetcher {
     }
   }
 
-  /** robots.txt, read once a day per site. A site whose robots.txt refuses us, or fails on its side, is left alone. */
-  private async allowed(url: URL): Promise<boolean> {
+  /** robots.txt, read once a day per site, hourly while it cannot be read. A site whose robots.txt refuses us, or fails on its side, is left alone. */
+  private async robotsRefusal(url: URL): Promise<Refused | null> {
     const cached = this.robots.get(url.origin);
-    const rules = cached && cached.until > Date.now() ? cached.rules : await this.readRobots(url);
-    const allowed = rules !== null && robotsAllows(rules, url.pathname + url.search);
-    if (!allowed && cached) await this.checkGoodreads(url);
-    return allowed;
+    const { rules, unread, status } = cached && cached.until > Date.now() ? cached : await this.readRobots(url);
+    if (rules !== null && robotsAllows(rules, url.pathname + url.search)) return null;
+    if (cached) await this.checkGoodreads(url);
+    return { kind: 'refused', reason: 'robots', ...(unread ? { unread } : {}), ...(status ? { status } : {}) };
   }
 
-  private async readRobots(url: URL): Promise<string | null> {
-    let rules: string | null;
+  private async readRobots(url: URL): Promise<Robots> {
+    let robots: Robots;
     try {
       const { response } = await this.get(new URL('/robots.txt', url.origin), 'text/plain');
-      if (response.ok) rules = await readBoundedText(response, WEB_ROBOTS_MAX_BYTES);
+      if (response.ok) robots = { rules: await readBoundedText(response, WEB_ROBOTS_MAX_BYTES) };
       else {
         await cancel(response);
         // RFC 9309: a missing file allows everything, a server error allows nothing. A refusal is read as one too.
-        rules = response.status >= 500 || REFUSING_STATUSES.has(response.status) ? null : '';
+        if (response.status >= 500) robots = { rules: null, unread: true, status: response.status };
+        else robots = { rules: REFUSING_STATUSES.has(response.status) ? null : '' };
       }
     } catch (error) {
       if (isAddressRefusal(error) || error instanceof DiscoverSourceError) throw error;
-      rules = null;
+      const answered = error instanceof ResponseTooLargeError || error instanceof RedirectLimitError || error instanceof SchemeError;
+      robots = { rules: null, ...(answered ? {} : { unread: true }) };
     }
-    this.robots.set(url.origin, { rules, until: Date.now() + WEB_DAY_MS });
-    return rules;
+    this.robots.set(url.origin, { ...robots, until: Date.now() + (robots.unread ? WEB_HOUR_MS : WEB_DAY_MS) });
+    return robots;
   }
 
-  private async get(start: URL, accept: string, mayFollow?: (next: URL) => Promise<boolean>): Promise<Fetched> {
+  private async get(start: URL, accept: string, refusal?: (next: URL) => Promise<Refused | null>): Promise<Fetched> {
     let url = start;
     for (let hop = 0; hop <= WEB_MAX_REDIRECTS; hop++) {
       await this.checkGoodreads(url);
@@ -124,7 +155,8 @@ export class WebPageFetcher {
       await cancel(response);
       const next = new URL(location, url);
       if (next.protocol !== 'http:' && next.protocol !== 'https:') throw new SchemeError();
-      if (mayFollow && !(await mayFollow(next))) throw new RobotsRefusal();
+      const refused = await refusal?.(next);
+      if (refused) throw new RobotsRefusal(refused);
       url = next;
     }
     throw new RedirectLimitError();
@@ -151,7 +183,7 @@ function failure(error: unknown): PageOutcome {
   if (error instanceof ResponseTooLargeError) return { kind: 'skipped', reason: 'size' };
   if (error instanceof RedirectLimitError) return { kind: 'skipped', reason: 'redirects' };
   if (error instanceof SchemeError) return { kind: 'skipped', reason: 'scheme' };
-  if (error instanceof RobotsRefusal) return { kind: 'refused', reason: 'robots' };
+  if (error instanceof RobotsRefusal) return error.outcome;
   if (error instanceof DiscoverSourceError) return { kind: 'skipped', reason: 'goodreads_budget', detail: error.message };
   const name = error instanceof Error ? error.name : 'UnknownError';
   return { kind: 'failed', reason: name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : name };

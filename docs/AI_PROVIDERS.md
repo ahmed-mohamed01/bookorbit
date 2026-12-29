@@ -49,7 +49,7 @@ Story guides were measured with GPT-6 Luna in the Fast slot and GPT-6.1 Terra in
 
 ## Features
 
-Each feature has a switch, its own limits and an optional share of the budget. Turning a feature on for the first time asks for a confirmation: the whole text of each book built is sent to the provider you chose; readers' accounts, reading positions and notes are not. The page records who confirmed and when.
+Each feature has a switch, its own limits and an optional share of the budget. Turning a feature on for the first time asks for a confirmation: the whole text of each book built is sent to the provider you chose; readers' accounts, reading positions and notes are not. Discover asks its own question, and does send readers' own book notes: see [Discover](#discover). The page records who confirmed and when.
 
 Turning a feature off stops new builds and pauses running ones. What it already built stays available, because serving it sends nothing to the provider.
 
@@ -70,6 +70,12 @@ Reading help writes short answers for readers while they read: who or what a sel
 - **Each reader's share**: besides the feature budget, each reader may spend $1 a month when the slot has prices, or make 300 requests a month when it does not. Both limits can be changed or cleared on the feature. A reader over their share gets `READING_HELP_READER_CAP` until the month turns.
 - **Shared answers**: an answer is cached under everything that shapes it (the kind of answer, the passages, the words asked about, the language and the model), and the same question asked again is answered from the cache at no cost, for any reader who can open the book. Answers unused for 180 days are removed, and the cache is kept under 64 MB.
 - **Errors**: a request refused before the answer starts is a JSON error with an `errorCode`, such as `READING_HELP_OFF` or `READING_HELP_CAREFUL_OFF`. A failure once the answer has started arrives as an `error` event in the stream.
+
+## Discover
+
+Discover, under **Book opinion summaries**, sends book descriptions, public reviews, reader threads and web pages to the provider. It also sends readers' own reviews, the notes they write on books, to choose their picks. Each reader is told this the first time they open Discover, and nothing of theirs is sent before that. Each reader can turn it off, in that notice or later under **Your picks**.
+
+A number of the daily background calls (20 unless changed) is kept for reading those reviews, so that a large first run cannot use them all.
 
 ## Budget
 

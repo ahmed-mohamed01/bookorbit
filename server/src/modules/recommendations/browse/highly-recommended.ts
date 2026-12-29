@@ -4,14 +4,18 @@ import type { AwardMentionsService, MentionLookup } from '../awards/award-mentio
 import { withEarlierDetails } from '../awards/award-year';
 import { AWARDS } from '../awards/award.config';
 import { HIGHLY_RECOMMENDED_MIN_SOURCES } from '../discover.constants';
+import type { DiscoverStoreRepository } from '../discover-store.repository';
+import { GOODREADS_CLUBS } from '../lists/book-clubs';
 import type { ListSource } from '../lists/list-book';
 import { linkedListSignal, listYear } from '../lists/list-link';
 import { rawItem } from '../lists/list-ranking';
-import type { StoredList } from '../lists/list-store.repository';
+import type { ListStoreRepository, StoredList } from '../lists/list-store.repository';
 import { coverJudged } from '../pipeline/cover-check';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import { sameWork, workKey, workTitleParts, type WorkRef } from '../pipeline/work-identity';
+import { normalizeWebSettings, WEB_SETTINGS_KEY, type WebListsSettings } from '../web/web-lists.settings';
 import type { BrowseHeaderDraft } from './browse-header';
+import { LIST_IDENTITY_PARTS } from '../picking/picking-constants';
 
 const listSources = new Map<ListSource, { name: string; order: number }>([
   ['npr', { name: 'NPR', order: 0 }],
@@ -124,6 +128,83 @@ function rankWorks(lists: StoredList[], mentions: MentionLookup, min: number): R
   return works
     .filter(({ sources }) => sources.size >= min)
     .sort((a, b) => b.sources.size - a.sources.size || b.newest - a.newest || workKey(a.item).localeCompare(workKey(b.item)));
+}
+
+/**
+ * What names a book, in the order Highly recommended shows it: every award body once and every list source once. A book
+ * can be asked for under several names, as awards go to later volumes too.
+ */
+export function recommendedSources(lists: StoredList[], mentions: MentionLookup): (works: readonly WorkRef[]) => string[] {
+  const byTitle = new Map<string, Set<RecommendedWork>>();
+  for (const work of rankWorks(lists, mentions, 1)) {
+    for (const variant of work.variants) {
+      const { full, main } = workTitleParts(variant.title);
+      for (const title of [full, main]) byTitle.set(title, (byTitle.get(title) ?? new Set()).add(work));
+    }
+  }
+  return (works) => {
+    const found = new Map<string, SourceMention>();
+    for (const work of works) {
+      const { full, main } = workTitleParts(work.title);
+      for (const near of new Set([full, main].flatMap((title) => [...(byTitle.get(title) ?? [])]))) {
+        if (!near.variants.some((variant) => sameWork(variant, work))) continue;
+        for (const [source, mention] of near.sources) {
+          const known = found.get(source);
+          if (!known || compareMentions(mention, known) < 0) found.set(source, mention);
+        }
+      }
+    }
+    return [...found.values()].sort(compareMentions).map(({ label }) => label);
+  };
+}
+
+/** The community lists that the public browse read leaves out. */
+export async function savedCommunityLists(
+  store: Pick<ListStoreRepository, 'forEvaluation' | 'goodreadsEnabled'>,
+  settings: Pick<DiscoverStoreRepository, 'get'>,
+  now: Date,
+): Promise<StoredList[]> {
+  const [lists, goodreads, saved] = await Promise.all([
+    store.forEvaluation(),
+    store.goodreadsEnabled(now),
+    settings.get<Partial<WebListsSettings>>(...WEB_SETTINGS_KEY),
+  ]);
+  const web = normalizeWebSettings(saved).enabled;
+  return lists.filter(({ source, listId }) => {
+    // Reddit lists are saved as web lists but come from public threads, and the web lists switch is not theirs.
+    if (listSources.has(source) || (source === 'web' && !web && !listId.startsWith('reddit:'))) return false;
+    if (goodreads) return true;
+    if (source === 'goodreads_shelf' || source === 'goodreads_similar') return false;
+    return source !== 'book_clubs' || !GOODREADS_CLUBS.some(({ id }) => listId.startsWith(`club:${id}:`));
+  });
+}
+
+export function communityListSources(lists: readonly StoredList[]): (works: readonly WorkRef[]) => number {
+  const byTitle = new Map<string, { book: WorkRef; key: string }[]>();
+  for (const { listId, source, books } of lists) {
+    if (listSources.has(source)) continue;
+    const key = listId.split(':', LIST_IDENTITY_PARTS).join(':');
+    for (const book of books) {
+      const { full, main } = workTitleParts(book.title);
+      for (const title of new Set([full, main])) {
+        const entries = byTitle.get(title) ?? [];
+        entries.push({ book, key });
+        byTitle.set(title, entries);
+      }
+    }
+  }
+  return (works) => {
+    const found = new Set<string>();
+    for (const work of works) {
+      const { full, main } = workTitleParts(work.title);
+      for (const title of new Set([full, main])) {
+        for (const { book, key } of byTitle.get(title) ?? []) {
+          if (!found.has(key) && sameWork(book, work)) found.add(key);
+        }
+      }
+    }
+    return found.size;
+  };
 }
 
 function recommendedHeader(works: RecommendedWork[]): BrowseHeaderDraft {

@@ -404,7 +404,7 @@ describe('FileDiscoverCache', () => {
     const fill = new GoodreadsSimilarService(
       cache,
       {
-        workId: () => Promise.resolve('42'),
+        bookPage: () => Promise.resolve({ workId: '42', genres: [], reviews: [] }),
         similar: () => Promise.resolve([{ title: target.title, authors: target.authors, seriesName: null, seriesIndex: null }]),
       },
       undefined,

@@ -6,6 +6,7 @@ import { DISCOVER_DISMISSAL_GRACE_PERIOD_MS, DISMISSED_AUTHOR_PENALTY } from './
 import { totalScore } from './pipeline/score';
 import type { ReadingRow, Seed } from './pipeline/seed-selection';
 import { shownWorkKey, workKey, type WorkRef } from './pipeline/work-identity';
+import type { QueuedFeelBook } from './feel/feel.service';
 import type { FeelProfile } from './pipeline/feel';
 import { tasteRatingScale } from './pipeline/taste-rating';
 import type { PoolMember } from './pipeline/taste-pool';
@@ -98,6 +99,8 @@ describe('DiscoverBuilderService', () => {
       profiles: vi.fn<(works: WorkRef[]) => Promise<Map<string, FeelProfile>>>().mockResolvedValue(new Map()),
       ratings: vi.fn<(works: WorkRef[]) => Promise<Map<string, { rating: number; count: number }>>>().mockResolvedValue(new Map()),
       queue: vi.fn().mockResolvedValue(undefined),
+      matching: vi.fn().mockResolvedValue(true),
+      switchedOff: vi.fn().mockResolvedValue(false),
     };
   }
 
@@ -126,6 +129,46 @@ describe('DiscoverBuilderService', () => {
     );
     expect(feel.profiles).toHaveBeenCalledExactlyOnceWith(candidates);
     expect(feel.ratings).not.toHaveBeenCalled();
+  });
+
+  it('works out the reader’s tastes after its own books are queued, and builds the same with or without them', async () => {
+    const now = new Date();
+    const seed = book('Seed');
+    reading.readingRows.mockResolvedValue([row(seed, { rating: 5, ratedAt: now })]);
+    titles.matchSeed.mockResolvedValue(seed);
+    titles.similarTo.mockResolvedValue(Array.from({ length: 8 }, (_, i) => book(`Suggestion ${i}`, { rating: 4.8, ratingCount: 2000 })));
+    const feel = feelMocks();
+    const none = Array.from({ length: 9 }, () => undefined) as [];
+    const withTastes = (build?: () => Promise<null>) => {
+      const tastes = build && { build: vi.fn((...args: unknown[]) => (void args, build())) };
+      const service = new DiscoverBuilderService(reading, titles, config, awards, undefined, undefined, undefined, feel, ...none, tastes);
+      return { tastes, result: service.build(7, [], undefined, now) };
+    };
+    const baseline = await withTastes().result;
+    feel.queue.mockClear();
+
+    const working = withTastes(() => Promise.resolve(null));
+    expect(await working.result).toEqual(baseline);
+    const [userId, rows, liked, dismissed, at, queued] = working.tastes!.build.mock.calls[0];
+    expect([userId, liked, dismissed, at]).toEqual([7, [], [], now]);
+    expect(rows).toEqual([expect.objectContaining({ title: 'Seed' })]);
+    expect((queued as object[])[0]).toMatchObject({ title: 'Seed', own: true });
+    expect(working.tastes!.build.mock.invocationCallOrder[0]).toBeGreaterThan(feel.queue.mock.invocationCallOrder.at(-1)!);
+
+    const owned = book('Owned');
+    reading.readingRows.mockResolvedValue([row(seed, { rating: 5, ratedAt: now }), row(owned, { status: 'reading' })]);
+    const likes = [seed, owned].map(({ title, authors }) => ({ title, authors, workKey: title, seriesName: null, audibleId: null, createdAt: now }));
+    const tastes = { build: vi.fn((...args: unknown[]) => (void args, Promise.resolve(null))) };
+    const service = new DiscoverBuilderService(reading, titles, config, awards, undefined, undefined, undefined, feel, ...none, tastes);
+    const withoutLikes = await service.build(7, [], undefined, now);
+    tastes.build.mockClear();
+    const withLikes = await service.build(7, [], undefined, now, likes);
+    expect((tastes.build.mock.calls[0][2] as { title: string }[]).map(({ title }) => title)).toEqual(['Owned']);
+    // For the picks, having the book still replaces the like.
+    expect(withLikes).toEqual(withoutLikes);
+    reading.readingRows.mockResolvedValue([row(seed, { rating: 5, ratedAt: now })]);
+
+    expect(await withTastes(() => Promise.reject(new Error('tastes down'))).result).toEqual(baseline);
   });
 
   it('adds a modest tier signal to the resolved first book even with feel ranking off', async () => {
@@ -301,6 +344,207 @@ describe('DiscoverBuilderService', () => {
     ]);
     expect(feel.queue).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ title: title.title, audibleId: null })]);
     if (result.state === 'ready') expect(result.picks[0].parts.critics).toBe(0.75);
+  });
+
+  it("queues the reader's own books with the library blurb and marks only those as own", async () => {
+    const now = new Date();
+    const seed = book('Seed');
+    const suggestion = book('Suggestion', { rating: 4.9, ratingCount: 2000 });
+    const readingRows = [row(seed, { rating: 4, ratedAt: now, finishedAt: now, description: 'Library blurb.' })];
+    const feel = feelMocks();
+    reading.readingRows.mockResolvedValue(readingRows);
+    titles.matchSeed.mockResolvedValue(seed);
+    titles.similarTo.mockResolvedValue([suggestion]);
+    await new DiscoverBuilderService(reading, titles, config, awards, undefined, undefined, undefined, feel).build(7, [], undefined, now);
+    expect(feel.queue).toHaveBeenCalledExactlyOnceWith(
+      expect.arrayContaining([expect.objectContaining({ title: seed.title, description: 'Library blurb.', own: true })]),
+    );
+    const queued = feel.queue.mock.calls[0][0] as QueuedFeelBook[];
+    const readTitles = new Set(readingRows.map(({ title }) => title));
+    const others = queued.filter(({ title }) => !readTitles.has(title));
+    expect(others.map(({ title }) => title)).toEqual([suggestion.title]);
+    for (const other of others) expect(other).not.toHaveProperty('own');
+  });
+
+  it.each([true, false])('queues own books with what the library says of them only while matching (%s)', async (matching) => {
+    const now = new Date();
+    const seed = book('Seed');
+    const feel = feelMocks();
+    feel.matching.mockResolvedValue(matching);
+    reading.readingRows.mockResolvedValue([
+      row(seed, { rating: 4, ratedAt: now, finishedAt: now, description: 'Library blurb.', genres: ['Shelf genre'], goodreadsId: '7' }),
+    ]);
+    titles.matchSeed.mockResolvedValue(seed);
+    titles.similarTo.mockResolvedValue([book('Suggestion', { rating: 4.9, ratingCount: 2000 })]);
+    await new DiscoverBuilderService(reading, titles, config, awards, undefined, undefined, undefined, feel).build(7, [], undefined, now);
+    const own = (feel.queue.mock.calls[0][0] as QueuedFeelBook[]).filter((queued) => queued.own);
+    expect(own.length).toBeGreaterThan(0);
+    for (const queued of own) {
+      expect(queued.description === 'Library blurb.').toBe(matching);
+      expect(queued.genres.includes('Shelf genre')).toBe(matching);
+      expect(queued.goodreadsId).toBe(matching ? '7' : undefined);
+      expect(queued.queuedWhileOn).toBe(matching ? true : undefined);
+    }
+  });
+
+  it.each([true, false])('lets a build with no answers replace a page made by taste only while switched off (%s)', async (off) => {
+    const feel = feelMocks();
+    feel.matching.mockResolvedValue(false);
+    feel.switchedOff.mockResolvedValue(off);
+    const seed = book('Seed');
+    reading.readingRows.mockResolvedValue([row(seed, { rating: 4, ratedAt: new Date(), finishedAt: new Date() })]);
+    titles.matchSeed.mockResolvedValue(seed);
+    titles.similarTo.mockResolvedValue([]);
+    const result = await new DiscoverBuilderService(reading, titles, config, awards, undefined, undefined, undefined, feel).build(7, []);
+    expect(result).toMatchObject({ state: 'ready', noAnswers: true });
+    expect(result.state === 'ready' && result.replacesTastePage).toBe(off);
+  });
+
+  it('queues liked books before disliked ones', async () => {
+    const now = new Date();
+    const disliked = book('Disliked');
+    const liked = book('Liked');
+    const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const feel = feelMocks();
+    reading.readingRows.mockResolvedValue([
+      row(disliked, { rating: 1, ratedAt: now, finishedAt: now }),
+      row(liked, { rating: 4, ratedAt: monthAgo, finishedAt: monthAgo }),
+    ]);
+    titles.matchSeed.mockImplementation((seed) => Promise.resolve(seed.title === liked.title ? liked : disliked));
+    titles.similarTo.mockResolvedValue([book('Suggestion', { rating: 4.9, ratingCount: 2000 })]);
+    await new DiscoverBuilderService(reading, titles, config, awards, undefined, undefined, undefined, feel).build(7, [], undefined, now);
+    const own = (feel.queue.mock.calls[0][0] as QueuedFeelBook[]).filter((queued) => queued.own);
+    const order = own.map(({ title }) => title);
+    expect(order).toContain(disliked.title);
+    expect(order.indexOf(liked.title)).toBe(0);
+  });
+
+  describe('Goodreads reviews of own books', () => {
+    const now = new Date();
+    const seed = book('Seed');
+    const run = async (goodreads: { enabled: boolean } | undefined, warm: (books: QueuedFeelBook[], onSaved: SavedPage) => void, model = true) => {
+      const feel = feelMocks();
+      feel.matching.mockResolvedValue(model);
+      config.getConfig.mockResolvedValue({ audible: { enabled: true, domain }, goodreads });
+      reading.readingRows.mockResolvedValue([row(seed, { rating: 4, ratedAt: now, finishedAt: now, goodreadsId: '7' })]);
+      titles.matchSeed.mockResolvedValue(seed);
+      titles.similarTo.mockResolvedValue([book('Suggestion', { rating: 4.9, ratingCount: 2000 })]);
+      const none = undefined;
+      const service = new DiscoverBuilderService(reading, titles, config, awards, none, none, none, feel, none, none, none, none, none, none, none, {
+        warm,
+      });
+      await service.build(7, [], undefined, now);
+      return feel;
+    };
+    type SavedPage = (book: QueuedFeelBook) => Promise<void>;
+
+    it('fetches them after the queue is written, own books only, and queues a book whose page arrived', async () => {
+      const warm = vi.fn<(books: QueuedFeelBook[], onSaved: SavedPage) => void>();
+      const feel = await run({ enabled: true }, warm);
+      expect(warm).toHaveBeenCalledTimes(1);
+      expect(warm.mock.invocationCallOrder[0]).toBeGreaterThan(feel.queue.mock.invocationCallOrder[0]);
+      const [books, onSaved] = warm.mock.calls[0];
+      expect(books.length).toBeGreaterThan(0);
+      expect(books.every(({ own, goodreadsId }) => own && goodreadsId === '7')).toBe(true);
+      await onSaved(books[0]);
+      expect(feel.queue).toHaveBeenLastCalledWith([books[0]]);
+    });
+
+    it('fetches none while no matching model is chosen', async () => {
+      const warm = vi.fn();
+      await run({ enabled: true }, warm, false);
+      expect(warm).not.toHaveBeenCalled();
+    });
+
+    it('fetches none while Goodreads is off', async () => {
+      const warm = vi.fn();
+      await run({ enabled: false }, warm);
+      expect(warm).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('critic pages', () => {
+    const now = new Date();
+    type SavedPage = (book: QueuedFeelBook) => Promise<void>;
+    const mentions = Object.assign(() => [], { books: [] });
+    const run = async (browse: () => Promise<StoredList[]>, switches = { kirkus: true, bookmarks: false, offReason: {} }) => {
+      const feel = feelMocks();
+      const warm = vi.fn<(books: QueuedFeelBook[], onSaved: SavedPage) => void>();
+      const [liked, disliked] = [book('Liked'), book('Disliked')];
+      config.getConfig.mockResolvedValue({ audible: { enabled: true, domain }, goodreads: { enabled: false } });
+      reading.readingRows.mockResolvedValue([
+        row(disliked, { rating: 1, ratedAt: now, finishedAt: now }),
+        row(liked, { rating: 5, ratedAt: now, finishedAt: now }),
+      ]);
+      titles.matchSeed.mockImplementation(({ title }) => Promise.resolve(title === liked.title ? liked : disliked));
+      const suggestions = Array.from({ length: 8 }, (_, index) =>
+        book(`Suggestion ${index}`, { rating: 4.9, ratingCount: 2000, description: 'Long blurb' }),
+      );
+      titles.similarTo.mockImplementation((asin) => Promise.resolve(asin === liked.asin ? suggestions : []));
+      const none = undefined;
+      const service = new DiscoverBuilderService(
+        reading,
+        titles,
+        config,
+        { lookup: () => Promise.resolve(mentions) },
+        { current: () => Promise.resolve([]), browse },
+        none,
+        none,
+        feel,
+        none,
+        none,
+        none,
+        none,
+        none,
+        none,
+        none,
+        none,
+        { warm, switches: () => Promise.resolve({ ...switches }) },
+      );
+      await service.build(7, [], undefined, now);
+      return { feel, warm, service, switches };
+    };
+    const listed = (source: StoredList['source']) =>
+      ({
+        listId: `${source}:1`,
+        source,
+        title: 'Best books',
+        year: 2025,
+        publishedAt: now,
+        books: [{ title: 'Recommended', authors: ['R. Author'] }],
+        details: [],
+      }) as unknown as StoredList;
+
+    it('are asked for own liked books, other own ones, Highly recommended and then the personal rows', async () => {
+      const { feel, warm } = await run(() => Promise.resolve([listed('npr'), listed('hardcover'), listed('goodreads_choice')]));
+      expect(warm).toHaveBeenCalledTimes(1);
+      const [books, onSaved] = warm.mock.calls[0];
+      const kinds = books.map(({ title }) => title.replace(/ \d$/, ''));
+      expect([...new Set(kinds)]).toEqual(['Liked', 'Disliked', 'Recommended', 'Suggestion']);
+      const others = books.filter(({ own }) => !own);
+      expect(others[0].title).toBe('Recommended');
+      expect(others.every(({ description }) => description === null)).toBe(true);
+      await onSaved(books[0]);
+      expect(feel.queue).toHaveBeenLastCalledWith([books[0]]);
+    });
+
+    it('are not looked for while no site is on, and are at the first build after one is turned on', async () => {
+      const browse = vi.fn(() => Promise.resolve([listed('npr')]));
+      const off = { kirkus: false, bookmarks: false, offReason: {} };
+      const { warm, service, switches } = await run(browse, off);
+      expect(warm).not.toHaveBeenCalled();
+      const reads = browse.mock.calls.length;
+      switches.bookmarks = true;
+      await service.build(7, [], undefined, now);
+      expect(browse.mock.calls.length).toBeGreaterThan(reads);
+      expect(warm).toHaveBeenCalledTimes(1);
+      expect(warm.mock.calls[0][0].map(({ title }) => title)).toContain('Suggestion 0');
+    });
+
+    it('are asked for the rest when Highly recommended cannot be read', async () => {
+      const { warm } = await run(() => Promise.reject(new Error('down')));
+      expect(warm.mock.calls[0][0].map(({ title }) => title)).toContain('Suggestion 0');
+    });
   });
 
   it('loads related and re-keyed picks in final batches and carries the comparison seed identity', async () => {

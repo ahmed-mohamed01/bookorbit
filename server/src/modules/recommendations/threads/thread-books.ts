@@ -18,6 +18,15 @@ export interface ThreadBook {
   topScore: number;
 }
 
+/** Where each anchor's thread books are saved in the feel cache, by work key. */
+export const SAVED_THREADS = 'threads';
+export const SAVED_THREADS_VERSION = 1;
+
+/** The stored list with the looked-up books of an anchor's threads. */
+export function likeListId(key: string): string {
+  return `reddit:like:${key}`;
+}
+
 /** One upvoted comment counts as much as a second thread. */
 export const STRONG_COMMENT_SCORE = 10;
 export const MIN_THREADS = 2;

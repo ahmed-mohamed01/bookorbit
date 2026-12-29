@@ -107,6 +107,36 @@ export class MemoryDiscoverCache implements DiscoverCache {
     return found;
   }
 
+  /** As DiscoverStoreRepository.keysWithAny, for tests. */
+  async keysWithAny(kind: DiscoverCacheKind, domain: string, keys: string[], paths: readonly (readonly string[])[]): Promise<Set<string>> {
+    const at = (value: unknown, path: readonly string[]) =>
+      path.reduce<unknown>((parent, step) => (parent as Record<string, unknown> | null)?.[step], value);
+    const found = await this.getMany<unknown>(kind, domain, keys);
+    return new Set([...found].flatMap(([key, value]) => (paths.some((path) => at(value, path) !== undefined) ? [key] : [])));
+  }
+
+  /** As DiscoverStoreRepository.keysAfter, for tests. */
+  keysAfter(kind: DiscoverCacheKind, domain: string, after: string, limit: number): Promise<string[]> {
+    return Promise.resolve(
+      this.keysOf(kind, domain)
+        .filter((key) => key > after)
+        .sort()
+        .slice(0, limit),
+    );
+  }
+
+  /** As DiscoverStoreRepository.countKeys, for tests. */
+  countKeys(kind: DiscoverCacheKind, domain: string): Promise<number> {
+    return Promise.resolve(this.keysOf(kind, domain).length);
+  }
+
+  private keysOf(kind: DiscoverCacheKind, domain: string): string[] {
+    return [...this.entries.keys()].flatMap((id) => {
+      const [savedKind, savedDomain, key] = JSON.parse(id) as [string, string, string];
+      return savedKind === kind && savedDomain === domain ? [key] : [];
+    });
+  }
+
   set(kind: DiscoverCacheKind, domain: string, key: string, value: unknown): Promise<void> {
     const now = Date.now();
     for (const [id, entry] of this.entries) {

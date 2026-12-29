@@ -150,8 +150,8 @@ export class AudibleSimilarClient {
   private queue = Promise.resolve();
   private nextRequestAt = 0;
 
-  async search(title: string, author: string, domain: string, signal?: AbortSignal): Promise<DiscoverTitle[]> {
-    const entries = await this.requestList('search', domain, '', { title, author, num_results: String(AUDIBLE_SEARCH_LIMIT) }, signal);
+  async search(title: string, author: string, domain: string, signal?: AbortSignal, limit = AUDIBLE_SEARCH_LIMIT): Promise<DiscoverTitle[]> {
+    const entries = await this.requestList('search', domain, '', { title, author, num_results: String(limit) }, signal);
     return mapEntries(entries, mapTitle);
   }
 

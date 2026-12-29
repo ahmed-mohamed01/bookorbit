@@ -8,6 +8,7 @@ import { AudibleSimilarClient } from '../providers/audible-similar.client';
 import { asRecord, DiscoverSourceError } from '../providers/discover-source';
 import type { AudibleOpinions, AudibleReview, OpinionBook } from './opinion-sources';
 import { readerSentiment } from './opinion-sentiment';
+import { isOwnBook } from './store-match';
 
 /** Reviews asked for per sort: two requests a book, the critical page smaller as it runs out of low ratings sooner. */
 const FETCHED = { MostHelpful: 50, MostCritical: 30 } as const;
@@ -126,13 +127,15 @@ export class AudibleOpinionsService {
       return undefined;
     });
     if (region === 'com' || reviewCount(local) >= 5) return local ?? null;
+    const unchecked = (answer: AudibleOpinions | null) => answer && { ...answer, checked: undefined };
 
     try {
       const us = await this.store(book, 'com');
+      if (local === undefined) return unchecked(us);
       if (us && (!local || reviewCount(us) > reviewCount(local) || (reviewCount(us) === reviewCount(local) && !local.rating))) return us;
-      return local ?? null;
+      return local;
     } catch (error) {
-      if (local) return local;
+      if (local) return unchecked(local);
       throw error;
     }
   }
@@ -142,8 +145,16 @@ export class AudibleOpinionsService {
   }
 
   private async store(book: OpinionBook, region: string): Promise<AudibleOpinions | null> {
-    const asin = book.audibleId ?? (await this.titles.matchTitle({ title: book.title, authors: [book.author], audibleId: null }, region))?.asin;
-    if (!asin) return null;
+    const own = book.audibleId ? await this.product(book.audibleId, region) : null;
+    if (own) return own;
+    const match = await this.titles.matchTitle({ title: book.title, authors: [book.author], audibleId: null }, region);
+    const usable = match && match.asin !== book.audibleId && (!book.audibleId || isOwnBook(match, book.title));
+    const found = usable ? await this.product(match.asin, region) : null;
+    return found ?? (book.audibleId ? { rating: null, readers: null, helpful: [], critical: [], reviews: [], checked: true } : null);
+  }
+
+  /** What a store's listeners say of an ID, or null when it does not sell it: for such an ID it invents a rating. */
+  private async product(asin: string, region: string): Promise<AudibleOpinions | null> {
     const url = `https://www.audible.${region}/pd/${asin}`;
     const [helpful, critical] = await Promise.all(
       (['MostHelpful', 'MostCritical'] as const).map(async (sort) => {
@@ -155,12 +166,15 @@ export class AudibleOpinionsService {
         }
       }),
     );
-    return {
+    if (!helpful.entries.length && !critical.entries.length && !(await this.client.products([asin], region)).length) return null;
+    const answer: AudibleOpinions = {
+      audibleId: asin,
       rating: helpful.rating ?? critical.rating,
       readers: helpful.readers ?? critical.readers,
       helpful: summaryReviews(helpful, KEPT_FOR_SUMMARY.helpful),
       critical: summaryReviews(critical, KEPT_FOR_SUMMARY.critical),
       reviews: selectReviews(helpful, critical),
     };
+    return answer.helpful.length || answer.critical.length || answer.reviews?.length ? answer : { ...answer, checked: true };
   }
 }

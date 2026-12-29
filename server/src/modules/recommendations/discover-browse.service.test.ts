@@ -26,6 +26,7 @@ import { clubList } from './lists/book-clubs';
 import { rawItem } from './lists/list-ranking';
 import type { ComingSoonService } from './releases/coming-soon.service';
 import type { StoredList } from './lists/list-store.repository';
+import { TASTE_HIGHLY_ID } from './picking/taste-row-ids';
 
 const user = { id: 42, contentFilters: EMPTY_CONTENT_FILTER_RULES } as RequestUser;
 const list = (count: number): StoredList => ({
@@ -127,7 +128,8 @@ function setup(count = 38, daily?: TodaysPickService, comingSoon?: Pick<ComingSo
       ),
     ),
   );
-  const service = new DiscoverBrowseService(discover, settings, lists, mentions, guardian, libraries, { forItems });
+  const tastes = { find: vi.fn().mockResolvedValue(null) };
+  const service = new DiscoverBrowseService(discover, settings, lists, mentions, guardian, libraries, { forItems }, undefined, undefined, tastes);
   return {
     service,
     discover,
@@ -139,6 +141,7 @@ function setup(count = 38, daily?: TodaysPickService, comingSoon?: Pick<ComingSo
     store,
     candidates,
     forItems,
+    tastes,
     awards,
     catalog,
     learning,
@@ -151,6 +154,92 @@ function setup(count = 38, daily?: TodaysPickService, comingSoon?: Pick<ComingSo
 
 describe('DiscoverBrowseService', () => {
   const browseQuery = { page: 1, sort: 'newest', q: '' } as const;
+
+  it('leaves out the rows of tastes the reader hid after the page was built, and shows the page when they cannot be read', async () => {
+    const { service, saved, store, tastes } = setup(12);
+    const items = saved.books.map((book, i) => rawItem(saved, book, i));
+    store.getState.mockResolvedValue({
+      state: 'ready',
+      generatedAt: new Date(),
+      sections: [
+        { id: 'taste:quiet', kind: 'genre', title: 'Quiet', items: items.slice(0, 4) },
+        { id: 'taste:loud', kind: 'genre', title: 'Loud', items: items.slice(4, 8) },
+      ],
+    });
+    const taste = (hidden: boolean) => ({
+      tastes: [
+        { id: 'quiet', hidden },
+        { id: 'loud', hidden: false },
+      ],
+    });
+    const ids = async () => (await service.browse(user, browseQuery)).pinned.map(({ id }) => id).filter((id) => id.startsWith('taste:'));
+
+    tastes.find.mockResolvedValue(taste(false));
+    expect(await ids()).toEqual(['taste:quiet', 'taste:loud']);
+    tastes.find.mockResolvedValue(taste(true));
+    expect(await ids()).toEqual(['taste:loud']);
+    expect(tastes.find).toHaveBeenLastCalledWith(user.id);
+    await expect(service.header(user, 'taste:quiet', { page: 1 })).rejects.toThrow(NotFoundException);
+    tastes.find.mockRejectedValue(new Error('down'));
+    expect(await ids()).toEqual(['taste:quiet', 'taste:loud']);
+  });
+
+  it('moves the shared row for a saved taste build and keeps its filters, annotations and full page', async () => {
+    const { service, settings, saved, lists, store, candidates } = setup(12);
+    lists.browse.mockResolvedValue([
+      ...Array.from({ length: 10 }, (_, i) => ({ ...saved, listId: `npr:${2025 - i}:sff`, year: 2025 - i })),
+      { ...saved, source: 'goodreads_choice', listId: 'goodreads-choice:2025:fantasy' },
+      { ...saved, source: 'hardcover', listId: 'hardcover:2025' },
+    ]);
+    const items = saved.books.map((book, i) => rawItem(saved, book, i));
+    const picked = { id: 'for_you', kind: 'for_you', title: 'Picked for you', items };
+    const generatedAt = new Date();
+    store.getState.mockResolvedValue({ state: 'ready', generatedAt, sections: [picked] });
+    store.dismissals.mockResolvedValue([saved.books[1]]);
+    settings.get.mockResolvedValue(normalizeSettings({ pageSize: 10, libraryId: 8 }));
+
+    const fallback = await service.browse(user, browseQuery);
+    const [shared, personal] = fallback.pinned;
+    expect(shared.id).toBe('highly_recommended');
+    expect(fallback).not.toHaveProperty('everyone');
+    store.getState.mockResolvedValue({
+      state: 'ready',
+      generatedAt,
+      sections: [picked, { id: TASTE_HIGHLY_ID, kind: 'genre', title: 'Highly recommended for you', items: items.slice(2, 3) }],
+    });
+
+    const taste = await service.browse(user, browseQuery);
+    expect(taste).toEqual({
+      ...fallback,
+      pinned: [personal, expect.objectContaining({ id: TASTE_HIGHLY_ID })],
+      everyone: shared,
+    });
+    expect(taste.everyone?.items).toContainEqual(
+      expect.objectContaining({
+        title: 'Book 1',
+        ebook: expect.objectContaining({ ownedBookId: 11 }),
+        read: true,
+        sentiment: { readersPositive: 85, critics: 'positive' },
+      }),
+    );
+    expect(candidates).toHaveBeenCalledWith(expect.any(Array), [8], expect.anything());
+    expect(taste.everyone?.total).toBe(11);
+    const later = await service.browse(user, { ...browseQuery, page: 2 });
+    expect(later.page).toBe(2);
+    expect(later).not.toHaveProperty('everyone');
+    const searched = await service.browse(user, { ...browseQuery, q: 'Book 12' });
+    expect(searched.everyone?.items.map(({ title }) => title)).toEqual(['Book 12']);
+    const full = await service.header(user, shared.id, { page: 1 });
+    expect(full.header.items).toHaveLength(11);
+    expect(full.header.items.map(({ title }) => title)).not.toContain('Book 2');
+
+    settings.get.mockResolvedValueOnce(normalizeSettings({ sourcesOff: ['for_you'] }));
+    const hiddenPersonal = await service.browse(user, browseQuery);
+    expect(hiddenPersonal.pinned).toEqual([]);
+    expect(hiddenPersonal.everyone?.id).toBe(shared.id);
+    settings.get.mockResolvedValueOnce(normalizeSettings({ sourcesOff: ['top_picks'] }));
+    expect(await service.browse(user, browseQuery)).not.toHaveProperty('everyone');
+  });
 
   it('serves the release date in For you and in the matching pinned Browse row', async () => {
     const source = list(1);
@@ -777,6 +866,7 @@ describe('DiscoverBrowseService', () => {
       ['highly_recommended', 'top_picks', 11, 8],
       ['for-you', 'for_you', 11, 8],
     ]);
+    expect(result).not.toHaveProperty('everyone');
     const full = await service.browse(user, { ...browseQuery, fullPersonal: '1' });
     expect(full.pinned.find(({ id }) => id === 'highly_recommended')?.items).toHaveLength(11);
     expect(result.pinned[0].items.find(({ title }) => title === 'Book 1')).toMatchObject({

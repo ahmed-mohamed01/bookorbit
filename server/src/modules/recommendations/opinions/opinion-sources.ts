@@ -36,12 +36,24 @@ export interface AudibleReview {
 }
 
 export interface AudibleOpinions {
+  /** The product that gave this answer. Absent from older answers, and when no store sells the book. */
+  audibleId?: string;
   rating: DiscoverOpinionsResponse['audible'];
   helpful: AudibleReview[];
   critical: AudibleReview[];
   reviews?: DiscoverReaderReview[];
   /** The whole rating spread. Absent from answers saved before it existed. */
   readers?: DiscoverReaderSentiment | null;
+  /**
+   * Set on an answer without reviews once every store asked has said whether it sells the ID, and was searched by title
+   * when it does not. Absent from older answers.
+   */
+  checked?: true;
+}
+
+/** True for an answer without reviews that may only mean the store does not sell the book's ID: it is asked for again. */
+export function awaitsIdCheck(book: OpinionBook, answer: AudibleOpinions | null): answer is AudibleOpinions {
+  return !!book.audibleId && !!answer && !answer.checked && !answer.helpful.length && !answer.critical.length && !answer.reviews?.length;
 }
 
 /** A critic's review with the text the summary may read. */

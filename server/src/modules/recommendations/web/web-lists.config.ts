@@ -34,7 +34,8 @@ export const WEB_PAGE_MAX_BYTES = 3 * 1024 * 1024;
 export const WEB_ROBOTS_MAX_BYTES = 256 * 1024;
 export const WEB_MAX_REDIRECTS = 4;
 /** About 4000 tokens: a long list fits, and a model with an 8k window still has room to answer. */
-export const WEB_TEXT_MAX_CHARS = 16_000;
+export const WEB_PART_MAX_CHARS = 16_000;
+export const WEB_TEXT_MAX_CHARS = 80_000;
 export const WEB_MODEL_TIMEOUT_MS = 180 * SECOND_MS;
 export const WEB_MODEL_MAX_BOOKS = 60;
 /** Fewer real books than this and the page is not a list worth a card. */
@@ -42,6 +43,8 @@ export const WEB_MIN_BOOKS = 4;
 
 /** A page read before is read again after this, as lists get updated. */
 export const WEB_RECHECK_MS = 30 * DAY_MS;
+/** An unfinished reread of an older list is tried daily this often, then waits like any other page. */
+export const WEB_UNFINISHED_TRIES = 3;
 /** A refusal is respected this long before the page is tried again. */
 export const WEB_REFUSED_MS = 90 * DAY_MS;
 /** Errors stretch the wait before the next run, doubling up to this. */
@@ -55,7 +58,7 @@ export const WEB_LISTS_SHOWN = 40;
 /** A run stops starting new work after this, well inside its lease, so two runs never overlap. */
 export const WEB_RUN_BUDGET_MS = 75 * 60 * SECOND_MS;
 export const WEB_RUN_LEASE_MS = 2 * HOUR_MS;
-/** Books looked up per page: a long page is cut here, so one page cannot eat the run. */
+/** Books looked up per page: the rest are retried on later runs. */
 export const WEB_MAX_LOOKUPS_PER_PAGE = 40;
 export const WEB_TICK_MS = 10 * 60 * SECOND_MS;
 export const WEB_DAY_MS = DAY_MS;

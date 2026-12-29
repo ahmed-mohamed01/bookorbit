@@ -1,6 +1,7 @@
 import type { ReadStatus } from '@bookorbit/types';
 import { EXCLUDED_PICK_TITLE_PATTERN, MAX_DISLIKED_SEEDS, MAX_SEEDS_PER_AUTHOR, MAX_SEEDS_PER_SERIES, SEED_WEIGHTS } from '../discover.constants';
 import { normalizeDiscoverAsin } from '../providers/audible-similar.client';
+import type { CawpileLetter } from './book-record';
 import { primarySeries } from './pick-filter';
 import type { SeedList } from './pick-scoring';
 import { isFinished, opinionWeight, recency, unitWeight } from './seed-weight';
@@ -30,6 +31,17 @@ export interface ReadingRow {
   progress?: number | null;
   /** CAWPILE Enjoyment, 1 to 10, when the reader rated with CAWPILE. */
   enjoyment?: number | null;
+  /** Finished reads of the book: reading_attempts with outcome 'completed', not deleted. */
+  completedReads?: number;
+  /** Seconds of reading and listening over all its sessions. */
+  readSeconds?: number | null;
+  /** The six scores besides Enjoyment, 1 to 10, when the reader used CAWPILE. */
+  cawpile?: Record<CawpileLetter, number> | null;
+  cawpileVariant?: 'fiction' | 'nonfiction' | null;
+  /** The start of the library's own blurb, as stored: may hold markup. */
+  description?: string | null;
+  /** The library's genre names for the book, by name. */
+  genres?: string[];
 }
 
 export interface Seed {

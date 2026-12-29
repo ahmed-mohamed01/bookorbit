@@ -3,11 +3,13 @@ import type { DiscoverItem, DiscoverSection } from '@bookorbit/types';
 import { NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 
+import type { DismissedWork } from '../pipeline/dismissed-work';
 import type { RequestUser } from '../../../common/types/request-user';
 import type { BrowseHeaderDraft } from '../browse/browse-header';
 import type { SavedListSnapshot } from '../schema/discover.schema';
 import type { StoredList } from '../lists/list-store.repository';
 import { workKey } from '../pipeline/work-identity';
+import { ReaderStateService } from '../reader-state/reader-state.service';
 import type { LatestSeen, LatestStoredCard } from './latest-cards';
 import { latestDraft, LatestFeedService } from './latest-feed.service';
 import type { LatestState } from './latest-state.repository';
@@ -77,7 +79,7 @@ function setup() {
       generatedAt: '2026-12-25T00:00:00.000Z',
       personal: 'ready' as const,
       hideGoodreads: false,
-      dismissal: vi.fn(() => false),
+      dismissal: vi.fn<(work: DismissedWork) => boolean>(() => false),
       events: [] as { kind: string; title: string; authors: string[]; rating?: number }[],
       fit: fitScores(['g1', 'g2', 'n1', 'n2', 'n3'], { 'w:n1': 'Anathem' }),
     },
@@ -136,7 +138,9 @@ function setup() {
     feedItems: vi.fn(async (sections: DiscoverSection[]) => ({ sections })),
     isRestricted: vi.fn(() => false),
     visibleSaved: vi.fn(async (items: DiscoverItem[]) => items),
+    visibleArticleWorks: vi.fn(async (items: { id: string; position: number; title: string }[]) => items),
     annotateSaved: vi.fn(async (items: DiscoverItem[]) => items),
+    readerDismissals: vi.fn(async () => ({ dismissal: rows.build.dismissal })),
   };
   const browse = { latestRows: vi.fn(async () => rows), catalogueRow: vi.fn().mockResolvedValue(undefined) };
   const opinions = { forItems: vi.fn(async () => new Map()) };
@@ -147,12 +151,253 @@ function setup() {
     saveList: vi.fn(async (userId: number, snapshot: SavedListSnapshot) => {
       snapshots.set(userId, new Map(snapshots.get(userId) ?? []).set(snapshot.card.id, snapshot));
     }),
+    savedPage: vi.fn(async () => ({ books: [], page: 1, pageCount: 1 })),
+    savedLists: vi.fn(async (userId: number, after?: unknown) =>
+      after ? [] : [...(snapshots.get(userId)?.values() ?? [])].map((snapshot) => ({ snapshot, savedAt: now })),
+    ),
   };
   const service = new LatestFeedService(browse as never, discover as never, opinions as never, store as never, readerState);
   return { service, rows, store, states, annotateBrowse, discover, readerState, browse };
 }
 
+describe('a named later volume', () => {
+  const keys = ['w1', 'w2', 'w3', 'w4'];
+  const id = 'list:web:volumes';
+
+  function volumes() {
+    const context = setup();
+    const { rows, annotateBrowse, readerState, discover, service } = context;
+    const web = list('web:volumes', 'web', now.toISOString(), null, keys);
+    web.list.webArticle = {
+      count: 4,
+      entries: keys.map((key) => ({
+        title: `Book ${key}`,
+        author: '',
+        series: null,
+        key,
+        ...(key === 'w1'
+          ? {
+              volume: {
+                ...item('v1'),
+                coverUrl: 'https://covers.example/v1.jpg',
+                reason: { kind: 'list' as const, listTitle: 'Book v1', otherListCount: 0 },
+              },
+            }
+          : {}),
+      })),
+    };
+    rows.lists.push(web.list);
+    rows.rows.push(web.row);
+    rows.entries.set(web.list.listId, keys);
+    rows.build.fit = fitScores(['w1', 'w2', 'w3', 'n1', 'n2', 'n3']);
+    const read = new Map<number, Set<string>>([[reader.id, new Set(['w1'])]]);
+    const hidden = new Set<string>();
+    const annotate = annotateBrowse.getMockImplementation()!;
+    annotateBrowse.mockImplementation((async (drafts: BrowseHeaderDraft[], user: RequestUser) =>
+      (await annotate(drafts)).map((section) => ({
+        ...section,
+        items: section.items
+          .filter(({ workKey }) => !hidden.has(workKey))
+          .map((book) => (read.get(user.id)?.has(book.workKey) ? { ...book, read: true } : book)),
+      }))) as never);
+    const browse = { librarySettings: vi.fn(async () => ({ libraryId: null })) };
+    const saved = new ReaderStateService(readerState as never, discover as never, {} as never, service, browse as never);
+    const books = async (user: RequestUser) => {
+      const card = (await service.latest(user, now, true)).cards.find((card) => card.id === id)!;
+      return { card, keys: card.books!.map(({ workKey }) => workKey) };
+    };
+    const full = async (user: RequestUser) => {
+      const page = await service.card(user, id, 1, now);
+      return {
+        ...page,
+        keys: page.rest.map(({ workKey }) => workKey),
+        entries: page.article!.entries.map((entry) => ('workKey' in entry ? entry.workKey : '')),
+      };
+    };
+    const savedList = async (user: RequestUser) => (await saved.saved(user, 1, false)).lists[0];
+    const forget = () => {
+      rows.lists.pop();
+      rows.rows.pop();
+    };
+    return { ...context, books, full, savedList, saved, read, hidden, forget };
+  }
+
+  it('shows it in place of the first book to a reader who has read that one, and to nobody else', async () => {
+    const { books, full, service, forget } = volumes();
+
+    const mine = await books(reader);
+    const theirs = await books(other);
+    // A read book is no match, so it follows the matched ones, as it did before.
+    expect(mine.keys).toEqual(['w2', 'w3', 'v1', 'w4']);
+    expect(theirs.keys).toEqual(keys);
+    expect(mine.card.covers.map(({ workKey }) => workKey)).toContain('v1');
+    expect(mine.card.covers.map(({ workKey }) => workKey)).not.toContain('w1');
+    expect(theirs.card.covers.map(({ workKey }) => workKey)).not.toContain('v1');
+    // Matched and counted by the first book either way.
+    expect(mine.card).toMatchObject({ matched: 2, total: 4, articleTotal: 4 });
+    expect(theirs.card).toMatchObject({ matched: 3, total: 4 });
+
+    const page = await full(reader);
+    // It stands on this list, so it carries the list's reason, not the one of the lookup that found it.
+    expect(page.rest[0].reason).toMatchObject({ listTitle: '' });
+    expect(page.keys).toEqual(['v1', 'w2', 'w3', 'w4']);
+    expect(page.entries).toEqual(['v1', 'w2', 'w3', 'w4']);
+    expect(page.card.covers.map(({ workKey }) => workKey)).toContain('v1');
+    expect((await full(other)).entries).toEqual(keys);
+
+    await service.save(reader, id, now);
+    forget();
+    expect((await full(reader)).entries).toEqual(['v1', 'w2', 'w3', 'w4']);
+  });
+
+  it('shows it on a saved list once the first book is read, after saving as before', async () => {
+    const { saved, savedList, full, service, read, forget } = volumes();
+    await service.save(other, id, now);
+    expect((await savedList(other)).covers.map(({ workKey }) => workKey)).not.toContain('v1');
+
+    read.set(other.id, new Set(['w1']));
+    expect((await savedList(other)).covers.map(({ workKey }) => workKey)).toContain('v1');
+    const withBooks = (await saved.saved(other, 1, true)).lists[0];
+    expect(withBooks.books?.map(({ workKey }) => workKey)).toEqual(['v1', 'w2', 'w3', 'w4']);
+    expect(withBooks.books?.[0]).toMatchObject({ tasteMatched: true });
+    forget();
+    const page = await full(other);
+    expect(page.entries).toEqual(['v1', 'w2', 'w3', 'w4']);
+    expect(page.keys).toEqual(['v1', 'w2', 'w3', 'w4']);
+  });
+
+  it('marks it read when the reader has read it too', async () => {
+    const { books, read } = volumes();
+    read.set(reader.id, new Set(['w1', 'v1']));
+    expect((await books(reader)).card.books!.find(({ workKey }) => workKey === 'v1')).toMatchObject({ read: true });
+  });
+
+  it.each(['dismissed', 'out of reach'])('leaves the entry out when the named volume is %s', async (why) => {
+    const { books, full, savedList, service, rows, hidden } = volumes();
+    if (why === 'dismissed') rows.build.dismissal.mockImplementation(({ title }) => title === 'Book v1');
+    else hidden.add('v1');
+
+    const mine = await books(reader);
+    expect(mine.keys).toEqual(['w2', 'w3', 'w4']);
+    expect(mine.card.covers.map(({ workKey }) => workKey)).not.toContain('v1');
+    expect(mine.card.covers.map(({ workKey }) => workKey)).not.toContain('w1');
+    expect(mine.card.articleTotal).toBe(3);
+    const page = await full(reader);
+    expect(page.entries).toEqual(['w2', 'w3', 'w4']);
+    expect(page.article).toMatchObject({ shown: 3, named: 3 });
+    await service.save(reader, id, now);
+    expect((await savedList(reader)).articleTotal).toBe(3);
+    expect((await books(other)).keys).toEqual(keys);
+  });
+
+  it('records a book matched late as seen when the article first had it', async () => {
+    const { service, store, rows } = volumes();
+    const first = new Date(now.getTime() - 9 * DAY).toISOString();
+    Object.assign(rows.lists.at(-1)!.webArticle!.entries[1], { seenAt: first });
+    await service.latest(reader, now);
+    const seen = store.see.mock.calls.at(-1)![0] as { id: string; seen?: Record<string, string> }[];
+    expect(seen.find((card) => card.id === id)?.seen).toEqual({ w2: first });
+    expect(seen.find((card) => card.id !== id)).not.toHaveProperty('seen');
+  });
+});
+
 describe('LatestFeedService', () => {
+  it('counts nine visible article entries in Latest, the full card, and Saved', async () => {
+    const { service, rows, discover, readerState } = setup();
+    const keys = Array.from({ length: 8 }, (_, index) => `w${index + 1}`);
+    for (const name of ['first', 'second']) {
+      const web = list(`web:${name}`, 'web', now.toISOString(), null, keys);
+      web.list.webArticle = {
+        count: 9,
+        entries: [
+          ...keys.map((key) => ({ title: `Book ${key}`, author: '', series: null, key })),
+          { title: `${name} unmatched`, author: '', series: null, retryAt: now.toISOString(), misses: 0 },
+        ],
+      };
+      rows.lists.push(web.list);
+      rows.rows.push(web.row);
+      rows.entries.set(web.list.listId, keys);
+    }
+    rows.build.fit = fitScores([...keys, 'n1', 'n2', 'n3']);
+    const id = 'list:web:first';
+    const secondId = 'list:web:second';
+    const saved = new ReaderStateService(readerState as never, discover as never, {} as never, service, {} as never);
+
+    const feed = await service.latest(reader, now, true);
+    expect(feed.cards.find((card) => card.id === id)).toMatchObject({ total: 8, articleTotal: 9 });
+    expect(feed.cards.find((card) => card.id === id)?.books?.map(({ workKey }) => workKey)).toEqual(keys);
+    expect(feed.cards.find((card) => card.source === 'npr')).not.toHaveProperty('articleTotal');
+    expect(discover.visibleArticleWorks).toHaveBeenCalledTimes(1);
+    expect(discover.visibleArticleWorks.mock.calls[0][0]).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id, position: 8 }), expect.objectContaining({ id: secondId, position: 8 })]),
+    );
+    expect(await service.card(reader, id, 1, now)).toMatchObject({ card: { total: 8, articleTotal: 9 }, article: { shown: 9 } });
+    await service.save(reader, id, now);
+    expect((await saved.saved(reader, 1)).lists[0]).toMatchObject({ total: 8, articleTotal: 9 });
+
+    rows.build.dismissal.mockImplementation(({ title }) => title === 'first unmatched');
+    discover.visibleArticleWorks.mockClear();
+    await service.markOpened(reader, secondId, now);
+    const updated = await service.latest(reader, now);
+    expect(updated.cards.find((card) => card.id === id)).toMatchObject({ total: 8, articleTotal: 8 });
+    expect(updated.opened.find((card) => card.id === secondId)).toMatchObject({ total: 8, articleTotal: 9 });
+    expect(discover.visibleArticleWorks).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ id: secondId, position: 8 })], reader);
+    expect(await service.card(reader, id, 1, now)).toMatchObject({ card: { total: 8, articleTotal: 8 }, article: { shown: 8 } });
+    expect((await saved.saved(reader, 1)).lists[0]).toMatchObject({ total: 8, articleTotal: 8 });
+    rows.rows = rows.rows.filter(({ id }) => id !== 'web:first');
+    expect(await service.card(reader, id, 1, now)).toMatchObject({ card: { total: 8, articleTotal: 8, saved: true }, article: { shown: 8 } });
+  });
+
+  it('serves article order only in the full web list and its saved snapshot', async () => {
+    const { service, rows, discover, store, readerState } = setup();
+    const web = list('web:new', 'web', now.toISOString(), null, ['w1', 'w2', 'w3', 'w4']);
+    const articleBook = { title: 'Platform Decay', author: '', series: 'Murderbot' };
+    web.list.webArticle = {
+      count: 7,
+      entries: [
+        { title: 'Book w1', author: '', series: null, key: 'w1' },
+        { ...articleBook, retryAt: now.toISOString(), misses: 0 },
+        { title: 'Another entry with the same first volume', author: '', series: null, key: 'w1' },
+        ...['w2', 'w3', 'w4'].map((key) => ({ title: `Book ${key}`, author: '', series: null, key })),
+      ],
+    };
+    rows.lists.push(web.list);
+    rows.rows.push(web.row);
+    rows.entries.set(web.list.listId, ['w1', 'w2', 'w3', 'w4']);
+    rows.build.fit = fitScores(['w1', 'w2', 'w3', 'w4']);
+    const id = 'list:web:new';
+    const preview = (await service.latest(reader, now, true)).cards.find((card) => card.id === id);
+    expect(preview?.total).toBe(4);
+    expect(preview).not.toHaveProperty('article');
+    expect(JSON.stringify(discover.annotateBrowse.mock.calls)).not.toContain('Platform Decay');
+    expect(store.see.mock.calls[0][0].find((card) => card.id === id)?.entries).toEqual(['w1', 'w2', 'w3', 'w4']);
+
+    const full = await service.card(reader, id, 1, now);
+    expect(full.best).toEqual([]);
+    expect(full.rest.map(({ workKey }) => workKey)).toEqual(['w1', 'w2', 'w3', 'w4']);
+    expect(full.article).toMatchObject({
+      shown: 5,
+      named: 6,
+      entries: [
+        { position: 0, workKey: 'w1' },
+        { position: 1, ...articleBook },
+        { position: 3, workKey: 'w2' },
+        { position: 4, workKey: 'w3' },
+        { position: 5, workKey: 'w4' },
+      ],
+    });
+    await service.save(reader, id, now);
+    expect(readerState.saveList.mock.calls[0][1].matchedKeys).toEqual(['w1', 'w2', 'w3', 'w4']);
+    rows.rows.pop();
+    rows.build.dismissal.mockImplementation((work) => work.title === 'Book w4');
+    discover.isRestricted.mockReturnValue(true);
+    discover.visibleArticleWorks.mockResolvedValue([]);
+    const saved = await service.card(reader, id, 1, now);
+    expect(saved.card.articleTotal).toBe(3);
+    expect(saved.article).toMatchObject({ shown: 3, named: 4 });
+    expect(saved.article?.entries).not.toContainEqual(expect.objectContaining({ title: 'Platform Decay' }));
+  });
+
   it("passes over a daily pick the reader has already requested, and sends the pick's request state", async () => {
     const { service, discover } = setup();
     const first = (await service.latest(reader, now, true)).pick!.item.workKey;

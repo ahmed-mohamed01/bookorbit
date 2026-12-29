@@ -51,11 +51,11 @@ export class SearxngSearchClient {
 
 export function readSearxng(body: unknown): WebSearchAnswer {
   const value = (body ?? {}) as { results?: unknown; unresponsive_engines?: unknown };
-  const results = Array.isArray(value.results) ? value.results : [];
+  if (!Array.isArray(value.results)) throw new WebSearchError('search answered without a list of results');
   const engines = new Set<string>();
   const seen = new Set<string>();
   const read: WebResult[] = [];
-  for (const raw of results) {
+  for (const raw of value.results as unknown[]) {
     const entry = (raw ?? {}) as { url?: unknown; title?: unknown; content?: unknown; engines?: unknown };
     if (Array.isArray(entry.engines)) for (const engine of entry.engines) if (typeof engine === 'string') engines.add(engine);
     if (typeof entry.url !== 'string' || entry.url.length > 2048) continue;

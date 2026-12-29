@@ -1,3 +1,5 @@
+import { DISCOVER_LIKE_BUILD_DELAY_MS, REVIEWS_WAITING_BUILD_DELAY_MS } from '../discover.constants';
+
 export const DISCOVER_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS "discover_tier_import" (
   "singleton" boolean PRIMARY KEY CHECK ("singleton"),
@@ -169,8 +171,11 @@ CREATE TABLE IF NOT EXISTS "discover_lists" (
   "failed_since" timestamp with time zone,
   "lease_until" timestamp with time zone,
   "books" jsonb NOT NULL,
-  "details" jsonb NOT NULL
+  "details" jsonb NOT NULL,
+  "web_article" jsonb
 );
+--> statement-breakpoint
+ALTER TABLE "discover_lists" ADD COLUMN IF NOT EXISTS "web_article" jsonb;
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "discover_list_budget" (
   "source" text PRIMARY KEY,
@@ -222,6 +227,64 @@ CREATE TABLE IF NOT EXISTS "discover_latest_opens" (
   "opened_at" timestamp with time zone NOT NULL,
   PRIMARY KEY ("user_id", "card_id")
 );
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_tastes" (
+  "user_id" integer PRIMARY KEY REFERENCES "public"."users"("id") ON DELETE CASCADE,
+  "tastes" jsonb NOT NULL,
+  "built_at" timestamp with time zone NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_my_review_settings" (
+  "user_id" integer PRIMARY KEY REFERENCES "public"."users"("id") ON DELETE CASCADE,
+  "enabled" boolean NOT NULL DEFAULT true,
+  "generation" integer NOT NULL DEFAULT 0,
+  "shown_at" timestamp with time zone
+);
+--> statement-breakpoint
+ALTER TABLE "discover_my_review_settings" ADD COLUMN IF NOT EXISTS "shown_at" timestamp with time zone;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "discover_my_reviews" (
+  "user_id" integer NOT NULL,
+  "book_id" integer NOT NULL,
+  "work_key" text NOT NULL,
+  "review_hash" text NOT NULL,
+  "record_hash" text NOT NULL,
+  "extraction" jsonb,
+  "vector_model" jsonb,
+  "vectors" text,
+  PRIMARY KEY ("user_id", "book_id"),
+  FOREIGN KEY ("user_id", "book_id") REFERENCES "public"."user_book_notes"("user_id", "book_id") ON DELETE CASCADE
+);
+--> statement-breakpoint
+CREATE OR REPLACE FUNCTION discover_my_review_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  next_due timestamp with time zone;
+BEGIN
+  DELETE FROM discover_my_reviews WHERE user_id = OLD.user_id AND book_id = OLD.book_id;
+  IF FOUND THEN
+    next_due := clock_timestamp() + CASE
+      WHEN TG_OP = 'DELETE' THEN interval '${DISCOVER_LIKE_BUILD_DELAY_MS} milliseconds'
+      WHEN OLD.user_id IS DISTINCT FROM NEW.user_id OR OLD.book_id IS DISTINCT FROM NEW.book_id
+        OR NEW.note IS NULL OR NEW.note ~ '^[[:space:]]*$' THEN interval '${DISCOVER_LIKE_BUILD_DELAY_MS} milliseconds'
+      ELSE interval '${REVIEWS_WAITING_BUILD_DELAY_MS} milliseconds'
+    END;
+    UPDATE discover_user_state SET due_at = next_due
+    WHERE user_id = OLD.user_id AND (due_at IS NULL OR due_at > next_due)
+      AND EXISTS (SELECT 1 FROM users WHERE id = OLD.user_id);
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+CREATE OR REPLACE TRIGGER discover_my_review_changed BEFORE UPDATE OF note, user_id, book_id ON user_book_notes
+FOR EACH ROW WHEN (OLD.note IS DISTINCT FROM NEW.note OR OLD.user_id IS DISTINCT FROM NEW.user_id OR OLD.book_id IS DISTINCT FROM NEW.book_id)
+EXECUTE FUNCTION discover_my_review_changed();
+--> statement-breakpoint
+CREATE OR REPLACE TRIGGER discover_my_review_deleted BEFORE DELETE ON user_book_notes
+FOR EACH ROW EXECUTE FUNCTION discover_my_review_changed();
 --> statement-breakpoint
 -- Discover finds owned books by the same normalized keys discover-ownership.repository.ts compares, so each page
 -- reads an index rather than every book and author. A database that refuses one keeps starting without it.

@@ -1,6 +1,6 @@
 import type { DiscoverAwardId, DiscoverBrowseHeader, DiscoverBrowseSource, DiscoverSection } from '@bookorbit/types';
 
-import type { BuiltItem } from '../pipeline/pick-scoring';
+import type { BuiltItem, SeedWork } from '../pipeline/pick-scoring';
 
 /** A browse header before the books are annotated for a reader; `total` is items.length. */
 export interface BrowseHeaderDraft {
@@ -18,4 +18,6 @@ export interface BrowseHeaderDraft {
   lane?: DiscoverBrowseHeader['lane'];
   about?: string;
   items: BuiltItem[];
+  /** The reader's own books that the row's words name. Never sent. */
+  names?: SeedWork[];
 }

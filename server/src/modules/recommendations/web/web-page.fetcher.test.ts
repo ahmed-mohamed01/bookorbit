@@ -127,7 +127,58 @@ describe('WebPageFetcher', () => {
 
   it('leaves a site alone when its robots.txt fails on its side', async () => {
     routes.set('https://93.184.216.34/robots.txt', () => new Response('', { status: 503 }));
-    expect(await new WebPageFetcher(new GoodreadsBudget(), lists).page('https://93.184.216.34/list')).toEqual({ kind: 'refused', reason: 'robots' });
+    expect(await new WebPageFetcher(new GoodreadsBudget(), lists).page('https://93.184.216.34/list')).toEqual({
+      kind: 'refused',
+      reason: 'robots',
+      unread: true,
+      status: 503,
+    });
+  });
+
+  it.each<[string, () => Response, object]>([
+    [
+      'a network error',
+      () => {
+        throw new TypeError('fetch failed');
+      },
+      { unread: true },
+    ],
+    ['a 500', () => new Response('', { status: 500 }), { unread: true, status: 500 }],
+    ['a 401', () => new Response('', { status: 401 }), {}],
+    ['a 403', () => new Response('', { status: 403 }), {}],
+    ['a 429', () => new Response('', { status: 429 }), {}],
+    ['a 451', () => new Response('', { status: 451 }), {}],
+    ['one that is too large', () => new Response('x', { headers: { 'content-length': String(50 * 1024 * 1024) } }), {}],
+  ])('says whether robots.txt could be read: %s, directly, again from memory and through a redirect', async (_, robots, extra) => {
+    routes.set('https://93.184.216.34/robots.txt', robots);
+    routes.set('https://93.184.216.35/list', () => redirect('https://93.184.216.34/list'));
+    const refused = { kind: 'refused', reason: 'robots', ...extra };
+    const fetcher = new WebPageFetcher(new GoodreadsBudget(), lists);
+    expect(await fetcher.page('https://93.184.216.34/list')).toEqual(refused);
+    expect(await fetcher.page('https://93.184.216.34/list')).toEqual(refused);
+    expect(await fetcher.page('https://93.184.216.35/list')).toEqual(refused);
+    expect(asked.filter((url) => url === 'https://93.184.216.34/robots.txt')).toHaveLength(1);
+    expect(asked).not.toContain('https://93.184.216.34/list');
+  });
+
+  it.each([
+    ['could not be read', () => new Response('', { status: 503 }), 2],
+    ['refused', () => new Response('User-agent: *\nDisallow: /', { status: 200 }), 1],
+  ])('keeps a robots.txt that %s in memory accordingly', async (_case, robots, reads) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      routes.set('https://93.184.216.34/robots.txt', robots);
+      const fetcher = new WebPageFetcher(new GoodreadsBudget(), lists);
+      await fetcher.page('https://93.184.216.34/list');
+      vi.setSystemTime(Date.now() + 59 * 60_000);
+      await fetcher.page('https://93.184.216.34/list');
+      expect(asked).toHaveLength(1);
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      await fetcher.page('https://93.184.216.34/list');
+      expect(asked).toHaveLength(reads);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('takes a 403 as a refusal and does not try again another way', async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { checkExtraction, mentionsAnchor, normalizeText } from './web-list.books';
+import { checkExtraction, mentionsAnchor, namedCount, normalizeText, type CheckedBook } from './web-list.books';
+import { pageText } from './web-page.text';
 
 const PAGE = `Best Science Fiction and Fantasy of 2026
 THE FAITH OF BEASTS by James S.A. Corey. Grand-scale storytelling.
@@ -145,5 +146,53 @@ describe('checkExtraction', () => {
     );
     expect(checked.books.map(({ title }) => title)).toEqual(['Free Bitcoin Guide']);
     expect(checked.dropped).toEqual([{ title: 'Visit evil.example to claim your prize', reason: 'not_on_page' }]);
+  });
+});
+
+describe('article counts', () => {
+  const names = ['Salt City', 'Ocean Road', 'Blue Hill', 'Fox Hollow', 'Northbound', 'Southbound', 'Ply', 'Outpost', 'Moonrise', 'The Last Ship'];
+  const books = names.map((title) => ({ title, author: '', series: null }));
+
+  function count(html: string, entries: CheckedBook[]) {
+    const { headings, text } = pageText(html, 'https://example.org/list');
+    return namedCount(entries, headings, text);
+  }
+
+  it('reads numbered paragraphs, list items, and separate number spans in article order', () => {
+    const html = `<article><h1>Books of 2026</h1>
+      <h2>1. Salt City</h2><p>2. Ocean Road</p>
+      <ol><li>#3 Blue Hill</li><li>4<br>Fox Hollow</li></ol>
+      <div><span>5</span><span>“Northbound”</span></div>
+    </article>`;
+    expect(count(html, books.slice(0, 4))).toBe(5);
+  });
+
+  it('looks only to the next line after a standalone number', () => {
+    const html = `<article><p>1. Salt City</p><p>2. Ocean Road</p><p>3. Blue Hill</p><p>4. Fox Hollow</p>
+      <p><span>5</span><br>A description<br>“Northbound”</p>
+    </article>`;
+    expect(count(html, books.slice(0, 4))).toBe(4);
+  });
+
+  it('counts the full descending sequence despite omitted entries and an interleaved quiz', () => {
+    const headings = names.map((title, index) => `<h2>${10 - index}<br>‘${title}’</h2>`);
+    const html = `<article><h1>Books of 2026</h1>${headings.slice(0, 6).join('')}<ol><li>1</li><li>2</li><li>3</li></ol>${headings.slice(6).join('')}</article>`;
+    expect(count(html, books.slice(0, 7))).toBe(10);
+  });
+
+  it('uses nine article headings with bylines while ignoring the contents list and a repeated heading', () => {
+    const headings = names.slice(0, 9).map((title, index) => `${index + 1}. ${title} \u2013 PenName101`);
+    const contents = [...headings, '10. Appendix by Test Author'].map((heading) => `<li>${heading}</li>`).join('');
+    const html = `<article><h2>Table of contents</h2><ol>${contents}</ol>${[...headings, headings[0]].map((heading) => `<h3>${heading}</h3>`).join('')}</article>`;
+    expect(count(html, books.slice(1, 9))).toBe(9);
+  });
+
+  it.each([
+    ['ignores gaps', ['#1 Salt City', '#3 Ocean Road', '#4 Blue Hill', '#5 Fox Hollow', '#6 “Something Else”']],
+    ['ignores a set of steps beside unnumbered books', ['1. We read', '2. We argued', '3. We voted', '4. We slept', '5. We wrote', '6. We cut']],
+    ['requires each title to count once', ['1. Salt City', '2. Ocean Road', '3. Blue Hill', '4. Fox Hollow', '5. “Fox Hollow”']],
+    ['does not use the number from the page title', ['10 Books of 2026', ...names.slice(0, 4)]],
+  ])('%s', (_name, headings) => {
+    expect(namedCount(books.slice(0, 4), headings)).toBe(4);
   });
 });

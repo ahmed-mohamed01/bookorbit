@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { and, desc, eq, gt, inArray, isNotNull, isNull, like, lt, lte, notInArray, notLike, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, like, lt, lte, notInArray, notLike, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../../db';
@@ -8,6 +8,8 @@ import type { CoverCheckState } from '../pipeline/cover-check';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import type { DiscoverTitle } from '../providers/audible-similar.client';
 import { discoverListBudget, discoverLists } from '../schema/discover.schema';
+import type { WebArticle } from '../web/web-article';
+import { WEB_MIN_BOOKS } from '../web/web-lists.config';
 import { GOODREADS_CLUBS, REDDIT_CLUB_REFRESH_ID } from './book-clubs';
 import { BOOK_CLUB_INTERVAL_MS } from './list-schedule';
 import { goodreadsRequestBlock, type GoodreadsBudgetState } from './goodreads-budget';
@@ -25,6 +27,7 @@ import {
 } from './list.config';
 
 const CLUB_HISTORY_SNAPSHOTS = 50;
+const visibleWebList = or(notLike(discoverLists.listId, 'web:%'), sql`jsonb_array_length(${discoverLists.books}) >= ${WEB_MIN_BOOKS}`);
 
 export interface ListDetail extends BuiltItem, CoverCheckState {
   catalog?: DiscoverTitle;
@@ -35,6 +38,7 @@ export interface ListDetail extends BuiltItem, CoverCheckState {
 export interface StoredList extends ParsedList {
   details: (ListDetail | null)[];
   refreshedAt: Date;
+  webArticle?: WebArticle | null;
 }
 
 export interface ListClaim {
@@ -211,6 +215,7 @@ export class ListStoreRepository {
             // A stale Hardcover list is no longer shown, so its books are not worth a lookup.
             and(eq(table.source, 'hardcover'), gt(table.refreshedAt, new Date(now.getTime() - HARDCOVER_STALE_MS))),
           ),
+          visibleWebList,
           sql`jsonb_path_exists(${table.details}, ${sql.raw(`'$[*] ? (${due})'`)}, ${JSON.stringify({ now: now.toISOString() })}::jsonb)`,
           passed.length ? notInArray(table.listId, passed) : undefined,
         ),
@@ -225,12 +230,18 @@ export class ListStoreRepository {
   }
 
   /** Writes nothing when the list was refreshed meanwhile, since its books may have moved. */
-  async saveDetails({ listId, refreshedAt, details }: StoredList): Promise<void> {
+  async saveDetails({ listId, refreshedAt, details, books }: StoredList): Promise<void> {
     const table = discoverLists;
     await this.db
       .update(table)
       .set({ details })
-      .where(and(eq(table.listId, listId), eq(table.refreshedAt, refreshedAt)));
+      .where(
+        and(
+          eq(table.listId, listId),
+          eq(table.refreshedAt, refreshedAt),
+          listId.startsWith('web:') ? sql`${table.books} = ${JSON.stringify(books)}::jsonb` : undefined,
+        ),
+      );
   }
 
   /** Lists a web search found, newest first, while young enough for Latest. Never part of For you or Lists and awards. */
@@ -239,10 +250,82 @@ export class ListStoreRepository {
     const newest = await this.db
       .select({ listId: table.listId })
       .from(table)
-      .where(and(eq(table.source, 'web'), gt(table.refreshedAt, since), notLike(table.listId, 'reddit:%')))
+      .where(and(eq(table.source, 'web'), gt(table.refreshedAt, since), notLike(table.listId, 'reddit:%'), visibleWebList))
       .orderBy(desc(table.refreshedAt), table.listId)
       .limit(limit);
     return this.saved(newest.map(({ listId }) => listId));
+  }
+
+  /** Web lists from before articles were kept, and those whose reread is unfinished, once due. */
+  async legacyWebLists(now: Date, limit: number): Promise<StoredList[]> {
+    const table = discoverLists;
+    const unfinished = sql`${table.webArticle}->'unfinished' is not null`;
+    const rows = await this.db
+      .select({ listId: table.listId })
+      .from(table)
+      .where(
+        and(
+          eq(table.source, 'web'),
+          notLike(table.listId, 'reddit:%'),
+          isNotNull(table.refreshedAt),
+          or(
+            and(isNull(table.webArticle), or(isNull(table.attemptedAt), sql`${table.attemptedAt} <= ${table.refreshedAt}`, lte(table.dueAt, now))),
+            and(unfinished, lte(table.dueAt, now)),
+          ),
+        ),
+      )
+      .orderBy(asc(table.refreshedAt), table.listId)
+      .limit(limit);
+    const lists = await this.readIds(
+      rows.map(({ listId }) => listId),
+      true,
+    );
+    return lists.sort((a, b) => a.refreshedAt.getTime() - b.refreshedAt.getTime() || a.listId.localeCompare(b.listId));
+  }
+
+  /** `tried` counts a reread of an unfinished list that got nowhere. */
+  async deferLegacyWebList(listId: string, attemptedAt: Date, dueAt: Date, tried = false): Promise<void> {
+    const table = discoverLists;
+    const counted = sql<WebArticle>`jsonb_set(${table.webArticle}, '{unfinished}', to_jsonb((${table.webArticle}->>'unfinished')::int + 1))`;
+    await this.db
+      .update(table)
+      .set({ attemptedAt, dueAt, ...(tried ? { webArticle: counted } : {}) })
+      .where(and(eq(table.listId, listId), or(isNull(table.webArticle), sql`${table.webArticle}->'unfinished' is not null`)));
+  }
+
+  async dueWebBooks(now: Date, limit: number): Promise<StoredList[]> {
+    const table = discoverLists;
+    const earliest = sql`(select min(entry->>'retryAt') from jsonb_array_elements(${table.webArticle}->'entries') as entries(entry))`;
+    const rows = await this.db
+      .select({ listId: table.listId, earliest: earliest.as('earliest') })
+      .from(table)
+      .where(and(eq(table.source, 'web'), notLike(table.listId, 'reddit:%'), isNotNull(table.webArticle), sql`${earliest} <= ${now.toISOString()}`))
+      .orderBy(sql`earliest`, table.listId)
+      .limit(limit);
+    const lists = await this.readIds(
+      rows.map(({ listId }) => listId),
+      true,
+    );
+    const byId = new Map(lists.map((list) => [list.listId, list]));
+    return rows.flatMap(({ listId }) => byId.get(listId) ?? []);
+  }
+
+  async saveWebRetry(previous: StoredList, update: Pick<StoredList, 'books' | 'details' | 'webArticle'>): Promise<boolean> {
+    const table = discoverLists;
+    const [row] = await this.db
+      .update(table)
+      .set(update)
+      .where(
+        and(
+          eq(table.listId, previous.listId),
+          eq(table.refreshedAt, previous.refreshedAt),
+          sql`${table.webArticle} = ${JSON.stringify(previous.webArticle)}::jsonb`,
+          sql`${table.details} = ${JSON.stringify(previous.details)}::jsonb`,
+          sql`${table.books} = ${JSON.stringify(previous.books)}::jsonb`,
+        ),
+      )
+      .returning({ listId: table.listId });
+    return !!row;
   }
 
   /** Reddit lists by id, while young enough to show. Each belongs to the readers whose plan names it. */
@@ -293,15 +376,23 @@ export class ListStoreRepository {
   }
 
   async saved(ids: string[]): Promise<StoredList[]> {
-    return ids.length ? this.read(inArray(discoverLists.listId, ids)) : [];
+    return this.readIds(ids);
   }
 
-  private async read(filter?: SQL): Promise<StoredList[]> {
+  async savedWebListForRead(listId: string): Promise<StoredList | undefined> {
+    return (await this.read(and(eq(discoverLists.listId, listId), eq(discoverLists.source, 'web')), true))[0];
+  }
+
+  private async readIds(ids: string[], maintenance = false): Promise<StoredList[]> {
+    return ids.length ? this.read(inArray(discoverLists.listId, ids), maintenance) : [];
+  }
+
+  private async read(filter?: SQL, maintenance = false): Promise<StoredList[]> {
     const table = discoverLists;
     const rows = await this.db
       .select()
       .from(table)
-      .where(and(isNotNull(table.refreshedAt), filter));
+      .where(and(isNotNull(table.refreshedAt), maintenance ? undefined : visibleWebList, filter));
     return rows.flatMap(({ refreshedAt, publishedAt, ...row }) =>
       refreshedAt ? [{ ...row, refreshedAt, publishedAt: publishedAt?.toISOString() ?? null }] : [],
     );

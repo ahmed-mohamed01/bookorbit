@@ -29,7 +29,7 @@ const RETRY_MS = DAY_MS;
 const TURN_LEASE_MS = 10 * MINUTE_MS;
 /** After a turn the next one waits this long, so two processes ticking in the same minute warm one book between them. */
 const TURN_GAP_MS = 50_000;
-/** Guardian searches the warm-up may make a day, well under the key's 500, leaving the rest to readers and lists. */
+/** Guardian searches the warm-up may make a day, of the key's 500: own-book fetches may take 300, and 50 are left for readers and lists. */
 export const WARM_GUARDIAN_DAILY_CAP = 150;
 /** AI summaries the warm-up may write a day across the server, charged to the server rather than any reader. */
 export const WARM_SUMMARY_DAILY_CAP = 100;
@@ -117,9 +117,11 @@ export class OpinionWarmService {
     this.tried.set(task.key, now);
     try {
       const result = await this.opinions.warm(task.book, withSummary);
-      if (result.guardianAsked || result.summaryCalled) {
+      // A fetch from Audible alone counts too, so one cap bounds all of them.
+      const fetched = result.guardianAsked || !!result.audibleOnly;
+      if (fetched || result.summaryCalled) {
         await this.writeCount(day, {
-          guardian: count.guardian + (result.guardianAsked ? 1 : 0),
+          guardian: count.guardian + (fetched ? 1 : 0),
           summaries: count.summaries + (result.summaryCalled ? 1 : 0),
         });
       }

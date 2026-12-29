@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  ACHIEVEMENT_EVENT_BOOK_PROGRESS_CHANGED,
   ACHIEVEMENT_EVENT_BOOK_RATING_CHANGED,
   ACHIEVEMENT_EVENT_BOOK_STATUS_CHANGED,
   AchievementEventsService,
@@ -23,6 +24,8 @@ function setup(nodeEnv = 'production') {
   const due = new Map<number, Date | null>([[1, null]]);
   const views = new Map<number, Date>([[1, now]]);
   const store = {
+    getState: vi.fn<DiscoverStoreRepository['getState']>(),
+    saveReorderedSections: vi.fn<DiscoverStoreRepository['saveReorderedSections']>().mockResolvedValue(undefined),
     markDue: vi.fn<DiscoverStoreRepository['markDue']>().mockImplementation((id, date) => {
       const current = due.get(id);
       if (current === null || (current && date < current)) due.set(id, date);
@@ -53,7 +56,10 @@ function setup(nodeEnv = 'production') {
       return Promise.resolve(!!view && view >= cutoff);
     }),
   };
-  const builder = { build: vi.fn<DiscoverBuilderService['build']>().mockResolvedValue(result) };
+  const builder = {
+    build: vi.fn<DiscoverBuilderService['build']>().mockResolvedValue(result),
+    reorderSaved: vi.fn<DiscoverBuilderService['reorderSaved']>(),
+  };
   const events = new AchievementEventsService();
   const service = new DiscoverRefreshService(
     events,
@@ -91,6 +97,45 @@ describe('DiscoverRefreshService', () => {
     service.onModuleDestroy();
     expect(events.listenerCount(ACHIEVEMENT_EVENT_BOOK_STATUS_CHANGED)).toBe(0);
     expect(events.listenerCount(ACHIEVEMENT_EVENT_BOOK_RATING_CHANGED)).toBe(0);
+  });
+
+  it('coalesces saved quarter crossings into one saved-data reorder and ignores other page turns', async () => {
+    const { events, service, store, builder } = setup();
+    const sections = [{ id: 'taste:x', kind: 'genre', title: 'Soft voices', items: [] }] as const;
+    const changed = [{ ...sections[0], items: [] }];
+    store.getState.mockResolvedValue({ state: 'ready', generatedAt: now, sections } as never);
+    builder.reorderSaved.mockResolvedValue(changed);
+    const saved = (bookId: number, previousProgress: number, progress: number) =>
+      events.emit(ACHIEVEMENT_EVENT_BOOK_PROGRESS_CHANGED, { userId: 1, bookId, previousProgress, progress, source: 'web_reader' });
+
+    saved(10, 21, 25);
+    saved(12, 45, 46);
+    await service.tick();
+    expect(store.getState).not.toHaveBeenCalled();
+    saved(10, 25, 26);
+    saved(10, 26, 28);
+    saved(10, 28, 24);
+    saved(10, 24, 26);
+    saved(11, 22, 29);
+    expect(store.markDue).not.toHaveBeenCalled();
+    expect(store.getState).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(2 * MINUTE);
+    await service.tick();
+    await service.tick();
+    expect(builder.reorderSaved).toHaveBeenCalledExactlyOnceWith(
+      1,
+      sections,
+      [],
+      new Date(now.getTime() + 2 * MINUTE),
+      new Map([
+        [10, now],
+        [11, now],
+      ]),
+    );
+    expect(store.saveReorderedSections).toHaveBeenCalledExactlyOnceWith(1, now, changed);
+    expect(builder.build).not.toHaveBeenCalled();
+    expect(store.saveBuild).not.toHaveBeenCalled();
   });
 
   it('ignores a user who never opened Discover', async () => {

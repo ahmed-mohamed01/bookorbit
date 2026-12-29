@@ -640,7 +640,7 @@ export class AiClient {
     return new Set([...omitted].filter((parameter) => !EFFORT_PARAMETERS.has(parameter)));
   }
 
-  private omitted(connectionId: number, model: string): Set<string> {
+  omitted(connectionId: number, model: string): Set<string> {
     const key = `${connectionId}\u0000${model}`;
     let set = this.rejectedParameters.get(key);
     if (!set) {

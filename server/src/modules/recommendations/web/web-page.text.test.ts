@@ -77,3 +77,18 @@ describe('pageText', () => {
     expect(text.text.length).toBe(WEB_TEXT_MAX_CHARS);
   });
 });
+
+describe('script text', () => {
+  it.each(['const comment = /^(?:<!--)?(.*?)/;', '<!-- older markup -->', '<!-- <scripture> text --> <script>'])(
+    'reads the article after %s',
+    (script) => {
+      expect(pageText(`<script>${script}</script><article>Platform Decay</article>`, 'https://example.org/').text).toBe('Platform Decay');
+    },
+  );
+
+  it.each(['<!-- <script> -->', '<!-- <ScRiPt\n src=x>'])('refuses a double-escaped script with %s before parsing', (script) => {
+    vi.mocked(load).mockClear();
+    expect(() => pageText(`<script>${script}</script>${'<div>'.repeat(500)}`, 'https://example.org/')).toThrow(PageComplexityError);
+    expect(load).not.toHaveBeenCalled();
+  });
+});

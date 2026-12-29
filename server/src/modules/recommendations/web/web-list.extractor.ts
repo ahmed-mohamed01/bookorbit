@@ -3,7 +3,8 @@ import { Injectable } from '@nestjs/common';
 import { AiError } from '../../ai/ai-client.types';
 import { DiscoverAiClient, LocalAnswerError } from '../discover-ai.client';
 import { FeelAiService, isAiOutage } from '../feel/feel-ai.service';
-import { WEB_MODEL_MAX_BOOKS, WEB_MODEL_TIMEOUT_MS } from './web-lists.config';
+import { addArticleEntry, checkExtraction, type CheckedPage } from './web-list.books';
+import { WEB_MODEL_MAX_BOOKS, WEB_MODEL_TIMEOUT_MS, WEB_PART_MAX_CHARS } from './web-lists.config';
 
 /** What the model says the page lists, before any of it is believed. */
 export interface ExtractedBook {
@@ -20,6 +21,8 @@ export interface Extraction {
 export class WebModelError extends Error {
   override name = 'WebModelError';
 }
+
+class WebModelBudgetError extends Error {}
 
 export const EXTRACTION_SCHEMA = {
   type: 'object',
@@ -66,6 +69,20 @@ export function readExtraction(parsed: unknown): Extraction {
   return { isList: value.is_list === true, books };
 }
 
+export function articleParts(text: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  while (text.length - start > WEB_PART_MAX_CHARS) {
+    const limit = start + WEB_PART_MAX_CHARS;
+    const boundary = text.lastIndexOf('\n', limit - 1) + 1;
+    const end = boundary > start + 400 ? boundary : limit;
+    parts.push(text.slice(start, end));
+    start = end - 400;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
 @Injectable()
 export class WebListReader {
   constructor(
@@ -78,10 +95,47 @@ export class WebListReader {
     return (await this.feelAi.serverChoice().catch(() => null)) !== null;
   }
 
-  async extract(text: string): Promise<Extraction> {
+  async read(
+    text: string,
+    overBudget: () => boolean,
+  ): Promise<CheckedPage & { complete: boolean; found: number; interrupted?: true; modelFailure?: true }> {
+    const parts = articleParts(text);
+    const books: CheckedPage['books'] = [];
+    const dropped: CheckedPage['dropped'] = [];
+    let found = 0;
+    let complete = true;
+    for (const [index, part] of parts.entries()) {
+      try {
+        if (index && overBudget()) {
+          return { isList: true, books, dropped, complete: false, found, interrupted: true };
+        }
+        const extraction = await this.extract(part, index, parts.length);
+        found += extraction.books.length;
+        const checked = checkExtraction(extraction, part);
+        if (index === 0 && !extraction.isList) return { ...checked, isList: false, found, complete };
+        dropped.push(...checked.dropped);
+        for (const book of checked.books) addArticleEntry(books, book);
+        if (extraction.books.length >= WEB_MODEL_MAX_BOOKS) complete = false;
+      } catch (error) {
+        if (!index) throw error;
+        return {
+          isList: true,
+          books,
+          dropped,
+          complete: false,
+          found,
+          interrupted: true,
+          ...(error instanceof WebModelBudgetError ? {} : { modelFailure: true }),
+        };
+      }
+    }
+    return { isList: true, books, dropped, complete, found };
+  }
+
+  async extract(text: string, index = 0, total = 1): Promise<Extraction> {
     // Asked page by page, so a change in AI settings counts at once.
     const use = await this.feelAi.serverChoice().catch(() => null);
-    if (!(await this.feelAi.charge())) throw new Error("today's AI calls are spent");
+    if (!(await this.feelAi.charge())) throw new WebModelBudgetError("today's AI calls are spent");
     try {
       const response = await this.ai.complete({
         job: 'lists',
@@ -92,7 +146,11 @@ export class WebListReader {
         effort: 'none',
         timeoutMs: WEB_MODEL_TIMEOUT_MS,
         schema: EXTRACTION_SCHEMA,
-        system: EXTRACTION_PROMPT,
+        system:
+          index === 0
+            ? EXTRACTION_PROMPT
+            : `${EXTRACTION_PROMPT}
+This is part ${index + 1} of ${total} of the same list. It may start or end in the middle of an entry. Keep "is_list" true and return any list entries supported by this part.`,
         user: userMessage(text),
       });
       return readExtraction(response.json);

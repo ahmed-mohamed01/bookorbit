@@ -53,10 +53,15 @@ export class DiscoverAiClient {
     return this.ai.resolveSlot(slot, settings);
   }
 
+  omitted(connectionId: number, model: string): Set<string> {
+    return this.ai.omitted(connectionId, model);
+  }
+
   async complete({ job, timeoutMs, ...request }: DiscoverAiRequest): Promise<{ json?: unknown }> {
     const local = job && (await this.local(job));
     if (local && !(request.use && Date.now() < this.restUntil)) {
       const startedAt = Date.now();
+      await request.beforeSend?.();
       try {
         const json = await askOllama(local, request);
         this.logger.debug(`[discover.local_ai] [end] job=${job} durationMs=${Date.now() - startedAt} - Ollama answered`);

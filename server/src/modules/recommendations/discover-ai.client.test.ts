@@ -44,6 +44,15 @@ describe('DiscoverAiClient', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  it('says a request is going out before it asks Ollama', async () => {
+    const beforeSend = vi.fn(() => {
+      expect(fetchMock).not.toHaveBeenCalled();
+      return Promise.resolve();
+    });
+    await setup().client.complete(request({ beforeSend }));
+    expect(beforeSend).toHaveBeenCalledOnce();
+  });
+
   it('uses the Fast model when no Ollama is set', async () => {
     const { client } = setup({ ...SETTINGS, modelUrl: null });
     expect((await client.complete(request())).json).toEqual({ points: ['cloud'] });

@@ -27,6 +27,31 @@ function row(title: string, overrides: Partial<ReadingRow> = {}): ReadingRow {
 }
 
 describe('selectPool', () => {
+  it('lifts an unrated re-read only when reader signals are enabled', () => {
+    const rows = [row('Re-read', { completedReads: 2 })];
+    const [defaultMember] = selectPool(rows, [], now);
+    const [withSignals] = selectPool(rows, [], now, [], { readerSignals: true });
+    expect(defaultMember.verdict).toBeCloseTo(0.6);
+    expect(withSignals.verdict).toBeGreaterThan(defaultMember.verdict);
+  });
+
+  it('keeps the in-progress verdict for a book with two completed reads', () => {
+    const rows = [row('Open reread', { status: 'rereading', finishedAt: null, progress: 40, lastSessionAt: now, completedReads: 2 })];
+    const [member] = selectPool(rows, [], now, [], { readerSignals: true });
+    expect(member.verdict).toBe(0.3);
+  });
+
+  it('lifts a fast read using the usual pace of the supplied books', () => {
+    const firstSessionAt = new Date('2026-11-21T00:00:00Z');
+    const rows = [36_000, 38_000, 34_000, 37_000, 35_000].map((readSeconds, index) =>
+      row(`Timed book ${index + 1}`, { firstSessionAt, readSeconds }),
+    );
+    rows.push(row('Fast read', { firstSessionAt, readSeconds: 55_000 }));
+    const baseline = selectPool(rows, [], now).find(({ title }) => title === 'Fast read')!;
+    const fast = selectPool(rows, [], now, [], { readerSignals: true }).find(({ title }) => title === 'Fast read')!;
+    expect(fast.verdict).toBeCloseTo(baseline.verdict + 0.1);
+  });
+
   it('keeps every opinion, loved to disliked, not just the recent few', () => {
     const pool = selectPool(
       [

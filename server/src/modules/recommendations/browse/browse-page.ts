@@ -44,6 +44,7 @@ function compareHeaders(a: BrowseHeaderDraft, b: BrowseHeaderDraft, sort: Discov
 
 interface BrowsePageInput {
   pinned: BrowseHeaderDraft[];
+  everyone?: BrowseHeaderDraft;
   headers: BrowseHeaderDraft[];
   settings: DiscoverBrowseSettings;
   q: string;
@@ -67,8 +68,10 @@ export function browsePage(input: BrowsePageInput) {
   const headerCount = headers.length;
   const pageCount = Math.ceil(headerCount / settings.pageSize);
   const page = Math.max(1, Math.min(input.page, pageCount));
+  const [everyone] = page === 1 && input.everyone ? visible([input.everyone]) : [];
   return {
     pinned: page === 1 ? visible(input.pinned) : [],
+    ...(everyone ? { everyone } : {}),
     headers: headers.slice((page - 1) * settings.pageSize, page * settings.pageSize),
     page,
     pageCount,

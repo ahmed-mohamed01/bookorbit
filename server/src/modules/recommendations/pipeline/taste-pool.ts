@@ -2,6 +2,7 @@ import { DAY_MS, KEPT_GOING_SERIES_BOOKS, SEED_WEIGHTS } from '../discover.const
 import { allowsReadingEvidence, enjoymentWeight, READING_ACTIVE_DAYS, READING_HALF_LIFE_DAYS, READING_MIN_PROGRESS, unitKey } from './anchors';
 import type { DismissedWork } from './dismissed-work';
 import type { LikedWork } from './liked-work';
+import { signalVerdict, usualIntensity } from './reader-signals';
 import type { ReadingRow } from './seed-selection';
 import { isFinished, opinionWeight, recency } from './seed-weight';
 import type { WorkRef } from './work-identity';
@@ -56,7 +57,7 @@ function weightOf(row: ReadingRow, rated: boolean, now: Date): number {
   return UNRATED_SCALE * recency(row.finishedAt ?? row.statusChangedAt, now, UNRATED_HALF_LIFE_DAYS, 0);
 }
 
-function verdictOf(row: ReadingRow): number | null {
+export function verdictOf(row: ReadingRow): number | null {
   if (row.status === 'abandoned') return ABANDONED_VERDICT;
   if (row.status === 'reading' || (row.status === 'rereading' && !row.finishedAt)) return null;
   if (row.enjoyment != null) return enjoymentWeight(row.enjoyment);
@@ -88,8 +89,9 @@ export function selectPool(
   liked: LikedWork[],
   now: Date,
   dismissed: (DismissedWork & { createdAt?: Date | null })[] = [],
-  { includeReading = true } = {},
+  { includeReading = true, readerSignals = false } = {},
 ): PoolMember[] {
+  const usual = readerSignals ? usualIntensity(rows) : null;
   const scored: Scored[] = [];
   for (const row of rows) {
     let verdict = verdictOf(row);
@@ -101,6 +103,7 @@ export function selectPool(
       allowsReadingEvidence(row);
     if (reading) verdict = READING_VERDICT;
     if (verdict === null) continue;
+    if (readerSignals && !reading) verdict = signalVerdict(verdict, row, usual);
     const at = row.finishedAt ?? row.ratedAt ?? row.lastSessionAt ?? row.statusChangedAt;
     const rated = !reading && (row.rating !== null || row.enjoyment != null || row.status === 'abandoned');
     const weight = reading ? readingWeight(row, now) : weightOf(row, rated, now);

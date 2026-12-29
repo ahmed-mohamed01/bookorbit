@@ -58,6 +58,7 @@ import { AiUsageFoldJob } from './ai-usage-fold.job';
     AiConnectionService,
     AiConnectionTestService,
     AiLedgerRepository,
+    AiLimiterService,
   ],
 })
 export class AiModule {}

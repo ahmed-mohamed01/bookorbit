@@ -22,6 +22,22 @@ const raw = {
 };
 
 describe('mapReadingRow', () => {
+  it('preserves the reading signals', () => {
+    const signals = {
+      completedReads: 2,
+      readSeconds: 36_000,
+      cawpile: { c: 1, a: 2, w: 3, p: 4, i: 5, l: 6 },
+      cawpileVariant: 'fiction' as const,
+    };
+    expect(mapReadingRow({ ...raw, ...signals })).toMatchObject(signals);
+  });
+
+  it('preserves the library blurb and genres', () => {
+    const mapped = mapReadingRow({ ...raw, description: '<p>A farmer cultivates.</p>', genres: ['Fantasy', 'Humour'] });
+    expect(mapped.description).toBe('<p>A farmer cultivates.</p>');
+    expect(mapped.genres).toEqual(['Fantasy', 'Humour']);
+  });
+
   it('preserves author order and null rating and converts its dates', () => {
     expect(mapReadingRow(raw)).toEqual({ ...raw, finishedAt: new Date('2026-01-02T12:00:00Z'), lastSessionAt: new Date('2026-01-02T11:00:00Z') });
   });
@@ -62,7 +78,7 @@ describe('DiscoverReadingRepository', () => {
     for (const table of ['user_book_status', 'user_book_ratings']) {
       expect(query).toMatch(new RegExp(String.raw`left join "${table}" on "${table}"\."book_id" = "books"\."id" and "${table}"\."user_id" = \$\d+`));
     }
-    expect(params).toEqual([42, 42, 42, 42, 42, 42, 42]);
+    expect(params).toEqual([42, 42, 42, 42, 42, 42, 42, 42]);
     expect(query).toMatch(
       /from "reading_progress" inner join "book_files" on "book_files"\."id" = "reading_progress"\."book_file_id" where "reading_progress"\."user_id" = \$\d+/,
     );
@@ -70,8 +86,28 @@ describe('DiscoverReadingRepository', () => {
     expect(query).toContain('furthest.percentage as "progress"');
     expect(query).toMatch(/case when "user_book_ratings"\."rating" is not null then "user_book_ratings"\."updated_at"::text end as "ratedAt"/);
     expect(query).toMatch(/from "reading_sessions" where "reading_sessions"\."user_id" = \$\d+ group by "reading_sessions"\."book_id"/);
+    expect(query).toMatch(
+      /reads as \( select "reading_attempts"\."book_id", count\(\*\) as completed from "reading_attempts" where "reading_attempts"\."user_id" = \$\d+ and "reading_attempts"\."outcome" = 'completed' and "reading_attempts"\."deleted_at" is null and "reading_attempts"\."book_id" is not null group by "reading_attempts"\."book_id" \)/,
+    );
+    expect(query).toContain('sum("reading_sessions"."duration_seconds")');
+    expect(query).toContain('coalesce(reads.completed, 0)::int as "completedReads"');
+    expect(query).toContain('sessions.total_seconds::float8 as "readSeconds"');
+    const scores = ['c', 'a', 'w', 'p', 'i', 'l'].map((letter) => `'${letter}', "user_book_ratings"."cawpile_${letter}"`).join(', ');
+    expect(query).toContain(`case when "user_book_ratings"."cawpile_c" is not null then json_build_object( ${scores} ) end as "cawpile"`);
     expect(query).toContain('order by "book_authors"."display_order"');
     expect(query).toContain('FROM book_links bl');
     expect(query).not.toMatch(/\b(?:users|app_settings)\b/);
+  });
+
+  it('reads the start of the library blurb and the genres of each book without binding a new parameter', async () => {
+    const execute = vi.fn<(query: SQL) => Promise<{ rows: (typeof raw)[] }>>().mockResolvedValue({ rows: [raw] });
+    await new DiscoverReadingRepository({ execute } as never).readingRows(42);
+    const { sql, params } = new PgDialect().sqlToQuery(execute.mock.calls[0][0]);
+    const query = sql.replaceAll(/\s+/g, ' ');
+    expect(query).toContain('left("book_metadata"."description", 12000) as "description"');
+    expect(query).toContain(
+      'array( select "genres"."name" from "book_genres" inner join "genres" on "genres"."id" = "book_genres"."genre_id" where "book_genres"."book_id" = "books"."id" order by "genres"."name" ) as "genres"',
+    );
+    expect(params).toEqual([42, 42, 42, 42, 42, 42, 42, 42]);
   });
 });

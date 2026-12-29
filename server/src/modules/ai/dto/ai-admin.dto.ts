@@ -256,6 +256,14 @@ export class AiFeatureLimitsDto {
   @IsOptional()
   @IsInt()
   concurrentBuilds?: number;
+
+  @IsOptional()
+  @IsInt()
+  serverCallsPerDay?: number;
+
+  @IsOptional()
+  @IsInt()
+  reviewCallsPerDay?: number;
 }
 
 /** Ends that are the same are refused by the service. */

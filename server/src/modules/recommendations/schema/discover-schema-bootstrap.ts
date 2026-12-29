@@ -38,6 +38,9 @@ export class DiscoverSchemaBootstrap implements OnApplicationBootstrap {
           'discover_latest_opens',
           'discover_saved_books',
           'discover_saved_lists',
+          'discover_tastes',
+          'discover_my_review_settings',
+          'discover_my_reviews',
         ]);
         await applySchemaStatements(tx, splitSchemaStatements(DISCOVER_SCHEMA_SQL));
         return tables;

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { DiscoverCache, DiscoverCacheKind } from '../modules/recommendations/discover-cache';
@@ -67,5 +67,19 @@ export class FileDiscoverCache implements DiscoverCache {
       .update(JSON.stringify([kind, domain, key]))
       .digest('hex');
     return join(this.directory, `${name}.json`);
+  }
+}
+
+export interface KeptAnswer {
+  kind: DiscoverCacheKind;
+  domain: string;
+  key: string;
+  value: unknown;
+}
+
+/** Every answer in the directory. */
+export async function* keptAnswers(directory: string): AsyncGenerator<KeptAnswer> {
+  for (const name of (await readdir(directory)).sort()) {
+    if (name.endsWith('.json')) yield JSON.parse(await readFile(join(directory, name), 'utf8')) as KeptAnswer;
   }
 }

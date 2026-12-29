@@ -33,9 +33,19 @@ import { DiscoverRefreshService } from './discover-refresh.service';
 import { DiscoverStoreRepository } from './discover-store.repository';
 import { DiscoverTitlesService } from './discover-titles.service';
 import { RecommendationsModule } from './discover.module';
+import { ListStoreRepository } from './lists/list-store.repository';
+import { TasteSettingsService } from './tastes/taste-settings.service';
+import { CriticPagesService } from './critics/critic-pages.service';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
+import { SavedReviewsService } from './reviews/saved-reviews.service';
+import { CandidateFillService } from './candidates/candidate-fill.service';
+import { FeelWarmService } from './feel/feel-warm.service';
+import { TastePicksService } from './picking/taste-picks.service';
+import { MyReviewsService } from './my-reviews/my-reviews.service';
+import { ReaderTastesService } from './tastes/reader-tastes.service';
 import { ComingSoonService } from './releases/coming-soon.service';
 import { AudibleSimilarClient } from './providers/audible-similar.client';
+import { GoodreadsReviewsService } from './providers/goodreads-reviews.service';
 
 @Module({ providers: [{ provide: UserService, useValue: { findByIdWithPermissions: vi.fn() } }], exports: [UserService] })
 class StubUserModule {}
@@ -93,7 +103,23 @@ describe('RecommendationsModule', () => {
       await module.init();
       expect(module.get(ComingSoonService)).toBeInstanceOf(ComingSoonService);
       expect(module.get(DiscoverOpinionsService)).toBeInstanceOf(DiscoverOpinionsService);
+      expect(module.get(SavedReviewsService)).toBeInstanceOf(SavedReviewsService);
+      expect((module.get(DiscoverOpinionsService) as unknown as { savedReviews?: unknown }).savedReviews).toBeInstanceOf(SavedReviewsService);
       expect(module.get(DiscoverBuilderService)).toBeInstanceOf(DiscoverBuilderService);
+      expect((module.get(DiscoverBuilderService) as unknown as { tastes?: unknown }).tastes).toBeInstanceOf(ReaderTastesService);
+      expect((module.get(DiscoverBuilderService) as unknown as { tastePicks?: unknown }).tastePicks).toBeInstanceOf(TastePicksService);
+      expect((module.get(FeelWarmService) as unknown as { candidates?: unknown }).candidates).toBeInstanceOf(CandidateFillService);
+      expect((module.get(FeelWarmService) as unknown as { myReviews?: unknown }).myReviews).toBeInstanceOf(MyReviewsService);
+      expect(module.get(CriticPagesService)).toBeInstanceOf(CriticPagesService);
+      expect(module.get(GoodreadsReviewsService)).toBeInstanceOf(GoodreadsReviewsService);
+      const fills = module.get(GoodreadsReviewsService) as unknown as { enabled: () => Promise<boolean> };
+      vi.spyOn(module.get(ListStoreRepository), 'goodreadsEnabled').mockResolvedValue(true);
+      const model = vi.spyOn(module.get(TasteSettingsService), 'matchModel').mockResolvedValue({ connectionId: 1, model: 'embed' } as never);
+      await expect(fills.enabled()).resolves.toBe(true);
+      model.mockResolvedValue(null);
+      await expect(fills.enabled()).resolves.toBe(false);
+      model.mockRejectedValue(new Error('unreadable'));
+      await expect(fills.enabled()).resolves.toBe(false);
       expect(module.get(DiscoverRefreshService)).toBeInstanceOf(DiscoverRefreshService);
       expect(module.get(DiscoverOwnershipService)).toBeInstanceOf(DiscoverOwnershipService);
       expect(module.get(AwardRefreshService)).toBeInstanceOf(AwardRefreshService);
@@ -119,8 +145,11 @@ describe('RecommendationsModule', () => {
         'discover_latest_opens',
         'discover_saved_books',
         'discover_saved_lists',
+        'discover_tastes',
+        'discover_my_review_settings',
+        'discover_my_reviews',
       ]);
-      expect(statements.slice(2).filter(({ sql }) => sql.startsWith('CREATE TABLE IF NOT EXISTS'))).toHaveLength(19);
+      expect(statements.slice(2).filter(({ sql }) => sql.startsWith('CREATE TABLE IF NOT EXISTS'))).toHaveLength(22);
 
       const cached = vi.spyOn(module.get(DiscoverStoreRepository), 'get').mockResolvedValue([]);
       const fetch = vi.spyOn(module.get(AudibleSimilarClient), 'similar').mockRejectedValue(new Error('Unexpected provider request'));

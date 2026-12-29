@@ -11,6 +11,7 @@ import type {
 import { Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 
 import type { RequestUser } from '../../../common/types/request-user';
+import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { LibraryService } from '../../library/library.service';
 import { AWARDS } from '../awards/award.config';
 import { AWARD_ABOUT } from '../awards/award-about';
@@ -26,9 +27,11 @@ import { listDismissed, rawItem } from '../lists/list-ranking';
 import { otherListCounter, withOtherLists } from '../lists/other-lists';
 import { ListStoreRepository, type ListDetail, type StoredList } from '../lists/list-store.repository';
 import { DiscoverOpinionsService } from '../opinions/discover-opinions.service';
+import { isTasteRow, TASTE_ROW_PREFIX } from '../picking/taste-row-ids';
 import { withoutSeriesPicks } from '../pipeline/series-picks';
 import { mergeRedditLike } from '../threads/reddit-rows-merge';
 import { RedditRowsService } from '../threads/reddit-rows.service';
+import { TasteStoreRepository } from '../tastes/taste-store.repository';
 import { WebListsService } from '../web/web-lists.service';
 import { primarySeries } from '../pipeline/pick-filter';
 import type { BrowseHeaderDraft } from './browse-header';
@@ -84,6 +87,7 @@ export class DiscoverBrowseService {
     @Inject(DiscoverOpinionsService) private readonly opinions: Pick<DiscoverOpinionsService, 'forItems'>,
     @Optional() @Inject(WebListsService) private readonly web?: Pick<WebListsService, 'shownLists'>,
     @Optional() @Inject(RedditRowsService) private readonly reddit?: Pick<RedditRowsService, 'listsFor'>,
+    @Optional() @Inject(TasteStoreRepository) private readonly tastes?: Pick<TasteStoreRepository, 'find'>,
   ) {}
 
   /** The reader's saved tabs, award switches, page size and library. */
@@ -105,8 +109,10 @@ export class DiscoverBrowseService {
       .filter((row) => allowsHeader(row, settings))
       .map((row) => (row.source === 'for_you' ? row : { ...row, items: searchHeader(row, q) }));
     const visible = await this.discover.browseVisible(candidates, user);
+    const everyone = rows.build.saved.some(({ id }) => isTasteRow(id)) ? visible.find(({ id }) => id === 'highly_recommended') : undefined;
     const result = browsePage({
-      pinned: visible.filter(isPinned),
+      pinned: visible.filter((row) => isPinned(row) && row !== everyone),
+      everyone,
       headers: visible.filter((row) => !isPinned(row)),
       settings,
       page,
@@ -115,7 +121,7 @@ export class DiscoverBrowseService {
     });
     const [preview, learned] = await Promise.all([
       this.discover.annotateBrowse(
-        [...result.pinned, ...result.headers].map((row) => ({
+        [...(result.everyone ? [result.everyone] : []), ...result.pinned, ...result.headers].map((row) => ({
           ...row,
           items: row.items.slice(0, previewCap(row, fullPersonal === '1')),
         })),
@@ -158,6 +164,9 @@ export class DiscoverBrowseService {
       pageCount: result.pageCount,
       headerCount: result.headerCount,
       pinned: result.pinned.filter((row) => annotated.has(row.id)).map((row) => this.headerResponse(row, annotated.get(row.id), sentiment)),
+      ...(result.everyone && annotated.has(result.everyone.id)
+        ? { everyone: this.headerResponse(result.everyone, annotated.get(result.everyone.id), sentiment) }
+        : {}),
       ...(result.page === 1 && !isSearch && rateNext?.length && anySourceOn ? { rateNext } : {}),
       ...(today ? { today: dailySentiment ? { ...today, item: { ...today.item, sentiment: dailySentiment } } : today } : {}),
       ...(learned.length ? { learned } : {}),
@@ -473,7 +482,8 @@ export class DiscoverBrowseService {
       })),
     ];
 
-    const pinned = [...(highly ? [this.curated(highly, build.dismissal)] : []), ...this.personalHeaders(build)];
+    const personal = await this.withoutHiddenTastes(user.id, this.personalHeaders(build));
+    const pinned = [...(highly ? [this.curated(highly, build.dismissal)] : []), ...personal];
     return {
       build,
       pinned,
@@ -483,14 +493,28 @@ export class DiscoverBrowseService {
       hardcover: lists.some(({ source }) => source === 'hardcover'),
     };
   }
+  /** A taste hidden since the page was built keeps its row there until the next build, so it is read now. */
+  private async withoutHiddenTastes(userId: number, rows: BrowseHeaderDraft[]): Promise<BrowseHeaderDraft[]> {
+    if (!rows.some(({ id }) => id.startsWith(TASTE_ROW_PREFIX))) return rows;
+    const saved = await this.tastes?.find(userId).catch((error: unknown) => {
+      const errorClass = error instanceof Error ? error.constructor.name : 'Error';
+      const message = sanitizeLogValue(error instanceof Error ? error.message : String(error));
+      this.logger.warn(`[discover.hidden_tastes] [fail] userId=${userId} errorClass=${errorClass} error="${message}" - hidden tastes not read`);
+      return null;
+    });
+    const hidden = new Set(saved?.tastes.flatMap(({ id, hidden }) => (hidden ? [`${TASTE_ROW_PREFIX}${id}`] : [])));
+    return rows.filter(({ id }) => !hidden.has(id));
+  }
+
   private personalHeaders(build: Awaited<ReturnType<RecommendationsService['personalBuild']>>): BrowseHeaderDraft[] {
-    return build.picks.map(({ id, kind, title, subtitle, seed, lane, items }) => ({
+    return build.picks.map(({ id, kind, title, subtitle, seed, lane, items, names }) => ({
       id,
       kind,
       title,
       ...(subtitle ? { subtitle } : {}),
       ...(seed ? { seed } : {}),
       ...(lane ? { lane } : {}),
+      ...(names ? { names } : {}),
       items,
       year: null,
       source: 'for_you',

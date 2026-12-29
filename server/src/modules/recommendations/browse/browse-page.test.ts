@@ -29,12 +29,25 @@ const input: Parameters<typeof browsePage>[0] = { pinned, headers, settings: nor
 describe('browsePage', () => {
   it('pages the 45 headers independently of the 3 pinned rows', () => {
     const result = browsePage(input);
+    expect(result).not.toHaveProperty('everyone');
     expect(result).toMatchObject({ pinned, page: 1, headerCount: 45, pageCount: 3 });
     expect(result.headers).toHaveLength(20);
 
     const last = browsePage({ ...input, page: 9 });
     expect(last).toMatchObject({ pinned: [], page: 3, pageCount: 3 });
     expect(last.headers).toHaveLength(5);
+  });
+
+  it('filters the shared row independently of the paginated headers and serves it only on page one', () => {
+    const [plain, ...personal] = pinned;
+    const everyone = { ...plain, items: [book('Piranesi'), book('Other book')] };
+    const page = { ...input, pinned: personal, everyone };
+    const first = browsePage(page);
+    expect(first).toEqual({ ...browsePage(input), pinned: personal, everyone });
+    expect(browsePage({ ...page, page: 2 })).not.toHaveProperty('everyone');
+    expect(browsePage({ ...page, q: 'piranesi' }).everyone?.items).toEqual([book('Piranesi')]);
+    expect(browsePage({ ...page, q: 'no matches' })).not.toHaveProperty('everyone');
+    expect(browsePage({ ...page, settings: normalizeSettings({ sourcesOff: ['top_picks'] }) })).not.toHaveProperty('everyone');
   });
 
   it('filters a source and a single award without changing other sources', () => {

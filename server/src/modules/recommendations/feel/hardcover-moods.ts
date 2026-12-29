@@ -1,4 +1,5 @@
 import { FEEL_VERSION, type FeelAxis, type FeelAxes, type FeelProfile } from '../pipeline/feel';
+import { withoutOpposites } from '../pipeline/book-record-tags';
 
 /** A tag counts only when at least this many readers gave it... */
 const MIN_TAG_COUNT = 3;
@@ -103,6 +104,24 @@ function readTags(value: unknown): CachedTag[] {
     const { tag, count } = (entry ?? {}) as { tag?: unknown; count?: unknown };
     return typeof tag === 'string' && typeof count === 'number' && count > 0 ? [{ tag: tag.trim().toLowerCase(), count }] : [];
   });
+}
+
+/** Reader tags from the Genre, Mood and Tag groups with at least 3 readers and no contradictions, most used first, then by name. */
+export function hardcoverTags(cachedTags: unknown): string[] {
+  const groups = (cachedTags ?? {}) as Record<string, unknown>;
+  const counts = new Map<string, number>();
+
+  for (const group of ['Genre', 'Mood', 'Tag']) {
+    for (const { tag, count } of readTags(groups[group])) {
+      if (tag && count > (counts.get(tag) ?? 0)) counts.set(tag, count);
+    }
+  }
+
+  const kept = new Set(withoutOpposites([...counts.keys()], counts));
+  return [...counts]
+    .filter(([tag, count]) => count >= MIN_TAG_COUNT && kept.has(tag))
+    .sort(([leftTag, leftCount], [rightTag, rightCount]) => rightCount - leftCount || leftTag.localeCompare(rightTag))
+    .map(([tag]) => tag);
 }
 
 /** Tags readers broadly agree on, among those that answer the same question. */

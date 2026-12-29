@@ -6,8 +6,9 @@ import { GuardianClient } from '../lists/guardian.client';
 import { AudibleSimilarClient } from '../providers/audible-similar.client';
 import audibleFixture from './__fixtures__/audible-reviews-project-hail-mary.json';
 import { AudibleOpinionsService } from './audible-opinions.service';
-import { guardianOpinions } from './guardian-opinions';
+import { guardianOpinions, withoutPassingMentions } from './guardian-opinions';
 import { guardianReviewQuery } from './guardian-query';
+import type { GuardianOpinion } from './opinion-sources';
 
 const book = { title: 'Project Hail Mary', author: 'Andy Weir' };
 const asin = 'B08G9PRS1K';
@@ -17,9 +18,9 @@ function catalogProduct(title: string, author: string, id: string) {
   return { asin: id, title, authors: [{ name: author }] };
 }
 
-function createAudible() {
+function createAudible(wideSearch = false) {
   const client = new AudibleSimilarClient();
-  return new AudibleOpinionsService(client, new DiscoverTitlesService(client, new MemoryDiscoverCache()));
+  return new AudibleOpinionsService(client, new DiscoverTitlesService(client, new MemoryDiscoverCache(), () => Promise.resolve(wideSearch)));
 }
 
 function guardianRow(id: string, title: string, bodyText: string, starRating?: string) {
@@ -43,6 +44,7 @@ describe('Audible opinions', () => {
     fetchMock.mockImplementation(() => Promise.resolve(Response.json(audibleFixture)));
     const answer = await createAudible().get({ ...book, audibleId: asin }, 'com');
     expect(answer?.rating).toEqual({ rating: 4.9, count: 318946, url: `https://www.audible.com/pd/${asin}` });
+    expect(answer?.audibleId).toBe(asin);
     expect(answer?.helpful).toHaveLength(6);
     expect(answer?.readers).toEqual({
       positive: 98,
@@ -141,6 +143,131 @@ describe('Audible opinions', () => {
     fetchMock.mockResolvedValue(Response.json({ products: [catalogProduct(book.title, 'Another Author', asin)] }));
     await expect(createAudible().get(book, 'com')).resolves.toBeNull();
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  describe('for an ID the store may not sell', () => {
+    const invented = {
+      customer_reviews: [],
+      rating: { num_reviews: 0, overall_distribution: { num_ratings: 1, display_average_rating: '5.0', num_five_star_ratings: 1 } },
+    };
+    const nothing = { rating: null, readers: null, helpful: [], critical: [], reviews: [], checked: true };
+    const unsoldId = 'B01NAE4H74';
+    const columbus = { title: 'Columbus Day', author: 'Craig Alanson', audibleId: unsoldId };
+    type Product = ReturnType<typeof catalogProduct> & object;
+
+    /** Answers as the live stores do. `sold` holds the reviews of each ID a store sells, `search` its title search. */
+    function stores(answers: Record<string, { sold?: Record<string, object>; search?: Product[]; failing?: 'reviews' | 'products' | 'search' }>) {
+      fetchMock.mockImplementation((input) => {
+        const url = input as URL;
+        const { sold = {}, search = [], failing } = answers[url.hostname.replace('api.audible.', '')];
+        const [, id, reviews] = /products(?:\/(\w+))?(\/reviews)?$/.exec(url.pathname)!;
+        const asked = reviews ? 'reviews' : url.searchParams.has('asins') ? 'products' : 'search';
+        if (asked === failing) return Promise.resolve(new Response('', { status: 500 }));
+        if (asked === 'reviews') return Promise.resolve(Response.json(sold[id] ?? invented));
+        if (asked === 'search') return Promise.resolve(Response.json({ products: search.slice(0, Number(url.searchParams.get('num_results'))) }));
+        const asin = url.searchParams.get('asins')!;
+        const product = sold[asin] ? catalogProduct('Any title', 'Any Author', asin) : { asin, asset_details: [], is_vvab: false };
+        return Promise.resolve(Response.json({ products: [product] }));
+      });
+    }
+
+    const asked = () =>
+      fetchMock.mock.calls.map(([input]) => {
+        const url = input as URL;
+        const kind = url.pathname.endsWith('/reviews') ? 'reviews' : url.searchParams.has('asins') ? 'products' : 'search';
+        return `${url.hostname.replace('api.audible.', '')} ${kind}`;
+      });
+
+    it('asks nothing more for a book with reviews', async () => {
+      stores({ com: { sold: { [asin]: audibleFixture } } });
+      expect(await createAudible().get({ ...book, audibleId: asin }, 'com')).not.toHaveProperty('checked');
+      expect(asked()).toEqual(['com reviews', 'com reviews']);
+    });
+
+    it('looks the book up by title and picks the most rated edition over the translated ones', async () => {
+      const edition = (id: string, title: string, language: string, num_ratings: number) => ({
+        ...catalogProduct(title, columbus.author, id),
+        language,
+        rating: { overall_distribution: { num_ratings, average_rating: 4.6 } },
+      });
+      stores({
+        com: {
+          sold: { B01N48VJFJ: audibleFixture },
+          search: [
+            edition('B0SPANISH1', 'Columbus Day (Spanish Edition)', 'spanish', 12),
+            edition('B0GERMAN01', 'Columbus Day (German Edition)', 'german', 340),
+            edition('B01N48VJFJ', 'Columbus Day', 'english', 5_739),
+          ],
+        },
+      });
+      const answer = await createAudible().get(columbus, 'com');
+      expect(answer?.rating).toMatchObject({ count: 318946, url: 'https://www.audible.com/pd/B01N48VJFJ' });
+      expect(answer?.audibleId).toBe('B01N48VJFJ');
+      expect(answer?.helpful).toHaveLength(6);
+      expect(asked()).toEqual(['com reviews', 'com reviews', 'com products', 'com search', 'com reviews', 'com reviews']);
+    });
+
+    it('finds the first book when the store lists five later volumes before it', async () => {
+      const author = 'J.M. Clarke';
+      const search = [6, 2, 4, 9, 5].map((volume) => catalogProduct(`Mark of the Fool ${volume}`, author, `B00000000${volume}`));
+      search.push({ ...catalogProduct('Mark of the Fool', author, 'B0B6JPQXR6'), subtitle: 'A Progression Fantasy Epic' } as Product);
+      stores({ com: { sold: Object.fromEntries(search.map(({ asin: id }) => [id, audibleFixture])), search } });
+      const answer = await createAudible(true).get({ title: 'Mark of the Fool', author, audibleId: unsoldId }, 'com');
+      expect(answer?.rating?.url).toBe('https://www.audible.com/pd/B0B6JPQXR6');
+    });
+
+    it.each([
+      ['another volume', { title: 'Mark of the Fool', author: 'J.M. Clarke' }, ['Mark of the Fool 6', 'Mark of the Fool 2', 'Mark of the Fool 4']],
+      ['a volume named after a colon', { title: 'Mark of the Fool', author: 'J.M. Clarke' }, ['Mark of the Fool: Book 6']],
+      ['a dramatized edition', { title: 'The Final Empire', author: 'Brandon Sanderson' }, ['The Final Empire (1 of 3) [Dramatized Adaptation]']],
+      ['a study guide', { title: 'The Martian', author: 'Andy Weir' }, ['Study Guide: The Martian', 'The Martian: Study Guide']],
+    ])('takes no reviews from %s and saves no invented rating', async (_label, work, titles) => {
+      const search = titles.map((title, index) => catalogProduct(title, work.author, `B00000000${index}`));
+      stores({ com: { sold: Object.fromEntries(search.map(({ asin: id }) => [id, audibleFixture])), search } });
+      expect(await createAudible().get({ ...work, audibleId: unsoldId }, 'com')).toEqual(nothing);
+      expect(asked()).toEqual(['com reviews', 'com reviews', 'com products', 'com search']);
+    });
+
+    it('takes no reviews from a later volume the store tells apart only by its place in the series', async () => {
+      const sixth = { ...catalogProduct('Mark of the Fool', 'J.M. Clarke', 'B000000006'), series: [{ title: 'Mark of the Fool', sequence: '6' }] };
+      stores({ com: { sold: { B000000006: audibleFixture }, search: [sixth] } });
+      expect(await createAudible().get({ title: 'Mark of the Fool', author: 'J.M. Clarke', audibleId: unsoldId }, 'com')).toEqual(nothing);
+    });
+
+    it('takes no reviews from a study guide by its own author', async () => {
+      const search = [catalogProduct('The Martian: Study Guide', 'SuperSummary', 'B000000001')];
+      stores({ com: { sold: { B000000001: audibleFixture }, search } });
+      expect(await createAudible().get({ title: 'The Martian', author: 'Andy Weir', audibleId: unsoldId }, 'com')).toEqual(nothing);
+    });
+
+    it('does not look up a book the store sells without reviews, and keeps its rating', async () => {
+      const rated = { customer_reviews: [], rating: { overall_distribution: { num_ratings: 7, display_average_rating: '4.4' } } };
+      stores({ com: { sold: { [asin]: rated } } });
+      const answer = await createAudible().get({ ...book, audibleId: asin }, 'com');
+      expect(answer).toMatchObject({ rating: { rating: 4.4, count: 7 }, helpful: [], checked: true });
+      expect(asked()).toEqual(['com reviews', 'com reviews', 'com products']);
+    });
+
+    it.each(['products', 'search'] as const)('fails the fetch when the %s request fails', async (failing) => {
+      stores({ com: { failing } });
+      await expect(createAudible().get(columbus, 'com')).rejects.toThrow();
+    });
+
+    it("checks the reader's store and then the US one, each looked up once", async () => {
+      stores({ 'co.uk': {}, com: { sold: { B01N48VJFJ: audibleFixture }, search: [catalogProduct('Columbus Day', columbus.author, 'B01N48VJFJ')] } });
+      const answer = await createAudible().get(columbus, 'co.uk');
+      expect(answer?.rating?.url).toBe('https://www.audible.com/pd/B01N48VJFJ');
+      const store = (region: string) => ['reviews', 'reviews', 'products', 'search'].map((kind) => `${region} ${kind}`);
+      expect(asked()).toEqual([...store('co.uk'), ...store('com'), 'com reviews', 'com reviews']);
+    });
+
+    it.each([
+      ['US', { 'co.uk': {}, com: { failing: 'products' as const } }],
+      ["reader's", { 'co.uk': { failing: 'products' as const }, com: {} }],
+    ])("does not call an empty answer checked when the %s store's check failed", async (_label, answers) => {
+      stores(answers);
+      expect(await createAudible().get(columbus, 'co.uk')).toEqual({ ...nothing, checked: undefined });
+    });
   });
 });
 
@@ -423,6 +550,50 @@ describe('Guardian opinions', () => {
     expect(options?.headers).toMatchObject({ 'api-key': 'example-key' });
     await expect(new GuardianClient({ guardianApiKey: null }).reviews(book.title)).resolves.toEqual([]);
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  describe('a possessive mention in passing', () => {
+    const lantern = { title: "Traveller's Lantern to the Harbour", author: 'Rosa Quill' };
+    const passing =
+      'The Number Nine, by Ivo Marsh (Lowtide, £8.99) A playful history of one digit. That was the answer the old machine gave ' +
+      'in Rosa Quill’s Traveller’s Lantern to the Harbour. We learn here that bees may count.';
+    const body = [
+      'Salt Roads, by Una Pell (Kestrel, £12.99) A patient study of trade.',
+      'On Hinges, by Bram Otley (Fenwick, £9.99) Doors, at last, get their due.',
+      passing,
+    ].join('\n\n');
+    const roundup = guardianRow('small-books', 'Odds and ends: a critic’s choice – reviews', body);
+    const saved = (excerpt: string, review: Partial<GuardianOpinion['review']> = {}): GuardianOpinion => ({
+      excerpt,
+      review: { source: 'guardian', title: roundup.webTitle, url: roundup.webUrl, stars: null, publishedAt: '2011-03-26', excerpt: null, ...review },
+    });
+
+    it('is not taken for a review, in a round-up entry or in the standfirst', () => {
+      expect(guardianOpinions([roundup], lantern)).toEqual([]);
+      const trail = { ...roundup, fields: { trailText: 'Like Rosa Quill’s Traveller’s Lantern to the Harbour, but true' } };
+      expect(guardianOpinions([trail], lantern)).toEqual([]);
+    });
+
+    it.each(['Rosa Quill’s', 'Quill’s'])('still counts when the paragraph opens with "%s" and the title', (author) => {
+      const own = guardianRow('small-books', roundup.webTitle, `${author} Traveller’s Lantern to the Harbour is a delight.`);
+      expect(guardianOpinions([own], lantern)).toHaveLength(1);
+    });
+
+    it('drops the saved wrong match by its own title and text', () => {
+      expect(withoutPassingMentions([saved(passing)], lantern)).toEqual([]);
+    });
+
+    it('keeps every saved review that may be about the book', () => {
+      const kept = [
+        saved(passing, { excerpt: 'Its own words.' }),
+        saved(passing, { title: 'Traveller’s Lantern to the Harbour by Rosa Quill review – a delight' }),
+        saved('Traveller’s Lantern to the Harbour, by Rosa Quill (Lowtide, £7) Better than Quill’s Traveller’s Lantern to the Harbour radio play.'),
+        saved('Quill’s Traveller’s Lantern to the Harbour is a delight.'),
+        saved('A text that names the book in no way this check knows.'),
+        saved(passing, { source: 'npr' }),
+      ];
+      expect(withoutPassingMentions(kept, lantern)).toEqual(kept);
+    });
   });
 
   it.each(['Books of the month', 'Emma by Jane Austen and other books'])(

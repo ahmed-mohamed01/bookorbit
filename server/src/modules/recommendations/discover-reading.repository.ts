@@ -11,9 +11,12 @@ import {
   authors,
   bookAuthors,
   bookFiles,
+  bookGenres,
   bookLinks,
   bookMetadata,
   books,
+  genres,
+  readingAttempts,
   readingProgress,
   readingSessions,
   userBookRatings,
@@ -104,10 +107,19 @@ export class DiscoverReadingRepository {
         union
         select ${userBookRatings.bookId} from ${userBookRatings} where ${userBookRatings.userId} = ${userId}
       ), sessions as (
-        select ${readingSessions.bookId}, min(${readingSessions.startedAt}) as first_at, max(${readingSessions.startedAt}) as last_at
+        select ${readingSessions.bookId}, min(${readingSessions.startedAt}) as first_at, max(${readingSessions.startedAt}) as last_at,
+          sum(${readingSessions.durationSeconds}) as total_seconds
         from ${readingSessions}
         where ${readingSessions.userId} = ${userId}
         group by ${readingSessions.bookId}
+      ), reads as (
+        select ${readingAttempts.bookId}, count(*) as completed
+        from ${readingAttempts}
+        where ${readingAttempts.userId} = ${userId}
+          and ${readingAttempts.outcome} = 'completed'
+          and ${readingAttempts.deletedAt} is null
+          and ${readingAttempts.bookId} is not null
+        group by ${readingAttempts.bookId}
       ), progress as (
         select ${bookFiles.bookId} as book_id, max(${readingProgress.percentage}) as percentage
         from ${readingProgress}
@@ -133,6 +145,14 @@ export class DiscoverReadingRepository {
           where ${bookAuthors.bookId} = ${books.id}
           order by ${bookAuthors.displayOrder}, ${bookAuthors.authorId}
         ) as "authors",
+        left(${bookMetadata.description}, 12000) as "description",
+        array(
+          select ${genres.name}
+          from ${bookGenres}
+          inner join ${genres} on ${genres.id} = ${bookGenres.genreId}
+          where ${bookGenres.bookId} = ${books.id}
+          order by ${genres.name}
+        ) as "genres",
         ${bookMetadata.seriesName} as "seriesName",
         ${bookMetadata.seriesIndex} as "seriesIndex",
         ${bookMetadata.audibleId} as "audibleId",
@@ -147,13 +167,25 @@ export class DiscoverReadingRepository {
         sessions.first_at::text as "firstSessionAt",
         sessions.last_at::text as "lastSessionAt",
         furthest.percentage as "progress",
-        ${userBookRatings.cawpileE} as "enjoyment"
+        ${userBookRatings.cawpileE} as "enjoyment",
+        coalesce(reads.completed, 0)::int as "completedReads",
+        sessions.total_seconds::float8 as "readSeconds",
+        case when ${userBookRatings.cawpileC} is not null then json_build_object(
+          'c', ${userBookRatings.cawpileC},
+          'a', ${userBookRatings.cawpileA},
+          'w', ${userBookRatings.cawpileW},
+          'p', ${userBookRatings.cawpileP},
+          'i', ${userBookRatings.cawpileI},
+          'l', ${userBookRatings.cawpileL}
+        ) end as "cawpile",
+        ${userBookRatings.cawpileVariant} as "cawpileVariant"
       from reading_books
       inner join ${books} on ${books.id} = reading_books.book_id
       left join ${bookMetadata} on ${bookMetadata.bookId} = ${books.id}
       left join ${userBookStatus} on ${userBookStatus.bookId} = ${books.id} and ${userBookStatus.userId} = ${userId}
       left join ${userBookRatings} on ${userBookRatings.bookId} = ${books.id} and ${userBookRatings.userId} = ${userId}
       left join sessions on sessions.book_id = ${books.id}
+      left join reads on reads.book_id = ${books.id}
       left join furthest on furthest.book_id = ${books.id}
       order by ${books.id}
     `);

@@ -10,7 +10,15 @@ import { DiscoverOwnershipService } from './discover-ownership.service';
 import { moodsOf } from './pipeline/moods';
 import { nextSeriesItems, seriesCandidates } from './pipeline/series-picks';
 import { ProviderConfigService } from '../metadata-preferences/provider-config.service';
-import { AwardMentionsService } from './awards/award-mentions.service';
+import { AwardMentionsService, type MentionLookup } from './awards/award-mentions.service';
+import { highlyRecommended } from './browse/highly-recommended';
+import type { AuthorPenalty } from './picking/taste-placing';
+import { TastePicksService, type TasteBuild } from './picking/taste-picks.service';
+import { fillsThePage } from './picking/taste-page';
+import { seedPasses } from './picking/taste-seeds';
+import { tasteLikes } from './tastes/taste-books';
+import { ReaderTastesService } from './tastes/reader-tastes.service';
+import { CriticPagesService } from './critics/critic-pages.service';
 import { DiscoverLearningRepository, type LearnedEvent } from './discover-learning.repository';
 import { HARDCOVER_TRENDING_ID } from './lists/hardcover-lists.parser';
 import { ListStoreRepository, type StoredList } from './lists/list-store.repository';
@@ -34,7 +42,6 @@ import {
   MAX_READER_TITLES,
   MAX_SEED_MATCH_ATTEMPTS,
   MAX_SEEDS,
-  MAX_SEEDS_PER_SERIES,
   MIN_LANE_RECENCY,
   RATED_ONE_AUTHOR_PENALTY,
 } from './discover.constants';
@@ -67,6 +74,7 @@ import { recency } from './pipeline/seed-weight';
 import { authorToken, sameWork, shownTitle, shownWorkKey, workKey, type WorkRef } from './pipeline/work-identity';
 import { normalizeDiscoverAsin, type DiscoverTitle } from './providers/audible-similar.client';
 import { addGoodreadsVotes } from './pipeline/goodreads-votes';
+import { GoodreadsReviewsService } from './providers/goodreads-reviews.service';
 import { GoodreadsSimilarService } from './providers/goodreads-similar.client';
 import { DiscoverSourceError } from './providers/discover-source';
 import { FeelService, type QueuedFeelBook } from './feel/feel.service';
@@ -74,6 +82,7 @@ import { laneRating, tasteRatingScale } from './pipeline/taste-rating';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
 import { selectPool, type PoolMember } from './pipeline/taste-pool';
 import { selectAnchors, unitKey, type AnchorWork } from './pipeline/anchors';
+import { likedFirst, ownFeelBooks, type OwnWork } from './pipeline/own-feel-books';
 import { FEEL_POOL_NEAREST, feelSimilarity, median, type FeelAnchor, type FeelProfile } from './pipeline/feel';
 import { addRelatedVotes, comparisonBooks, type RelatedBook } from './pipeline/related-votes';
 import { indexWorksByAuthor, sharedListBooks, THREAD_VOTE_WEIGHT, worksByAuthor, type SharedList } from './pipeline/shared-lists';
@@ -99,6 +108,8 @@ export type BuildResult =
       disliked?: { seed: Seed; matched: boolean }[];
       /** No seed brought a single suggestion, which says more about the source than about the reader. */
       noAnswers?: boolean;
+      /** Built while switched off with no answers: a saved page made by taste gives way to this one, if it has rows. */
+      replacesTastePage?: boolean;
       summary?: { weights: Partial<Record<DiscoverLane, number>>; events: LearnedEvent[]; fit?: TasteFit };
     };
 
@@ -144,12 +155,12 @@ export function startedAnchors(anchors: AnchorWork[], rows: ReadingRow[]): Ancho
   return anchors.filter((anchor) => started.has(unitKey(anchor)));
 }
 
-function authorPenalties(rows: ReadingRow[], dismissed: DismissedWork[], liked: WorkRef[] = []): (title: DiscoverTitle) => number {
+function authorPenalties(rows: ReadingRow[], dismissed: DismissedWork[], liked: WorkRef[] = []): AuthorPenalty {
   const tokens = (works: WorkRef[]) => new Set(works.flatMap(({ authors }) => authors.map(authorToken).filter(Boolean)));
   const ratedOne = tokens(rows.filter(({ rating }) => rating !== null && rating <= 1));
-  const turnedDown = tokens(dismissed);
+  const allDismissed = tokens(dismissed);
   const likedAuthors = tokens(liked);
-  return ({ authors }) => {
+  return ({ authors }, turnedDown = allDismissed) => {
     const names = authors.map(authorToken);
     if (names.some((name) => ratedOne.has(name))) return RATED_ONE_AUTHOR_PENALTY;
     if (names.some((name) => turnedDown.has(name))) return DISMISSED_AUTHOR_PENALTY;
@@ -170,12 +181,14 @@ export class DiscoverBuilderService {
     @Inject(AwardMentionsService) private readonly awards: { lookup(): Promise<(work: WorkRef) => DiscoverAwardMention[]> },
     @Optional()
     @Inject(ListStoreRepository)
-    private readonly listStore?: Pick<ListStoreRepository, 'current'> & Partial<Pick<ListStoreRepository, 'webLists' | 'bookClubLists'>>,
+    private readonly listStore?: Pick<ListStoreRepository, 'current'> & Partial<Pick<ListStoreRepository, 'webLists' | 'bookClubLists' | 'browse'>>,
     @Optional()
     @Inject(DiscoverLearningRepository)
     private readonly learning?: Pick<DiscoverLearningRepository, 'requests' | 'dismissals'>,
     @Optional() @Inject(GoodreadsSimilarService) private readonly goodreads?: Pick<GoodreadsSimilarService, 'forSeeds'>,
-    @Optional() @Inject(FeelService) private readonly feel?: Pick<FeelService, 'profiles' | 'queue' | 'rankingEnabled' | 'ratings'>,
+    @Optional()
+    @Inject(FeelService)
+    private readonly feel?: Pick<FeelService, 'profiles' | 'queue' | 'rankingEnabled' | 'ratings' | 'matching' | 'switchedOff'>,
     @Optional() @Inject(GoodreadsReaderListsService) private readonly readerLists?: Pick<GoodreadsReaderListsService, 'forSeeds'>,
     @Optional() @Inject(RedditThreadsService) private readonly threads?: Pick<RedditThreadsService, 'forAnchors'>,
     @Optional() @Inject(DiscoverOpinionsService) private readonly opinions?: Pick<DiscoverOpinionsService, 'forItems'>,
@@ -183,6 +196,12 @@ export class DiscoverBuilderService {
     @Optional() @Inject(DiscoverOwnershipService) private readonly ownership?: Pick<DiscoverOwnershipService, 'visibleWorks'>,
     @Optional() @Inject(TierSuggestionsService) private readonly tiers?: Pick<TierSuggestionsService, 'forReader'>,
     @Optional() @Inject(RedditRowsService) private readonly redditRows?: Pick<RedditRowsService, 'plan'>,
+    @Optional() @Inject(GoodreadsReviewsService) private readonly goodreadsReviews?: Pick<GoodreadsReviewsService, 'warm'>,
+    @Optional() @Inject(CriticPagesService) private readonly criticPages?: Pick<CriticPagesService, 'warm' | 'switches'>,
+    @Optional() @Inject(ReaderTastesService) private readonly tastes?: Pick<ReaderTastesService, 'build'>,
+    @Optional()
+    @Inject(TastePicksService)
+    private readonly tastePicks?: Pick<TastePicksService, 'begin' | 'seedPasses' | 'gather' | 'place' | 'finish' | 'reorderSaved'>,
   ) {}
 
   /** `liked` holds the reader's likes, newest first; the newest seed the build ahead of the library. */
@@ -192,6 +211,7 @@ export class DiscoverBuilderService {
     observer?: BuildObserver,
     now = new Date(),
     liked: LikedWork[] = [],
+    useLately = true,
   ): Promise<BuildResult> {
     const { audible, goodreads } = await this.providerConfig.getConfig();
     if (!audible.enabled) return { state: 'source_off' };
@@ -200,7 +220,17 @@ export class DiscoverBuilderService {
     const skipped: BuildSkips = { seeds: 0, series: new Set(), unavailable: false };
     this.logger.debug(`[discover.build] [start] userId=${userId} - picks build started`);
     try {
-      const result = await this.buildEnabled(userId, dismissed, liked, audible.domain, skipped, observer, now, goodreads?.enabled !== false);
+      const result = await this.buildEnabled(
+        userId,
+        dismissed,
+        liked,
+        audible.domain,
+        skipped,
+        observer,
+        now,
+        goodreads?.enabled !== false,
+        useLately,
+      );
       this.logger.debug(
         `[discover.build] [end] userId=${userId} durationMs=${Date.now() - startedAt} state=${result.state} skippedSeeds=${skipped.seeds} skippedSeries=${skipped.series.size} - picks build completed`,
       );
@@ -215,6 +245,17 @@ export class DiscoverBuilderService {
     }
   }
 
+  async reorderSaved(
+    userId: number,
+    sections: BuiltSection[],
+    dismissed: BuildDismissal[],
+    now: Date,
+    progressAt: ReadonlyMap<number, Date>,
+  ): Promise<BuiltSection[]> {
+    if (!this.tastePicks) return sections;
+    return this.tastePicks.reorderSaved(sections, () => this.reading.readingRows(userId), dismissed, now, progressAt);
+  }
+
   private async buildEnabled(
     userId: number,
     dismissed: BuildDismissal[],
@@ -224,6 +265,8 @@ export class DiscoverBuilderService {
     observer: BuildObserver | undefined,
     now: Date,
     goodreadsEnabled: boolean,
+    useLately: boolean,
+    begun?: TasteBuild,
   ): Promise<BuildResult> {
     const rows = await this.reading.readingRows(userId);
     observer?.onRowsRead?.(rows.length);
@@ -233,6 +276,13 @@ export class DiscoverBuilderService {
     const tasteRows = rows.filter(
       (row) => !dismissedKeys.has(workKey(row)) && ![...worksByAuthor(row, dismissedByAuthor)].some((work) => sameWork(row, work)),
     );
+    const tastePicks = this.tastePicks;
+    const tasteBuild = begun ?? (await tastePicks?.begin(userId, tasteRows, tasteLikes(liked, rows), dismissed, now, rows, useLately));
+    // The seeds, candidates and scores all follow the tastes by now, so only starting over gives the page as it is without them.
+    const withoutTastes = (from: TasteBuild) => {
+      Object.assign(skipped, { seeds: 0, series: new Set<string>(), unavailable: false } satisfies BuildSkips);
+      return this.buildEnabled(userId, dismissed, liked, domain, skipped, observer, now, goodreadsEnabled, useLately, { ...from, by: null });
+    };
     const units = readingUnits(tasteRows, now);
     const storedLists = (await this.listStore?.current(now)) ?? [];
     const curated = indexLists(storedLists);
@@ -312,12 +362,12 @@ export class DiscoverBuilderService {
       }
     };
 
-    // Every series gets its first seed before any gets a second, so the seeds cover as much of the reading as they can.
     const tried = new Set<Seed>();
-    for (let turn = 1; turn <= MAX_SEEDS_PER_SERIES; turn++) {
-      for (const candidate of eligible) {
+    const passes = (tasteBuild && tastePicks?.seedPasses(tasteBuild, eligible, lists)) ?? seedPasses(eligible);
+    for (const { perSeries, order } of passes) {
+      for (const candidate of order) {
         if (lists.length === MAX_SEEDS || matchAttempts === MAX_SEED_MATCH_ATTEMPTS) break;
-        if (tried.has(candidate) || lists.filter(({ seed }) => seed.unit === candidate.unit).length >= turn) continue;
+        if (tried.has(candidate) || lists.filter(({ seed }) => seed.unit === candidate.unit).length >= perSeries) continue;
         if (!withinSeedCaps({ seed: candidate }, lists)) continue;
 
         tried.add(candidate);
@@ -388,22 +438,33 @@ export class DiscoverBuilderService {
       goodreadsEnabled && this.goodreads ? (suggestion, candidate) => aliases.push([suggestion, candidate]) : undefined,
     );
 
-    const { lanes, nonfictionFinished } = await this.readerLanes(userId, units, [...lists, ...dislikedLists], domain, now, curated.mentions);
+    const {
+      lanes,
+      nonfictionFinished,
+      titles: ownTitles,
+    } = await this.readerLanes(userId, units, [...lists, ...dislikedLists], domain, now, curated.mentions);
+    const authorPenalty = authorPenalties(rows, dismissed, liked);
     const context: ScoreContext = {
       lanes,
       nonfictionFinished,
       year: now.getUTCFullYear(),
       mentions: curated.mentions,
       awards: await this.awards.lookup(),
-      authorPenalty: authorPenalties(rows, dismissed, liked),
+      authorPenalty,
     };
     const anchors = selectAnchors(tasteRows, freshLikes, now);
     const pool = selectPool(tasteRows, freshLikes, now, dismissed);
-    const listCandidates = curated.candidates.filter(({ title }) => {
+    const namedWithoutNumber = (title: DiscoverTitle, named?: () => boolean) =>
+      !!tasteBuild?.by && title.series.every(({ index }) => index === null) && !!named?.();
+    const offerable = (title: DiscoverTitle, named?: () => boolean) => {
       const series = primarySeries(title);
       if (started(title)) dropReason(title, title);
-      return (!title.series.length || series?.index === FIRST_SERIES_INDEX || series?.opens) && !dropReason(title, title);
-    });
+      return (
+        (!title.series.length || series?.index === FIRST_SERIES_INDEX || !!series?.opens || namedWithoutNumber(title, named)) &&
+        !dropReason(title, title)
+      );
+    };
+    const listCandidates = curated.candidates.filter(({ title, item }) => offerable(title, () => !!item && sameWork(title, item)));
     const sourceIds = [...new Set([...seeds, ...disliked].flatMap(({ seed }) => (seed.goodreadsId ? [seed.goodreadsId] : [])))];
     const readers = goodreadsEnabled && sourceIds.length ? await this.goodreads?.forSeeds(sourceIds).catch(() => undefined) : undefined;
     if (readers?.size) {
@@ -423,7 +484,8 @@ export class DiscoverBuilderService {
       });
     }
     const feel = this.feel;
-    const feelEnabled = feel && (await this.optionalBuildStep(userId, 'feel.rankingEnabled', () => feel.rankingEnabled()));
+    // Picking by taste scores all six parts, whatever ranking by feel is set to.
+    const feelEnabled = feel && (!!tasteBuild?.by || (await this.optionalBuildStep(userId, 'feel.rankingEnabled', () => feel.rankingEnabled())));
     const anchorSeeds = new Map<FeelAnchor, SeedWork>();
     const loaded = new Set<string>();
     const profiles = new Map<string, FeelProfile>();
@@ -467,7 +529,7 @@ export class DiscoverBuilderService {
         return reason !== 'known' && reason !== 'started series';
       });
     }
-    const finalCandidates = await this.mergeListCandidates(
+    let finalCandidates = await this.mergeListCandidates(
       candidates,
       listCandidates,
       dislikedLists,
@@ -476,6 +538,7 @@ export class DiscoverBuilderService {
       (title) => !dropReason(title, title),
       languages,
       observer,
+      (title, item) => namedWithoutNumber(title, () => sameWork(title, item)),
     );
     if (tier?.suggestions.length) {
       const tierCandidates: Candidate[] = tier.suggestions.map(({ series, evidence }) => ({
@@ -510,6 +573,11 @@ export class DiscoverBuilderService {
         else if (!existing.tier || (candidate.tier && existing.tier.weight < candidate.tier.weight)) existing.tier = candidate.tier;
       }
     }
+    if (tasteBuild && tastePicks) {
+      const gathered = await tastePicks.gather(tasteBuild, finalCandidates, lists, dislikedLists, offerable, ownTitles.values());
+      if (!gathered) return withoutTastes(tasteBuild);
+      finalCandidates = gathered;
+    }
     await loadProfiles(finalCandidates.map(({ title }) => title));
     if (context.feel) {
       [context.tasteRating, context.sentiment] = await Promise.all([
@@ -517,9 +585,33 @@ export class DiscoverBuilderService {
         this.sentiment(userId, finalCandidates),
       ]);
     }
-    const picks = scorePicks(finalCandidates, context);
+    const scored = scorePicks(finalCandidates, context);
+    const continuations = seriesCandidates(rows, lists, [...seriesTitles.values()]);
+    const owner = continuations.length ? await this.users?.findByIdWithPermissions(userId) : null;
+    const owned = owner
+      ? await this.ownership?.visibleWorks(
+          continuations.map(({ item }) => item),
+          owner,
+        )
+      : undefined;
+    const series = nextSeriesItems(continuations, owned ?? []);
+    const moods = (work: WorkRef) => {
+      const profile = profiles.get(workKey(work));
+      return profile ? moodsOf(profile) : [];
+    };
+    const byTaste = tasteBuild && (await tastePicks?.place(tasteBuild, scored, { lists, lanes, moods, series, authorPenalty }));
+    const todays = () => buildSections(scored, lists, lanes, now, nonfictionFinished, moods, series);
+    if (tasteBuild?.by) {
+      if (!byTaste) return withoutTastes(tasteBuild);
+      // With much still unread the page by taste would be the thinner one.
+      if (!fillsThePage(byTaste.sections, todays())) {
+        this.logger.log(`[discover.taste_page] [end] userId=${userId} taste=false - too thin beside the page without tastes`);
+        return withoutTastes(tasteBuild);
+      }
+    }
+    const picks = byTaste?.picks ?? scored;
 
-    await this.queueFeel([...anchors, ...pool], lists, picks);
+    const own = await this.queueFeel(likedFirst(anchors, pool), tasteRows, lists, byTaste?.queue ?? scored, goodreadsEnabled, !!byTaste);
     const redditRows = this.redditRows;
     if (redditRows) {
       await this.optionalBuildStep(userId, 'redditRows.plan', () =>
@@ -536,28 +628,16 @@ export class DiscoverBuilderService {
           fit: tasteFit(picks, listAffinities),
         }
       : undefined;
-    const continuations = seriesCandidates(rows, lists, [...seriesTitles.values()]);
-    const owner = continuations.length ? await this.users?.findByIdWithPermissions(userId) : null;
-    const owned = owner
-      ? await this.ownership?.visibleWorks(
-          continuations.map(({ item }) => item),
-          owner,
-        )
-      : undefined;
-    const sections = buildSections(
-      picks,
-      lists,
-      lanes,
-      now,
-      nonfictionFinished,
-      (work) => {
-        const profile = profiles.get(workKey(work));
-        return profile ? moodsOf(profile) : [];
-      },
-      nextSeriesItems(continuations, owned ?? []),
-    );
-    if (context.feel) this.attachSignalSeeds(sections, picks, lists, anchorSeeds);
-    return { state: 'ready', sections, picks, seeds, disliked, noAnswers, summary };
+    const sections = byTaste?.sections ?? todays();
+    if (context.feel) this.attachSignalSeeds(sections, scored, lists, anchorSeeds);
+    await this.warmCriticPages(userId, own, sections, now);
+    // After the other queueing, so the books tastes are made of come first in the queue.
+    const tastes = this.tastes;
+    if (tasteBuild) await this.optionalBuildStep(userId, 'tastePicks.finish', async () => tastePicks?.finish(tasteBuild, own));
+    else if (tastes)
+      await this.optionalBuildStep(userId, 'tastes.build', () => tastes.build(userId, tasteRows, tasteLikes(liked, rows), dismissed, now, own));
+    const replaces = noAnswers && feel && !tasteBuild?.by ? { replacesTastePage: await feel.switchedOff() } : {};
+    return { state: 'ready', sections, picks, seeds, disliked, noAnswers, ...replaces, summary };
   }
 
   private attachSignalSeeds(sections: BuiltSection[], picks: DiscoverPick[], lists: SeedList[], anchors: ReadonlyMap<FeelAnchor, SeedWork>): void {
@@ -708,32 +788,70 @@ export class DiscoverBuilderService {
     };
   }
 
+  /** Critic pages are fetched in the background: the reader's own books, then Highly recommended, then the personal rows. */
+  private async warmCriticPages(userId: number, own: QueuedFeelBook[], sections: BuiltSection[], now: Date): Promise<void> {
+    const { criticPages, feel, listStore } = this;
+    if (!criticPages || !feel) return;
+    const on = await this.optionalBuildStep(userId, 'critics.switches', () => criticPages.switches());
+    if (!on?.kirkus && !on?.bookmarks) return;
+    const recommended = await this.optionalBuildStep(userId, 'critics.highlyRecommended', async () => {
+      const lists = await listStore?.browse?.(now);
+      return lists ? highlyRecommended(lists, (await this.awards.lookup()) as MentionLookup).items : [];
+    });
+    const shown = [...(recommended ?? []), ...sections.flatMap(({ items }) => items)];
+    const mark = (await feel.matching()) ? { queuedWhileOn: true as const } : {};
+    const others = shown.map(({ title, authors, audibleId }): QueuedFeelBook => ({
+      title,
+      authors,
+      description: null,
+      genres: [],
+      audibleId,
+      ...mark,
+    }));
+    criticPages.warm([...own, ...others], async (book) => {
+      await feel.queue([book]);
+    });
+  }
+
   /**
    * Queues books for feel profiles on every build, ranking on or off, so the profiles are there when it is turned on:
-   * the reader's anchors and seeds first, then the best-scored candidates.
+   * the reader's anchors and seeds first, then the best-scored candidates, or as given while picks are made by taste.
+   * Goodreads reviews of the own books are then fetched in the background. Gives back the own books.
    */
-  private async queueFeel(anchors: (WorkRef & { audibleId: string | null })[], lists: SeedList[], picks: DiscoverPick[]): Promise<void> {
-    if (!this.feel) return;
+  private async queueFeel(
+    works: OwnWork[],
+    rows: ReadingRow[],
+    lists: SeedList[],
+    picks: DiscoverPick[],
+    goodreadsEnabled: boolean,
+    byTaste: boolean,
+  ): Promise<QueuedFeelBook[]> {
+    const feel = this.feel;
+    if (!feel) return [];
     const matches = new Map(lists.map(({ seed, match }) => [workKey(seed), match]));
-    const own = [...anchors, ...lists.map(({ seed }) => seed)].map((work): QueuedFeelBook => {
-      const match = matches.get(workKey(work));
-      return {
-        title: work.title,
-        authors: work.authors,
-        description: match?.description ?? null,
-        genres: match?.genres.flat() ?? [],
-        audibleId: normalizeDiscoverAsin(match?.asin) ?? normalizeDiscoverAsin(work.audibleId),
-      };
-    });
-    const best = [...picks].sort(comparePicks).slice(0, MAX_FEEL_QUEUED_PICKS);
+    const matching = await feel.matching();
+    // Marked so that what was queued while matching, or is handed back by a reviews fill, is not read while off.
+    const mark = matching ? { queuedWhileOn: true as const } : {};
+    // While off an own book is read from what Audible says of it alone, so the library's rows are left out.
+    const own = ownFeelBooks([...works, ...lists.map(({ seed }) => seed)], matching ? rows : [], matches).map((book) => ({ ...book, ...mark }));
+    // Picks made by taste come in the order they need a record.
+    const best = (byTaste ? picks : [...picks].sort(comparePicks)).slice(0, MAX_FEEL_QUEUED_PICKS);
     const others = best.map(({ title }): QueuedFeelBook => ({
       title: title.title,
       authors: title.authors,
       description: title.description,
       genres: [...new Set(title.genres.flat())],
       audibleId: normalizeDiscoverAsin(title.asin),
+      ...(byTaste ? { candidate: true as const } : {}),
+      ...mark,
     }));
-    await this.feel.queue([...own, ...others]);
+    await feel.queue([...own, ...others]);
+    if (goodreadsEnabled && this.goodreadsReviews && matching) {
+      this.goodreadsReviews.warm(own, async (book) => {
+        await feel.queue([book]);
+      });
+    }
+    return own;
   }
 
   private async learnedEvents(
@@ -764,6 +882,7 @@ export class DiscoverBuilderService {
     allowed: (title: DiscoverTitle) => boolean,
     languages: ReadonlySet<string>,
     observer?: BuildObserver,
+    mayStandAlone?: (title: DiscoverTitle, named: BuiltItem) => boolean,
   ): Promise<Candidate[]> {
     if (!list.length) return existing;
     const byAuthor = new Map<string, Candidate[]>();
@@ -825,7 +944,10 @@ export class DiscoverBuilderService {
         resolved &&
         (!isShowable(resolved, languages) ||
           !allowed(resolved) ||
-          (resolved.series.length > 0 && primarySeries(resolved)?.index !== FIRST_SERIES_INDEX && !primarySeries(resolved)?.opens))
+          (resolved.series.length > 0 &&
+            primarySeries(resolved)?.index !== FIRST_SERIES_INDEX &&
+            !primarySeries(resolved)?.opens &&
+            !(item && mayStandAlone?.(resolved, item))))
       )
         continue;
       if (needsMatch && !resolved) continue;
@@ -856,7 +978,7 @@ export class DiscoverBuilderService {
     domain: string,
     now: Date,
     mentions: NonNullable<ScoreContext['mentions']>,
-  ): Promise<{ lanes: LaneFit; nonfictionFinished: number }> {
+  ): Promise<{ lanes: LaneFit; nonfictionFinished: number; titles: Map<string, DiscoverTitle> }> {
     const finished = [...units.entries()].filter(([, unit]) => unit.finished > 0);
     const works = finished.flatMap(([, unit]) => unit.works.filter((work) => work.finished));
     const asins = [
@@ -897,7 +1019,7 @@ export class DiscoverBuilderService {
         return { lane, weight: unit.weight * recency(unit.at, now, LANE_HALF_LIFE_DAYS, MIN_LANE_RECENCY) };
       }),
     );
-    return { lanes, nonfictionFinished };
+    return { lanes, nonfictionFinished, titles };
   }
 
   private async loadFirstBooks(

@@ -8,7 +8,7 @@ import { Interval } from '@nestjs/schedule';
 import { appConfig } from '../../../config/config';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { ensureSafeSelfHostedUrl } from '../../../common/utils/self-hosted-service-url.utils';
-import { AwardMatcherService, unmatchedItem } from '../awards/award-matcher.service';
+import { AwardMatcherService, unmatchedItem, type MatchResult } from '../awards/award-matcher.service';
 import type { LearnedEvent } from '../discover-learning.repository';
 import { DiscoverStoreRepository } from '../discover-store.repository';
 import { FeelService } from '../feel/feel.service';
@@ -16,11 +16,13 @@ import { splitSeriesTitle, type ListBook } from '../lists/list-book';
 import { ListStoreRepository, type ListDetail, type StoredList } from '../lists/list-store.repository';
 import { coverSearched } from '../pipeline/cover-check';
 import { moodsOf } from '../pipeline/moods';
-import { workKey, workTitleParts } from '../pipeline/work-identity';
+import { seriesToken, workKey, workTitleParts } from '../pipeline/work-identity';
 import { RedditClient, type RedditReadStatus } from '../threads/reddit.client';
 import { bookAnchorLane } from './web-book-anchors';
-import { checkExtraction, mentionsAnchor, type CheckedBook, type DroppedBook } from './web-list.books';
-import { WebListReader, WebModelError, type Extraction } from './web-list.extractor';
+import { articleAuthors, articleMatches, orderedMatches, previousEntry, rememberMatch, retryEntry, type ArticleEntry } from './web-article';
+import { entryKey, mentionsAnchor, namedCount, type CheckedBook, type DroppedBook } from './web-list.books';
+import { WebListReader, WebModelError } from './web-list.extractor';
+import { exactWebTitle } from './web-match';
 import {
   WEB_DAY_MS,
   WEB_HOUR_MS,
@@ -36,6 +38,7 @@ import {
   WEB_RUN_BUDGET_MS,
   WEB_RUN_LEASE_MS,
   WEB_TICK_MS,
+  WEB_UNFINISHED_TRIES,
 } from './web-lists.config';
 import { canRun, normalizeWebSettings, serviceUrl, WEB_SETTINGS_KEY, type WebListsSettings } from './web-lists.settings';
 import { WebPageFetcher, type PageOutcome } from './web-page.fetcher';
@@ -78,7 +81,9 @@ export interface WebPageReport {
   kept?: number;
   dropped?: { title: string; reason: DroppedBook['reason'] | 'no_match' | 'not_first' }[];
   listId?: string;
+  reread?: string;
   modelMs?: number;
+  modelFailure?: true;
 }
 
 export interface WebListsStatus {
@@ -97,6 +102,8 @@ export interface WebRunReport {
   /** Why the run stopped early, when it did. */
   stopped?: 'search' | 'model' | 'error' | 'time';
   nextRunAt: string;
+  retries?: { lists: number; attempted: number; matched: number; failed: number; conflicts: number };
+  rereads?: { due: number; attempted: number; listed: number; skipped: number; failed: number };
 }
 
 class StopRun extends Error {
@@ -139,10 +146,21 @@ export class WebListsService {
       'get' | 'getMany' | 'set' | 'setMany' | 'claimLease' | 'releaseLease' | 'recentSummaries' | 'bookAnchorEvidence'
     >,
     @Inject(ListStoreRepository)
-    private readonly lists: Pick<ListStoreRepository, 'coveredGuardianLists' | 'pruneWebLists' | 'saved' | 'saveWebList' | 'webLists'>,
+    private readonly lists: Pick<
+      ListStoreRepository,
+      | 'coveredGuardianLists'
+      | 'pruneWebLists'
+      | 'savedWebListForRead'
+      | 'saveWebList'
+      | 'webLists'
+      | 'dueWebBooks'
+      | 'saveWebRetry'
+      | 'legacyWebLists'
+      | 'deferLegacyWebList'
+    >,
     @Inject(SearxngSearchClient) private readonly search: Pick<SearxngSearchClient, 'search'>,
     @Inject(WebPageFetcher) private readonly pages: Pick<WebPageFetcher, 'page'>,
-    @Inject(WebListReader) private readonly reader: Pick<WebListReader, 'extract' | 'hasCloud'>,
+    @Inject(WebListReader) private readonly reader: Pick<WebListReader, 'read' | 'hasCloud'>,
     @Inject(AwardMatcherService) private readonly matcher: Pick<AwardMatcherService, 'matchTitle' | 'firstInSeries'>,
     @Inject(appConfig.KEY) private readonly app: Pick<ConfigType<typeof appConfig>, 'nodeEnv'>,
     @Inject(RedditClient) private readonly reddit: Pick<RedditClient, 'status'>,
@@ -267,6 +285,11 @@ export class WebListsService {
     this.logger.log(`[discover.web_lists_run] [start] queries=${queries.length} - web list search started`);
     const report: WebRunReport = { startedAt: now.toISOString(), durationMs: 0, queries: [], pages: [], lists: [], nextRunAt: '' };
     let previousModelFailure = false;
+    const recordModelOutcome = (page: WebPageReport) => {
+      const modelFailure = !!page.modelFailure || (page.outcome === 'failed' && (page.reason === 'model timeout' || page.reason === 'model answer'));
+      if (modelFailure && previousModelFailure) throw new StopRun('model');
+      previousModelFailure = modelFailure;
+    };
     const reportedSkips = new Set<string>();
     let first = true;
     const spaced = async () => {
@@ -275,6 +298,8 @@ export class WebListsService {
     };
     const overBudget = () => Date.now() - startedAt > WEB_RUN_BUDGET_MS;
     try {
+      await this.retryBooks(now, spaced, overBudget, report);
+      if (!overBudget()) await this.rereadLists(now, spaced, overBudget, report, recordModelOutcome);
       for (const query of queries) {
         if (overBudget()) {
           report.stopped = 'time';
@@ -311,16 +336,16 @@ export class WebListsService {
           if (covered.has(url)) continue;
           if (read >= WEB_PAGES_PER_QUERY || overBudget()) break;
           // Asked page by page, as the page before may have led here through a redirect.
-          if (!isDue(await this.cache.get<PageMemory>(KIND, PAGES, hash(url)), now)) continue;
+          const memory = await this.cache.get<PageMemory>(KIND, PAGES, hash(url));
+          if (!isDue(memory, now)) continue;
           read++;
           await spaced();
-          const page = await this.readPage(query, url, titles.get(url) ?? '', now, report);
+          const page = await this.readPage(query, url, titles.get(url) ?? '', now, report, overBudget, undefined, memory?.listId);
           report.pages.push(page);
-          const modelFailure = page.outcome === 'failed' && (page.reason === 'model timeout' || page.reason === 'model answer');
-          if (modelFailure && previousModelFailure) throw new StopRun('model');
-          previousModelFailure = modelFailure;
+          recordModelOutcome(page);
         }
       }
+      if (overBudget()) report.stopped = 'time';
     } catch (error) {
       report.stopped = error instanceof StopRun ? error.why : 'error';
       if (!(error instanceof StopRun)) {
@@ -345,24 +370,133 @@ export class WebListsService {
     return report;
   }
 
-  private async readPage(query: WebQuery, url: string, resultTitle: string, now: Date, report: WebRunReport): Promise<WebPageReport> {
-    const page = { url, ...(query.kind === 'book' ? {} : { query: query.text }) };
+  private async rereadLists(
+    now: Date,
+    spaced: () => Promise<void>,
+    overBudget: () => boolean,
+    report: WebRunReport,
+    recordModelOutcome: (page: WebPageReport) => void,
+  ): Promise<void> {
+    const limit = 8;
+    const started = Date.now();
+    const counts = (report.rereads = { due: 0, attempted: 0, listed: 0, skipped: 0, failed: 0 });
+    this.logger.log(`[discover.web_lists_reread] [start] limit=${limit} - rereading saved web lists`);
+    const outcomes = () =>
+      `due=${counts.due} attempted=${counts.attempted} listed=${counts.listed} skipped=${counts.skipped} failed=${counts.failed}`;
+    try {
+      const legacy = await this.lists.legacyWebLists(now, limit);
+      counts.due = legacy.length;
+      const covered = await coveredSourceUrls(
+        legacy.flatMap(({ url }) => canonical(url) ?? []),
+        this.cache,
+        this.lists,
+      );
+      for (const saved of legacy) {
+        if (overBudget()) break;
+        const url = canonical(saved.url) ?? saved.url;
+        const memory = await this.cache.get<PageMemory>(KIND, PAGES, hash(url));
+        const wait = legacyRetryAt(memory, now);
+        const source = covered.get(url);
+        if (source || wait) {
+          counts.skipped++;
+          const until = wait ?? now.getTime() + WEB_RECHECK_MS;
+          await this.lists.deferLegacyWebList(saved.listId, now, new Date(until));
+          report.pages.push({
+            url: saved.url,
+            reread: saved.title,
+            outcome: 'skipped',
+            reason: source ? `covered by ${source}` : 'page is waiting for retry',
+          });
+          continue;
+        }
+        await spaced();
+        if (overBudget()) break;
+        counts.attempted++;
+        const page = await this.readPage(undefined, saved.url, '', now, report, overBudget, saved).catch(async (error: unknown) => {
+          counts.failed++;
+          await this.lists.deferLegacyWebList(saved.listId, now, new Date(now.getTime() + WEB_DAY_MS));
+          report.pages.push({
+            url: saved.url,
+            reread: saved.title,
+            outcome: 'failed',
+            reason: error instanceof StopRun ? 'model unavailable' : 'reread failed',
+          });
+          throw error;
+        });
+        report.pages.push({ ...page, reread: saved.title });
+        if (page.outcome === 'listed') counts.listed++;
+        if (page.outcome === 'failed' || page.modelFailure) counts.failed++;
+        if (page.outcome === 'skipped') counts.skipped++;
+        if (page.outcome !== 'listed') {
+          const tries = saved.webArticle?.unfinished;
+          const covered = page.reason?.startsWith('covered by ');
+          const tried = tries !== undefined && page.outcome !== 'skipped';
+          const daily =
+            (page.outcome === 'failed' && page.reason !== 'unreadable page') ||
+            (page.outcome === 'skipped' && !covered) ||
+            page.reason === 'retry pending';
+          const spent = tried && tries + 1 >= WEB_UNFINISHED_TRIES;
+          const delay = page.outcome === 'refused' ? WEB_REFUSED_MS : daily && !spent ? WEB_DAY_MS : WEB_RECHECK_MS;
+          const next = new Date(now.getTime() + delay);
+          if (tried) await this.lists.deferLegacyWebList(saved.listId, now, next, true);
+          else await this.lists.deferLegacyWebList(saved.listId, now, next);
+        }
+        recordModelOutcome(page);
+      }
+      this.logger.log(`[discover.web_lists_reread] [end] durationMs=${Date.now() - started} ${outcomes()} - finished rereading saved web lists`);
+    } catch (error) {
+      this.logger.warn(
+        `[discover.web_lists_reread] [fail] durationMs=${Date.now() - started} ${outcomes()} ${logError(error)} - rereading saved web lists stopped`,
+      );
+      throw error;
+    }
+  }
+
+  private async readPage(
+    query: WebQuery | undefined,
+    url: string,
+    resultTitle: string,
+    now: Date,
+    report: WebRunReport,
+    overBudget: () => boolean,
+    legacy?: StoredList,
+    savedId?: string,
+  ): Promise<WebPageReport> {
+    const page = { url, ...(query && query.kind !== 'book' ? { query: query.text } : {}) };
     let seenAs = [url];
     const remember = async (status: PageMemory['status'], listId?: string, reason?: PageMemory['reason']) => {
-      const memory = { at: now.toISOString(), status, ...(listId ? { listId } : {}), ...(reason ? { reason } : {}) } satisfies PageMemory;
+      const rememberedId = listId ?? legacy?.listId ?? savedId;
+      const memory = {
+        at: now.toISOString(),
+        status,
+        ...(rememberedId ? { listId: rememberedId } : {}),
+        ...(reason ? { reason } : {}),
+      } satisfies PageMemory;
       // A short link and the page it leads to are one page.
       await this.cache.setMany(KIND, PAGES, new Map(seenAs.map((seen) => [hash(seen), memory])));
     };
     const outcome = await this.pages.page(url);
     if (outcome.kind !== 'page') {
       if (outcome.kind === 'skipped' && outcome.reason === 'goodreads_budget') return { ...page, outcome: 'skipped', reason: outcome.detail };
+      // An unread robots.txt is an outage, not the site saying no.
+      if (outcome.kind === 'refused' && outcome.unread) {
+        await remember('failed');
+        return { ...page, outcome: 'failed', reason: `robots unread${outcome.status ? ` ${outcome.status}` : ''}` };
+      }
       await remember(outcome.kind);
       const reason = outcome.kind === 'refused' ? `${outcome.reason}${outcome.status ? ` ${outcome.status}` : ''}` : outcome.reason;
       return { ...page, outcome: outcome.kind, reason };
     }
 
     const landed = canonical(outcome.url);
-    if (landed && landed !== url) seenAs = [url, landed];
+    if (landed && landed !== url) {
+      seenAs = [url, landed];
+      const source = (await coveredSourceUrls([landed], this.cache, this.lists)).get(landed);
+      if (source) {
+        await remember('skipped');
+        return { ...page, outcome: 'skipped', reason: `covered by ${source}` };
+      }
+    }
     let text: PageText;
     try {
       text = pageText(outcome.html, outcome.url);
@@ -370,14 +504,14 @@ export class WebListsService {
       await remember('failed', undefined, 'unreadable page');
       return { ...page, outcome: 'failed', reason: 'unreadable page' };
     }
-    if (query.kind === 'book' && !mentionsAnchor(query.anchor, text.text)) {
+    if (query?.kind === 'book' && !mentionsAnchor(query.anchor, text.text)) {
       await remember('not_list');
       return { ...page, outcome: 'off_topic' };
     }
     const modelStarted = Date.now();
-    let extraction: Extraction;
+    let checked: Awaited<ReturnType<WebListReader['read']>>;
     try {
-      extraction = await this.reader.extract(text.text);
+      checked = await this.reader.read(text.text, overBudget);
     } catch (error) {
       const modelMs = Date.now() - modelStarted;
       const name = error instanceof Error ? error.name : 'UnknownError';
@@ -391,28 +525,32 @@ export class WebListsService {
       throw new StopRun('model');
     }
     const modelMs = Date.now() - modelStarted;
-    const checked = checkExtraction(extraction, text.text);
-    const base = { ...page, found: extraction.books.length, modelMs };
-    checked.dropped = checked.dropped.map((book) => ({ ...book, title: clip(book.title) }));
-    if (!checked.isList) {
+    const base = { ...page, found: checked.found, modelMs, ...(checked.modelFailure ? { modelFailure: true as const } : {}) };
+    const complete = checked.complete && !text.truncated;
+    const rejected = checked.dropped.map((book) => ({ ...book, title: clip(book.title) }));
+    if (!checked.isList || (!checked.interrupted && checked.books.length < WEB_MIN_BOOKS)) {
       await remember('not_list');
-      return { ...base, outcome: 'not_list', kept: checked.books.length, dropped: checked.dropped };
+      return { ...base, outcome: 'not_list', kept: checked.books.length, dropped: rejected };
     }
 
-    const { books, details, dropped, failures } = await this.resolve(checked.books.slice(0, WEB_MAX_LOOKUPS_PER_PAGE));
-    const allDropped = [...checked.dropped, ...dropped];
-    if (books.length < WEB_MIN_BOOKS) {
-      // When the providers were down, the page may be fine: it is tried again tomorrow, not in a month.
-      await remember(failures ? 'failed' : 'not_list');
-      return { ...base, outcome: 'too_few', ...(failures ? { reason: 'lookups failed' } : {}), kept: books.length, dropped: allDropped };
-    }
-    const listId = `web:${hash(canonicalUrl(outcome.url))}`;
-    if (failures) {
-      const [saved] = await this.lists.saved([listId]);
-      if (saved && saved.books.length > books.length) {
-        await remember('failed', listId);
-        return { ...base, outcome: 'failed', reason: 'lookups failed', kept: saved.books.length, dropped: allDropped, listId };
-      }
+    const listId = legacy?.listId ?? savedId ?? `web:${hash(canonicalUrl(outcome.url))}`;
+    const saved = legacy ?? (await this.lists.savedWebListForRead(listId));
+    const { books, details, entries, dropped, failures, clean } = await this.resolveArticle(checked.books, now, saved, complete, overBudget);
+    const allDropped = [...rejected, ...dropped];
+    const tooFew = books.length < WEB_MIN_BOOKS;
+    const older = !!saved && (!saved.webArticle || saved.webArticle.unfinished !== undefined);
+    const unfinished = older && !clean ? (saved.webArticle?.unfinished ?? 0) + 1 : undefined;
+    const daily = unfinished === undefined ? checked.interrupted || (tooFew && complete && failures > 0) : unfinished < WEB_UNFINISHED_TRIES;
+    if (tooFew && saved && saved.books.length >= WEB_MIN_BOOKS && (!complete || !saved.webArticle)) {
+      await remember(daily ? 'failed' : 'listed', listId);
+      return {
+        ...base,
+        outcome: 'too_few',
+        ...(daily ? { reason: 'retry pending' } : {}),
+        kept: saved.books.length,
+        dropped: allDropped,
+        listId,
+      };
     }
     const host = new URL(outcome.url).hostname.replace(/^www\./, '');
     const label = hostLabel(host);
@@ -422,18 +560,78 @@ export class WebListsService {
       source: 'web',
       // Never the query: it can hold a title from one reader's history, and lists are shared.
       title: `${site}: ${cleanTitle(text.title, site, host, label) || cleanTitle(resultTitle, site, host, label) || 'Book list'}`,
-      lane: query.lane,
+      lane: saved ? saved.lane : (query?.lane ?? null),
       year: null,
       publishedAt: text.publishedAt,
       url: outcome.url,
       books,
       details,
-      refreshedAt: now,
+      webArticle: { entries, count: complete ? namedCount(checked.books, text.headings, text.text) : null, ...(unfinished ? { unfinished } : {}) },
+      refreshedAt: tooFew ? (saved?.refreshedAt ?? now) : now,
     };
-    await this.lists.saveWebList(list, new Date(now.getTime() + WEB_RECHECK_MS));
-    await remember('listed', listId);
+    const delay = daily ? WEB_DAY_MS : WEB_RECHECK_MS;
+    await this.lists.saveWebList(list, new Date(now.getTime() + delay));
+    await remember(daily ? 'failed' : 'listed', listId);
+    if (tooFew) {
+      return { ...base, outcome: 'too_few', ...(failures ? { reason: 'lookups failed' } : {}), kept: books.length, dropped: allDropped, listId };
+    }
     report.lists.push({ listId, title: list.title, url: list.url, books: books.map(({ title }) => title) });
     return { ...base, outcome: 'listed', kept: books.length, dropped: allDropped, listId };
+  }
+
+  private async retryBooks(now: Date, spaced: () => Promise<void>, overBudget: () => boolean, report: WebRunReport): Promise<void> {
+    const started = Date.now();
+    const limit = WEB_MAX_LOOKUPS_PER_PAGE;
+    const counts = (report.retries = { lists: 0, attempted: 0, matched: 0, failed: 0, conflicts: 0 });
+    this.logger.log(`[discover.web_lists_retry] [start] limit=${limit} - retrying web list entries`);
+    const outcomes = () =>
+      `lists=${counts.lists} attempted=${counts.attempted} matched=${counts.matched} failed=${counts.failed} conflicts=${counts.conflicts}`;
+    try {
+      const due = await this.lists.dueWebBooks(now, limit);
+      const at = now.toISOString();
+      for (const saved of due) {
+        if (counts.attempted >= limit || overBudget()) break;
+        if (!saved.webArticle) continue;
+        const matches = articleMatches(saved);
+        const entries = [...saved.webArticle.entries];
+        const pending = entries
+          .flatMap((entry, index) => ('retryAt' in entry && entry.retryAt <= at ? [{ entry, index }] : []))
+          .sort((a, b) => a.entry.retryAt.localeCompare(b.entry.retryAt));
+        let attempted = 0;
+        let matched = 0;
+        for (const { entry, index } of pending) {
+          if (counts.attempted >= limit || overBudget()) break;
+          await spaced();
+          if (overBudget()) break;
+          counts.attempted++;
+          attempted++;
+          const result = await this.lookup(entry);
+          if (result.failed) counts.failed++;
+          if (result.item) matched++;
+          const late = { volume: result.volume, seenAt: entry.seenAt ?? saved.refreshedAt.toISOString() };
+          entries[index] = result.item ? rememberMatch(entry, result.item, matches, false, late) : retryEntry(entry, now, entry, !result.failed);
+        }
+        if (!attempted) continue;
+        counts.lists++;
+        const written = await this.lists.saveWebRetry(saved, {
+          ...orderedMatches(entries, matches),
+          webArticle: { ...saved.webArticle, entries },
+        });
+        if (written) counts.matched += matched;
+        else {
+          counts.conflicts++;
+          this.logger.warn(
+            `[discover.web_lists_retry] [fail] listId="${sanitizeLogValue(saved.listId)}" durationMs=${Date.now() - started} attempted=${attempted} matched=${matched} errorClass=ConcurrentUpdate error="list changed during retry" - could not save web list retry`,
+          );
+        }
+      }
+      this.logger.log(`[discover.web_lists_retry] [end] durationMs=${Date.now() - started} ${outcomes()} - finished retrying web list entries`);
+    } catch (error) {
+      this.logger.warn(
+        `[discover.web_lists_retry] [fail] durationMs=${Date.now() - started} ${outcomes()} ${logError(error)} - retrying web list entries stopped`,
+      );
+      throw error;
+    }
   }
 
   /**
@@ -456,7 +654,7 @@ export class WebListsService {
       const split = splitSeriesTitle(book.title);
       const title = shownCase(split.seriesName ? split.title : book.title);
       const seriesOnly = book.title === book.series;
-      const looked = seriesOnly ? null : await this.match(title, authors);
+      const looked = seriesOnly ? null : await this.legacyMatch(title, authors);
       if (looked === 'failed') failures++;
       let item = looked === 'failed' ? null : looked;
       const markedSeries = laterVolumeSeries(split, !!item?.seriesName);
@@ -469,11 +667,11 @@ export class WebListsService {
               return null;
             })
           : null;
-        const first = firstTitle ? await this.match(firstTitle, authors) : null;
+        const first = firstTitle ? await this.legacyMatch(firstTitle, authors) : null;
         if (first === 'failed') failures++;
         item = first && first !== 'failed' && isFirst(first.seriesIndex) ? first : null;
         if (!firstTitle && seriesOnly && !markedSeries) {
-          const fallback = await this.match(shownCase(book.title), authors);
+          const fallback = await this.legacyMatch(shownCase(book.title), authors);
           if (fallback === 'failed') failures++;
           else if (fallback && (fallback.seriesIndex == null || isFirst(fallback.seriesIndex))) item = fallback;
         }
@@ -495,28 +693,121 @@ export class WebListsService {
     return { books: found, details, dropped, failures };
   }
 
-  /** The book as the providers know it, null when none does, or "failed" when they could not be asked. */
-  private async match(title: string, authors: string[]): Promise<ListDetail | null | 'failed'> {
+  private async legacyMatch(title: string, authors: string[]): Promise<ListDetail | null | 'failed'> {
     const book = { title, authors };
     try {
       const result = await this.matcher.matchTitle(book, unmatchedItem(book, { kind: 'list', listTitle: title, otherListCount: 0 }));
-      // `failed` with a match only means some provider was slow: the book is still real.
-      if (!result.matched) return result.failed ? 'failed' : null;
-      const candidate = result.candidate;
-      if (!candidate || (!workTitleParts(title).bare && !candidate.exact)) return null;
-      const { title: matchedTitle, authors: matchedAuthors } = candidate;
-      const item: ListDetail = {
-        ...result.item,
-        title: matchedTitle,
-        authors: matchedAuthors,
-        workKey: workKey(candidate),
-        reason: { kind: 'list', listTitle: matchedTitle, otherListCount: 0 },
-        description: result.item.description?.slice(0, 8000) ?? null,
-        coverUrl: result.item.coverUrl && result.item.coverUrl.length <= 2048 ? result.item.coverUrl : null,
-      };
-      if (coverSearched(item.coverUrl)) item.coverSought = true;
-      if (result.coverChecked && item.coverUrl) item.coverChecked = result.coverChecked;
-      return item;
+      if (result.matched && !workTitleParts(title).bare && !result.candidate?.exact) return null;
+      return resolvedItem(result);
+    } catch {
+      return 'failed';
+    }
+  }
+
+  async resolveArticle(books: CheckedBook[], now = new Date(), saved?: StoredList, complete = true, overBudget = () => false) {
+    const matches = articleMatches(saved);
+    const previous = new Map(saved?.webArticle?.entries.map((entry) => [entryKey(entry), entry]));
+    const legacy = saved?.webArticle ? new Map() : matches;
+    const held = [...matches];
+    // Keys an entry was matched under before and now is under another: the same book, not one to keep beside it.
+    const replaced = new Set<string>();
+    let skipped = false;
+    const entries: ArticleEntry[] = [];
+    const dropped: NonNullable<WebPageReport['dropped']> = [];
+    let failures = 0;
+    let remaining = WEB_MAX_LOOKUPS_PER_PAGE;
+    for (const book of books) {
+      const before = previousEntry(book, previous, legacy);
+      previous.delete(entryKey(before ?? book));
+      const due = !before || 'key' in before || before.retryAt <= now.toISOString();
+      if (!remaining || !due || overBudget()) {
+        // An entry still to be matched may stand for a saved book. A keyed one keeps its match, and counting it at the
+        // lookup limit would leave a list longer than the limit unfinished for good.
+        // One waiting after a failed lookup, perhaps a retry earlier in this run, has had no answer yet either.
+        if (due ? !(before && 'key' in before) || overBudget() : before && 'misses' in before && before.misses === 0) skipped = true;
+        entries.push(before ?? retryEntry(book, now));
+        continue;
+      }
+      remaining--;
+      const result = await this.lookup(book);
+      if (result.failed) failures++;
+      if (result.item) {
+        const volume = result.volume ?? (result.unsure && before && 'key' in before ? before.volume : undefined);
+        const seenAt = before && !('key' in before) ? (before.seenAt ?? saved?.refreshedAt.toISOString()) : before?.seenAt;
+        entries.push(rememberMatch(book, result.item, matches, true, { volume, seenAt }));
+        if (before && 'key' in before && before.key !== result.item.workKey) replaced.add(before.key);
+      } else if (before && 'key' in before) entries.push(before);
+      else {
+        entries.push(retryEntry(book, now, before, !result.failed));
+        dropped.push({ title: clip(book.title), reason: result.series ? 'not_first' : 'no_match' });
+      }
+    }
+    // Only a whole article with every due lookup made may drop a saved book.
+    const clean = complete && !skipped && !failures;
+    const recorded = new Set([...replaced, ...entries.flatMap((entry) => ('key' in entry ? [entry.key] : []))]);
+    const keep = (entry: ArticleEntry) => {
+      if ('key' in entry) {
+        if (recorded.has(entry.key)) return;
+        recorded.add(entry.key);
+      }
+      entries.push(entry);
+    };
+    for (const entry of previous.values()) if (!complete || (!clean && 'key' in entry)) keep(entry);
+    if (!clean) {
+      for (const [key, { book }] of held) keep({ title: book.title, author: book.authors.join(', '), series: book.seriesName ?? null, key });
+    }
+    return { ...orderedMatches(entries, matches), entries, dropped, failures, clean };
+  }
+
+  /** `volume` is the later volume the entry names; `unsure` means the named title could not be looked up. */
+  private async lookup(
+    book: CheckedBook,
+  ): Promise<{ item: ListDetail | null; failed: boolean; series?: boolean; volume?: ListDetail; unsure?: boolean }> {
+    const authors = articleAuthors(book.author);
+    const split = splitSeriesTitle(book.title);
+    const title = shownCase(split.seriesName ? split.title : book.title);
+    const seriesOnly = book.title === book.series;
+    const looked = seriesOnly ? null : await this.match(title, authors, book.series);
+    const item = looked === 'failed' ? null : looked;
+    const markedSeries = laterVolumeSeries(split, !!item?.seriesName);
+    const series = markedSeries ?? book.series ?? split.seriesName ?? item?.seriesName;
+    let failed = looked === 'failed';
+    const index = item?.seriesIndex;
+    if (markedSeries || (series && !item) || (index != null && !isFirst(index))) {
+      const firstIn = (name: string, credited: string[], entryTitle?: string) =>
+        this.matcher
+          .firstInSeries(shownCase(name), credited, { entryTitle })
+          .then(resolvedItem)
+          .catch(() => 'failed' as const);
+      const first = series
+        ? await firstIn(series, authors.length ? authors : (item?.authors ?? []), book.series === series ? title : undefined)
+        : null;
+      const unsure = looked === 'failed';
+      const firstFound = (found: ListDetail) => ({ item: found, failed: false, unsure, volume: namedVolume(split, item, found) });
+      if (first && first !== 'failed' && isFirst(first.seriesIndex)) return firstFound(first);
+      failed ||= first === 'failed';
+      if (item?.seriesName && series && seriesToken(item.seriesName) !== seriesToken(series)) {
+        const ownFirst = await firstIn(item.seriesName, item.authors);
+        if (ownFirst && ownFirst !== 'failed' && isFirst(ownFirst.seriesIndex)) return firstFound(ownFirst);
+        failed ||= ownFirst === 'failed';
+      }
+      const fallback = seriesOnly ? await this.match(title, authors, book.series) : item;
+      if (fallback === 'failed') failed = true;
+      else if (fallback) {
+        const firstOrUnnumbered = fallback.seriesIndex == null || isFirst(fallback.seriesIndex);
+        if (exactWebTitle(title, fallback.title) || (seriesOnly && firstOrUnnumbered)) return { item: fallback, failed: false };
+      }
+      return { item: null, failed, series: true };
+    }
+    return { item, failed };
+  }
+
+  private async match(title: string, authors: string[], series: string | null): Promise<ListDetail | null | 'failed'> {
+    const book = { title, authors };
+    try {
+      return resolvedItem(
+        await this.matcher.matchTitle(book, unmatchedItem(book, { kind: 'list', listTitle: title, otherListCount: 0 }), [], { series }),
+      );
     } catch {
       return 'failed';
     }
@@ -560,6 +851,31 @@ export class WebListsService {
   }
 }
 
+function logError(error: unknown): string {
+  const name = error instanceof Error ? error.name : 'UnknownError';
+  const message = error instanceof Error ? error.message : 'operation failed';
+  return `errorClass=${sanitizeLogValue(name)} error="${sanitizeLogValue(message)}"`;
+}
+
+function resolvedItem(result: MatchResult): ListDetail | null | 'failed' {
+  if (!result.matched) return result.failed ? 'failed' : null;
+  const candidate = result.candidate;
+  if (!candidate) return null;
+  const { title, authors } = candidate;
+  const item: ListDetail = {
+    ...result.item,
+    title,
+    authors,
+    workKey: workKey(candidate),
+    reason: { kind: 'list', listTitle: title, otherListCount: 0 },
+    description: result.item.description?.slice(0, 8000) ?? null,
+    coverUrl: result.item.coverUrl && result.item.coverUrl.length <= 2048 ? result.item.coverUrl : null,
+  };
+  if (coverSearched(item.coverUrl)) item.coverSought = true;
+  if (result.coverChecked && item.coverUrl) item.coverChecked = result.coverChecked;
+  return item;
+}
+
 function canonical(url: string): string | null {
   try {
     return canonicalUrl(url);
@@ -577,6 +893,13 @@ function isDue(memory: PageMemory | undefined, now: Date): boolean {
   return age > WEB_RECHECK_MS;
 }
 
+function legacyRetryAt(memory: PageMemory | undefined, now: Date): number | null {
+  if (!memory || isDue(memory, now)) return null;
+  if (memory.status === 'refused') return Date.parse(memory.at) + WEB_REFUSED_MS;
+  if (memory.status === 'failed' && memory.reason !== 'unreadable page') return Date.parse(memory.at) + WEB_DAY_MS;
+  return null;
+}
+
 /** Volume 1 exactly: a prequel numbered 0.5 or a volume with no number is not where a series starts. */
 function isFirst(index: string | null | undefined): boolean {
   return index !== null && index !== undefined && Number.parseFloat(index) === 1;
@@ -591,6 +914,24 @@ function laterVolumeSeries(split: ReturnType<typeof splitSeriesTitle>, matchedSe
   const marker = VOLUME_MARKER.exec(split.title) ?? (matchedSeries ? VOLUME_NUMBER.exec(split.title) : null);
   if (!marker || isFirst(marker[1])) return null;
   return split.seriesName ?? split.title.slice(0, marker.index).replace(/[:,\s-]+$/, '');
+}
+
+const NUMBER_WORDS =
+  'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split(
+    ' ',
+  );
+
+/** The provider's match for an entry that names a later volume, when it is that volume. */
+function namedVolume(split: ReturnType<typeof splitSeriesTitle>, item: ListDetail | null, first: ListDetail): ListDetail | undefined {
+  const index = Number.parseFloat(item?.seriesIndex ?? '');
+  if (!item || !(index > 1) || item.workKey === first.workKey) return undefined;
+  if (item.seriesName && seriesToken(split.title) === seriesToken(item.seriesName)) return undefined;
+  const marker = split.seriesName
+    ? split.seriesIndex
+    : (VOLUME_MARKER.exec(split.title) ?? VOLUME_NUMBER.exec(split.title))?.[0].trim().split(' ').at(-1);
+  if (!marker) return item;
+  const word = NUMBER_WORDS.indexOf(marker.toLowerCase());
+  return (word >= 0 ? word : Number.parseFloat(marker)) === index ? item : undefined;
 }
 
 /** Report fields are names, never passages: anything longer is cut. */

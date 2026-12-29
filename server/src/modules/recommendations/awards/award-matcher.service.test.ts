@@ -52,6 +52,90 @@ describe('AwardMatcherService', () => {
     expect(await none.firstInSeries('The Runelords', ['David Farland'])).toBeNull();
   });
 
+  const web = { kind: 'list', listTitle: 'A book list', otherListCount: 0 } as const;
+
+  it('accepts an authorless exact title with matching series evidence, or one consistent author', async () => {
+    const book = { title: 'Platform Decay', authors: [] };
+    const correct = found(AUDIBLE, { title: book.title, authors: ['Martha Wells'], seriesName: 'Murderbot' });
+    const wrong = found(GOOGLE, { title: book.title, authors: ['Another Writer'], seriesName: 'Something Else' });
+    const { matcher } = setup([correct, wrong]);
+    await expect(matcher.matchTitle(book, unmatchedItem(book, web), [], { series: 'The Murderbot series' })).resolves.toMatchObject({
+      candidate: { title: book.title, authors: ['Martha Wells'] },
+    });
+    await expect(matcher.matchTitle(book, unmatchedItem(book, web), [], {})).resolves.toMatchObject({ matched: false });
+    const { matcher: consistent } = setup([correct, found(GOOGLE, { title: book.title, authors: ['Martha Wells'] })]);
+    await expect(consistent.matchTitle(book, unmatchedItem(book, web), [], {})).resolves.toMatchObject({ matched: true });
+    await expect(consistent.matchTitle(book, unmatchedItem(book, web))).resolves.toMatchObject({ matched: false });
+  });
+
+  it('does not accept an authorless common one-word title or the wrong series', async () => {
+    const book = { title: 'Home', authors: [] };
+    const { matcher } = setup([found(AUDIBLE, { title: book.title, authors: ['One Writer'], seriesName: 'Elsewhere' })]);
+    await expect(matcher.matchTitle(book, unmatchedItem(book, web), [], { series: 'Wanted' })).resolves.toMatchObject({ matched: false });
+  });
+
+  it.each([
+    ['Everybody Loves Large Chests', 'Nobody101', 'Neven Iliev'],
+    ['He Who Fights With Monsters', 'Jason Cheyne', 'Shirtaloon'],
+  ])('uses shared author evidence across volumes for %s', async (series, wrongAuthor, author) => {
+    const first = found(AUDIBLE, { title: 'The First Volume', authors: [author], seriesName: series, seriesIndex: '1', providerId: 'first' });
+    const later = found(GOOGLE, { title: 'The Second Volume', authors: [author], seriesName: series, seriesIndex: '2', providerId: 'second' });
+    const conflicting = found(GOOGLE, { title: 'The Third Volume', authors: ['Different Writer'], seriesName: series, seriesIndex: '3' });
+    for (const [events, expected] of [
+      [[first, later], true],
+      [[first], false],
+      [[later], false],
+      [[first, later, conflicting], false],
+    ] as const) {
+      const { matcher } = setup([...events]);
+      const result = await matcher.firstInSeries(series, [wrongAuthor], { entryTitle: series });
+      expect(result.matched).toBe(expected);
+      if (expected) expect(result.item).toMatchObject({ title: 'The First Volume', authors: [author], seriesName: series, seriesIndex: '1' });
+    }
+  });
+
+  it('keeps the first Dragon Heart candidate even when later volumes have the same title', async () => {
+    const series = 'Dragon Heart';
+    const author = 'Kirill Klevanski';
+    const volumes = ['2', '4', '6', '7', '1'].map((seriesIndex) =>
+      found(GOOGLE, {
+        providerId: seriesIndex,
+        title: series,
+        authors: [author],
+        seriesName: series,
+        seriesIndex,
+        description: `Volume ${seriesIndex}`,
+      }),
+    );
+    const { matcher, search } = setup(volumes);
+    await expect(matcher.firstInSeries(series, [author], { entryTitle: series })).resolves.toMatchObject({
+      matched: true,
+      item: { seriesName: series, seriesIndex: '1', description: 'Volume 1' },
+    });
+    expect(search).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['Winterwood', 'Shea Earnshaw', 'Winterwood', 'Shea Ernshaw', true],
+    ['Winterwood', 'Shea Earnshaw', 'Winterwood', 'Bea Burnshaw', false],
+    ['Winterwood', 'A Li', 'Winterwood', 'A Lu', false],
+    ['The Last Soldier of Sava', 'Test Author', 'The Last Soldier of Nava', 'Test Author', true],
+    ['The Last Soldier of Sava', 'Test Author', 'The Last Soldier of Nava', 'Other Writer', false],
+    ['Sava', 'Test Author', 'Nava', 'Test Author', false],
+    ['Encyclopedia of Magic A', 'Test Author', 'Encyclopedia of Magic B', 'Test Author', false],
+    ['The Invisible Man', 'Test Author', 'The Invisible Men', 'Test Author', false],
+    ['The Invisible Woman', 'Test Author', 'The Invisible Women', 'Test Author', false],
+    ['The Invisible Stars', 'Test Author', 'The Invisible Star', 'Test Author', false],
+    ['The Last Soldier of War', 'Test Author', 'The Last Soldier of Bar', 'Test Author', false],
+    ['The Northern Sea 2', 'Test Author', 'The Northern Sea 3', 'Test Author', false],
+    ['The Last Soldier Book One', 'Test Author', 'The Last Soldier Book Oner', 'Test Author', false],
+    ['The Last Soldier: The Outpost', 'Test Author', 'The Last Soldier', 'Test Author', false],
+  ])('matches the web-list citation %s by %s only with sufficient evidence', async (title, author, candidateTitle, candidateAuthor, expected) => {
+    const book = { title, authors: [author] };
+    const { matcher } = setup([found(AUDIBLE, { title: candidateTitle, authors: [candidateAuthor] })]);
+    await expect(matcher.matchTitle(book, unmatchedItem(book, web), [], {})).resolves.toMatchObject({ matched: expected });
+  });
+
   it('sends only the title and first author, to every provider', async () => {
     const { matcher, search } = setup([]);
     await matcher.match({ ...BOOK, authors: ['T. Kingfisher', 'Ursula Vernon'] });

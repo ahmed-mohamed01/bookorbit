@@ -8,10 +8,14 @@ import { PERMISSION_KEY } from '../../common/decorators/require-permission.decor
 import { LibraryAwardsService } from './awards/library-awards.service';
 import { normalizeSettings } from './browse/browse-settings';
 import { DiscoverBrowseService } from './browse/discover-browse.service';
+import { CriticPagesService } from './critics/critic-pages.service';
 import { RecommendationsController } from './discover.controller';
 import { RecommendationsService } from './discover.service';
 import { ReaderStateService } from './reader-state/reader-state.service';
 import { LatestFeedService } from './latest/latest-feed.service';
+import { MyReviewsService } from './my-reviews/my-reviews.service';
+import { ReaderTastesService } from './tastes/reader-tastes.service';
+import { TasteSettingsService } from './tastes/taste-settings.service';
 import { WebListsService } from './web/web-lists.service';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
 
@@ -43,6 +47,30 @@ describe('RecommendationsController', () => {
       }),
     ),
     start: vi.fn(() => Promise.resolve({ started: true })),
+  };
+  const criticPages = {
+    switches: vi.fn(() => Promise.resolve({ kirkus: true, bookmarks: false, offReason: {} })),
+    setSwitch: vi.fn(() => Promise.resolve()),
+  };
+  const mine = '0b7f3c52-6c1e-4d0f-9b63-0a4d5a9f1c11';
+  const tastes = {
+    list: vi.fn(() => Promise.resolve({ tastes: [], alone: [], unknown: [], builtAt: null })),
+    setHidden: vi.fn((userId: number, id: string, hidden: boolean) =>
+      id === mine && userId === user.id ? Promise.resolve({ id, hidden }) : Promise.reject(new NotFoundException()),
+    ),
+  };
+  const reviewSettings = new Map<number, boolean>();
+  const myReviews = {
+    markShown: vi.fn((userId: number) => ({ enabled: reviewSettings.get(userId) ?? true, shown: true })),
+    settings: vi.fn((userId: number) => ({ enabled: reviewSettings.get(userId) ?? true })),
+    setEnabled: vi.fn((userId: number, enabled: boolean) => {
+      reviewSettings.set(userId, enabled);
+      return { enabled };
+    }),
+  };
+  const tasteSettings = {
+    get: vi.fn(() => Promise.resolve({ enabled: false, connectionId: null, model: null })),
+    set: vi.fn((change: object) => Promise.resolve({ enabled: false, connectionId: null, model: null, ...change })),
   };
   const browse = { browse: vi.fn(), header: vi.fn(), listCatalog: vi.fn(), getSettings: settings.get, saveSettings: settings.save };
   const readerState = {
@@ -76,7 +104,11 @@ describe('RecommendationsController', () => {
         { provide: LibraryAwardsService, useValue: libraryAwards },
         { provide: LatestFeedService, useValue: latest },
         { provide: WebListsService, useValue: webLists },
+        { provide: CriticPagesService, useValue: criticPages },
         { provide: ReaderStateService, useValue: readerState },
+        { provide: TasteSettingsService, useValue: tasteSettings },
+        { provide: ReaderTastesService, useValue: tastes },
+        { provide: MyReviewsService, useValue: myReviews },
       ],
     }).compile();
     app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter({ maxParamLength: 1000 }));
@@ -93,6 +125,25 @@ describe('RecommendationsController', () => {
   });
 
   afterAll(async () => app?.close());
+
+  it('marks the review switch as shown for the signed-in reader only', async () => {
+    const reply = await app.inject({ method: 'POST', url: '/recommendations/my-reviews/shown', headers: { 'x-test-reader': 'other' } });
+    expect(reply.statusCode).toBe(201);
+    expect(reply.json()).toEqual({ enabled: true, shown: true });
+    expect(myReviews.markShown).toHaveBeenCalledExactlyOnceWith(otherUser.id);
+  });
+
+  it('gets and sets only the signed-in reader’s review preference', async () => {
+    const url = '/recommendations/my-reviews';
+    const headers = { 'x-test-reader': 'other' };
+    expect((await app.inject({ method: 'GET', url, headers })).json()).toEqual({ enabled: true });
+    expect((await app.inject({ method: 'PUT', url, headers, payload: { enabled: false } })).json()).toEqual({ enabled: false });
+    expect(myReviews.setEnabled).toHaveBeenCalledWith(otherUser.id, false);
+    expect((await app.inject({ method: 'GET', url })).json()).toEqual({ enabled: true });
+    for (const payload of [{ enabled: 'false' }, { enabled: false, userId: user.id }, {}]) {
+      expect((await app.inject({ method: 'PUT', url, headers, payload })).statusCode).toBe(400);
+    }
+  });
 
   it('serves saved and hidden pages and mutes for the current reader', async () => {
     const headers = { 'x-test-reader': 'other' };
@@ -301,19 +352,19 @@ describe('RecommendationsController', () => {
     const response = await app.inject({ method: 'GET', url: `/recommendations/opinions?title=${title}&author=Le%20Guin` });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual(result);
-    expect(opinions.get).toHaveBeenCalledWith({ title, author: 'Le Guin' }, user.id, false);
+    expect(opinions.get).toHaveBeenCalledWith({ title, author: 'Le Guin' }, user.id, false, user);
   });
 
   it('passes summary=skip on as a request to write no new summary', async () => {
     const response = await app.inject({ method: 'GET', url: '/recommendations/opinions?title=Title&author=Author&summary=skip' });
     expect(response.statusCode).toBe(200);
-    expect(opinions.get).toHaveBeenLastCalledWith({ title: 'Title', author: 'Author' }, user.id, true);
+    expect(opinions.get).toHaveBeenLastCalledWith({ title: 'Title', author: 'Author' }, user.id, true, user);
   });
 
   it('normalizes a supplied Audible ASIN the same way as other ASIN routes', async () => {
     const response = await app.inject({ method: 'GET', url: '/recommendations/opinions?title=Title&author=Author&audibleId=%20b08g9prs1k%20' });
     expect(response.statusCode).toBe(200);
-    expect(opinions.get).toHaveBeenLastCalledWith({ title: 'Title', author: 'Author', audibleId: 'B08G9PRS1K' }, user.id, false);
+    expect(opinions.get).toHaveBeenLastCalledWith({ title: 'Title', author: 'Author', audibleId: 'B08G9PRS1K' }, user.id, false, user);
   });
 
   it.each([
@@ -410,6 +461,44 @@ describe('RecommendationsController', () => {
     const bad = await app.inject({ method: 'PUT', url: '/recommendations/feel-ranking', payload: { enabled: 'yes' } });
     expect(bad.statusCode).toBe(400);
   });
+
+  it('gives and hides the current reader’s own tastes only', async () => {
+    const headers = { 'x-test-reader': 'other' };
+    expect((await app.inject({ method: 'GET', url: '/recommendations/tastes', headers })).json()).toEqual({
+      tastes: [],
+      alone: [],
+      unknown: [],
+      builtAt: null,
+    });
+    expect(tastes.list).toHaveBeenCalledExactlyOnceWith(otherUser.id);
+    const hide = (payload: object, id = mine, as = {}) => app.inject({ method: 'PUT', url: `/recommendations/tastes/${id}`, payload, headers: as });
+    expect((await hide({ hidden: true })).json()).toEqual({ id: mine, hidden: true });
+    expect((await hide({ hidden: true }, mine, headers)).statusCode).toBe(404);
+    expect((await hide({ hidden: true }, 'mine')).statusCode).toBe(400);
+    expect((await hide({ hidden: 'yes' })).statusCode).toBe(400);
+    expect((await hide({})).statusCode).toBe(400);
+  });
+
+  it('gives the taste ranking, saves a change and validates it', async () => {
+    const url = '/recommendations/taste-ranking';
+    expect((await app.inject({ method: 'GET', url })).json()).toEqual({ enabled: false, connectionId: null, model: null });
+    const saved = await app.inject({ method: 'PUT', url, payload: { connectionId: 3, model: ' vendor/embed ' } });
+    expect(saved.statusCode).toBe(200);
+    expect(tasteSettings.set).toHaveBeenCalledExactlyOnceWith({ connectionId: 3, model: 'vendor/embed' });
+    expect((await app.inject({ method: 'PUT', url, payload: { connectionId: null, model: null } })).statusCode).toBe(200);
+    tasteSettings.set.mockClear();
+    for (const payload of [{ enabled: 'yes' }, { connectionId: 0 }, { connectionId: 1.5 }, { model: 7 }, { model: 'm'.repeat(201) }, { other: 1 }]) {
+      expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(400);
+    }
+    expect(tasteSettings.set).not.toHaveBeenCalled();
+  });
+
+  it('keeps the taste ranking routes for admins who manage app settings', () => {
+    for (const route of ['tasteRanking', 'setTasteRanking'] as const) {
+      expect(Reflect.getMetadata(PERMISSION_KEY, RecommendationsController.prototype[route])).toBe(Permission.ManageAppSettings);
+    }
+  });
+
   it('saves web list settings, validating each field, and starts a run', async () => {
     const saved = await app.inject({
       method: 'PUT',
@@ -438,6 +527,27 @@ describe('RecommendationsController', () => {
   it('keeps every web list route for admins who manage app settings', () => {
     const routes = ['webListsSettings', 'saveWebListsSettings', 'webListsStatus', 'runWebLists'] as const;
     for (const route of routes) {
+      expect(Reflect.getMetadata(PERMISSION_KEY, RecommendationsController.prototype[route])).toBe(Permission.ManageAppSettings);
+    }
+  });
+
+  it('gives the critic sites, saves one switch and validates it', async () => {
+    webLists.settings.mockResolvedValue({ searchUrl: null });
+    const url = '/recommendations/critic-sites/settings';
+    const state = { kirkus: true, bookmarks: false, offReason: {}, searchReady: false };
+    expect((await app.inject({ method: 'GET', url })).json()).toEqual(state);
+    const saved = await app.inject({ method: 'PUT', url, payload: { site: 'kirkus', enabled: true } });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toEqual(state);
+    expect(criticPages.setSwitch).toHaveBeenCalledExactlyOnceWith('kirkus', true);
+    for (const payload of [{ site: 'nyt', enabled: true }, { site: 'kirkus', enabled: 'yes' }, { site: 'kirkus' }, { enabled: true }]) {
+      expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(400);
+    }
+    expect(criticPages.setSwitch).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the critic site routes for admins who manage app settings', () => {
+    for (const route of ['criticSitesSettings', 'saveCriticSitesSettings'] as const) {
       expect(Reflect.getMetadata(PERMISSION_KEY, RecommendationsController.prototype[route])).toBe(Permission.ManageAppSettings);
     }
   });

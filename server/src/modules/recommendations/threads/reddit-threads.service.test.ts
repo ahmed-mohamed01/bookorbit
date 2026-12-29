@@ -42,6 +42,10 @@ function service({
       store.set(`${kind}:${domain}:${key}`, value);
       return Promise.resolve();
     }),
+    setMany: vi.fn((kind: string, domain: string, values: ReadonlyMap<string, unknown>) => {
+      for (const [key, value] of values) store.set(`${kind}:${domain}:${key}`, value);
+      return Promise.resolve();
+    }),
   };
   const reddit = {
     enabled: true,
@@ -72,7 +76,8 @@ function service({
     await threads.forAnchors(anchors);
     await (threads as unknown as { filling?: Promise<void> }).filling;
   };
-  return { fill, store, reddit, feelAi, ai, search, threads };
+  const wordsSaved = () => (threads as unknown as { savingWords: Promise<void> }).savingWords;
+  return { fill, store, reddit, feelAi, ai, search, threads, cache, wordsSaved };
 }
 
 describe('RedditThreadsService AI cap', () => {
@@ -540,5 +545,109 @@ describe('RedditThreadsService.collect and the AI cap', () => {
     expect(reads.newestPosts).not.toHaveBeenCalled();
     expect(reddit.searchThreads).not.toHaveBeenCalled();
     expect(reddit.thread).not.toHaveBeenCalled();
+  });
+});
+
+describe('Reddit comments kept for book records', () => {
+  const wordsKey = (title: string, author: string) => `feel:thread-words:${workKey({ title, authors: [author] })}`;
+  const healerKey = wordsKey('Azarinth Healer', 'Rhaegar');
+  const row = (title: string, author: string, ids: string[], sentiment = 'recommend') => ({ title, author, sentiment, comments: ids });
+  const from = (id: string) => ({ id, title: thread.title, subreddit: thread.subreddit, score: thread.score });
+  const talk = [
+    { id: 'c1', body: 'Azarinth Healer and Cradle are both great', score: 10 },
+    { id: 'c2', body: 'Azarinth Healer drags in the middle', score: 4 },
+    { id: 'c3', body: 'Nothing about either', score: 99 },
+  ];
+
+  it('saves the comments naming a book for that book, reading and writing once per thread', async () => {
+    const { fill, reddit, ai, feelAi, store, cache, wordsSaved } = service();
+    reddit.searchThreads.mockResolvedValue([thread]);
+    reddit.thread.mockResolvedValue({ post: thread, comments: talk });
+    ai.complete.mockResolvedValue({
+      json: {
+        books: [
+          row('Azarinth Healer', 'Rhaegar', ['c1', 'made-up']),
+          row('Azarinth Healer', 'Rhaegar', ['c2', 'c1'], 'warn'),
+          row('Cradle', 'Will Wight', ['c1']),
+          row('Nameless', '', ['c2']),
+          row('Unclear', '???', ['c2']),
+        ],
+      },
+    });
+    await fill();
+    await wordsSaved();
+    expect(store.get(healerKey)).toEqual({
+      comments: [
+        { id: 'c1', text: talk[0].body, score: 10, thread: from('abc1'), says: 'recommend' },
+        { id: 'c2', text: talk[1].body, score: 4, thread: from('abc1'), says: 'warn' },
+      ],
+    });
+    expect(store.get(wordsKey('Cradle', 'Will Wight'))).toEqual({
+      comments: [{ id: 'c1', text: talk[0].body, score: 10, thread: from('abc1'), says: 'recommend' }],
+    });
+    expect([...store.keys()].filter((key) => key.includes('thread-words'))).toHaveLength(2);
+    expect(cache.getMany.mock.calls.filter(([, domain]) => domain === 'thread-words')).toHaveLength(1);
+    expect(cache.setMany).toHaveBeenCalledTimes(1);
+    expect(reddit.searchThreads).toHaveBeenCalledTimes(1);
+    expect(reddit.thread).toHaveBeenCalledTimes(1);
+    expect(ai.complete).toHaveBeenCalledTimes(1);
+    expect(feelAi.charge).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds the comments of a second thread, also when the first is still being saved', async () => {
+    vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const { reddit, store, threads, wordsSaved, ai, cache } = service();
+    const save = cache.setMany.getMockImplementation()!;
+    cache.setMany.mockImplementation(async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return save(...args);
+    });
+    reddit.thread.mockImplementation((_run, id) =>
+      Promise.resolve({ post: { ...thread, id }, comments: [{ id: id === 'abc1' ? 'c1' : 'c2', body: `From ${id}`, score: 3 }] }),
+    );
+    ai.complete.mockResolvedValue({ json: { books: [row('Azarinth Healer', 'Rhaegar', ['c1', 'c2'])] } });
+    await threads.collect({ remaining: 10, rateLimited: false }, { subreddit: 'litrpg', topic: 'books', threads: 2 });
+    await wordsSaved();
+    expect(store.get(healerKey)).toEqual({
+      comments: [
+        { id: 'c1', text: 'From abc1', score: 3, thread: from('abc1'), says: 'recommend' },
+        { id: 'c2', text: 'From abc2', score: 3, thread: from('abc2'), says: 'recommend' },
+      ],
+    });
+  });
+
+  it("does not save a search preview's snippet", async () => {
+    const { fill, reddit, ai, store, wordsSaved } = service({ searchUrl, results: previews, charges: Array<boolean>(4).fill(true) });
+    reddit.enabled = false;
+    ai.complete.mockResolvedValue({ json: { books: [row('Azarinth Healer', 'Rhaegar', ['preview'])] } });
+    await fill();
+    await wordsSaved();
+    expect(store.get(savedKey)).toMatchObject({ books: [{ title: 'Azarinth Healer' }] });
+    expect(store.has(healerKey)).toBe(false);
+  });
+
+  it.each(['read', 'save'] as const)('warns once, without the comment, when the %s fails, and still gives the thread books', async (step) => {
+    vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { fill, cache, reddit, store, wordsSaved } = service();
+    reddit.searchThreads.mockResolvedValue([thread]);
+    const failure = Object.assign(new Error(`Failed query, params: ${comments[0].body}`), { name: 'DrizzleQueryError' });
+    const read = cache.getMany.getMockImplementation()!;
+    if (step === 'save') cache.setMany.mockRejectedValue(failure);
+    else cache.getMany.mockImplementation((kind, domain, keys) => (domain === 'thread-words' ? Promise.reject(failure) : read(kind, domain, keys)));
+    await fill();
+    await wordsSaved();
+    expect(store.get(savedKey)).toMatchObject({ degraded: false, books: [{ title: 'Azarinth Healer' }] });
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/^\[discover\.thread_words_save\] \[fail\] threadId=abc1 .*errorClass=DrizzleQueryError /),
+    );
+    expect(warn.mock.calls[0][0]).not.toContain(comments[0].body);
+  });
+
+  it('does not wait for the save', async () => {
+    const { fill, cache, store } = service();
+    cache.setMany.mockReturnValue(new Promise<void>(() => undefined));
+    await fill();
+    expect(store.get(savedKey)).toMatchObject({ books: [{ title: 'Azarinth Healer' }] });
   });
 });

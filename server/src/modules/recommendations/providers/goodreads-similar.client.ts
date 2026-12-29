@@ -1,9 +1,8 @@
 import { Logger } from '@nestjs/common';
 
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
-import { readBoundedText } from '../../../common/utils/bounded-response';
+import { readBoundedText, ResponseTooLargeError } from '../../../common/utils/bounded-response';
 import { PROVIDER_TIMEOUT_MS } from '../../metadata-fetch/providers/provider-constants';
-import { GOODREADS_CACHE_VERSION } from '../discover.constants';
 import type { DiscoverCache } from '../discover-cache';
 import type { GoodreadsBudget } from '../lists/goodreads-budget';
 import {
@@ -19,9 +18,9 @@ import type { GoodreadsRobots } from '../lists/goodreads-robots';
 import type { ListBook } from '../lists/list-book';
 import { GOODREADS_ORIGIN, GOODREADS_PAGE_MAX_CHARACTERS, LIST_TIMEOUT_MS, LIST_USER_AGENT } from '../lists/list.config';
 import { DiscoverSourceError, toSourceError } from './discover-source';
+import { GOODREADS_HOST as HOST, goodreadsWorkKey as key, parseGoodreadsBookPage, saveBookPage, type GoodreadsBookPage } from './goodreads-book-page';
 
 const ID = /^\d{1,12}$/;
-const HOST = new URL(GOODREADS_ORIGIN).hostname;
 const HEADERS = {
   // The same honest name robots.txt is read for. Goodreads challenges a borrowed browser name from a server.
   'User-Agent': LIST_USER_AGENT,
@@ -29,8 +28,26 @@ const HEADERS = {
   'Accept-Language': 'en-US,en;q=0.9',
 };
 
+/** A failure of one page: it is gone, it failed this time, or the budget let no request out. */
+export class GoodreadsPageError extends DiscoverSourceError {
+  constructor(
+    message: string,
+    scope: 'source' | 'lookup',
+    readonly reason: 'gone' | 'failed' | 'not sent',
+    throttled = false,
+  ) {
+    super(message, scope, throttled);
+  }
+}
+
+function noAnswer(error: unknown): never {
+  if (error instanceof ResponseTooLargeError) throw error;
+  throw new GoodreadsPageError('Goodreads request failed', 'source', 'failed');
+}
+
 export class GoodreadsSimilarClient {
   private readonly logger = new Logger(GoodreadsSimilarClient.name);
+  private readonly bookPages = new Map<string, Promise<GoodreadsBookPage>>();
 
   constructor(
     private readonly budget: GoodreadsBudget,
@@ -38,11 +55,30 @@ export class GoodreadsSimilarClient {
   ) {}
 
   async workId(bookId: string): Promise<string> {
+    const { workId } = await this.bookPage(bookId);
+    if (!workId) throw new DiscoverSourceError('Goodreads book page is missing a work ID', 'lookup');
+    return workId;
+  }
+
+  /** Requests wait a minute or more for their turn, so two jobs that want the same page meanwhile share one request. */
+  bookPage(bookId: string): Promise<GoodreadsBookPage> {
+    const pending = this.bookPages.get(bookId);
+    if (pending) return pending;
+    const request = this.readBookPage(bookId).finally(() => this.bookPages.delete(bookId));
+    this.bookPages.set(bookId, request);
+    return request;
+  }
+
+  private async readBookPage(bookId: string): Promise<GoodreadsBookPage> {
     if (!ID.test(bookId)) throw new DiscoverSourceError('Invalid Goodreads book ID', 'lookup');
-    const html = await this.page('book', `${GOODREADS_ORIGIN}/book/show/${bookId}`);
-    const id = /"__typename":"Work","id":"[^"]+","legacyId":(\d{1,12})(?=[,}])/.exec(html ?? '')?.[1];
-    if (!id) throw new DiscoverSourceError('Goodreads book page is missing a work ID', 'lookup');
-    return id;
+    const startedAt = Date.now();
+    const page = parseGoodreadsBookPage((await this.page('book', `${GOODREADS_ORIGIN}/book/show/${bookId}`)) ?? '', bookId);
+    if (page.problem === 'unreadable') {
+      this.logger.warn(
+        `[discover.goodreads_page] [fail] bookId=${bookId} durationMs=${Date.now() - startedAt} errorClass=UnreadablePage error="book data not found" - Goodreads book page could not be read`,
+      );
+    }
+    return page;
   }
 
   async similar(workId: string): Promise<ListBook[]> {
@@ -70,16 +106,18 @@ export class GoodreadsSimilarClient {
 
   private async page(kind: 'book' | 'similar' | 'lists' | 'list', url: string, follow = true): Promise<string | null> {
     const started = Date.now();
+    let sent = false;
     this.logger.debug(`[discover.goodreads_votes] [start] page=${kind} - Goodreads request started`);
     try {
       if (!(await this.robots.allows(url))) throw new DiscoverSourceError('Goodreads robots.txt disallows this path', 'lookup');
       const html = await this.budget.run(async () => {
+        sent = true;
         // The metadata provider follows redirects and reads the full body.
         const response = await fetch(url, {
           headers: HEADERS,
           redirect: 'manual',
           signal: AbortSignal.timeout(Math.min(LIST_TIMEOUT_MS, PROVIDER_TIMEOUT_MS.SCRAPE)),
-        });
+        }).catch(noAnswer);
         const { status } = response;
         if (!response.ok || status === 202) {
           void response.body?.cancel().catch(() => undefined);
@@ -93,9 +131,11 @@ export class GoodreadsSimilarClient {
               return target;
             }
           }
-          throw new DiscoverSourceError('Goodreads page is unavailable', status >= 500 ? 'source' : 'lookup');
+          if (status === 404 || status === 410) throw new GoodreadsPageError('Goodreads page is unavailable', 'lookup', 'gone');
+          if (status >= 500) throw new GoodreadsPageError('Goodreads page is unavailable', 'source', 'failed');
+          throw new DiscoverSourceError('Goodreads page is unavailable', 'lookup');
         }
-        const body = await readBoundedText(response, GOODREADS_PAGE_MAX_CHARACTERS);
+        const body = await readBoundedText(response, GOODREADS_PAGE_MAX_CHARACTERS).catch(noAnswer);
         if (/awsWafCookieDomainList|AwsWafIntegration|id=["']challenge-container["']/.test(body)) this.refused();
         return body;
       });
@@ -109,6 +149,12 @@ export class GoodreadsSimilarClient {
       return html;
     } catch (error) {
       const failure = toSourceError('Goodreads', error);
+      if (failure.throttled && !sent) {
+        this.logger.debug(
+          `[discover.goodreads_votes] [end] page=${kind} durationMs=${Date.now() - started} sent=false - Goodreads takes no requests now`,
+        );
+        throw new GoodreadsPageError(failure.message, 'source', 'not sent', true);
+      }
       this.logger.warn(
         `[discover.goodreads_votes] [fail] page=${kind} durationMs=${Date.now() - started} errorClass=${failure.name} error="${sanitizeLogValue(failure.message)}" - Goodreads request failed`,
       );
@@ -127,7 +173,7 @@ export class GoodreadsSimilarService {
 
   constructor(
     private readonly cache: DiscoverCache,
-    private readonly client?: Pick<GoodreadsSimilarClient, 'workId' | 'similar'>,
+    private readonly client?: Pick<GoodreadsSimilarClient, 'bookPage' | 'similar'>,
     private readonly enabled: () => Promise<boolean> = () => Promise.resolve(true),
     private readonly waitForFill = false,
   ) {}
@@ -135,7 +181,6 @@ export class GoodreadsSimilarService {
   async forSeeds(ids: string[]): Promise<Map<string, ListBook[]>> {
     try {
       if (!ids.length || !(await this.enabled())) return new Map();
-      const key = (id: string) => `${id}@${GOODREADS_CACHE_VERSION}`;
       const workIds = await this.cache.getMany<string>('goodreads-work', HOST, ids.map(key));
       const lists = await this.cache.getMany<ListBook[]>('goodreads-similar', HOST, [...new Set(workIds.values())].map(key));
       const answers = () =>
@@ -150,7 +195,7 @@ export class GoodreadsSimilarService {
       const missing = ids.filter((id) => !saved.has(id));
       if (!this.client || !missing.length) return saved;
       // Server builds use the cache while one background fill shares the list request budget.
-      this.warming ??= this.fill(missing, this.client, key, workIds, lists).finally(() => {
+      this.warming ??= this.fill(missing, this.client, workIds, lists).finally(() => {
         this.warming = undefined;
       });
       if (this.waitForFill) {
@@ -165,19 +210,16 @@ export class GoodreadsSimilarService {
 
   private async fill(
     ids: string[],
-    client: Pick<GoodreadsSimilarClient, 'workId' | 'similar'>,
-    key: (id: string) => string,
+    client: Pick<GoodreadsSimilarClient, 'bookPage' | 'similar'>,
     works: Map<string, string>,
     lists: Map<string, ListBook[]>,
   ): Promise<void> {
     for (const id of ids) {
       try {
         if (!(await this.enabled())) return;
-        const work = works.get(key(id)) ?? (await client.workId(id));
-        if (!works.has(key(id))) {
-          await this.cache.set('goodreads-work', HOST, key(id), work);
-          works.set(key(id), work);
-        }
+        const work = works.get(key(id)) ?? (await this.workId(id, client));
+        if (!work) continue;
+        works.set(key(id), work);
         if (!lists.has(key(work))) {
           const books = await client.similar(work);
           await this.cache.set('goodreads-similar', HOST, key(work), books);
@@ -187,5 +229,14 @@ export class GoodreadsSimilarService {
         if (!(error instanceof DiscoverSourceError) || error.scope === 'source') return;
       }
     }
+  }
+
+  private async workId(id: string, client: Pick<GoodreadsSimilarClient, 'bookPage'>): Promise<string | null> {
+    // The reviews job may have saved this page since the fill started.
+    const saved = await this.cache.get<string>('goodreads-work', HOST, key(id));
+    if (saved) return saved;
+    const page = await client.bookPage(id);
+    await saveBookPage(this.cache, id, page);
+    return page.workId;
   }
 }

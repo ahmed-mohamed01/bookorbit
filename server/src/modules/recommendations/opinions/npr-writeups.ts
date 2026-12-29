@@ -23,7 +23,7 @@ export interface NprWriteup {
 /** A subtitle that marks a retelling of another book, which would otherwise share that book's key. */
 const ADAPTATION_SUBTITLE = /\badaptation\b/i;
 /** A subtitle that only says what kind of book it is ("A Memoir", "A Novel"), which a library often leaves out. */
-const GENERIC_SUBTITLE = /^an?\s+(?:\S+\s+)?(?:novel|novella|memoir|story|thriller|mystery|romance)$/i;
+export const GENERIC_SUBTITLE = /^an?\s+(?:\S+\s+)?(?:novel|novella|memoir|story|thriller|mystery|romance)$/i;
 
 /**
  * The key a book is saved and found under: the full title, and the first author's first and last name, so two authors

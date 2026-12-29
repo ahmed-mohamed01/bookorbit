@@ -18,9 +18,10 @@ import {
 import type { BookAnchorEvidence } from './web/web-book-anchors';
 import type { BuildResult } from './discover-builder.service';
 import { cacheTtlMs, KEPT_CACHE_KINDS, KEPT_FOUND_CACHE_KINDS, longestTtlMs, type DiscoverCache, type DiscoverCacheKind } from './discover-cache';
-import { DISCOVER_CLAIM_LEASE_MS, DISCOVER_MAX_BUILD_AGE_MS, DISCOVER_SOURCE_FAILURE_RETRY_MS } from './discover.constants';
+import { DISCOVER_CLAIM_LEASE_MS, DISCOVER_MAX_BUILD_AGE_MS, DISCOVER_RETRY_MS, DISCOVER_SOURCE_FAILURE_RETRY_MS } from './discover.constants';
 import { isStandIn, knownYear } from './pipeline/listed-year';
 import type { BuiltSection } from './pipeline/pick-scoring';
+import { SAVED_TASTE_PAGE_PATTERN } from './picking/taste-row-ids';
 import type { DismissedWork } from './pipeline/dismissed-work';
 import type { LikedWork } from './pipeline/liked-work';
 import { discoverDismissals, discoverLikes, discoverProviderCache, discoverUserState } from './schema/discover.schema';
@@ -92,6 +93,35 @@ export class DiscoverStoreRepository implements DiscoverCache {
       if (now - fetchedAt.getTime() < cacheTtlMs(kind, value)) found.set(key, value);
     }
     return found;
+  }
+
+  /** Which of these keys hold a value at any of the paths, found in the database: no payload is loaded. */
+  async keysWithAny(kind: DiscoverCacheKind, domain: string, keys: string[], paths: readonly (readonly string[])[]): Promise<Set<string>> {
+    if (keys.length === 0) return new Set();
+    const cache = discoverProviderCache;
+    const present = paths.map((path) => sql`(${cache.payload}::jsonb #> ${`{${path.join(',')}}`}::text[]) is not null`);
+    const rows = await this.db
+      .select({ key: cache.key })
+      .from(cache)
+      .where(and(eq(cache.kind, kind), eq(cache.domain, domain), inArray(cache.key, keys), or(...present)));
+    return new Set(rows.map(({ key }) => key));
+  }
+
+  /** Saved keys in key order, a page at a time: `after` is the last key of the page before, or ''. */
+  async keysAfter(kind: DiscoverCacheKind, domain: string, after: string, limit: number): Promise<string[]> {
+    const cache = discoverProviderCache;
+    const rows = await this.db
+      .select({ key: cache.key })
+      .from(cache)
+      .where(and(eq(cache.kind, kind), eq(cache.domain, domain), gt(cache.key, after)))
+      .orderBy(cache.key)
+      .limit(limit);
+    return rows.map(({ key }) => key);
+  }
+
+  async countKeys(kind: DiscoverCacheKind, domain: string): Promise<number> {
+    const cache = discoverProviderCache;
+    return this.db.$count(cache, and(eq(cache.kind, kind), eq(cache.domain, domain)));
   }
 
   async set(kind: DiscoverCacheKind, domain: string, key: string, value: unknown): Promise<void> {
@@ -226,10 +256,16 @@ export class DiscoverStoreRepository implements DiscoverCache {
     const generatedAt = result.state === 'source_off' ? null : at;
     const dueAt = new Date(at.getTime() + BUILD_INTERVAL_MS);
     const oldestShown = new Date(at.getTime() - DISCOVER_MAX_BUILD_AGE_MS);
+    const shown = sql`${state.sections} <> '[]' and ${state.generatedAt} > ${oldestShown.toISOString()}::timestamptz`;
+    const replaces = result.state === 'ready' && result.replacesTastePage === true;
+    // A page made by taste gives way only to one with rows: an empty one is tried again after the wait for a failure.
+    const andNoTastePage = replaces && result.sections.length ? sql` and ${state.sections} !~ ${SAVED_TASTE_PAGE_PATTERN}` : sql``;
+    const nextDue =
+      replaces && !result.sections.length
+        ? sql`case when ${shown} and ${state.sections} ~ ${SAVED_TASTE_PAGE_PATTERN} then ${new Date(at.getTime() + DISCOVER_RETRY_MS).toISOString()}::timestamptz else excluded.due_at end`
+        : sql`excluded.due_at`;
     const unlessUnanswered = (column: typeof state.sections | typeof state.generatedAt | typeof state.summary, built: SQL) =>
-      result.state === 'ready' && result.noAnswers
-        ? sql`case when ${state.sections} <> '[]' and ${state.generatedAt} > ${oldestShown.toISOString()}::timestamptz then ${column} else ${built} end`
-        : built;
+      result.state === 'ready' && result.noAnswers ? sql`case when ${shown}${andNoTastePage} then ${column} else ${built} end` : built;
     await this.db
       .insert(state)
       .values({ userId, state: result.state, sections, summary, generatedAt, attemptedAt: at, dueAt })
@@ -252,11 +288,19 @@ export class DiscoverStoreRepository implements DiscoverCache {
           dueAt: sql`case
             when ${state.dueAt} > ${startedAt.toISOString()}::timestamptz
               and ${state.dueAt} is distinct from ${state.attemptedAt} + make_interval(mins => ${CLAIM_LEASE_MINUTES})
-            then least(${state.dueAt}, excluded.due_at)
-            else excluded.due_at
+            then least(${state.dueAt}, ${nextDue})
+            else ${nextDue}
           end`,
         },
       });
+  }
+
+  async saveReorderedSections(userId: number, generatedAt: Date, sections: BuiltSection[]): Promise<void> {
+    const state = discoverUserState;
+    await this.db
+      .update(state)
+      .set({ sections: JSON.stringify(sections) })
+      .where(and(eq(state.userId, userId), eq(state.generatedAt, generatedAt), eq(state.state, 'ready')));
   }
 
   async recordFailure(userId: number, retryAt: Date, at: Date): Promise<void> {
@@ -285,10 +329,13 @@ export class DiscoverStoreRepository implements DiscoverCache {
       );
   }
 
-  /** Schedules a build for a reader who is waiting, without repeating a running one or cutting short the wait after a failure. */
-  async requestBuild(userId: number, at: Date): Promise<void> {
+  /**
+   * Schedules a build for a reader who is waiting, without repeating a running one or cutting short the wait after a failure.
+   * False when nothing was scheduled.
+   */
+  async requestBuild(userId: number, at: Date): Promise<boolean> {
     const state = discoverUserState;
-    await this.db
+    const rows = await this.db
       .update(state)
       .set({ dueAt: at })
       .where(
@@ -297,7 +344,9 @@ export class DiscoverStoreRepository implements DiscoverCache {
           or(isNull(state.dueAt), gt(state.dueAt, at)),
           sql`(${state.dueAt} between ${state.attemptedAt} and ${state.attemptedAt} + make_interval(secs => ${LONGEST_HOLD_SECONDS})) is not true`,
         ),
-      );
+      )
+      .returning({ userId: state.userId });
+    return rows.length > 0;
   }
 
   async deferDue(userIds: number[], at: Date): Promise<void> {

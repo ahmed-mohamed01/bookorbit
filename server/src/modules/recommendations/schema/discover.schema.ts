@@ -1,11 +1,12 @@
 import { sql } from 'drizzle-orm';
-import { boolean, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { boolean, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
-import { users } from '../../../db/schema';
+import { userBookNotes, users } from '../../../db/schema';
+import type { WebArticle } from '../web/web-article';
 import type { AwardBookDetail, AwardCatalogBook } from '../awards/award-year';
 import type { AwardBook } from '../awards/award-parser';
 import type { AwardId } from '../awards/award.config';
-import type { DiscoverItem, DiscoverLane, DiscoverLatestCard } from '@bookorbit/types';
+import type { DiscoverItem, DiscoverLane, DiscoverLatestCard, DiscoverWebArticle } from '@bookorbit/types';
 import type { LearnedEvent } from '../discover-learning.repository';
 import type { ListDetail } from '../lists/list-store.repository';
 import type { GoodreadsBudgetState } from '../lists/goodreads-budget';
@@ -14,6 +15,9 @@ import type { BuildResult } from '../discover-builder.service';
 import type { DiscoverCacheKind } from '../discover-cache';
 import type { LatestStoredCard } from '../latest/latest-cards';
 import type { TierLetter } from '../tiers/tier-data';
+import type { StoredTastes } from '../tastes/taste-store.repository';
+import type { ReviewExtraction } from '../my-reviews/my-review-prompt';
+import type { MatchModel } from '../tastes/taste-settings.service';
 import type { TasteFit } from '../latest/taste-fit';
 
 export const discoverTierImport = pgTable('discover_tier_import', {
@@ -179,6 +183,7 @@ export const discoverLists = pgTable('discover_lists', {
   leaseUntil: timestamp('lease_until', { withTimezone: true }),
   books: jsonb('books').$type<ListBook[]>().notNull(),
   details: jsonb('details').$type<(ListDetail | null)[]>().notNull(),
+  webArticle: jsonb('web_article').$type<WebArticle>(),
 });
 
 export const discoverListBudget = pgTable('discover_list_budget', {
@@ -239,6 +244,14 @@ export const discoverLatestOpens = pgTable(
   (table) => [primaryKey({ columns: [table.userId, table.cardId] })],
 );
 
+export const discoverTastes = pgTable('discover_tastes', {
+  userId: integer('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  tastes: jsonb('tastes').$type<StoredTastes>().notNull(),
+  builtAt: timestamp('built_at', { withTimezone: true }).notNull(),
+});
+
 export const discoverSavedBooks = pgTable(
   'discover_saved_books',
   {
@@ -261,7 +274,13 @@ export const discoverSavedBooks = pgTable(
   ],
 );
 
-export type SavedListSnapshot = { card: DiscoverLatestCard; best: DiscoverItem[]; rest: DiscoverItem[]; matchedKeys: string[] };
+export type SavedListSnapshot = {
+  card: DiscoverLatestCard;
+  best: DiscoverItem[];
+  rest: DiscoverItem[];
+  matchedKeys: string[];
+  article?: DiscoverWebArticle;
+};
 
 export const discoverSavedLists = pgTable(
   'discover_saved_lists',
@@ -276,5 +295,32 @@ export const discoverSavedLists = pgTable(
   (table) => [
     primaryKey({ columns: [table.userId, table.cardId] }),
     index('discover_saved_lists_user_saved_idx').on(table.userId, table.savedAt.desc(), table.cardId),
+  ],
+);
+
+export const discoverMyReviewSettings = pgTable('discover_my_review_settings', {
+  userId: integer('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  enabled: boolean('enabled').notNull().default(true),
+  generation: integer('generation').notNull().default(0),
+  shownAt: timestamp('shown_at', { withTimezone: true }),
+});
+
+export const discoverMyReviews = pgTable(
+  'discover_my_reviews',
+  {
+    userId: integer('user_id').notNull(),
+    bookId: integer('book_id').notNull(),
+    workKey: text('work_key').notNull(),
+    reviewHash: text('review_hash').notNull(),
+    recordHash: text('record_hash').notNull(),
+    extraction: jsonb('extraction').$type<ReviewExtraction>(),
+    vectorModel: jsonb('vector_model').$type<MatchModel>(),
+    vectors: text('vectors'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.bookId] }),
+    foreignKey({ columns: [table.userId, table.bookId], foreignColumns: [userBookNotes.userId, userBookNotes.bookId] }).onDelete('cascade'),
   ],
 );

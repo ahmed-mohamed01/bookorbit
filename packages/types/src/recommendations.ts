@@ -271,24 +271,83 @@ export interface DiscoverLibraryAwardsResponse {
   books: Record<string, DiscoverAwardMention[]>;
 }
 
-/** A critic's review of a book: a Guardian review or an NPR staff write-up. */
+/** A critic's review of a book: a Guardian or Kirkus review, an NPR staff write-up, or Book Marks' page of what other outlets said. */
 export interface DiscoverCriticReview {
-  /** "npr" is a staff write-up from NPR's Books We Love; older servers send only "guardian". */
-  source: "guardian" | "npr";
-  /** Guardian: the article headline. NPR: "NPR Books We Love <year>". */
+  /** "npr" is a staff write-up from NPR's Books We Love. Older servers send only "guardian"; drop a source you do not know. */
+  source: "guardian" | "npr" | "kirkus" | "bookmarks";
+  /** Guardian: the article headline. NPR: "NPR Books We Love <year>". Kirkus and Book Marks: the book's title. */
   title: string;
-  /** Guardian: https://www.theguardian.com/... NPR: https://apps.npr.org/best-books/#year=<year>&book=<id> */
+  /** Guardian: https://www.theguardian.com/... NPR: https://apps.npr.org/best-books/#year=<year>&book=<id> Kirkus and Book Marks: the review's page. */
   url: string;
   /** Who wrote it, when the source names them (NPR). Absent from older servers. */
   byline?: string | null;
   /** Out of five, when the critic gave stars. */
   stars: number | null;
-  /** NPR gives only the list's year, sent as <year>-12-01T00:00:00.000Z: show the year alone. */
+  /** NPR gives only the list's year, sent as <year>-12-01T00:00:00.000Z: show the year alone. Empty when Kirkus or Book Marks gave no date. */
   publishedAt: string;
-  /** Guardian: the review's own standfirst. NPR: the whole staff write-up. Unchanged apart from markup removed. Absent from older servers. */
+  /** Guardian: the review's own standfirst. NPR: the whole staff write-up. Kirkus: its closing line. Book Marks: use `quotes`. Unchanged apart from markup removed. Absent from older servers. */
   excerpt?: string | null;
-  /** How the review leans, labelled by the AI when it writes the book's summary. Null or absent until then, and on older servers. */
+  /** How the review leans. Guardian and NPR: labelled by the AI when it writes the book's summary, null or absent until then. Kirkus and Book Marks: the site's own verdict, null when it gave none. Absent from older servers. */
   tone?: DiscoverTone | null;
+  /** Kirkus: true when it gave the book its star. Absent otherwise, and from older servers. */
+  starred?: boolean;
+  /** Book Marks: exact quotes from the outlets it collects, without those from a critic already in the list. Absent from other sources and older servers. */
+  quotes?: { outlet: string; text: string }[];
+}
+
+/** GET and PUT /recommendations/taste-ranking answer this: picks from the reader's tastes, and the model that compares books. */
+export interface DiscoverTasteRanking {
+  enabled: boolean;
+  /** A connection from AI settings with an OpenAI-compatible API type. */
+  connectionId: number | null;
+  model: string | null;
+}
+
+export interface DiscoverTasteBook {
+  workKey: string;
+  title: string;
+  authors: string[];
+  seriesName?: string;
+}
+
+/** One kind of book the reader likes. PUT /recommendations/tastes/:id answers this. */
+export interface DiscoverTaste {
+  id: string;
+  name: string;
+  /** One sentence on what its books have in common. Empty while it is named after two of them. */
+  shares: string;
+  hidden: boolean;
+  /** The books it is made of, the most typical first. One book speaks for a series. */
+  core: DiscoverTasteBook[];
+  /** Books that fit it as well, though another taste may hold them. */
+  also: DiscoverTasteBook[];
+}
+
+/** GET /recommendations/tastes: the reader's own, strongest first. */
+export interface DiscoverTastesResponse {
+  tastes: DiscoverTaste[];
+  /** Liked books that fit no taste. */
+  alone: DiscoverTasteBook[];
+  /** Liked books whose readers are not known yet. */
+  unknown: DiscoverTasteBook[];
+  /** Null until they were first worked out. */
+  builtAt: string | null;
+}
+
+/** The site refused BookOrbit, or gave it no readable page for days. */
+export type DiscoverCriticOffReason = "blocked" | "failing";
+
+/** GET and PUT /recommendations/critic-sites/settings answer this: the critic sites an admin can turn on. */
+export interface DiscoverCriticSettings {
+  kirkus: boolean;
+  bookmarks: boolean;
+  /** Set for a site its own answers turned off, not an admin. */
+  offReason: {
+    kirkus?: DiscoverCriticOffReason;
+    bookmarks?: DiscoverCriticOffReason;
+  };
+  /** Whether Discover's search server is set; no review can be found without one. */
+  searchReady: boolean;
 }
 
 export type DiscoverTone = "positive" | "mixed" | "negative";
@@ -326,6 +385,46 @@ export interface DiscoverReaderReview {
   submittedAt: string;
 }
 
+/** A review from a site other than Audible. Kept apart from `reviews`, which older apps show as Audible's. */
+export interface DiscoverSiteReview {
+  source: "hardcover" | "goodreads";
+  id: string;
+  /** As written, markup removed. */
+  body: string;
+  /** Out of five. */
+  rating: number;
+  likes: number;
+}
+
+export interface DiscoverRedditComment {
+  id: string;
+  text: string;
+  score: number;
+}
+
+export interface DiscoverRedditThread {
+  id: string;
+  title: string;
+  subreddit: string;
+  /** https://www.reddit.com/r/<subreddit>/comments/<id>/ */
+  url: string;
+  score: number;
+  /** "warn" when every comment here that names the book advises against it. */
+  lean: "recommend" | "warn";
+  comments: DiscoverRedditComment[];
+}
+
+export interface DiscoverReddit {
+  /** At most three sentences. Null until the AI has written it. */
+  summary: string | null;
+  /** Best thread first. */
+  threads: DiscoverRedditThread[];
+  /** Comments saved before their thread was kept. */
+  otherComments: DiscoverRedditComment[];
+  /** Books recommended alongside this one, most threads first, at most twelve. Only those the server can already draw as a card. */
+  alsoLiked: { book: DiscoverItem; threads: number }[];
+}
+
 /**
  * GET /discover/opinions?title=&author=&audibleId=&summary=skip answers this, for a book's details.
  * With summary=skip the server writes no new summary: it sends a saved one if there is one, else summaryState "deferred".
@@ -340,9 +439,22 @@ export interface DiscoverOpinionsResponse {
   reviews?: DiscoverReaderReview[];
   /** From every Audible rating, not a sample. Null when Audible has no ratings; absent from older servers. */
   readers?: DiscoverReaderSentiment | null;
-  /** Counts of critic reviews by tone. Null until the AI has labelled them, or when there are no critic reviews; absent from older servers. */
+  /** Counts of critic reviews by tone. Null while none has one: the AI has not labelled them, or no site gave a verdict. Absent from older servers. */
   criticTone?: { positive: number; mixed: number; negative: number } | null;
-  summary: { points: string[]; audibleReviews: number; criticReviews: number } | null;
+  /** Hardcover's and Goodreads' reviews. Absent from older servers. */
+  siteReviews?: DiscoverSiteReview[];
+  /** A site's own overall rating, when one is saved. Absent from older servers. */
+  siteRatings?: { source: "hardcover" | "goodreads" | "amazon"; rating: number; count: number | null }[];
+  /** Null when no Reddit comment and no also-liked book is saved. Absent from older servers. */
+  reddit?: DiscoverReddit | null;
+  summary: {
+    /** Each is "Topic: text"; the topic "Narration", from Audible reviews only, comes last. */
+    points: string[];
+    audibleReviews: number;
+    criticReviews: number;
+    /** How many reviews from each source the summary read. Absent from older servers and older summaries. */
+    sources?: { audible: number; hardcover: number; goodreads: number; reddit: number; critics: number };
+  } | null;
   summaryState: "ready" | "nothing" | "ai_off" | "limit" | "failed" | "deferred";
 }
 
@@ -389,8 +501,10 @@ export interface DiscoverBrowseResponse {
   page: number;
   pageCount: number;
   headerCount: number;
-  /** Rate strip, Highly recommended and personal rows. Only on page 1. */
+  /** Personal rows and, for earlier builds, the shared Highly recommended row. Only on page 1. */
   pinned: DiscoverBrowseHeader[];
+  /** Shared Highly recommended row for Lists and awards. Only on page 1 of a taste build. */
+  everyone?: DiscoverBrowseHeader;
   rateNext?: DiscoverRateBook[];
   learned?: DiscoverLearned[];
   /** Only on page 1. Missing when there are no personal picks, and from older servers. */
@@ -483,8 +597,10 @@ export interface DiscoverLatestCard {
   covers: DiscoverLatestCover[];
   books?: DiscoverItem[];
   group?: DiscoverLatestGroup;
-  /** Books on the list this reader can see; turned-down books are left out. */
+  /** Matched books on the list this reader can see. */
   total: number;
+  /** Visible entries on the full web article list, including entries without a provider match. */
+  articleTotal?: number;
   /** How many match this reader's taste. Equals total on a made list. */
   matched: number;
   /** How many are already in a library this reader can open. */
@@ -515,6 +631,19 @@ export interface DiscoverLatestResponse {
   pick?: { item: DiscoverItem; cardId: string };
 }
 
+export interface DiscoverArticleBook {
+  position: number;
+  title: string;
+  author: string;
+  series: string | null;
+}
+
+export interface DiscoverWebArticle {
+  entries: ({ position: number; workKey: string } | DiscoverArticleBook)[];
+  shown: number;
+  named: number | null;
+}
+
 /** GET /discover/latest/cards/:cardId?page= */
 export interface DiscoverLatestCardPage {
   card: DiscoverLatestCard;
@@ -522,6 +651,7 @@ export interface DiscoverLatestCardPage {
   best: DiscoverItem[];
   /** Every other book in the list's own order, matches past the first 50 included, 50 a page. */
   rest: DiscoverItem[];
+  article?: DiscoverWebArticle;
   page: number;
   /** Pages of `rest`, at least 1. */
   pageCount: number;
@@ -541,4 +671,12 @@ export interface DiscoverDismissalsResponse {
   books: Array<Pick<DiscoverItem, "workKey" | "title" | "authors"> & { seriesName?: string; coverUrl?: string; hiddenAt: string }>;
   page: number;
   pageCount: number;
+}
+
+export interface DiscoverMyReviewsSettings {
+  enabled: boolean;
+  /** Ranking by taste and the opinions AI are on, so notes may be sent and the switch is shown. */
+  available: boolean;
+  /** The reader has been shown that their notes are sent. Nothing is sent before. */
+  shown: boolean;
 }

@@ -12,7 +12,7 @@ const SERIES_SUFFIX = /(?:^| )(?:series|saga|trilogy|duology|cycle|chronicles)$/
 const WORK_KEY_LENGTH = 32;
 const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const ROMAN_NUMBERS = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'];
-const VOLUME_NUMBER = new RegExp(
+export const VOLUME_NUMBER = new RegExp(
   `(?:\\b(?:volume|vol|book|part)s?\\.?\\s*#?|#)\\s*(\\d+(?:\\.\\d+)?(?:\\s*[-\\u2013\\u2014]\\s*\\d+)?|${[...NUMBER_WORDS, ...ROMAN_NUMBERS].join('|')})\\b`,
   'gi',
 );
@@ -86,7 +86,7 @@ function titleToken(title: string): string {
   return normalizeTitleText(title).replace(LEADING_ARTICLE, '');
 }
 
-function volumeNumber(text: string): string {
+export function volumeNumber(text: string): string {
   const name = text.toLowerCase();
   const position = Math.max(NUMBER_WORDS.indexOf(name), ROMAN_NUMBERS.indexOf(name));
   if (position !== -1) return String(position + 1);

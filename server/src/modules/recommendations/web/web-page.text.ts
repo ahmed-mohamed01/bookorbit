@@ -9,6 +9,7 @@ export interface PageText {
   /** When the page says it was published or last updated, as an ISO time. */
   publishedAt: string | null;
   text: string;
+  headings: string[];
   /** True when the text was cut at WEB_TEXT_MAX_CHARS. */
   truncated: boolean;
 }
@@ -50,7 +51,8 @@ export class PageComplexityError extends Error {
   override readonly name = 'PageComplexityError';
 }
 
-function guardHtml(html: string): void {
+/** Throws before a parser spends too long on a page: too deep, or too many tags or attributes. */
+export function guardHtml(html: string): void {
   const open: { name: string; foreign: boolean }[] = [];
   let nodes = 0;
   let attributes = 0;
@@ -153,9 +155,18 @@ function guardHtml(html: string): void {
       const endTag = `</${name}(?=[\\t\\n\\f\\r />])`;
       const end = new RegExp(name === 'script' ? `<!--|${endTag}` : endTag, 'ig');
       end.lastIndex = cursor;
-      const match = end.exec(html);
-      // Legacy script comments can make a literal closing tag part of the script.
-      if (!match || match[0] === '<!--') throw new PageComplexityError();
+      let match = end.exec(html);
+      while (match?.[0] === '<!--') {
+        // Only an escaped script can enter the double-escaped state, where the first end tag is text.
+        const escaped = new RegExp(`-->|<script(?=[\\t\\n\\f\\r />])|${endTag}`, 'ig');
+        escaped.lastIndex = match.index + 2;
+        match = escaped.exec(html);
+        if (match?.[0].toLowerCase().startsWith('<script')) throw new PageComplexityError();
+        if (match?.[0] !== '-->') break;
+        end.lastIndex = escaped.lastIndex;
+        match = end.exec(html);
+      }
+      if (!match) throw new PageComplexityError();
       cursor = match.index;
     }
   }
@@ -182,6 +193,10 @@ export function pageText(html: string, url: string): PageText {
 
   $(DROPPED).remove();
   $('br').replaceWith('\n');
+  $('span').each((_, element) => {
+    const span = $(element);
+    if (!span.children().length && /^#?\d+[.)]?$/.test(span.text().trim())) span.before('\n').after('\n');
+  });
   $(BLOCKS).each((_, element) => {
     $(element).append('\n');
   });
@@ -198,6 +213,10 @@ export function pageText(html: string, url: string): PageText {
     siteName,
     publishedAt,
     text: full.slice(0, WEB_TEXT_MAX_CHARS),
+    headings: root
+      .find('h2,h3,h4,h5,h6')
+      .map((_, heading) => oneLine($(heading).text()))
+      .get(),
     truncated: full.length > WEB_TEXT_MAX_CHARS,
   };
 }

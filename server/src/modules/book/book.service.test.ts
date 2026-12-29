@@ -4252,6 +4252,7 @@ describe('BookService', () => {
         bookId: 11,
         bookFileId: 8,
         progress: 50,
+        previousProgress: 40,
         source: 'web_reader',
       });
     });

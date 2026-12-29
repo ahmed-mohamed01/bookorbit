@@ -33,9 +33,12 @@ export function listLift(fit: TasteFit | undefined, listId: string): number {
   return LIST_LIFT * Math.max(-1, Math.min(1, (fit?.lists?.[listId] ?? 0) / FULL_AFFINITY));
 }
 
-/** A match needs the score a For you pick needs, and readers of the reader's books, or a close feel, behind it. */
+/**
+ * A match needs the score a For you pick needs, and readers of the reader's books, or a close feel, behind it. A pick made
+ * by taste has already shown both.
+ */
 export function isTasteMatch(pick: Pick): boolean {
-  return pick.score >= MIN_FOR_YOU_SCORE && (hasReaderVotes(pick) || (pick.parts.feel ?? 0) >= FEEL_SIGNAL_MIN_PART);
+  return pick.score >= MIN_FOR_YOU_SCORE && (!!pick.weights || hasReaderVotes(pick) || (pick.parts.feel ?? 0) >= FEEL_SIGNAL_MIN_PART);
 }
 
 /** Only Audible "listeners also enjoyed" votes count, as that is what the card's seed signal says. */

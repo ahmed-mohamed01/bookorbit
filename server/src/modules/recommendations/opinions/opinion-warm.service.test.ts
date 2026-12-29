@@ -92,6 +92,12 @@ describe('OpinionWarmService', () => {
     expect(warmed).toEqual([{ title: 'Praised', withSummary: true }]);
   });
 
+  it('counts a fetch from Audible alone against the same daily cap', async () => {
+    opinions.warm.mockResolvedValue({ guardianAsked: false, audibleOnly: true, summaryCalled: false, summaryState: 'nothing' });
+    await create().warmNext(NOW);
+    expect(await cache.get('opinion-warm', 'daily', '2026-12-13')).toEqual({ guardian: 1, summaries: 0 });
+  });
+
   it('deduplicates personal books before applying the warm plan cap', async () => {
     const listed = Array.from({ length: 2_000 }, (_, index) => `Listed book ${index}`);
     const mine = { title: 'Mine', authors: ['Mine Author'], audibleId: 'B012345678' };

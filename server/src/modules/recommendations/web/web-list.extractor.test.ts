@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { AiError } from '../../ai/ai-client.types';
 import { LocalAnswerError } from '../discover-ai.client';
-import { EXTRACTION_PROMPT, readExtraction, WebListReader, WebModelError } from './web-list.extractor';
+import { articleParts, EXTRACTION_PROMPT, readExtraction, WebListReader, WebModelError } from './web-list.extractor';
 
 describe('readExtraction', () => {
   it('reads only the schema and ignores anything else the model adds', () => {
@@ -70,5 +70,74 @@ describe('WebListReader', () => {
     }
     ai.complete.mockRejectedValueOnce(new AiError('provider-down', 'down'));
     await expect(reader.extract('page')).rejects.toBeInstanceOf(AiError);
+  });
+});
+
+describe('reading article parts', () => {
+  const entries = ['A Northern Sun', 'A Winter Sky', 'Some Quiet Land', 'The Island Map', 'Platform Decay', 'Radiant Star'].map((title) => ({
+    title,
+    author: 'Test Author',
+    series: '',
+  }));
+  const headings = entries.map(({ title, author }) => `${title} by ${author}`);
+  const article = `${headings.slice(0, 3).join('\n')}\n${'x'.repeat(15_600)}\n${headings[3]}\n${'z'.repeat(500)}\n${headings.slice(4).join('\n')}`;
+
+  function setup() {
+    const replies = (books: typeof entries, is_list = true) => ({ json: { is_list, books } });
+    const ai = {
+      complete: vi
+        .fn()
+        .mockResolvedValueOnce(replies(entries.slice(0, 4)))
+        .mockResolvedValueOnce(replies(entries.slice(3), false)),
+    };
+    const charge = vi.fn().mockResolvedValue(true);
+    const reader = new WebListReader({ charge, serverChoice: vi.fn().mockResolvedValue(null) } as never, ai as never);
+    return { ai, charge, reader, replies };
+  }
+
+  it('bounds overlapping parts, checks each against its own text, and reads past 16k in order', async () => {
+    const { ai, charge, reader, replies } = setup();
+    ai.complete
+      .mockReset()
+      .mockResolvedValueOnce(replies([...entries.slice(0, 4), entries[5]]))
+      .mockResolvedValueOnce(replies(entries.slice(3), false));
+    const parts = articleParts(article);
+    expect(parts).toHaveLength(2);
+    expect(parts[0].length).toBeLessThanOrEqual(16_000);
+    expect(parts[0].endsWith('\n')).toBe(true);
+    expect(parts[1].startsWith(parts[0].slice(-400))).toBe(true);
+    const answer = await reader.read(article, () => false);
+    expect(answer.books.map(({ title }) => title)).toEqual(entries.map(({ title }) => title));
+    expect(answer.dropped).toContainEqual({ title: 'Radiant Star', reason: 'not_on_page' });
+    expect(answer.complete).toBe(true);
+    expect(charge).toHaveBeenCalledTimes(2);
+    expect(ai.complete.mock.calls[1][0].system).toContain('part 2 of 2');
+  });
+
+  it.each(['failure', 'daily budget'])('keeps the first part after a later %s', async (reason) => {
+    const { ai, charge, reader, replies } = setup();
+    if (reason === 'failure')
+      ai.complete
+        .mockReset()
+        .mockResolvedValueOnce(replies(entries.slice(0, 4)))
+        .mockRejectedValueOnce(new Error('Unavailable'));
+    else charge.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const answer = await reader.read(article, () => false);
+    expect(answer).toMatchObject({ isList: true, complete: false });
+    expect(answer.books.map(({ title }) => title)).toEqual(entries.slice(0, 4).map(({ title }) => title));
+  });
+
+  it('stops after a negative first answer and preserves the one-part prompt', async () => {
+    const { ai, charge, reader, replies } = setup();
+    ai.complete.mockReset().mockResolvedValue(replies([], false));
+    expect(await reader.read(article, () => false)).toMatchObject({ isList: false, complete: true });
+    expect(ai.complete).toHaveBeenCalledOnce();
+    expect(charge).toHaveBeenCalledOnce();
+    ai.complete.mockClear().mockResolvedValue(replies(entries));
+    const short = headings.join('\n');
+    expect(await reader.read(short, () => false)).toMatchObject({ isList: true, complete: true, found: 6 });
+    expect(ai.complete).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ system: EXTRACTION_PROMPT, user: `PAGE TEXT:\n${short}\nEND OF PAGE TEXT` }),
+    );
   });
 });

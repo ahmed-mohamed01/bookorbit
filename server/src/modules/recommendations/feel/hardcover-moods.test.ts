@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { hardcoverFeel } from './hardcover-moods';
+import { hardcoverFeel, hardcoverTags } from './hardcover-moods';
 
 const tags = (entries: [string, number][]) => entries.map(([tag, count]) => ({ tag, count, category: 'x' }));
 
@@ -59,5 +59,57 @@ describe('hardcoverFeel', () => {
     expect(hardcoverFeel({ Mood: tags([['dark', 2]]) })).toBeUndefined();
     expect(hardcoverFeel(null)).toBeUndefined();
     expect(hardcoverFeel({ Mood: 'oops' })).toBeUndefined();
+  });
+});
+
+describe('hardcoverTags', () => {
+  it('keeps genre, mood and reader tags that three readers agree on', () => {
+    const cached = {
+      Genre: [
+        { tag: 'Fantasy', count: 40 },
+        { tag: 'Xianxia', count: 2 },
+      ],
+      Mood: [{ tag: 'Lighthearted', count: 12 }],
+      Tag: [
+        { tag: 'Found Family', count: 12 },
+        { tag: 'farming', count: 3 },
+      ],
+      'Content Warning': [{ tag: 'Violence', count: 30 }],
+    };
+    expect(hardcoverTags(cached)).toEqual(['fantasy', 'found family', 'lighthearted', 'farming']);
+    expect(hardcoverTags(undefined)).toEqual([]);
+  });
+
+  it('keeps the side of a contradiction most readers took, counting also those too few to keep', () => {
+    const kept = (left: number, right: number) =>
+      hardcoverTags({
+        Tag: tags([
+          ['Character driven', left],
+          ['Plot driven', right],
+          ['Cozy', 4],
+        ]),
+      });
+    expect(kept(9, 3)).toEqual(['character driven', 'cozy']);
+    expect(kept(9, 4)).toEqual(['cozy']);
+    expect(kept(5, 2)).toEqual(['cozy']);
+    expect(kept(4, 1)).toEqual(['cozy']);
+    expect(hardcoverTags(dungeonCrawlerCarl)).not.toContain('a mix driven');
+  });
+
+  it('leaves out a tag with a blank name', () => {
+    expect(hardcoverTags({ Tag: tags([['   ', 5]]) })).toEqual([]);
+  });
+
+  it('keeps the highest count when a tag occurs in multiple groups', () => {
+    const cached = {
+      Genre: [{ tag: 'Fantasy', count: 10 }],
+      Mood: [{ tag: 'Lighthearted', count: 8 }],
+      Tag: [
+        { tag: ' fantasy ', count: 3 },
+        { tag: 'Lighthearted', count: 12 },
+        { tag: 'Farming', count: 5 },
+      ],
+    };
+    expect(hardcoverTags(cached)).toEqual(['lighthearted', 'fantasy', 'farming']);
   });
 });

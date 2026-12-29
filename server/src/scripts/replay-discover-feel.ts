@@ -4,11 +4,10 @@ import { Logger } from '@nestjs/common';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 
-import { createPostgresClientConfig } from '../db/postgres-connection-config';
 import * as schema from '../db/schema';
 import { indexAwardMentions } from '../modules/recommendations/awards/award-mentions.service';
 import { AwardStoreRepository } from '../modules/recommendations/awards/award-store.repository';
-import { DiscoverBuilderService, type BuildResult } from '../modules/recommendations/discover-builder.service';
+import { DiscoverBuilderService } from '../modules/recommendations/discover-builder.service';
 import { DiscoverReadingRepository } from '../modules/recommendations/discover-reading.repository';
 import { DiscoverStoreRepository } from '../modules/recommendations/discover-store.repository';
 import { DiscoverTitlesService } from '../modules/recommendations/discover-titles.service';
@@ -27,71 +26,124 @@ import type { RedditThreadsService } from '../modules/recommendations/threads/re
 import type { ThreadBook } from '../modules/recommendations/threads/thread-books';
 import { ProviderConfigService } from '../modules/metadata-preferences/provider-config.service';
 import { FileDiscoverCache } from './discover-file-cache';
+import { assertReplayDatabase, REPLAY_DATABASE, replayPoolConfig } from './replay-database';
+import { holdOut, showOwned } from './replay-hold-out';
+import { onlyAudible } from './replay-lookups';
+import { printSide } from './replay-report';
 
 const USAGE = `Usage: replay-discover-feel.ts <userId> --cache-dir=<dir> [--shown=20] [--fetch-lists]
-Builds one reader's picks twice from a read-only database, as today and with feel ranking on, and prints both.
-Feel profiles, Reddit threads and Goodreads similar books and reader lists are read from what is saved. With --fetch-lists,
-missing Goodreads pages are fetched into the cache directory first, one request a minute, so that run takes a while.`;
+       replay-discover-feel.ts <userId> --hold-out[=30] [--shown=10] [--checks=<path>] [--json=<path>] [--lookups=<dir>|--kept-lookups=<dir>]
+       replay-discover-feel.ts <userId> --show-owned [--shown=10] [--json=<path>] [--kept-lookups=<dir>] [--rate=<title>=<1-10>] [--reviews=<path>]
+Reads only the test copy, ${REPLAY_DATABASE} on localhost:5432, and never writes to it.
+The first form builds one reader's picks twice, as today and with feel ranking on, and prints both. Feel profiles, Reddit
+threads and Goodreads similar books and reader lists are read from what is saved. With --fetch-lists, missing Goodreads
+pages are fetched into the cache directory first, one request a minute, so that run takes a while.
+The second hides each of the reader's newest liked series in turn, with all read since, and shows where it is placed with
+feel off, with feel on and by taste. It makes no request at all: what is not saved counts as not found. With
+--lookups, a missing Audible lookup is asked for, one at a time, and its answer kept in that folder; all else stays refused.
+--kept-lookups reads that folder and asks for nothing.
+The third builds the present page by taste with the reader's own books allowed in it, each marked owned, read or dismissed.
+--rate gives one of them a rating for that run only.
+--reviews compares the page with and without a JSON file of saved review answers, with no requests or output files.`;
+const DEFAULT_HELD_OUT = 30;
 
-type ReadyResult = Extract<BuildResult, { state: 'ready' }>;
+interface Options {
+  userId: number;
+  cacheDir: string;
+  shown: number;
+  fetchLists: boolean;
+  exportPicks?: string;
+  /** How many series to hide; null for the first form. */
+  heldOut: number | null;
+  json?: string;
+  checks?: string;
+  lookups?: string;
+  keptLookups?: string;
+  ownShown: boolean;
+  rate?: string;
+  reviews?: string;
+}
 
-function options(): { userId: number; cacheDir: string; shown: number; fetchLists: boolean; exportPicks?: string } {
+function options(): Options {
   const { positionals, values } = parseArgs({
+    // parseArgs has no option whose value may be left out.
+    args: process.argv.slice(2).map((arg) => (arg === '--hold-out' ? `--hold-out=${DEFAULT_HELD_OUT}` : arg)),
     allowPositionals: true,
-    options: { 'cache-dir': { type: 'string' }, shown: { type: 'string' }, 'fetch-lists': { type: 'boolean' }, 'export-picks': { type: 'string' } },
+    options: {
+      'cache-dir': { type: 'string' },
+      shown: { type: 'string' },
+      'fetch-lists': { type: 'boolean' },
+      'export-picks': { type: 'string' },
+      'hold-out': { type: 'string' },
+      json: { type: 'string' },
+      checks: { type: 'string' },
+      lookups: { type: 'string' },
+      'kept-lookups': { type: 'string' },
+      'show-owned': { type: 'boolean' },
+      rate: { type: 'string' },
+      reviews: { type: 'string' },
+    },
   });
+  const cacheDir = values['cache-dir'];
+  const heldOut = values['hold-out'] === undefined ? null : Number(values['hold-out']);
   const userId = Number(positionals[0]);
-  const shown = Number(values.shown ?? 20);
-  if (!Number.isInteger(userId) || userId < 1 || !values['cache-dir'] || !Number.isInteger(shown) || shown < 1) throw new Error(USAGE);
-  return { userId, cacheDir: values['cache-dir'], shown, fetchLists: values['fetch-lists'] === true, exportPicks: values['export-picks'] };
+  const ownShown = values['show-owned'] === true;
+  const shown = Number(values.shown ?? (heldOut === null && !ownShown ? 20 : 10));
+  const misplaced = ownShown
+    ? heldOut !== null || !!cacheDir || values['fetch-lists'] || values['export-picks'] || values.checks !== undefined || values.lookups !== undefined
+    : heldOut === null
+      ? !cacheDir || values.json !== undefined || values.checks !== undefined || values.lookups !== undefined || values['kept-lookups'] !== undefined
+      : !!cacheDir || values['fetch-lists'] || values['export-picks'];
+  const misplacedReviews = values.reviews !== undefined && (!ownShown || values.json !== undefined);
+  if (
+    misplaced ||
+    misplacedReviews ||
+    (values.rate !== undefined && !ownShown) ||
+    [userId, shown, heldOut ?? 1].some((count) => !Number.isInteger(count) || count < 1)
+  )
+    throw new Error(USAGE);
+  return {
+    userId,
+    cacheDir: cacheDir ?? '',
+    shown,
+    fetchLists: values['fetch-lists'] === true,
+    exportPicks: values['export-picks'],
+    heldOut,
+    json: values.json,
+    checks: values.checks,
+    lookups: values.lookups,
+    keptLookups: values['kept-lookups'],
+    ownShown,
+    rate: values.rate,
+    reviews: values.reviews,
+  };
 }
 
-function signalText(item: ReadyResult['sections'][number]['items'][number]): string {
-  const [signal] = item.signals ?? [];
-  if (!signal) return item.reason.kind === 'seeds' ? `because ${item.reason.seedTitle}` : item.reason.kind;
-  if (signal.kind === 'feel') return `feel ${signal.traits.join('+')} like ${signal.seedTitle}`;
-  if (signal.kind === 'comparison') return `${signal.by} compares to ${signal.seedTitle}`;
-  if (signal.kind === 'shared_lists') return `${signal.count} ${signal.from} with ${signal.seedTitle}`;
-  return 'seedTitle' in signal ? `${signal.kind} ${String(signal.seedTitle)}` : signal.kind;
-}
-
-function printSide(label: string, result: BuildResult, shown: number): string[] {
-  console.log(`\n=== ${label} ===`);
-  if (result.state !== 'ready') {
-    console.log(`State: ${result.state}`);
-    return [];
-  }
-  const keys: string[] = [];
-  const picks = new Map(result.picks.map((pick) => [pick.title.asin, pick]));
-  for (const section of result.sections) {
-    console.log(`\n${section.title}`);
-    for (const [index, item] of section.items.slice(0, shown).entries()) {
-      keys.push(`${section.title}:${item.workKey}`);
-      const pick = picks.get(item.audibleId ?? '');
-      const match = pick?.feelMatch;
-      const feel = match
-        ? ` | score ${pick.score.toFixed(1)}, feel ${match.part.toFixed(2)}${match.anchor ? ` near ${match.anchor.title} (${(match.similarity ?? 0).toFixed(2)})` : ' unknown'}`
-        : pick
-          ? ` | score ${pick.score.toFixed(1)}`
-          : '';
-      const rated = pick?.tasteRating
-        ? ` | hardcover ${pick.tasteRating.rating.toFixed(2)} (${pick.tasteRating.count}) -> your scale ${pick.parts.rating.toFixed(2)}`
-        : '';
-      console.log(`  ${index + 1}. ${item.title} by ${item.authors.join(', ')} | ${signalText(item)}${feel}${rated}`);
-    }
-  }
-  return keys;
+/** The builds are given no client that sends requests. This stops one that is ever added by mistake. */
+function refuseRequests(exceptAudible: boolean): void {
+  globalThis.fetch = exceptAudible
+    ? onlyAudible(globalThis.fetch)
+    : () => Promise.reject(new Error('No request may be made while series are held out'));
 }
 
 async function main(): Promise<void> {
-  const { userId, cacheDir, shown, fetchLists, exportPicks } = options();
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) throw new Error('Set DATABASE_URL.');
-  const pgConfig = createPostgresClientConfig(databaseUrl);
+  const { userId, cacheDir, shown, fetchLists, exportPicks, heldOut, json, checks, lookups, keptLookups, ownShown, rate, reviews } = options();
+  const poolConfig = replayPoolConfig(process.env.DATABASE_URL);
   Logger.overrideLogger(process.env.REPLAY_LOG ? ['warn', 'error'] : false);
-  const pool = new Pool({ ...pgConfig, max: 2, options: '-c default_transaction_read_only=on' });
+  const pool = new Pool(poolConfig);
   try {
+    await assertReplayDatabase(pool);
     const db = drizzle(pool, { schema });
+    if (ownShown) {
+      refuseRequests(false);
+      await showOwned(db, { userId, shown, json, keptLookups, rate, reviews });
+      return;
+    }
+    if (heldOut !== null) {
+      refuseRequests(lookups !== undefined);
+      await holdOut(db, { userId, holdOut: heldOut, shown, json, checks, lookups, keptLookups });
+      return;
+    }
     const plainDb = drizzle(pool);
     const store = new DiscoverStoreRepository(plainDb);
     const dismissals = await store.dismissals(userId);
@@ -110,7 +162,9 @@ async function main(): Promise<void> {
 
     let profileReads = 0;
     let profilesFound = 0;
-    const feel: Pick<FeelService, 'profiles' | 'queue' | 'rankingEnabled' | 'ratings'> = {
+    const feel: Pick<FeelService, 'profiles' | 'queue' | 'rankingEnabled' | 'ratings' | 'matching' | 'switchedOff'> = {
+      matching: () => Promise.resolve(true),
+      switchedOff: () => Promise.resolve(false),
       rankingEnabled: () => Promise.resolve(true),
       queue: () => Promise.resolve(0),
       ratings: async (works: WorkRef[]) => {
