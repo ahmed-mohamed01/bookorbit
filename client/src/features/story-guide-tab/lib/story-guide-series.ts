@@ -2,6 +2,7 @@ import type {
   ForkStoryGuideCardFact,
   ForkStoryGuideEventReference,
   ForkStoryGuideOrigin,
+  ForkStoryGuidePoint,
   ForkStoryGuideSeen,
   ForkStoryGuideSeries,
   StoryGuideAnchor,
@@ -13,10 +14,11 @@ export function originPlace({ book, chapter }: ForkStoryGuideOrigin): string {
   return `Book ${book}, ${number ? `chapter ${number}` : chapter}`
 }
 
-/** A line of the info box; `origin` is where the reader can peek, absent for a bare book or a count. */
+/** A line of the info box. `origin` lets the reader peek in another book and `through` points to evidence in this book. A bare book or count has neither. */
 export interface FactPlace {
   label: string
   origin?: ForkStoryGuideOrigin
+  through?: StoryGuideAnchor
 }
 
 export interface FactCause {
@@ -24,16 +26,31 @@ export interface FactCause {
   where?: FactPlace
 }
 
-/** What the info box beside a fact explains: the event behind it, where it was first read and where again. `fact` names the fact for its button. */
+/** What the info box explains. It shows the event behind a fact, where it was first read and where again, or the evidence for an opening sentence. `fact` labels its button. */
 export interface FactInfo {
   fact?: string
   cause?: FactCause
   first?: FactPlace
   again?: FactPlace[]
+  evidence?: { text: string; where?: FactPlace }[]
 }
 
 function factPlace(origin: ForkStoryGuideOrigin): FactPlace {
   return { label: originPlace(origin), origin }
+}
+
+export function evidenceInfo(
+  point: ForkStoryGuidePoint,
+  visible: (anchor: StoryGuideAnchor) => boolean,
+  chapterTitle?: (s: number) => string,
+): FactInfo | undefined {
+  const evidence = point.evidence
+    .filter(({ through }) => visible(through))
+    .map(({ text, through, origin }) => {
+      const where = origin ? factPlace(origin) : chapterTitle ? { label: chapterTitle(through.s), through } : undefined
+      return { text, ...(where && { where }) }
+    })
+  if (evidence.length) return { fact: point.text, evidence }
 }
 
 function againPlaces(seen: ForkStoryGuideSeen, visible?: (anchor: StoryGuideAnchor) => boolean, position?: number): FactPlace[] {

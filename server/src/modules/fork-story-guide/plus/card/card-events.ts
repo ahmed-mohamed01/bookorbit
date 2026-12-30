@@ -24,6 +24,7 @@ export interface CardEvent {
   quote: PassageSpan | null;
   weight: 2 | 3;
   claim?: true;
+  past?: true;
   era: CardEra;
   replaces?: number;
   followed?: ForkStoryGuideEventReference;
@@ -243,6 +244,7 @@ export function guardEvents(
       weight,
       era: era === 'earlier' || past === true ? 'earlier' : 'present',
       ...(claim === true && { claim }),
+      ...(past === true && { past }),
       ...(replaces !== undefined && { replaces }),
     };
     if (followed) {

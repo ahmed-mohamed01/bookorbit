@@ -19,8 +19,8 @@ function remember(key: string, target: Promise<ForkStoryGuidePeekTarget | null>)
 }
 
 /** Identifies an info box line across re-renders, which rebuild the place objects. */
-export function factPlaceKey({ label, origin }: FactPlace): string {
-  return JSON.stringify([label, origin?.book, origin?.at, origin?.open])
+export function factPlaceKey({ label, origin, through }: FactPlace): string {
+  return JSON.stringify([label, origin?.book, origin?.at, origin?.open, through])
 }
 
 export function provideStoryGuidePeek(context: () => StoryGuidePeekContext | null) {
@@ -44,8 +44,13 @@ export function useStoryGuidePeek() {
     const guide = context()
     const found = new Map<string, RouteLocationRaw>()
     if (!guide) return found
-    const linked = places.filter((place) => place.origin).slice(0, MAX_PLACES)
-    const requests = linked.map((place) => peekPlace(place.origin!, guide.position))
+    const linked = places
+      .flatMap((place) => {
+        const request = place.origin ? peekPlace(place.origin, guide.position) : place.through ? { s: place.through.s } : null
+        return request ? [{ place, request }] : []
+      })
+      .slice(0, MAX_PLACES)
+    const requests = linked.map(({ request }) => request)
     const keys = requests.map((request) => peekPlaceKey(guide.fileId, request))
     const missing = [...new Set(keys.filter((key) => !cache.has(key)))]
     if (missing.length) {
@@ -63,7 +68,7 @@ export function useStoryGuidePeek() {
       })
     }
     const targets = await Promise.all(keys.map((key) => cache.get(key) ?? Promise.resolve(null)))
-    linked.forEach((place, i) => {
+    linked.forEach(({ place }, i) => {
       const target = targets[i]
       if (target) found.set(factPlaceKey(place), storyGuidePeekRoute(target, place.label, guide.bookId))
     })

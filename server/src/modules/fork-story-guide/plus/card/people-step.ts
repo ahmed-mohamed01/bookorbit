@@ -10,7 +10,7 @@ import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-gui
 import { cardFocus } from './bench-focus';
 import { guardEvents, recordedEvents, shownEvent, type CardEvent } from './card-events';
 import { hasPortrait, LATELY_STALE_UNITS, PEOPLE_ROWS_PER_REQUEST, type CardEra } from './card-fields';
-import { applyCardChange, contentWords, countDrop, guardCards, openingCheckDue, readCardRows, type CardRow, type DropCounts } from './card-state';
+import { countDrop, guardCards, openingCheckDue, readCardRows, type CardRow, type CardUnitResult, type DropCounts } from './card-state';
 import {
   askCardJson,
   awaitCardAnswers,
@@ -25,12 +25,14 @@ import {
 import { dropOtherSubjects } from './other-subject';
 import type { NarratorEntity } from '../narrator-ledger';
 import { peoplePrompt } from './people-prompt';
-import { CARRIED_PORTRAIT_RULE, guardPortrait, portraitRequest, portraitScenes, PORTRAIT_SYSTEM, PERSONA_PORTRAIT_SYSTEM } from './portrait';
+import { PERSONA_PORTRAIT_SYSTEM, PORTRAIT_CHECK_SYSTEM, PORTRAIT_SYSTEM } from './portrait';
+import { unitOpenings, writeOpenings } from './openings';
 
 // Bump when the people guard changes what it keeps, so cached answers are checked again.
-const PEOPLE_GUARD_VERSION = 18;
+const PEOPLE_GUARD_VERSION = 25;
+const OPENINGS_GUARD_VERSION = 4;
 
-export function peopleCardStep(benchFocus: readonly string[] = [], benchDumpDir?: string): Pick<AiStep<StoryGuideSubject>, 'fingerprint' | 'run'> {
+export function peopleCardStep(benchFocus: readonly string[] = [], benchDumpDir?: string) {
   const book = cardContext();
   const focus = cardFocus(benchFocus);
   type Context = Parameters<AiStep<StoryGuideSubject>['fingerprint']>[0];
@@ -173,6 +175,24 @@ export function peopleCardStep(benchFocus: readonly string[] = [], benchDumpDir?
             ...events.flatMap(({ who, where }) => [...who, ...(where === null ? [] : [where])].filter((id) => allowed.has(routeAt(id)))),
           ]),
         );
+    const joinedIds = new Map<number, number[]>();
+    for (const member of joinOf.keys()) {
+      const head = routeAt(member);
+      if (head === member) continue;
+      const members = joinedIds.get(head) ?? [];
+      members.push(member);
+      joinedIds.set(head, members);
+    }
+    const appearances = new Map<number, number>();
+    for (const passage of passages[at]) {
+      for (const person of new Set(Object.values(merge.placement[passage.id] ?? {}).map(routeAt))) {
+        appearances.set(person, (appearances.get(person) ?? 0) + 1);
+      }
+    }
+    const otherIds = [...new Set([...named[at]].map(routeAt))]
+      .filter((person) => kinds[person] === 'character' && tiers[person] === 'full' && !index.row(person, at).guise)
+      .sort((a, b) => (appearances.get(b) ?? 0) - (appearances.get(a) ?? 0) || a - b)
+      .slice(0, 9);
     const chapter = rows.some(({ appeared }) => appeared !== false) ? unitText(at, text) : '';
     const batches = chunkRows(rows, PEOPLE_ROWS_PER_REQUEST);
     const otherText = otherRows.map((row) => (row.guise ? cardRowPrompt(row, cards, false) : `${row.id} ${row.name} (${row.kind})`));
@@ -210,6 +230,8 @@ export function peopleCardStep(benchFocus: readonly string[] = [], benchDumpDir?
       kinds,
       rows,
       joining,
+      joinedIds,
+      otherIds,
       batches,
       ask,
       requests,
@@ -219,9 +241,33 @@ export function peopleCardStep(benchFocus: readonly string[] = [], benchDumpDir?
       rowName,
     };
   };
+  const dueOpenings = (ctx: Context, id: string) => {
+    const prepared = prepare(ctx, id);
+    const stored = ctx.results('profiles').get(id) as CardUnitResult;
+    const names = prepared.namesAt(prepared.unit.index, storyLexicon(ctx.subject.text.language));
+    const { openings } = unitOpenings(prepared, stored, names);
+    return { prepared, stored, names, openings: openings.filter(({ change }) => change.opening) };
+  };
+  const digests = new WeakMap<object, Map<string, string>>();
+  /** The facts an opening can read. Later chapters are left out, so a change in one keeps the openings before it. */
+  const factsThrough = (ctx: Context, id: string) => {
+    const results = ctx.results('profiles') as ReadonlyMap<string, CardUnitResult>;
+    let through = digests.get(results);
+    if (!through) {
+      through = new Map();
+      let digest = hashOf(ctx.subject.seed, ctx.subject.text.language);
+      for (const unit of book(ctx).index.units) {
+        const result = results.get(unit.id);
+        if (result) digest = hashOf(digest, result.unit, result.era, result.changes, result.events);
+        through.set(unit.id, digest);
+      }
+      digests.set(results, through);
+    }
+    return through.get(id);
+  };
   return {
     fingerprint(ctx, { id }) {
-      const { unit, requests, rows, joining, cards, events, era, timeline, rebased, selection, index, series } = prepare(ctx, id);
+      const { unit, requests, rows, joining, cards, events, era, timeline, rebased, selection, index, joinedIds } = prepare(ctx, id);
       return hashOf(
         'profiles',
         PEOPLE_GUARD_VERSION,
@@ -229,41 +275,20 @@ export function peopleCardStep(benchFocus: readonly string[] = [], benchDumpDir?
         requests.map(({ request }) => request),
         joining,
         guardFingerprint([...rows, ...joining], cards),
+        [...new Set([...rows.map(({ id }) => id), ...joining.map(({ id }) => id), ...rebased])].map((id) =>
+          joinedIds.get(id)?.map((member) => cards.get(member)?.notes),
+        ),
         events,
         era,
         timeline?.[unit.index],
         [...rebased].map((id) => [id, cards.get(id)]),
-        PORTRAIT_SYSTEM,
-        PERSONA_PORTRAIT_SYSTEM,
-        ...(series ? [CARRIED_PORTRAIT_RULE] : []),
         [...index.invented],
         ...(benchFocus.length ? [benchFocus, selection?.ids] : []),
       );
     },
     async run(ctx, { id }) {
       const prepared = prepare(ctx, id);
-      const {
-        unit,
-        era,
-        timeline,
-        rebased,
-        namesAt,
-        cards,
-        events,
-        series,
-        allowed,
-        passages,
-        merge,
-        kinds,
-        joining,
-        batches,
-        ask,
-        requests,
-        route,
-        selection,
-        index,
-        rowName,
-      } = prepared;
+      const { unit, era, namesAt, cards, events, series, allowed, passages, merge, kinds, joining, batches, ask, requests, route, index } = prepared;
       return runCardUnit(ctx, 'profiles', id, requests.length, benchFocus, benchDumpDir, async (complete, raw, rawKeys) => {
         const dropped: DropCounts = {};
         const rawSkips: Record<string, AiJobSkipReason> = {};
@@ -373,80 +398,29 @@ export function peopleCardStep(benchFocus: readonly string[] = [], benchDumpDir?
           );
         });
         changes.push(...guardCards(joining, [], cards, era, names, turningPoints, dropped, bondKey));
-        const portraitRows = new Map([...prepared.rows, ...joining].map((row) => [row.id, row]));
-        const changeById = new Map(changes.map((change) => [change.id, change]));
-        for (const id of rebased) {
-          const card = cards.get(id)!;
-          if (selection && !selection.portrait(id, at)) continue;
-          if (portraitRows.has(id) || !card.seenPresent) continue;
-          const row = { id, ...rowName(id), kind: kinds[id], tier: card.tier, appeared: false as const, ...index.row(id, at) };
-          if (!hasPortrait(row)) continue;
-          portraitRows.set(id, row);
-          const change = { id, tier: card.tier };
-          changes.push(change);
-          changeById.set(id, change);
-        }
-        const portraitRequests = [...portraitRows.values()].flatMap((row) => {
-          if (!hasPortrait(row) || (selection && !selection.portrait(row.id, at))) return [];
-          const change = changeById.get(row.id)!;
-          const before = cards.get(row.id);
-          const firstPresent =
-            row.identityFromEarlier || (era === 'present' && Boolean(change.appeared && before?.appearances && !before.seenPresent));
-          const scratch = new Map(before ? [[row.id, structuredClone(before)]] : []);
-          const card = applyCardChange(scratch, change, at, era, timeline?.[at]);
-          const strandRebased = rebased.has(row.id) && !index.seedOpenings?.get(at)?.has(row.id);
-          const reset = Boolean(row.guise?.revealed || change.died || row.reframeEarlier) || (card.seenPresent && (strandRebased || firstPresent));
-          const request = portraitRequest(
-            row,
-            card,
-            reset || Boolean(change.confirmed) || (series && Boolean(row.recheck)),
-            timeline?.[at],
-            bondKey,
-            series,
-            era === 'present' || !card.seenPresent ? portraitScenes(passages, [row.name, ...(row.aliases ?? [])]) : [],
-          );
-          const previous = card.texts.intro?.text;
-          if (reset && previous) (change.clear ??= []).push('intro');
-          if (!request) return [];
-          // Chapter scenes change every unit, so they stay out of the fingerprint that holds back a rejected portrait.
-          const fingerprint = series ? hashOf(request.system, JSON.stringify({ ...JSON.parse(request.user), scenes: undefined })) : undefined;
-          if (fingerprint && fingerprint === before?.rejectedPortrait) return [];
-          return [{ request, change, previous: reset ? undefined : previous, fingerprint }];
-        });
-        if (portraitRequests.length) {
-          const eventWords = [...events, ...accepted].map(({ text }) => contentWords(text));
-          const portraits = await awaitCardAnswers(
-            portraitRequests.map(async ({ request, change, previous, fingerprint }) => {
-              const replies: string[] = [];
-              try {
-                const answer = await askCardJson(
-                  (request) => complete(`portrait:${change.id}`, request),
-                  request,
-                  replies,
-                  ({ summary }) => (typeof summary === 'string' ? summary : null),
-                );
-                const intro = guardPortrait(
-                  answer,
-                  previous,
-                  eventWords,
-                  { ...names, narratorStandIn: [...portraitRows.values()].some((row) => row.narratorStandIn) || undefined },
-                  dropped,
-                );
-                if (intro) (change.texts ??= {}).intro = intro;
-                else if (fingerprint) change.rejectedPortrait = fingerprint;
-              } catch (error) {
-                const reason = cardSkipReason(error);
-                if (!reason) throw error;
-                countDrop(dropped, `portrait-${reason}`);
-              }
-              return replies;
-            }),
-          );
-          raw.push(...portraits);
-          rawKeys.push(...portraitRequests.map(({ change }) => `portrait:${change.id}`));
-        }
+        const { openings, cleared, retold } = unitOpenings(prepared, { changes, events: accepted }, names);
+        for (const change of cleared) (change.clear ??= []).push('intro');
+        for (const { change } of openings) change.opening = true;
+        changes.push(...retold);
         return { unit: at, era, changes, events: accepted, raw, dropped, ...(Object.keys(rawSkips).length && { rawSkips }) };
       });
     },
-  };
+    /** Written once every chapter's facts are in, so chapters do not wait for prose that no later one reads. */
+    openings: {
+      units: (ctx) =>
+        book(ctx).index.units.flatMap(({ id }) =>
+          (ctx.results('profiles').get(id) as CardUnitResult | undefined)?.changes.some(({ opening }) => opening) ? [{ id }] : [],
+        ),
+      fingerprint(ctx, { id }) {
+        const prompts = [PORTRAIT_SYSTEM, PERSONA_PORTRAIT_SYSTEM, PORTRAIT_CHECK_SYSTEM];
+        return hashOf('openings', OPENINGS_GUARD_VERSION, id, prompts, factsThrough(ctx, id), benchFocus);
+      },
+      run(ctx, { id }) {
+        const { prepared, stored, names, openings } = dueOpenings(ctx, id);
+        return runCardUnit(ctx, 'openings', id, openings.length, benchFocus, benchDumpDir, (...calls) =>
+          writeOpenings(prepared, stored, openings, names, calls),
+        );
+      },
+    } satisfies Pick<AiStep<StoryGuideSubject>, 'units' | 'fingerprint' | 'run'>,
+  } satisfies Pick<AiStep<StoryGuideSubject>, 'fingerprint' | 'run'> & { openings: unknown };
 }

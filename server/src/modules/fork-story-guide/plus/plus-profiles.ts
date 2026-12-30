@@ -1,9 +1,10 @@
 import { hashOf } from '../../ai-jobs/ai-fingerprint';
-import { AiJobFailure } from '../../ai-jobs/ai-feature';
+import { AiJobFailure, type AiStep } from '../../ai-jobs/ai-feature';
 import { linesUnits } from '../../story-guides/pipeline/lines-step';
 import { profilesAiStep, profilesRows, profilesState, unitText } from '../../story-guides/pipeline/profiles-step';
 import { mergeResult, reviewResult } from '../../story-guides/pipeline/step-context';
 import { storyLexicon } from '../../story-guides/pipeline/story-lexicon';
+import type { StoryGuideSubject } from '../../story-guides/pipeline/story-guide-subject';
 import type { StoryProfilesResult } from '../../story-guides/pipeline/story-guide.types';
 import { plusTextResult } from './plus-mode';
 import { cardRequestDump } from './card/card-request-dump';
@@ -13,13 +14,26 @@ import { writePlusProfiles } from './profile-length';
 import { nonfictionLaterNames } from './text-later-names';
 import { strandAnswersDigest, strandChapter, waitForStrands } from './strands-gate';
 
-export function plusProfilesStep(benchFocus: readonly string[] = [], benchDumpDir?: string) {
+type PeopleStep = ReturnType<typeof peopleCardStep>;
+
+export function plusOpeningsStep(people: PeopleStep): AiStep<StoryGuideSubject> {
+  return {
+    ...people.openings,
+    id: 'openings',
+    version: 1,
+    slot: 'fast',
+    // It also reads the people results, but only up to each chapter, which its own fingerprint covers.
+    dependsOn: [...profilesAiStep().dependsOn, 'names', 'strands'],
+    units: (ctx) => (plusTextResult(ctx).mode === 'nonfiction' ? [] : people.openings.units(ctx)),
+  };
+}
+
+export function plusProfilesStep(benchFocus: readonly string[] = [], benchDumpDir?: string, people = peopleCardStep(benchFocus, benchDumpDir)) {
   const step = profilesAiStep();
-  const people = peopleCardStep(benchFocus, benchDumpDir);
   const laterNames = nonfictionLaterNames();
   return {
     ...step,
-    version: step.version + 35,
+    version: step.version + 36,
     dependsOn: [...step.dependsOn, 'names'],
     ready: waitForStrands,
     fingerprint(ctx: Parameters<typeof step.fingerprint>[0], unit: Parameters<typeof step.fingerprint>[1]) {

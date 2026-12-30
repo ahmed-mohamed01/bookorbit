@@ -109,6 +109,34 @@ describe('StoryGuideConstellation', () => {
     expect(card.get('[data-testid=story-guide-map-now]').text()).toContain('Docks the ferry.')
   })
 
+  it('shows opening points in the picked card with evidence buttons in order', async () => {
+    const map = mountMap([['ana', 'ben']])
+    const { view } = map.props() as unknown as { view: StoryGuideView }
+    Object.assign(view, { mentions: (text: string) => [{ text }] })
+    view.entities[0].card = {
+      intro: {
+        text: '',
+        s: 1,
+        points: [
+          { text: 'She guards the lock.' },
+          { text: 'Ben relies on her.', info: { fact: 'Ben relies on her.', evidence: [{ text: 'Ben gave her the key.' }] } },
+        ],
+      },
+      hasIntro: true,
+      role: null,
+      sections: [],
+      now: null,
+      texts: [],
+    }
+    await map.setProps({ view: { ...view } })
+    await map.get('g[aria-label="ana"]').trigger('click')
+    const card = map.get('[data-testid=story-guide-map-card]')
+    expect(card.text()).toContain('She guards the lock. Ben relies on her.')
+    expect(card.findAll('[data-testid=story-guide-fact-info]').map((button) => button.attributes('aria-label'))).toEqual([
+      'Where this comes from: Ben relies on her.',
+    ])
+  })
+
   it('shows Often together in the legend only when the guide has links', () => {
     expect(mountMap([['ana', 'ben']]).text()).not.toContain('Often together')
     wrapper!.unmount()

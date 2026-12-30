@@ -1,4 +1,5 @@
 import type { StoryGuideAnchor, StoryGuideLine, StoryGuideTie } from "./story-guide-payload";
+import type { ForkStoryGuideOrigin } from "./fork-story-guide-series";
 
 export interface ForkStoryGuideStrand {
   id: string;
@@ -20,6 +21,19 @@ export interface ForkStoryGuideCardFact {
   text: string;
   earlier?: true;
   strand?: string;
+}
+
+export interface ForkStoryGuideEvidence {
+  /** The unit in which the evidence was recorded. Never later than the version that uses it. */
+  through: StoryGuideAnchor;
+  text: string;
+  /** Set when the evidence comes from an earlier book of the series. */
+  origin?: ForkStoryGuideOrigin;
+}
+
+export interface ForkStoryGuidePoint {
+  text: string;
+  evidence: ForkStoryGuideEvidence[];
 }
 
 export interface ForkStoryGuideCardSection {
@@ -48,7 +62,7 @@ export interface ForkStoryGuideCardSection {
   label: string;
   type: "text" | "facts";
   /** A role versions the timeline clause shown immediately after the opening description. */
-  versions?: (StoryGuideLine & { until?: StoryGuideAnchor })[];
+  versions?: (StoryGuideLine & { until?: StoryGuideAnchor; points?: ForkStoryGuidePoint[] })[];
   /** Earlier character facts use their visible stage or strand label within the section. */
   facts?: ForkStoryGuideCardFact[];
 }

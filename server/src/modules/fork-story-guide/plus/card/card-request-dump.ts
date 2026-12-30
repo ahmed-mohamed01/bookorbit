@@ -7,7 +7,7 @@ import type { StoryGuideSubject } from '../../../story-guides/pipeline/story-gui
 
 const logger = new Logger('StoryGuidePlus');
 
-export function cardRequestDump(dir: string, ctx: AiStepContext<StoryGuideSubject>, step: 'profiles' | 'cards', unit: string) {
+export function cardRequestDump(dir: string, ctx: AiStepContext<StoryGuideSubject>, step: 'profiles' | 'openings' | 'cards', unit: string) {
   const directory = join(dir, step);
   const nextAttempt = new Map<string, number>();
 

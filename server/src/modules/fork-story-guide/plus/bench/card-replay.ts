@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import type { AiJobModels, AiJobSkipReason, ForkStoryGuidePayload } from '@bookorbit/types';
-import { AiUnitSkipped, type AiAssembleContext, type AiRunContext } from '../../../ai-jobs/ai-feature';
+import { AiUnitSkipped, type AiAssembleContext, type AiRunContext, type AiStep } from '../../../ai-jobs/ai-feature';
 import { AiError } from '../../../ai/ai-client.types';
 import { linesUnits } from '../../../story-guides/pipeline/lines-step';
 import { mergeResult, reviewResult, textResult } from '../../../story-guides/pipeline/step-context';
@@ -128,6 +128,8 @@ export async function replayCardPayload(
   for (const { s } of text.chapters) assert(raw.has(s), `Missing original section text for spine index ${s}`);
 
   const savedPeople = results('profiles') as ReadonlyMap<string, CardUnitResult>;
+  // Exports from before the openings step hold their replies in the people results.
+  const savedOpenings = (results('openings').size ? results('openings') : savedPeople) as ReadonlyMap<string, CardUnitResult>;
   const savedWorld = results('cards') as ReadonlyMap<string, CardUnitResult>;
   const cardResults = [...savedPeople.values(), ...savedWorld.values()];
   const focus = cardResults.find(({ benchFocus }) => benchFocus)?.benchFocus ?? [];
@@ -178,7 +180,7 @@ export async function replayCardPayload(
     if (!seed) return narrated(context);
     return series(narrated(context, seriesIdentity(context)?.returningNarrator));
   };
-  async function run(step: string, runner: ReturnType<typeof peopleCardStep>, saved: ReadonlyMap<string, CardUnitResult>, units: string[]) {
+  async function run(step: string, runner: Pick<AiStep<StoryGuideSubject>, 'run'>, saved: ReadonlyMap<string, CardUnitResult>, units: string[]) {
     const replayed = new Map<string, unknown>();
     data.set(step, replayed);
     const known = new Set(units);
@@ -204,12 +206,10 @@ export async function replayCardPayload(
     }
   }
 
-  await run(
-    'profiles',
-    peopleCardStep(focus),
-    savedPeople,
-    linesUnits(text).units.map(({ id }) => id),
-  );
+  const people = peopleCardStep(focus);
+  const units = linesUnits(text).units.map(({ id }) => id);
+  await run('profiles', people, savedPeople, units);
+  await run('openings', people.openings, savedOpenings, units);
   const world = worldCardStep(focus);
   // Older world requests used different eligibility and had no separate timeline role.
   if (worldEnabled && [...savedWorld.values()].some(({ timelineRoles }) => timelineRoles))

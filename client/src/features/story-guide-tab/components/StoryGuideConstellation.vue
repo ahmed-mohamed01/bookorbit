@@ -12,6 +12,7 @@ import type { ProfileCard } from '../lib/story-guide-card'
 import StoryGuideFactInfo from './StoryGuideFactInfo.vue'
 import { asSentence } from '../lib/as-sentence'
 import StoryGuideMentionText from './StoryGuideMentionText.vue'
+import StoryGuideOpening from './StoryGuideOpening.vue'
 import { provideMentionLinks } from '../composables/useMentionLinks'
 
 const props = defineProps<{ view: StoryGuideView; percent: string }>()
@@ -346,14 +347,7 @@ function handleKeydown(event: KeyboardEvent) {
             </p>
             <h3 class="text-base font-semibold break-words">{{ selected.entity.name }}</h3>
           </div>
-          <p class="max-w-prose">
-            <template v-if="selectedDescription?.lead">
-              <StoryGuideMentionText :text="selectedDescription.lead.text" /><StoryGuideFactInfo :info="selectedDescription.lead.info" />{{ ' ' }}
-            </template>
-            <StoryGuideMentionText v-if="selectedDescription" :text="selectedDescription.text" />
-            <template v-else>{{ t('book.detail.storyGuideTab.noProfile') }}</template>
-            <StoryGuideFactInfo v-if="selectedDescription?.info" :info="selectedDescription.info" />
-          </p>
+          <StoryGuideOpening :description="selectedDescription" class="max-w-prose" />
           <p v-if="selectedCard?.role" class="text-xs text-muted-foreground" data-testid="story-guide-map-role">
             <StoryGuideMentionText :text="selectedCard.role" /><StoryGuideFactInfo v-if="selectedCard.roleInfo" :info="selectedCard.roleInfo" />
           </p>

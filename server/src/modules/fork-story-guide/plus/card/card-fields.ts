@@ -23,6 +23,8 @@ export const RETAINED_WORD_SHARE = 0.6;
 export const SIMILAR_TEXT_SHARE = 0.9;
 export const LATELY_STALE_UNITS = 4;
 export const DUPLICATE_FACT_SHARE = 0.5;
+/** Two facts can share one named thing and still tell different events, so the longer one must be covered this far too. */
+export const DUPLICATE_LONGER_FACT_SHARE = 1 / 3;
 export const SHOWN_FACT_SHARE = 0.7;
 export const DUPLICATE_EVENT_SHARE = 0.6;
 export const CONTENT_WORD_LENGTH = 5;

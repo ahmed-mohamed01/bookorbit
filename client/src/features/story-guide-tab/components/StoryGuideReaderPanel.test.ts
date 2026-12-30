@@ -252,6 +252,37 @@ describe('StoryGuideReaderPanel', () => {
     expect(panel.find('section').element.contains(document.activeElement)).toBe(true)
   })
 
+  it('leaves Escape and Tab to an open evidence box, and takes them back once it closes', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
+    const [ana, ...others] = guide.entities
+    const evidence = [0, 1].map((s) => ({ text: `Proof ${s}.`, through: end(s) }))
+    const opening = { through: end(1), text: 'Ana keeps watch.', points: [{ text: 'Ana keeps watch.', evidence }] }
+    const card = { v: 1 as const, tier: 'full' as const, sections: [{ id: 'intro' as const, label: '', type: 'text' as const, versions: [opening] }] }
+    const panel = mountPanel({
+      view: buildStoryGuideView({ ...guide, entities: [{ ...ana!, card }, ...others] }, { s: 7, placedQuotes: [] }, 'Opening'),
+    })
+    await openCard(panel, 'ana')
+    await panel.find('[data-testid=story-guide-what] [data-testid=story-guide-fact-info]').trigger('click')
+    await flushPromises()
+    const box = () => document.querySelector<HTMLElement>('[data-testid=story-guide-fact-info-box]')
+    const press = async (key: string, from: Element) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      from.dispatchEvent(event)
+      await flushPromises()
+      return event
+    }
+    expect(box()).not.toBeNull()
+    const focused = document.activeElement
+    await press('Tab', box()!)
+    expect(document.activeElement).toBe(focused)
+    await press('Escape', box()!)
+    expect(box()).toBeNull()
+    expect(panel.emitted('close')).toBeUndefined()
+    expect(panel.find('h2').text()).toBe(view.byKey.get('ana')!.name)
+    await press('Escape', document.body)
+    expect(panel.emitted('close')).toHaveLength(1)
+  })
+
   it('closes from the header and the scrim', async () => {
     const panel = mountPanel()
     await panel.find('[data-testid=story-guide-reader-close]').trigger('click')

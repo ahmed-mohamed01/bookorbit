@@ -27,6 +27,7 @@ import {
   openCardUnit,
   shownCardFacts,
   type CardFact,
+  type CardPoint,
   type CardReplayBook,
   type CardState,
   type CardUnitResult,
@@ -60,7 +61,10 @@ export function composeFictionCards(
   const replayBook = { ...index, seedOpenings };
   const openingUnits = new Map<number, number>();
   for (const [unit, states] of seedOpenings ?? []) for (const id of states.keys()) openingUnits.set(id, unit);
-  const versions = new Map<number, Record<string, { unit: number; text: string; until?: number; origin?: ForkStoryGuideOrigin }[]>>();
+  const versions = new Map<
+    number,
+    Record<string, { unit: number; text: string; until?: number; origin?: ForkStoryGuideOrigin; points?: CardPoint[] }[]>
+  >();
   const stages = new Map<number, { strand: string; unit: number; text: string }[]>();
   const factVersions = new Map<number, ShownFact[]>();
   const liveShown = new Map<number, Map<CardFact, ShownFact>>();
@@ -76,12 +80,12 @@ export function composeFictionCards(
     batch.push(result);
     byUnit.set(result.unit, batch);
   }
-  const writeText = (id: number, field: string, unit: number, value: string) => {
+  const writeText = (id: number, field: string, unit: number, value: string, points?: CardPoint[]) => {
     if (!value.trim()) return;
     const history = versions.get(id) ?? {};
     const list = (history[field] ??= []);
     if (list.at(-1)?.unit === unit) list.pop();
-    list.push({ unit, text: value });
+    list.push({ unit, text: value, ...(points && { points }) });
     versions.set(id, history);
   };
   const closeText = (id: number, field: string, unit: number) => {
@@ -158,7 +162,8 @@ export function composeFictionCards(
         }
         if (change.texts?.lately?.trim()) recent.set(id, unit);
         for (const [field, value] of Object.entries(change.texts ?? {})) {
-          if (field !== 'line') writeText(id, field, unit, value);
+          if (field === 'intro' && cards.get(id)!.texts.intro?.from !== unit) continue;
+          if (field !== 'line') writeText(id, field, unit, value, field === 'intro' ? change.points : undefined);
         }
         if (
           change.texts ||
@@ -328,10 +333,30 @@ export function addFictionCards(
     const sections: ForkStoryGuideCardSection[] = [];
     const addText = (field: (typeof texts)[number]) => {
       if (field.id === 'line') return;
-      const history = (versions.get(id)?.[field.id] ?? []).flatMap(({ unit, text, until, origin }) => {
+      const normalPortrait = field.id === 'intro' && state.tier === 'full' && index.kinds[id] === 'character';
+      const history = (versions.get(id)?.[field.id] ?? []).flatMap(({ unit, text, until, origin, points }) => {
         const at = throughUnit(unit, id);
+        if (!at) return [];
         const end = until === undefined ? null : throughUnit(until);
-        return at ? [{ through: at, text, ...(end && { until: end }), ...(origin && { origin }) }] : [];
+        const anchored =
+          normalPortrait &&
+          !origin &&
+          points?.map(({ text, evidence }) => ({
+            text,
+            evidence: evidence.flatMap(({ unit, text, origin }) => {
+              const through = throughUnit(unit, id);
+              return through && compareAnchors(through, at) <= 0 ? [{ through, text, ...(origin && { origin }) }] : [];
+            }),
+          }));
+        return [
+          {
+            through: at,
+            text,
+            ...(end && { until: end }),
+            ...(origin && { origin }),
+            ...(anchored && anchored.every(({ evidence }) => evidence.length > 0) && { points: anchored }),
+          },
+        ];
       });
       if (history.length) sections.push({ id: field.id, label: field.label, type: 'text', versions: history });
     };

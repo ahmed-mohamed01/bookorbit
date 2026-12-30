@@ -3,7 +3,7 @@ import type { AiJobSkipReason, ForkStoryGuideEventReference, ForkStoryGuideOrigi
 import { isPlaceholder, namedLater, type LineNames } from '../../../story-guides/pipeline/lines-step';
 import { escapeRegExp, nameKey, splitWords, WORD_CHAR } from '../../../story-guides/pipeline/name-text';
 import { ENGLISH_STORY_LEXICON } from '../../../story-guides/pipeline/story-lexicon';
-import { trimProfile } from '../profile-length';
+import { firstSentence, trimProfile } from '../profile-length';
 import type { GuiseType } from '../guises';
 import { TIME_LABEL_WORDS, timeLabel, type ChapterStrand } from '../strands';
 import { conflictingCardCount, factOverlap, factWords } from './card-facts';
@@ -12,6 +12,7 @@ import {
   CARD_FIELDS,
   CONTENT_WORD_LENGTH,
   DUPLICATE_FACT_SHARE,
+  DUPLICATE_LONGER_FACT_SHARE,
   hasPortrait,
   PROFILE_FACT_OVERLAP,
   PROFILE_WORD_LIMIT,
@@ -54,10 +55,36 @@ export interface CardRow {
   identities?: CardIdentity[];
 }
 
+export interface CardEvidence {
+  unit: number;
+  text: string;
+  origin?: ForkStoryGuideOrigin;
+}
+
+export interface CardPoint {
+  text: string;
+  evidence: CardEvidence[];
+}
+
+type CardNote = CardEvidence & { era: CardEra; strand?: string };
+
+export function portraitNoteWindow<T extends { text: string }>(notes: readonly T[]) {
+  const unique = (items: readonly T[], limit: number) => {
+    const byText = new Map<string, T>();
+    for (const note of items) {
+      if (!byText.has(note.text)) byText.set(note.text, note);
+      if (byText.size === limit) break;
+    }
+    return [...byText.values()];
+  };
+  return { newest: unique(notes.toReversed(), 20), first: unique(notes, 5) };
+}
+
 export interface DatedCardText {
   text: string;
   from: number;
   origin?: ForkStoryGuideOrigin;
+  points?: CardPoint[];
 }
 
 export interface CardFact extends DatedCardText {
@@ -65,6 +92,7 @@ export interface CardFact extends DatedCardText {
   era: CardEra;
   strand?: string;
   birthEra?: CardEra;
+  recordedAt?: number;
   eraLabel?: string;
   cause?: ForkStoryGuideEventReference;
   seen?: { count: number; units: number[]; previous?: ForkStoryGuideSeen };
@@ -75,6 +103,7 @@ export interface CardState {
   texts: Record<string, DatedCardText>;
   lists: Record<string, CardFact[]>;
   appearances: number;
+  notes?: CardNote[];
   seenPresent: boolean;
   seenStrands?: string[];
   stages?: Record<string, DatedCardText>;
@@ -85,6 +114,8 @@ export interface CardState {
   carried?: true;
   presentInBook?: true;
   rejectedPortrait?: string;
+  /** The last unit that called for a new opening. Its text is written later, so the facts keep the date. */
+  opened?: { unit: number; count: number };
 }
 
 export function openingCheckDue(card: CardState | undefined, era: CardEra): boolean {
@@ -104,6 +135,9 @@ export interface CardChange {
   tier: CardTier;
   appeared?: true;
   texts?: Record<string, string>;
+  points?: CardPoint[];
+  /** The opening is only a background sentence, so it fills an empty place but replaces nothing. */
+  thinOpening?: true;
   add?: ({ field: string } & Omit<CardFact, 'from' | 'until'>)[];
   confirmed?: true;
   then?: string;
@@ -117,6 +151,8 @@ export interface CardChange {
   reinforces?: { field: string; index: number }[];
   note?: string;
   rejectedPortrait?: string;
+  /** This unit's facts call for a new opening, which the openings step writes. */
+  opening?: true;
 }
 
 export type DropCounts = Record<string, number>;
@@ -165,8 +201,21 @@ export function applyCardChange(state: Map<number, CardState>, change: CardChang
   const stage = timeLabel(change.then);
   if (stage && era === 'earlier' && chapter) (card.stages ??= {})[chapter.strand] = { text: stage, from: unit };
   for (const field of change.clear ?? []) delete card.texts[field];
-  for (const [field, text] of Object.entries(change.texts ?? {})) if (text.trim()) card.texts[field] = { text: text.trim(), from: unit };
-  if (change.texts?.line?.trim() && !change.reframeEarlier) card.lineStrand = chapter?.strand;
+  if (change.clear?.includes('intro')) delete card.opened;
+  if (change.opening) card.opened = { unit, count: (card.opened?.count ?? 0) + 1 };
+  for (const [field, text] of Object.entries(change.texts ?? {})) {
+    if (field === 'intro' && change.thinOpening && card.texts.intro) continue;
+    if (text.trim()) card.texts[field] = { text: text.trim(), from: unit, ...(field === 'intro' && change.points && { points: change.points }) };
+  }
+  if (change.note) {
+    const notes: CardNote[] = [...(card.notes ?? []), { text: change.note, unit, era, strand: chapter?.strand }];
+    const { first, newest } = portraitNoteWindow(notes);
+    const kept = new Set([...first, ...newest]);
+    card.notes = notes.filter((note) => kept.has(note));
+  }
+  // A main-story chapter is asked for the line once, so one that leaves an earlier line standing settles it.
+  if (card.texts.line && !change.reframeEarlier && (change.texts?.line?.trim() || (change.appeared && era === 'present')))
+    card.lineStrand = chapter?.strand;
   for (const { field, index } of change.reinforces ?? []) {
     const fact = card.lists[field][index];
     const seen = fact.seen ?? { count: 0, units: [] };
@@ -219,14 +268,14 @@ const NO_BOOK: CardReplayBook = { kinds: [], marks: new Map() };
 
 export interface OpenedCardUnit {
   changed: Set<number>;
-  closed: { id: number; field: 'intro' | 'lately' }[];
+  closed: { id: number; field: 'lately' }[];
   marked: number[];
 }
 
 /**
- * What happens to the cards when a unit starts, before its own changes: the strand rebase, the
- * portrait intro it retires, and the lately a guise mark closes. The steps and the assembly share
- * it, so a skipped unit cannot leave the steps comparing against an intro the payload dropped.
+ * What happens to the cards when a unit starts, before its own changes: the strand rebase, after
+ * which a portrait is due again, and the lately a guise mark closes. The steps and the assembly
+ * share it, so a skipped unit cannot leave the steps comparing against a text the payload dropped.
  */
 export function openCardUnit(
   cards: Map<number, CardState>,
@@ -244,10 +293,8 @@ export function openCardUnit(
     closed.push(...rebase.closedLately.map((id) => ({ id, field: 'lately' as const })));
     for (const id of changed) {
       const card = cards.get(id)!;
-      if (card.seenPresent && card.texts.intro?.text && hasPortrait({ kind: book.kinds[id], tier: card.tier })) {
-        delete card.texts.intro;
-        closed.push({ id, field: 'intro' });
-      }
+      if (!card.seenPresent || !hasPortrait({ kind: book.kinds[id], tier: card.tier })) continue;
+      delete card.opened;
     }
   }
   const marked: number[] = [];
@@ -413,6 +460,10 @@ export function wordShare(source: ReadonlySet<string>, target: ReadonlySet<strin
   return [...source].filter((word) => target.has(word)).length / source.size;
 }
 
+export function lineTells(line: string | undefined, fact: string): boolean {
+  return wordShare(factWords(fact), factWords(line ?? '')) >= PROFILE_FACT_OVERLAP;
+}
+
 export function namesFirstMetLater(text: string, names: CardNames): string[] {
   return namedLater(text, names).filter((name) => !names.seenInText?.(name));
 }
@@ -433,7 +484,7 @@ export function guardedText(value: unknown, cap: number, names: CardNames, dropp
   const lexicon = names.lexicon ?? ENGLISH_STORY_LEXICON;
   if (!original || isPlaceholder(original, lexicon)) countDrop(dropped, 'placeholder');
   else {
-    const text = trimProfile(original, cap) ?? (trimFact ? trimFactAtClause(original, cap) : null);
+    const text = trimProfile(original, cap, lexicon.honorifics) ?? (trimFact ? trimFactAtClause(original, cap) : null);
     if (!text) countDrop(dropped, 'too-long');
     else if (isPlaceholder(text, lexicon)) countDrop(dropped, 'placeholder');
     else if (!names.narratorStandIn && lexicon.narrator.test(text)) countDrop(dropped, 'narrator');
@@ -469,18 +520,7 @@ const factTagPatterns = Object.fromEntries(
   ),
 ) as Partial<Record<StoryGuideEntityKind, RegExp>>;
 
-const sentenceSegmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' });
 const PUBLIC_NAME_CLAUSE_WORDS = 5;
-
-function firstSentence(text: string, honorifics: ReadonlySet<string>): string {
-  let sentence = '';
-  for (const { segment } of sentenceSegmenter.segment(text)) {
-    sentence += segment;
-    const last = /(\p{L}+)\.\s*$/u.exec(segment)?.[1];
-    if (!last || !honorifics.has(last.toLowerCase())) break;
-  }
-  return sentence;
-}
 
 export const chapterReference = /\b(?:this|the)\s+chapter\b/iu;
 
@@ -585,7 +625,9 @@ function duplicateFact(text: string, other: string, list: boolean): boolean {
   return (
     nameKey(text) === nameKey(other) ||
     (shared > 0 && shared >= words.size * SHOWN_FACT_SHARE) ||
-    (shared >= 2 && shared >= shorter * DUPLICATE_FACT_SHARE)
+    (shared >= 2 &&
+      shared >= shorter * DUPLICATE_FACT_SHARE &&
+      (!list || shared >= Math.max(words.size, compared.size) * DUPLICATE_LONGER_FACT_SHARE))
   );
 }
 
@@ -788,6 +830,21 @@ function guardRow(
     }
   }
 
+  const openLine = texts.line ?? card?.texts.line?.text;
+  const listFull = (
+    field: FactField,
+    text: string,
+    factEra: CardEra,
+    existing: readonly { field: string; era: CardEra; text: string; origin?: unknown }[],
+  ) => {
+    const held = existing.filter(
+      (item) => item.field === field.id && (field.id === 'identity' || item.era === factEra) && (!windowed || !item.origin),
+    );
+    if (field.id !== 'identity') return held.length >= field.cap;
+    // The line already tells these, so they leave room for a defining fact the book reveals late.
+    return held.length >= 2 * field.cap || (!lineTells(openLine, text) && held.filter(({ text }) => !lineTells(openLine, text)).length >= field.cap);
+  };
+
   const insert = (field: FactField, text: string, factEra: CardEra, inherited?: CardFact, cause?: ForkStoryGuideEventReference) => {
     if (field.id === 'bonds' && !/^[^:]*[\p{L}\p{N}][^:]*:\s*\S/u.test(text)) {
       countDrop(dropped, 'invalid-bond');
@@ -839,7 +896,16 @@ function guardRow(
     if (confirmation) {
       close(confirmation);
       const confirmedCause = cause ?? confirmation.cause;
-      add.push({ field: field.id, text, era: 'present', ...(confirmedCause && { cause: confirmedCause }) });
+      add.push({
+        field: field.id,
+        text,
+        era: 'present',
+        ...(confirmedCause && { cause: confirmedCause }),
+        ...((field.id === 'nature' || field.id === 'bonds') &&
+          text === confirmation.text && {
+            recordedAt: confirmation.recordedAt ?? confirmation.from,
+          }),
+      });
       confirmed = true;
       return;
     }
@@ -859,14 +925,7 @@ function guardRow(
       (!portrait && field.id !== 'members' && duplicate(texts.intro ?? card?.texts.intro?.text ?? '', false))
     )
       countDrop(dropped, 'duplicate-fact');
-    else if (
-      !same &&
-      field.rule !== 'keyed' &&
-      !(windowed && field.id === 'identity') &&
-      existing.filter(
-        (item) => item.field === field.id && (field.id === 'identity' || item.era === factEra) && (!windowed || !('origin' in item) || !item.origin),
-      ).length >= field.cap
-    )
+    else if (!same && field.rule !== 'keyed' && !(windowed && field.id === 'identity') && listFull(field, text, factEra, existing))
       countDrop(dropped, 'full');
     else {
       if (priorItem && !retired.has(factId(priorItem))) close(priorItem);
@@ -882,6 +941,8 @@ function guardRow(
         ...(provenance?.origin && { origin: provenance.origin }),
         ...((restated || inherited?.origin) && { seen: provenance?.seen, eraLabel: provenance?.eraLabel }),
         ...(inherited?.strand && { strand: inherited.strand, birthEra: inherited.birthEra }),
+        ...((field.id === 'identity' || field.id === 'nature' || field.id === 'bonds') &&
+          inherited && { recordedAt: inherited.recordedAt ?? inherited.from }),
       };
       if (addedItem < 0) add.push(fact);
       else add[addedItem] = fact;
@@ -921,7 +982,7 @@ function guardRow(
   const stage = timeLabel(values.get('then'));
   const heading = stage ? guardedText(stage, TIME_LABEL_WORDS, names, dropped) : undefined;
   const clear = persona && card?.texts.lately ? ['lately'] : [];
-  if (grace && card?.texts.line && !texts.line && !values.has('line')) clear.push('line');
+  if (grace && !portrait && card?.texts.line && !texts.line && !values.has('line')) clear.push('line');
   if (grace && !portrait && card?.texts.intro && !texts.intro && !values.has('intro')) clear.push('intro');
   if (row.kind === 'group' && row.reviseTimelineRole && !row.timelineRoleRequired && card?.texts.role) clear.push('role');
   if (persona && row.tier === 'brief' && card?.texts.intro) clear.push('intro');
@@ -1050,7 +1111,7 @@ export function personOpening(line: string | undefined, portrait: string | undef
 
 export function worldOpening(text: string | undefined, role: string | undefined): string {
   if (!text || !role) return text ?? '';
-  const first = sentenceSegmenter.segment(text).containing(0)?.segment.trimEnd() ?? text;
+  const first = firstSentence(text).trimEnd();
   const description = first.replace(/[.!?。！？]$/u, '');
   return `${description}, ${role.replace(/[.!?。！？]$/u, '')}.${text.length > first.length ? ' ' + text.slice(first.length).trimStart() : ''}`;
 }

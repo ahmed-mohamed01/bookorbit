@@ -1,6 +1,6 @@
 import type { ForkStoryGuideSeries } from '@bookorbit/types'
 import { describe, expect, it } from 'vitest'
-import { causeInfo, factInfo, followsLine, originPlace, seriesLine } from './story-guide-series'
+import { causeInfo, evidenceInfo, factInfo, followsLine, originPlace, seriesLine } from './story-guide-series'
 import { end } from './story-guide.test-fixture'
 
 const origin = (book: number, chapter = 'ch. 3') => ({ book, chapter, at: end(0) })
@@ -46,6 +46,38 @@ describe('Story Guide series marks', () => {
     expect(causeInfo({ id: 1, text: 'The gate fell.', book: 2 })).toEqual({ text: 'The gate fell.', where: { label: 'Book 2' } })
     expect(causeInfo({ id: 1, text: 'The gate fell.' })).toEqual({ text: 'The gate fell.' })
     expect(factInfo({ cause: { id: 1, text: 'The gate fell.', book: 2 } })).toEqual({ cause: { text: 'The gate fell.', where: { label: 'Book 2' } } })
+  })
+
+  it('labels evidence using current chapters or carried origins and cuts by through', () => {
+    const carried = origin(2, 'The Crossing')
+    const point = {
+      text: 'Pevin trusts Isti.',
+      evidence: [
+        { text: 'Pevin left Isti a key.', through: end(3), origin: carried },
+        { text: 'Pevin asked Isti to wait.', through: end(4) },
+        { text: 'Pevin gave Isti the map.', through: end(6), origin: carried },
+      ],
+    }
+    expect(
+      evidenceInfo(
+        point,
+        ({ s }) => s < 3,
+        () => 'The Flood',
+      ),
+    ).toBeUndefined()
+    expect(
+      evidenceInfo(
+        point,
+        ({ s }) => s < 5,
+        () => 'The Flood',
+      ),
+    ).toEqual({
+      fact: point.text,
+      evidence: [
+        { text: 'Pevin left Isti a key.', where: { label: 'Book 2, The Crossing', origin: carried } },
+        { text: 'Pevin asked Isti to wait.', where: { label: 'The Flood', through: end(4) } },
+      ],
+    })
   })
 
   it('formats an earlier thread with its book number', () => {

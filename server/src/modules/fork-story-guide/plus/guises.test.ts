@@ -11,7 +11,8 @@ import { cardFocus } from './card/bench-focus';
 import { applyCardChange, guardCards, replayCards, type CardRow, type CardUnitResult } from './card/card-state';
 import { cardBookIndex } from './card/card-step';
 import { peopleCardStep } from './card/people-step';
-import { PERSONA_PORTRAIT_SYSTEM, portraitRequest } from './card/portrait';
+import { PERSONA_PORTRAIT_SYSTEM, PORTRAIT_SYSTEM, portraitRequest } from './card/portrait';
+import { portraitDeeds } from './card/portrait-evidence';
 import { createPlusStoryGuidePipeline, expandPlusVersionPrefix } from './create-plus-pipeline';
 import { guiseCandidates, guisesStep, guiseVerdicts, type GuiseVerdict } from './guises';
 import { mergePlusNames, plusMergeStep } from './plus-merge';
@@ -226,6 +227,7 @@ it('keeps a hidden identity neutral for three units, then exposes the fields, ti
     review: { cast: review },
     guises: { book: { verdicts } },
     profiles: {} as Record<string, CardUnitResult>,
+    openings: {} as Record<string, CardUnitResult>,
   };
   const ctx = fakeStepContext(
     data,
@@ -263,6 +265,7 @@ it('keeps a hidden identity neutral for three units, then exposes the fields, ti
   );
   const step = peopleCardStep(focus);
   for (const { id } of index.units) data.profiles[id] = await step.run(ctx, { id });
+  for (const { id } of step.openings.units(ctx)) data.openings[id] = (await step.openings.run(ctx, { id })) as CardUnitResult;
   expect(ctx.requests.find(({ user }) => user.includes('opened a shop'))?.user).not.toContain('identity of');
   expect(ctx.requests.find(({ user }) => user.includes('revealed now'))?.user).toContain(`identities: [${p}] Nella Reed`);
   expect(data.profiles.c4.dropped).toMatchObject({ 'persona-trait': 1, era: 1 });
@@ -364,8 +367,9 @@ it('dates labels at chapter end, guards stage phrases and renders each earlier s
   const ctx = fakeStepContext(
     data,
     (request) => {
+      if (request.system === PORTRAIT_SYSTEM) return '{"defining":null,"points":[]}';
       if (request.user.includes('repairs a sail'))
-        return '{"people":[{"id":0,"then":"As an apprentice on the northern coast then","skills":["Rigging: mends torn sails","Knots: ties anchor bends"]}]}';
+        return '{"people":[{"id":0,"note":"Maren repairs the sail.","then":"As an apprentice on the northern coast then","skills":["Rigging: mends torn sails","Knots: ties anchor bends"]}]}';
       if (request.user.includes('studies')) return '{"people":[{"id":0,"nature":["studious about navigation"]}]}';
       if (request.user.includes('learned knots')) return '{"people":[{"id":0,"nature":["inventive with knots"]}]}';
       return '{"people":[{"id":0,"line":"Maren Vale is a pilot."}]}';
@@ -390,10 +394,10 @@ it('dates labels at chapter end, guards stage phrases and renders each earlier s
     Object.values(data.profiles),
     cardBookIndex(text, merge, review).units.map(({ through }) => timeline.chapters.get(through.chapter)!),
   ).cards.get(0)!;
-  expect(JSON.parse(portraitRequest(wearer, card, true, timeline.chapters.get(4))!.user).past).toEqual([
-    { when: 'Childhood inland', facts: ['inventive with knots'] },
-    { when: 'As an apprentice on', facts: ['studious about navigation', 'Rigging: mends torn sails', 'Knots: ties anchor bends'] },
-  ]);
+  const chapters = cardBookIndex(text, merge, review).units.map(({ through }) => timeline.chapters.get(through.chapter)!);
+  const deeds = portraitDeeds(card, [], [], chapters.length - 1, chapters);
+  const request = portraitRequest(wearer, card, true, undefined, false, () => ({ unit: chapters.length - 1, deeds, others: [], scenes: () => [] }))!;
+  expect(JSON.parse(request.user).deeds).toEqual([{ id: 'd1', chapter: 3, text: 'Maren repairs the sail.', past: true }]);
 });
 
 it('expands old and new pipeline names for update estimates', () => {
@@ -425,6 +429,7 @@ it('expands old and new pipeline names for update estimates', () => {
     'profiles',
     'summaries',
     'cards',
+    'openings',
     'closing',
   ]);
   expect(changedSteps(pipeline.steps, previous, pipeline.name)).not.toContain('text');

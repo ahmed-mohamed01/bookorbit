@@ -6,7 +6,7 @@ import type { StoryTextSource } from '../../../story-guides/pipeline/text-step';
 import { composeFictionCards } from '../card/assemble-cards';
 import type { CardUnitResult } from '../card/card-state';
 import { peopleCardStep } from '../card/people-step';
-import { PORTRAIT_SYSTEM } from '../card/portrait';
+import { PORTRAIT_CHECK_SYSTEM, PORTRAIT_SYSTEM } from '../card/portrait';
 import { worldCardStep } from '../card/world-step';
 import { createPlusStoryGuidePipeline } from '../create-plus-pipeline';
 import type { PlusStoryGuidePayload } from '../passage-count';
@@ -16,59 +16,66 @@ import { applyPlusReview } from '../plus-review';
 import type { ClosingState, MainVolume } from '../series/series-state';
 import { replayCardPayload, replaySeed, type StoredStep } from './card-replay';
 
-it.each([{ benchFocus: [] }, { benchFocus: ['maren-vale', 'salt quay'] }])(
-  'replays stored people, world cards, portraits and events with focus $benchFocus',
-  async ({ benchFocus }) => {
-    const { read, sections, results } = fixture();
-    const pipeline = createPlusStoryGuidePipeline({ read }, { benchFocus });
-    const subject = { key: results.text.book.key, text: { language: 'en', sections } as StoryGuideSubject['text'] };
-    const { id: maren } = results.merge.book.entities.find(({ name }) => name === 'Maren Vale')!;
-    const { id: quay } = results.merge.book.entities.find(({ name }) => name === 'Salt Quay')!;
-    const reply = (request: AiStepRequest) => {
-      if (request.system === PORTRAIT_SYSTEM) return JSON.stringify({ summary: 'She values patience. She prizes close friendships.' });
-      if (request.user.includes('People:')) {
-        return JSON.stringify({
-          people: [{ id: maren, line: 'A river pilot', looks: ['silver hair'], nature: ['patient with new crew'], skills: ['reads the tides'] }],
-          events: [{ who: [maren], where: quay, weight: 3, text: 'Maren Vale tests the lock.', quote: 'Maren Vale tests the lock.' }],
-        });
-      }
-      return JSON.stringify({ cards: [{ id: quay, line: 'A harbour landing', looks: ['timber pilings'] }] });
-    };
-    const data: Record<string, Record<string, unknown>> = { ...results, strands: { c1: { note: 'A pilot on the river.' } }, profiles: {}, cards: {} };
-    const ctx = fakeStepContext(data, reply, subject);
-    for (const id of ['profiles', 'cards']) {
-      const step = pipeline.steps.find((step) => step.id === id)!;
-      for (const unit of step.units(ctx)) data[id][unit.id] = await step.run(ctx, unit);
+it.each([
+  { benchFocus: [], skipCheck: false },
+  { benchFocus: ['maren-vale', 'salt quay'], skipCheck: true },
+])('replays stored people, world cards, portraits and events with focus $benchFocus', async ({ benchFocus, skipCheck }) => {
+  const { read, sections, results } = fixture();
+  const pipeline = createPlusStoryGuidePipeline({ read }, { benchFocus });
+  const subject = { key: results.text.book.key, text: { language: 'en', sections } as StoryGuideSubject['text'] };
+  const { id: maren } = results.merge.book.entities.find(({ name }) => name === 'Maren Vale')!;
+  const { id: quay } = results.merge.book.entities.find(({ name }) => name === 'Salt Quay')!;
+  const reply = (request: AiStepRequest) => {
+    if (request.system === PORTRAIT_SYSTEM) return '{"defining":null,"points":[{"text":"She takes responsibility for safety.","evidence":["d1"]}]}';
+    if (request.system === PORTRAIT_CHECK_SYSTEM) return skipCheck ? new AiUnitSkipped('filtered') : '{"unsupported":[]}';
+    if (request.user.includes('People:')) {
+      return JSON.stringify({
+        people: [{ id: maren, line: 'A river pilot', looks: ['silver hair'], nature: ['patient with new crew'], skills: ['reads the tides'] }],
+        events: [{ who: [maren], where: quay, weight: 3, text: 'Maren Vale tests the lock.', quote: 'Maren Vale tests the lock.' }],
+      });
     }
-    const original = (await pipeline.assemble({ ...ctx, coverage: 1, format: 1 })) as PlusStoryGuidePayload;
-    expect(original.entities.find(({ name }) => name === 'Maren Vale')?.card?.sections.some(({ id }) => id === 'intro')).toBe(true);
-    expect(original.entities.find(({ name }) => name === 'Salt Quay')?.card).toBeDefined();
-    expect(original.events?.length).toBeGreaterThan(0);
-    const raw = new Map((await read(ctx.subject.file)).book.sections.map(({ index, text }) => [index, text]));
-    const stored = JSON.parse(
-      JSON.stringify(
-        Object.entries(data).flatMap(([step, units]) =>
-          Object.entries(units).map(([unit, result]) => ({
-            step,
-            unit,
-            result: step === 'profiles' || step === 'cards' ? { ...(result as CardUnitResult), changes: [], events: [] } : result,
-          })),
-        ),
+    return JSON.stringify({ cards: [{ id: quay, line: 'A harbour landing', looks: ['timber pilings'] }] });
+  };
+  const data: Record<string, Record<string, unknown>> = {
+    ...results,
+    strands: { c1: { note: 'A pilot on the river.' } },
+    profiles: {},
+    cards: {},
+    openings: {},
+  };
+  const ctx = fakeStepContext(data, reply, subject);
+  for (const id of ['profiles', 'cards', 'openings']) {
+    const step = pipeline.steps.find((step) => step.id === id)!;
+    for (const unit of step.units(ctx)) data[id][unit.id] = await step.run(ctx, unit);
+  }
+  const original = (await pipeline.assemble({ ...ctx, coverage: 1, format: 1 })) as PlusStoryGuidePayload;
+  expect(original.entities.find(({ name }) => name === 'Maren Vale')?.card?.sections.some(({ id }) => id === 'intro')).toBe(!skipCheck);
+  expect(original.entities.find(({ name }) => name === 'Salt Quay')?.card).toBeDefined();
+  expect(original.events?.length).toBeGreaterThan(0);
+  const raw = new Map((await read(ctx.subject.file)).book.sections.map(({ index, text }) => [index, text]));
+  const stored = JSON.parse(
+    JSON.stringify(
+      Object.entries(data).flatMap(([step, units]) =>
+        Object.entries(units).map(([unit, result]) => ({
+          step,
+          unit,
+          result: ['profiles', 'cards', 'openings'].includes(step) ? { ...(result as CardUnitResult), changes: [], events: [] } : result,
+        })),
       ),
-    ) as StoredStep[];
-    expect(stored.some(({ step }) => step === 'guises')).toBe(false);
-    expect(original.strands).toEqual([{ id: 'A', earlier: [] }]);
-    expect(original.entities.every(({ card, guise }) => !card?.stages && !guise)).toBe(true);
-    const legacy = { ...original, pipeline: 'x1te3na6me4.st1.re5.li2.pr15.su1.ca11.p7' };
-    expect(await replayCardPayload(stored, legacy, raw)).toEqual(legacy);
-    if (!benchFocus.length) {
-      for (const { step, result } of stored) {
-        if (step === 'profiles' || step === 'cards') delete (result as CardUnitResult).rawKeys;
-      }
-      expect(await replayCardPayload(stored, original, raw)).toEqual(original);
+    ),
+  ) as StoredStep[];
+  expect(stored.some(({ step }) => step === 'guises')).toBe(false);
+  expect(original.strands).toEqual([{ id: 'A', earlier: [] }]);
+  expect(original.entities.every(({ card, guise }) => !card?.stages && !guise)).toBe(true);
+  const legacy = { ...original, pipeline: 'x1te3na6me4.st1.re5.li2.pr15.su1.ca11.p7' };
+  expect(await replayCardPayload(stored, legacy, raw)).toEqual(legacy);
+  if (!benchFocus.length) {
+    for (const { step, result } of stored) {
+      if (['profiles', 'cards', 'openings'].includes(step)) delete (result as CardUnitResult).rawKeys;
     }
-  },
-);
+    expect(await replayCardPayload(stored, original, raw)).toEqual(original);
+  }
+});
 
 it('replays structured series facts and their events from a seeded export', async () => {
   const { read, sections, results } = fixture();
@@ -83,7 +90,7 @@ it('replays structured series facts and their events from a seeded export', asyn
     data,
     ({ system }) =>
       system === PORTRAIT_SYSTEM
-        ? '{"summary":"She values patience. She prizes close friendships."}'
+        ? '{"defining":null,"points":[]}'
         : JSON.stringify({
             people: [{ id: maren, line: 'A river pilot', looks: [{ text: fact, because: 'new 1' }] }],
             events: [{ who: [maren], text: event, weight: 3, follows: null }],
@@ -172,7 +179,7 @@ it('filters people and world rows, includes incoming joins, and fingerprints the
   }
   expect(focus).toEqual(['maren-vale', 'salt quay']);
   const ctx = fakeStepContext(results, (request) => {
-    if (request.system === PORTRAIT_SYSTEM) return '{"summary":"She values patience. She prizes close friendships."}';
+    if (request.system === PORTRAIT_SYSTEM) return '{"defining":null,"points":[]}';
     if (request.user.includes('People:'))
       return JSON.stringify({
         people: [maren, rook].map((id) => ({
@@ -180,6 +187,7 @@ it('filters people and world rows, includes incoming joins, and fingerprints the
           line: 'A river pilot',
           looks: ['silver hair'],
           nature: ['patient with new crew'],
+          note: 'She checks the mooring with each new sailor.',
           skills: ['reads the tides'],
         })),
       });
@@ -191,7 +199,9 @@ it('filters people and world rows, includes incoming joins, and fingerprints the
   expect(people.fingerprint(ctx, unit)).not.toEqual(peopleCardStep().fingerprint(ctx, unit));
   expect(people.fingerprint(ctx, unit)).not.toEqual(peopleCardStep([...focus, 'unused']).fingerprint(ctx, unit));
   expect(world.fingerprint(ctx, unit)).not.toEqual(worldCardStep([...focus, 'unused']).fingerprint(ctx, unit));
-  await people.run(ctx, unit);
+  const chapter = { ...ctx, results: (step: string) => (step === 'profiles' ? new Map([[unit.id, ran]]) : ctx.results(step)) } as typeof ctx;
+  const ran = await people.run(ctx, unit);
+  await people.openings.run(chapter, unit);
   await world.run(ctx, unit);
   const peoplePrompt = ctx.requests.find(({ user }) => user.includes('People:'))!.user;
   expect(peoplePrompt).toContain(`[${maren}] Maren Vale`);

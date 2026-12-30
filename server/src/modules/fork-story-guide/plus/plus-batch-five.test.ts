@@ -24,12 +24,19 @@ import {
   type CardUnitResult,
 } from './card/card-state';
 import { cardRowPrompt } from './card/card-step';
-import { guardPortrait, portraitRequest } from './card/portrait';
+import { guardPortrait, PORTRAIT_CHECK_SYSTEM, PORTRAIT_SYSTEM, portraitRequest, sentencesOf } from './card/portrait';
 import { createPlusStoryGuidePipeline } from './create-plus-pipeline';
 import { nonCharacterCardsStep } from './non-character-cards';
 import { mergePlusNames } from './plus-merge';
+import type { PlusStoryGuidePayload } from './passage-count';
+import { peopleCardStep } from './card/people-step';
+import { runPeopleWithOpenings } from './card/openings.testing';
 import { plusProfilesStep } from './plus-profiles';
 import { applyPlusReview, plusReviewStep, type PlusReviewResult } from './plus-review';
+
+const checkedPortrait = '{"unsupported":[]}';
+const portraitPoints = (text: string, evidence = ['d1']) =>
+  JSON.stringify({ defining: null, points: sentencesOf(text).map((sentence) => ({ text: sentence.trim(), evidence })) });
 
 const maren: CardRow = { id: 0, name: 'Maren', kind: 'character', tier: 'full' };
 const known: LineNames = {
@@ -487,6 +494,43 @@ describe('Story Guide Plus batch 5', () => {
     expect(worldContext.requests[0].system).toContain('before the main story');
   });
 
+  it('writes openings after every chapter in any order and refreshes a first one early', async () => {
+    const { results } = scene([['Maren waits.'], ['Maren rows.'], ['Maren rests.'], ['Maren sings.']], {
+      c1p1: [['Maren']],
+      c2p1: [['Maren']],
+      c3p1: [['Maren']],
+      c4p1: [['Maren']],
+    });
+    const answers: Record<string, object> = {
+      'Maren waits.': { line: 'Maren is a harbour pilot.', looks: ['grey hair', 'scarred hands'], nature: ['patient'] },
+      'Maren rows.': { nature: ['blunt with merchants'] },
+      'Maren rests.': { nature: ['hates idle talk'] },
+      'Maren sings.': {},
+    };
+    const profiles: Record<string, CardUnitResult> = {};
+    const people = plusProfilesStep();
+    const ctx = fakeStepContext({ ...results, profiles }, ({ system, user }) => {
+      if (system === PORTRAIT_CHECK_SYSTEM) return checkedPortrait;
+      if (system === PORTRAIT_SYSTEM)
+        return portraitPoints(`Shaped by ${JSON.parse(user).nature.length} habits.`, [`n${JSON.parse(user).nature.length}`]);
+      const [, answer] = Object.entries(answers).find(([text]) => user.includes(text))!;
+      return JSON.stringify({ people: [{ id: 0, ...answer }] });
+    });
+    for (const id of ['c1', 'c2', 'c3', 'c4']) profiles[id] = (await people.run(ctx, { id })) as CardUnitResult;
+    expect(ctx.requests.some(({ system }) => system === PORTRAIT_SYSTEM)).toBe(false);
+    const { openings } = peopleCardStep();
+    const units = openings.units(ctx).map(({ id }) => id);
+    expect(units).toEqual(['c1', 'c2']);
+    const write = async (order: string[]) => {
+      const written: Record<string, unknown> = {};
+      for (const id of order) written[id] = await openings.run(ctx, { id });
+      return units.map((id) => (written[id] as CardUnitResult).changes);
+    };
+    const forward = await write(units);
+    expect(forward.map(([{ texts }]) => texts?.intro)).toEqual(['Shaped by 1 habits.', 'Shaped by 2 habits.']);
+    expect(await write([...units].reverse())).toEqual(forward);
+  });
+
   it('demotes the prologue from the first adult part and confirms traits only when the present restates them', async () => {
     const earlyCast: SyntheticEntry[] = [['Maren'], ['Tobin']];
     const { read, sections, results } = scene(
@@ -513,10 +557,11 @@ describe('Story Guide Plus batch 5', () => {
     const run = async (id: string, answer: object, summary = '') => {
       const ctx = fakeStepContext(
         { ...results, strands, profiles },
-        (request) => JSON.stringify(request.system.startsWith('Write a portrait') ? { summary } : answer),
+        ({ system }) =>
+          system === PORTRAIT_SYSTEM ? portraitPoints(summary, ['d2']) : system === PORTRAIT_CHECK_SYSTEM ? checkedPortrait : JSON.stringify(answer),
         subject,
       );
-      profiles[id] = (await step.run(ctx, { id })) as CardUnitResult;
+      profiles[id] = await runPeopleWithOpenings(step, ctx, { id });
       return ctx;
     };
     await run(
@@ -540,18 +585,27 @@ describe('Story Guide Plus batch 5', () => {
     );
     const adult = await run(
       'c2p1',
-      { people: [{ id: marenId, line: 'Maren commands the harbour.', looks: ['grey eyes'], nature: ['careful with cargo'] }] },
+      {
+        people: [
+          {
+            id: marenId,
+            line: 'Maren commands the harbour.',
+            note: 'Maren double-checks the cargo manifest before loading.',
+            looks: ['grey eyes'],
+            nature: ['careful with cargo'],
+          },
+        ],
+      },
       'She takes care with cargo. She keeps a close watch.',
     );
     expect(adult.requests[0].user).toContain('first present chapter');
     expect(adult.requests[0].user).not.toContain('a woollen cap');
     expect(adult.requests[0].user).not.toContain('Playing beside the inlet.');
     expect(JSON.parse(adult.requests[1].user)).toMatchObject({
-      looks: ['grey eyes'],
-      nature: ['careful with cargo'],
-      bonds: [],
-      skills: [],
-      past: [{ when: 'Earlier', facts: ['patient with beginners', 'boasts about her luck', 'Tobin: trusted friend', 'Knots: ties sturdy hitches'] }],
+      deeds: [
+        { id: 'd1', chapter: 1, text: 'Maren earned her first knot badge.', past: true },
+        { id: 'd2', chapter: 2, text: 'Maren double-checks the cargo manifest before loading.' },
+      ],
     });
     await run('c2p2', { people: [] });
     await run('c3', {
@@ -566,11 +620,14 @@ describe('Story Guide Plus batch 5', () => {
       'She is patient with beginners. She trusts Tobin.',
     );
     expect(profiles.c4.changes[0].confirmed).toBe(true);
-    expect(JSON.parse(confirmation.requests[1].user)).toMatchObject({
-      nature: ['careful with cargo', 'patient with beginners'],
-      bonds: ['Tobin: trusted friend'],
-      skills: ['Knots: ties sturdy hitches'],
-      past: [{ when: 'Earlier', facts: ['boasts about her luck'] }],
+    const opening = JSON.parse(confirmation.requests[1].user);
+    expect(opening.nature).toContainEqual({ id: 'n2', chapter: 1, text: 'patient with beginners' });
+    expect(opening.bonds).toContainEqual({ id: 'b1', chapter: 1, text: 'Tobin: trusted friend' });
+    expect(opening.deeds).toContainEqual({
+      id: 'd3',
+      chapter: 4,
+      text: 'Maren replaced the torn sail.',
+      past: true,
     });
 
     const ctx = fakeStepContext({ ...results, strands, profiles }, undefined, subject);
@@ -683,6 +740,7 @@ describe('Story Guide Plus batch 5', () => {
     });
     const prior = replayCards([]).cards;
     const first = apply(0, [{ id: 0, line: 'Maren guarded prison ships throughout winter.' }], prior);
+    first.changes[0].texts!.intro = 'She takes her duties seriously.';
     const second = apply(1, [], prior);
     const third = apply(2, [], prior, 'present', [{ ...maren, recheck: true }]);
     const seeded = { ...results, profiles: { c1: first, c2: second, c3: third } };
@@ -701,15 +759,16 @@ describe('Story Guide Plus batch 5', () => {
         ),
       ).toMatchObject({ dropped: { 'lost-facts': 1 }, raw: [[answer(entry)]] });
     }
-    const ctx = fakeStepContext(seeded, () => answer(event));
+    const emptyPortrait = '{"defining":null,"points":[]}';
+    const ctx = fakeStepContext(seeded, ({ system }) => (system === PORTRAIT_SYSTEM ? emptyPortrait : answer(event)));
     const logger = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     const finish = ctx.complete.bind(ctx);
     ctx.complete = async (request) => ({ ...(await finish(request)), usage: { input: 731, output: 42 } });
     try {
-      expect(await profiles.run(ctx, { id: 'c4' })).toMatchObject({
+      expect(await runPeopleWithOpenings(profiles, ctx, { id: 'c4' })).toMatchObject({
         changes: [{ texts: { line: 'Maren opened a bakery.' } }],
         events: [{ weight: 3 }],
-        raw: [[answer(event)]],
+        raw: [[answer(event)], [emptyPortrait]],
       });
       expect(ctx.requests[0].schema).toMatchObject({
         properties: { people: { items: { required: ['id'] } }, events: { items: { required: ['text', 'who', 'weight'] } } },
@@ -718,6 +777,24 @@ describe('Story Guide Plus batch 5', () => {
     } finally {
       logger.mockRestore();
     }
+  });
+
+  it.each([2, 3])('refreshes a stable opening only for a weight-3 event when it is the sole change (weight %i)', async (weight) => {
+    const { results } = scene([['Maren waits.'], ['Maren resigned.'], ['Maren rests.']], {
+      c1p1: [['Maren']],
+      c2p1: [['Maren']],
+      c3p1: [['Maren']],
+    });
+    const first = apply(0, [{ id: 0, line: 'Maren is a harbour pilot.' }]);
+    first.changes[0].texts!.intro = 'She takes her duties seriously.';
+    const event = { text: 'Maren resigned her post.', who: [0], weight, quote: 'Maren resigned' };
+    const ctx = fakeStepContext({ ...results, profiles: { c1: first } }, ({ system }) => {
+      if (system === PORTRAIT_SYSTEM) return '{"defining":null,"points":[]}';
+      return JSON.stringify({ people: [], events: [event] });
+    });
+    const result = await runPeopleWithOpenings(plusProfilesStep(), ctx, { id: 'c2' });
+    expect(result.events).toMatchObject([{ weight }]);
+    expect(ctx.requests.some(({ system }) => system === PORTRAIT_SYSTEM)).toBe(weight === 3);
   });
 
   it('sends three parallel world requests with per-kind fields and no provider schema', async () => {
@@ -802,7 +879,7 @@ describe('Story Guide Plus batch 5', () => {
     const payload = await createPlusStoryGuidePipeline({ read }).assemble({ ...build, coverage: 1, format: 1 });
     const entity = payload.entities[0];
     expect(payload).toMatchObject({ mode: 'fiction' });
-    expect(payload.pipeline).toMatch(/\.p27$/u);
+    expect(payload.pipeline).toMatch(/\.p28$/u);
     expect(entity.card?.appearanceUnits).toEqual([0, 1, 6, 7].map((s) => ({ s, end: true })));
     expect(entity.card?.sections.find(({ id }) => id === 'lately')?.versions).toEqual([
       { through: { s: 0, end: true }, text: lately, until: { s: 5, end: true } },
@@ -1050,44 +1127,46 @@ describe('Story Guide Plus batch 5', () => {
     expect(ctx.requests).toEqual([]);
   });
 
-  it('refreshes portraits for three live facts, a changed line, or three cumulative fact edits', () => {
+  it('opens from a deed and refreshes after a changed line or three cumulative fact edits', () => {
     const cards = replayCards([]).cards;
     const identity = 'Maren Voss is a harbour pilot in Saltmere and the senior navigator of the guild that oversees the mouth of the river Vey.';
     apply(0, [{ id: 0, line: identity + ' She crossed the bar.', looks: ['grey hair'], nature: ['quiet'] }], cards);
     const card = cards.get(0)!;
+    const deed = { id: 'd1', unit: 1, text: 'Maren taught a new sailor to read soundings.' };
+    const request = (row = maren) =>
+      portraitRequest(row, card, false, undefined, false, () => ({ unit: 7, deeds: [deed], scenes: () => [], others: [] }));
     expect(card.texts.line.text).toBe(identity);
     expect(portraitRequest(maren, card)).toBeUndefined();
     apply(1, [{ id: 0, skills: ['Charts: reads soundings'] }], cards);
-    expect(portraitRequest(maren, card)).toBeDefined();
-    expect(portraitRequest({ ...maren, tier: 'brief' }, card)).toBeUndefined();
+    expect(request()).toBeDefined();
+    expect(request({ ...maren, tier: 'brief' })).toBeUndefined();
     card.texts.intro = { from: 1, text: 'Quiet and able to read soundings.' };
-    expect(portraitRequest(maren, card)).toBeUndefined();
+    expect(request()).toBeUndefined();
     apply(2, [{ id: 0, gone: ['L1'], skills: ['Charts: surveys shoals'] }], cards);
-    expect(portraitRequest(maren, card)?.user).toBe(
+    expect(request()?.user).toBe(
       JSON.stringify({
         name: 'Maren',
         line: identity,
         time: 'main story',
-        looks: [],
-        nature: ['quiet'],
+        nature: [{ id: 'n1', chapter: 1, text: 'quiet' }],
         bonds: [],
-        skills: ['Charts: surveys shoals'],
-        past: [],
+        deeds: [{ id: deed.id, chapter: 2, text: deed.text }],
+        others: [],
       }),
     );
     card.texts.intro = { from: 2, text: 'Quiet and well versed in the shoals.' };
     apply(3, [{ id: 0, nature: ['patient with apprentices'] }], cards);
-    expect(portraitRequest(maren, card)).toBeUndefined();
+    expect(request()).toBeUndefined();
     apply(4, [{ id: 0, nature: ['stubborn'] }], cards);
-    expect(portraitRequest(maren, card)).toBeUndefined();
+    expect(request()).toBeUndefined();
     apply(5, [{ id: 0, nature: ['values loyalty'] }], cards);
-    expect(portraitRequest(maren, card)).toBeDefined();
+    expect(request()).toBeDefined();
     card.texts.intro = { from: 5, text: 'Quiet, patient and stubborn.' };
     apply(6, [{ id: 0, line: 'Maren Voss is a retired harbour pilot.' }], cards, 'present', [maren], new Set([0]));
-    expect(portraitRequest(maren, card)).toBeDefined();
+    expect(request()).toBeDefined();
     card.texts.intro = { from: 6, text: 'Quiet, patient and stubborn.' };
     apply(7, [{ id: 0, lately: 'Waiting for the tide.' }], cards);
-    expect(portraitRequest(maren, card)).toBeUndefined();
+    expect(request()).toBeUndefined();
   });
 
   it('leaves the entry name out of the narration overlap when asked', () => {
@@ -1121,7 +1200,7 @@ describe('Story Guide Plus batch 5', () => {
     expect(dropped).toEqual({ 'portrait-narration': 1, 'names-later-entity': 1, placeholder: 1, similar: 1, 'portrait-sentences': 2 });
   });
 
-  it('writes an earlier-unit portrait from accepted fields alone and logs its tokens', async () => {
+  it('writes an earlier-unit portrait from recorded deeds and logs the check tokens', async () => {
     const { results } = scene([['Maren works.'], ['Maren returns.'], ['Maren learned rigging beside a red door.']], {
       c1p1: [['Maren']],
       c2p1: [['Maren']],
@@ -1134,46 +1213,43 @@ describe('Story Guide Plus batch 5', () => {
       c2: { strand: 'A' },
       c3: { strand: 'new', when: 'before', than: 'A', note: 'Maren in her youth' },
     };
-    const summary = 'She is quiet and silver-haired. She once looked up to Tobin.';
-    const ctx = fakeStepContext({ ...results, strands, profiles: { c1: first } }, (request) =>
-      request.system.startsWith('Write a portrait')
-        ? JSON.stringify({ summary })
-        : JSON.stringify({
-            people: [
-              {
-                id: 0,
-                intro: 'Maren had a long day.',
-                looks: ['red cap'],
-                bonds: ['Tobin: mentor she admires'],
-                skills: ['Rigging: repairs halyards'],
-              },
-            ],
-          }),
-    );
+    const summary = 'She can be trusted with responsibility.';
+    const ctx = fakeStepContext({ ...results, strands, profiles: { c1: first } }, ({ system }) => {
+      if (system === PORTRAIT_SYSTEM) return portraitPoints(summary);
+      if (system === PORTRAIT_CHECK_SYSTEM) return checkedPortrait;
+      return JSON.stringify({
+        people: [
+          {
+            id: 0,
+            intro: 'Maren had a long day.',
+            looks: ['red cap'],
+            bonds: ['Tobin: mentor she admires'],
+            skills: ['Rigging: repairs halyards'],
+          },
+        ],
+      });
+    });
     const complete = ctx.complete.bind(ctx);
     ctx.complete = async (request) => ({ ...(await complete(request)), usage: { input: 200, output: 30 } });
     const logger = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     try {
-      const result = await plusProfilesStep().run(ctx, { id: 'c3' });
+      const result = await runPeopleWithOpenings(plusProfilesStep(), ctx, { id: 'c3' });
       expect(result).toMatchObject({ era: 'earlier', changes: [{ texts: { intro: summary } }], dropped: { era: 1, 'tier-or-field': 1 } });
-      expect(ctx.requests).toHaveLength(2);
+      expect(ctx.requests).toHaveLength(3);
       expect(ctx.requests[1].user).toBe(
         JSON.stringify({
           name: 'Maren',
           line: 'Maren is a harbour pilot.',
           time: 'main story',
-          looks: ['silver hair'],
-          nature: ['quiet'],
+          nature: [{ id: 'n1', chapter: 1, text: 'quiet' }],
           bonds: [],
-          skills: [],
-          past: [{ when: 'Earlier', facts: ['Tobin: mentor she admires', 'Rigging: repairs halyards'] }],
+          deeds: [{ id: 'd1', chapter: 1, text: 'Maren took the helm.' }],
+          others: [],
         }),
       );
-      expect(ctx.requests[1].system).toContain('Never narrate actions');
-      expect(ctx.requests[1].system).toContain('continues the given identity sentence');
-      expect(ctx.requests[1].system).toContain('two to four sentences totalling at most 110 words');
-      expect(ctx.requests[1].user).not.toMatch(/chapter|events|red door|took the helm|At the bar/);
-      expect(logger.mock.calls.some(([message]) => String(message).includes('portraitCalls=1 portraitInputTokens=200 portraitOutputTokens=30'))).toBe(
+      expect(ctx.requests[1].system).toBe(PORTRAIT_SYSTEM);
+      expect(ctx.requests[1].user).not.toMatch(/red door|At the bar/);
+      expect(logger.mock.calls.some(([message]) => String(message).includes('portraitCalls=2 portraitInputTokens=400 portraitOutputTokens=60'))).toBe(
         true,
       );
     } finally {
@@ -1181,8 +1257,8 @@ describe('Story Guide Plus batch 5', () => {
     }
   });
 
-  it('writes one fresh summary for a join from the merged facts', async () => {
-    const { results } = scene([['Shade entered.'], ['Maren appeared.'], ['Shade is Maren.'], ['Maren returned.']], {
+  it('writes a grounded opening after a join and dates its deeds', async () => {
+    const { results, read, sections } = scene([['Shade entered.'], ['Maren appeared.'], ['Shade is Maren.'], ['Maren returned.']], {
       c1p1: [['Shade']],
       c2p1: [['Maren']],
       c3p1: [['Shade'], ['Maren']],
@@ -1197,30 +1273,57 @@ describe('Story Guide Plus batch 5', () => {
     alias.changes[0].texts = { intro: 'Shade is hard to recognize.' };
     const head = apply(1, [{ id: 1, line: 'Maren is a harbour pilot.', nature: ['patient'] }], undefined, 'present', [{ ...maren, id: 1 }]);
     head.changes[0].texts!.intro = 'She has a patient manner.';
-    const summary = 'She has a quiet manner in her threadbare coat. She gives others time to speak.';
-    const ctx = fakeStepContext({ ...results, review: { cast: review }, profiles: { c1: alias, c2: head } }, (_, index) =>
-      index === 0 ? '{"people":[]}' : JSON.stringify({ summary }),
+    const note = 'Shade waits while the sailors give their accounts.';
+    const event = 'Shade convenes a hearing for the sailors.';
+    alias.changes[0].note = note;
+    alias.events.push({ n: 1, unit: 0, text: event, who: [0], quote: null, where: null, era: 'present', weight: 3 });
+    const summary = 'She listens before judging.';
+    const ctx = fakeStepContext(
+      { ...results, review: { cast: review }, profiles: { c1: alias, c2: head } },
+      ({ system }) =>
+        system === PORTRAIT_SYSTEM ? portraitPoints(summary, ['d1', 'd2']) : system === PORTRAIT_CHECK_SYSTEM ? checkedPortrait : '{"people":[]}',
+      { text: { sections, language: 'en' } as StoryGuideSubject['text'] },
     );
     const step = plusProfilesStep();
     const fingerprint = step.fingerprint(ctx, { id: 'c3' });
     const otherAlias = { ...alias, changes: [{ ...alias.changes[0], add: [{ field: 'looks', text: 'green cloak', era: 'present' }] }] };
     const other = fakeStepContext({ ...results, review: { cast: review }, profiles: { c1: otherAlias, c2: head } });
     expect(step.fingerprint(other, { id: 'c3' })).not.toBe(fingerprint);
-    const result = await step.run(ctx, { id: 'c3' });
-    expect(ctx.requests).toHaveLength(2);
+    const result = await runPeopleWithOpenings(step, ctx, { id: 'c3' });
+    expect(ctx.requests).toHaveLength(3);
     expect(ctx.requests[0].user).not.toContain('intro:');
     expect(JSON.parse(ctx.requests[1].user)).toEqual({
       name: 'Maren',
       line: 'Maren is a harbour pilot.',
       time: 'main story',
-      looks: ['threadbare coat'],
-      nature: ['patient'],
+      nature: [{ id: 'n1', chapter: 2, text: 'patient' }],
       bonds: [],
-      skills: [],
-      past: [],
+      deeds: [
+        { id: 'd1', chapter: 1, text: note },
+        { id: 'd2', chapter: 1, text: event },
+      ],
+      others: [],
       scenes: ['Shade is Maren.'],
     });
-    expect(result.changes).toMatchObject([{ id: 1, texts: { intro: summary } }]);
+    expect(result.changes).toMatchObject([{ id: 1, texts: { intro: summary }, points: [{ text: summary }] }]);
+    result.changes[0].points![0].evidence.push({ unit: 3, text: 'A future reveal.' });
+    const build = fakeStepContext({ ...results, review: { cast: review }, profiles: { c1: alias, c2: head, c3: result } }, undefined, ctx.subject);
+    const payload = (await createPlusStoryGuidePipeline({ read }).assemble({ ...build, coverage: 1, format: 1 })) as PlusStoryGuidePayload;
+    const entry = payload.entities.find(({ name }) => name === 'Maren')!;
+    const versions = entry.card?.sections.find(({ id }) => id === 'intro')?.versions;
+    const latest = versions?.at(-1);
+    expect(latest).toBeDefined();
+    expect(latest?.points).toEqual([
+      {
+        text: summary,
+        evidence: [
+          { through: { s: 0, end: true }, text: note },
+          { through: { s: 0, end: true }, text: event },
+        ],
+      },
+    ]);
+    expect(latest?.text).toBe(latest?.points?.map(({ text }) => text).join(' '));
+    expect(latest?.points?.every(({ evidence }) => evidence.every(({ through }) => compareAnchors(through, latest.through) <= 0))).toBe(true);
   });
 
   it('shows the newest three eligible events in the last four appearance units and avoids repeating major events in Key events', () => {
@@ -1425,30 +1528,33 @@ it('asks for main-story facts in the people call and versions death prose at the
     const ctx = fakeStepContext(
       { ...results, profiles, strands },
       (request) => {
-        if (!request.system.startsWith('Write a portrait')) return JSON.stringify({ people: [{ id: 0, ...person }] });
+        if (request.system === PORTRAIT_CHECK_SYSTEM) return checkedPortrait;
+        if (request.system !== PORTRAIT_SYSTEM) return JSON.stringify({ people: [{ id: 0, ...person }] });
         const { time } = JSON.parse(request.user) as { time: string };
-        return JSON.stringify({
-          summary: time === 'deceased' ? 'She valued fairness. Her crew trusted her.' : 'She values fairness. Her crew trusts her.',
-        });
+        return portraitPoints(time === 'deceased' ? 'She valued fairness.' : 'She values fairness.');
       },
       { text: { sections, language: 'en' } as StoryGuideSubject['text'] },
     );
-    profiles[id] = (await step.run(ctx, { id })) as CardUnitResult;
+    profiles[id] = await runPeopleWithOpenings(step, ctx, { id });
     return ctx;
   };
   await run('c1', { line: 'Maren is the river pilot.', looks: ['grey hair'] });
-  const alive = await run('c2', { nature: ['values fairness'], skills: ['Signals: guides skiffs by lantern'] });
+  const alive = await run('c2', {
+    note: 'Maren gives equal pay to each crew member.',
+    nature: ['values fairness'],
+    skills: ['Signals: guides skiffs by lantern'],
+  });
   expect(alive.requests[0].user).toContain('needs main-story nature and bonds');
   expect(alive.requests[0].system).toContain('check the resulting card before answering');
   expect(alive.requests[0].user).not.toContain('deceased');
-  expect(JSON.parse(alive.requests[1].user)).toMatchObject({ time: 'main story', nature: ['values fairness'] });
+  expect(JSON.parse(alive.requests[1].user)).toMatchObject({ time: 'main story', deeds: [{ text: 'Maren gives equal pay to each crew member.' }] });
   const death = await run('c3', {
     died: true,
     line: 'Maren was the river pilot.',
     lately: 'Dead after rescuing a pilot.',
     restate: [{ tag: 'N1', text: 'valued fairness' }],
   });
-  expect(JSON.parse(death.requests[1].user)).toMatchObject({ time: 'deceased', nature: ['valued fairness'] });
+  expect(JSON.parse(death.requests[1].user)).toMatchObject({ time: 'deceased', deeds: [{ text: 'Maren gives equal pay to each crew member.' }] });
   const later = await run('c4', {});
   expect(later.requests[0].user).toContain('| deceased');
   const payload = await createPlusStoryGuidePipeline({ read }).assemble({ ...later, coverage: 1, format: 1 });

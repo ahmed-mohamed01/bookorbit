@@ -138,7 +138,13 @@ function visibleEntities(guide: ForkStoryGuidePayload, visible: Visible) {
   return { byKey, resolved, cards }
 }
 
-function cutCards(guide: ForkStoryGuidePayload, cards: Map<CutEntity, ProfileCardSource>, entities: EntityView[], visible: Visible) {
+function cutCards(
+  guide: ForkStoryGuidePayload,
+  cards: Map<CutEntity, ProfileCardSource>,
+  entities: EntityView[],
+  visible: Visible,
+  chapterTitle: (s: number) => string,
+) {
   if (!cards.size) return
   const byName = new Map<string, string>()
   for (const entity of entities) {
@@ -152,7 +158,7 @@ function cutCards(guide: ForkStoryGuidePayload, cards: Map<CutEntity, ProfileCar
       const key = byName.get(name.toLocaleLowerCase())
       return key && key !== entity.key ? key : null
     }
-    entity.card = profileCard(source, guide.events ?? [], visible, linkOf, guide.series?.position) ?? undefined
+    entity.card = profileCard(source, guide.events ?? [], visible, linkOf, guide.series?.position, chapterTitle) ?? undefined
   }
 }
 
@@ -445,7 +451,7 @@ export function buildStoryGuideView(guide: ForkStoryGuidePayload, cut: ForkStory
   const entriesByEntity = visibleEntries(guide.chronicle, resolved, visible)
   markLastSeen(guide, cut, entriesByEntity, visible)
   const entities = rankEntities(entriesByEntity, [...byKey.values()], (key) => tiesByKey.get(key)?.length ?? 0)
-  cutCards(guide, cards, entities, visible)
+  cutCards(guide, cards, entities, visible, chapterTitle)
   const groups = { people: [], places: [], terms: [] } as Record<EntityGroup, EntityView[]>
   for (const entity of entities) groups[entityGroup(entity.kind)].push(entity)
 

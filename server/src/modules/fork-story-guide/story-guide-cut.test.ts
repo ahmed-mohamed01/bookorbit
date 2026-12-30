@@ -52,6 +52,37 @@ const guide: ForkStoryGuidePayload = {
 describe('buildStoryGuideCut', () => {
   const before = 'Ana other repeated line profile joined alias door opened linked until through event early';
   const text = `${before} later repeated`;
+  it('places current-book evidence quotes only once the reader has passed them', () => {
+    const withPoints = structuredClone(guide);
+    withPoints.entities[0].card = {
+      v: 1,
+      tier: 'full',
+      sections: [
+        {
+          id: 'intro',
+          label: '',
+          type: 'text',
+          versions: [
+            {
+              through: { s: 1, end: true },
+              text: 'She shares what she has.',
+              points: [
+                {
+                  text: 'She shares what she has.',
+                  evidence: [{ through: anchor('split the last loaf'), text: 'Ana shared her bread with the other deckhands.' }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const text = 'At the table they split the last loaf and passed it around.';
+    const placed = (offset: number) => buildStoryGuideCut(withPoints, { chapterIndex: 1, offset, text })?.placedQuotes;
+    expect(placed(text.indexOf('last loaf'))).not.toContain('split the last loaf');
+    expect(placed(text.length)).toContain('split the last loaf');
+  });
+
   it('returns distinct original quotes only when their last collapsed occurrence ends at or before the cut', () => {
     const result = buildStoryGuideCut(guide, { chapterIndex: 1, offset: before.length, text });
     expect(result).toEqual({

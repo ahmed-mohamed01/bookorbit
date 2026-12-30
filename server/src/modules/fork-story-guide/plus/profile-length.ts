@@ -10,20 +10,48 @@ import {
   readProfilesAnswer,
   type ProfilesRow,
 } from '../../story-guides/pipeline/profiles-step';
+import { ENGLISH_STORY_LEXICON } from '../../story-guides/pipeline/story-lexicon';
 import type { StoryLinesThrough, StoryProfileDropReason, StoryProfilesResult } from '../../story-guides/pipeline/story-guide.types';
 
 import { NONFICTION_PEOPLE } from './nonfiction-prompts';
 
 const sentenceSegmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' });
 
-export function trimProfile(profile: string, maxWords = PROFILE_MAX_WORDS): string | null {
+/** An abbreviation such as U.S. or an initial, which the segmenter takes for the end of a sentence. */
+const INITIALS_END = /(?<![\p{L}\p{N}])(?:\p{Lu}\.)+\s*$/u;
+const SENTENCE_PRONOUN = /^(?:He|She|It|They|His|Her|Its|Their)(?![\p{L}\p{N}])/u;
+
+export function* sentencesWithHonorifics(text: string, honorifics: ReadonlySet<string>): Generator<string, void> {
+  let sentence = '';
+  for (const { segment } of sentenceSegmenter.segment(text)) {
+    // "World War I. She leads" ends a sentence where "J. Smith" does not.
+    if (INITIALS_END.test(sentence) && SENTENCE_PRONOUN.test(segment)) {
+      yield sentence;
+      sentence = '';
+    }
+    sentence += segment;
+    const last = /(\p{L}+)\.\s*$/u.exec(segment)?.[1];
+    if ((last && honorifics.has(last.toLowerCase())) || INITIALS_END.test(segment)) continue;
+    yield sentence;
+    sentence = '';
+  }
+  if (sentence) yield sentence;
+}
+
+export function firstSentence(text: string, honorifics = ENGLISH_STORY_LEXICON.honorifics): string {
+  return sentencesWithHonorifics(text, honorifics).next().value ?? '';
+}
+
+export function trimProfile(profile: string, maxWords = PROFILE_MAX_WORDS, honorifics = ENGLISH_STORY_LEXICON.honorifics): string | null {
   if (splitWords(profile).length <= maxWords) return profile;
   let words = 0;
   let end = 0;
-  for (const { segment, index } of sentenceSegmenter.segment(profile)) {
-    words += splitWords(segment).length;
+  let start = 0;
+  for (const sentence of sentencesWithHonorifics(profile, honorifics)) {
+    words += splitWords(sentence).length;
     if (words > maxWords) break;
-    if (/[.!?。！？][\p{Pe}\p{Pf}"']*$/u.test(segment.trimEnd())) end = index + segment.trimEnd().length;
+    if (/[.!?。！？][\p{Pe}\p{Pf}"']*$/u.test(sentence.trimEnd())) end = start + sentence.trimEnd().length;
+    start += sentence.length;
   }
   return end > 0 ? profile.slice(0, end) : null;
 }

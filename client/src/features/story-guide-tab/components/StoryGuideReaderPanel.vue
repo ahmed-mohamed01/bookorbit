@@ -4,6 +4,7 @@ import { ArrowLeft, Loader2, X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import type { RouteLocationRaw } from 'vue-router'
 import { useModal } from '@/composables/useModal'
+import { provideStoryGuideInfoBoxes } from '../composables/useStoryGuideInfoBoxes'
 import { provideStoryGuidePeek, provideStoryGuidePlaceOpener } from '../composables/useStoryGuidePeek'
 import { usePagedEntities } from '../composables/usePagedEntities'
 import { ENTITY_GROUPS } from '../lib/story-guide-search'
@@ -51,7 +52,7 @@ watch(
   },
 )
 
-useModal({ container: drawer, initialFocus: search, onClose: close })
+useModal({ container: drawer, initialFocus: search, onClose: close, disabled: provideStoryGuideInfoBoxes() })
 
 provideStoryGuidePeek(() => ({ bookId: props.bookId, fileId: props.guideFileId, position: props.position }))
 provideStoryGuidePlaceOpener(openPlace)

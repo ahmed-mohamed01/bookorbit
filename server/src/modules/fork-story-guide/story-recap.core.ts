@@ -48,6 +48,7 @@ function* guideAnchors(guide: ForkStoryGuidePayload): Generator<StoryGuideAnchor
         for (const version of section.versions ?? []) {
           yield version.through;
           if (version.until) yield version.until;
+          for (const point of version.points ?? []) for (const evidence of point.evidence) yield evidence.through;
         }
         for (const fact of section.facts ?? []) {
           yield fact.from;

@@ -281,7 +281,7 @@ export interface CardStepContext extends AiStepContext<StoryGuideSubject> {
 
 export async function runCardUnit(
   ctx: CardStepContext,
-  step: 'profiles' | 'cards',
+  step: 'profiles' | 'openings' | 'cards',
   unit: string,
   requests: number,
   focus: readonly string[],
@@ -304,9 +304,9 @@ export async function runCardUnit(
   let portraitCalls = 0;
   let portraitInputTokens = 0;
   let portraitOutputTokens = 0;
-  const side = step === 'profiles' ? 'portrait' : 'describe';
+  const side = step === 'openings' ? 'portrait' : 'describe';
   const portraitUsage = () =>
-    portraitCalls || step === 'profiles'
+    portraitCalls || step === 'openings'
       ? ` ${side}Calls=${portraitCalls} ${side}InputTokens=${portraitInputTokens} ${side}OutputTokens=${portraitOutputTokens}`
       : '';
   logger.log(

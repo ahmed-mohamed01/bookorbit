@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import StoryGuideFactInfo from './StoryGuideFactInfo.vue'
 import StoryGuideHereMark from './StoryGuideHereMark.vue'
 import StoryGuideMentionText from './StoryGuideMentionText.vue'
+import StoryGuideOpening from './StoryGuideOpening.vue'
 import { provideMentionLinks } from '../composables/useMentionLinks'
 import StoryGuideProfileCard from './StoryGuideProfileCard.vue'
 import { entityKindColor, entityKindIcon } from '../lib/entity-kind-icon'
@@ -36,12 +37,6 @@ const profileCard = computed(() => props.entity.card)
 const description = computed<ProfileCard['intro'] | undefined>(() => {
   const card = profileCard.value
   return card?.hasIntro ? card.intro : (card?.intro ?? props.entity.profiles[0])
-})
-/** The lead line and the description read as one paragraph, so a name the lead links stays plain after it. */
-const leadLinks = computed(() => {
-  const lead = description.value?.lead
-  if (!lead) return []
-  return props.view.mentions(lead.text, props.entity.key).flatMap(({ key }) => (key ? [key] : []))
 })
 const hasProfile = computed(() => {
   const card = profileCard.value
@@ -183,14 +178,7 @@ async function toggleSearch() {
           t('book.detail.storyGuideTab.asOf', { chapter: view.chapterTitle(description.s) })
         }}</span>
       </div>
-      <p class="mt-1.5 text-[14px]/[1.55]" :class="{ 'text-muted-foreground': !description }">
-        <template v-if="description?.lead">
-          <StoryGuideMentionText :text="description.lead.text" /><StoryGuideFactInfo :info="description.lead.info" />{{ ' ' }}
-        </template>
-        <StoryGuideMentionText v-if="description" :text="description.text" :linked="leadLinks" />
-        <template v-else>{{ t('book.detail.storyGuideTab.noProfile') }}</template>
-        <StoryGuideFactInfo v-if="description?.info" :info="description.info" />
-      </p>
+      <StoryGuideOpening :description="description" class="mt-1.5 text-[14px]/[1.55]" :class="{ 'text-muted-foreground': !description }" />
       <p v-if="profileCard?.role" class="mt-1.5 text-xs text-muted-foreground" data-testid="story-guide-role">
         <StoryGuideMentionText :text="profileCard.role" /><StoryGuideFactInfo v-if="profileCard.roleInfo" :info="profileCard.roleInfo" />
       </p>

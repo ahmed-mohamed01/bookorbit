@@ -3,12 +3,17 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { entityKindColor, entityKindIcon } from '../lib/entity-kind-icon'
 import { foldNames } from '../lib/entity-names'
+import { openingText } from '../lib/story-guide-card'
 import type { EntityView } from '../lib/story-guide-view'
 import StoryGuideHighlight from './StoryGuideHighlight.vue'
 
 const props = defineProps<{ entity: EntityView; since: string; query?: string }>()
 const emit = defineEmits<{ open: [key: string] }>()
 const { t } = useI18n()
+const description = computed(() => {
+  const intro = props.entity.card?.intro
+  return intro?.points ? openingText(intro) : props.entity.profiles[0]?.text
+})
 /** A search shows every name, so a match is never folded away. */
 const names = computed(() =>
   foldNames(
@@ -50,8 +55,8 @@ function open() {
         >{{ ' ' + t('book.detail.storyGuideTab.moreNames', { count: names.hidden }) }}</template
       ></span
     >
-    <span class="line-clamp-3 text-sm break-words" :class="{ 'text-muted-foreground': !entity.profiles.length }">
-      {{ entity.profiles[0]?.text ?? t('book.detail.storyGuideTab.noProfile') }}
+    <span class="line-clamp-3 text-sm break-words" :class="{ 'text-muted-foreground': description === undefined }">
+      {{ description ?? t('book.detail.storyGuideTab.noProfile') }}
     </span>
     <span class="mt-auto pt-1 text-xs tabular-nums text-muted-foreground">{{ t('book.detail.storyGuideTab.since', { chapter: since }) }}</span>
   </button>

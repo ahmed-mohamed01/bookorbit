@@ -31,7 +31,8 @@ import { passageCounts, type PlusStoryGuidePayload } from './passage-count';
 import { guisesStep } from './guises';
 import { plusMergeStep } from './plus-merge';
 import { strandTimeline, strandsStep } from './strands';
-import { plusProfilesStep } from './plus-profiles';
+import { peopleCardStep } from './card/people-step';
+import { plusOpeningsStep, plusProfilesStep } from './plus-profiles';
 import { narratorAnchors, type PlusNarratorReview } from './narrator-ledger';
 import { oftenTogether } from './often-together';
 import { storyLexicon } from '../../story-guides/pipeline/story-lexicon';
@@ -54,16 +55,20 @@ const PLUS_VERSION_PREFIX = /^(x\d+)\.?(te\d+)\.?(na\d+)(?:\.?(gu\d+))?\.?(me\d+
 const PLUS_VERSION_CARD_STEPS = /(\.st\d+)\.?(re\d+)\.?(li\d+)\.?(pr\d+)\.?(su\d+)\./;
 // Keep new slots at the end so earlier packed names still expand.
 const PACKED_STEPS = ['te', 'na', 'gu', 'me', 're', 'po', 'id', 'st', 'li', 'pr', 'su', 'nf', 'ke'] as const;
-const SERIES_PACKED_STEPS = [...PACKED_STEPS, 'se', 'cl'] as const;
+const SERIES_PACKED_STEPS = [...PACKED_STEPS, 'se', 'cl', 'op'] as const;
 const SERIES_VERSION_DIGITS = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const LEGACY_CARD_STEPS = /\.(re\d+)\.?(li\d+)\.?(pr\d+)\.?(su\d+)\./;
 
 export function expandPlusVersionPrefix(name: string): string {
-  const compact = /^(x\d+)\.w([a-zA-Z0-9]{15})(\.ca\d+)?(\.p\d+)$/.exec(name);
+  const compact = /^(x\d+)\.w([a-zA-Z0-9]{15,16})(\.ca\d+)?(\.p\d+)$/.exec(name);
   if (compact) {
     const [, extraction, versions, cards = '', assembly] = compact;
     return (
-      [extraction, ...SERIES_PACKED_STEPS.map((key, index) => key + SERIES_VERSION_DIGITS.indexOf(versions[index]))].join('.') + cards + assembly
+      [extraction, ...SERIES_PACKED_STEPS.slice(0, versions.length).map((key, index) => key + SERIES_VERSION_DIGITS.indexOf(versions[index]))].join(
+        '.',
+      ) +
+      cards +
+      assembly
     );
   }
   const packed = /^(x\d+)\.v([a-z0-9]{22}(?:[a-z0-9]{2}){0,2})(\.ca\d+)?(\.p\d+)$/.exec(name);
@@ -168,13 +173,14 @@ export function createPlusStoryGuidePipeline(
   const fullBuild = throughSection === undefined && benchFocus.length === 0;
   const seriesStep = seriesIdentityStep(narrated);
   const strands = strandTimeline();
+  const people = peopleCardStep(benchFocus, benchDumpDir);
   const replacements = [
     plusTextStep(upstream.steps[0], readSavedMode),
     passageReadStep(),
     plusMergeStep(),
     plusReviewStep(),
     plusLinesStep(),
-    plusProfilesStep(benchFocus, benchDumpDir),
+    plusProfilesStep(benchFocus, benchDumpDir, people),
     plusSummariesStep(),
   ];
   const steps = upstream.steps
@@ -201,6 +207,7 @@ export function createPlusStoryGuidePipeline(
   if (cards) {
     steps.push({ ...withNarration(withSeries(useRetained(nonCharacterCardsStep(benchFocus, benchDumpDir)))), alongside: true });
   }
+  steps.push(withNarration(withSeries(useRetained(plusOpeningsStep(people)))));
   const closing = seriesClosingStep(snapshot, cards);
   steps.push(withNarration(withSeries({ ...closing, units: (ctx) => (fullBuild ? closing.units(ctx) : []) })));
   if (throughSection !== undefined) {
@@ -214,7 +221,7 @@ export function createPlusStoryGuidePipeline(
       },
     };
   }
-  const assembleVersion = upstream.assembleVersion + 25;
+  const assembleVersion = upstream.assembleVersion + 26;
   const extraction = storyGuidePipelineName([], assembleVersion).split('.')[0];
   const versionedSteps = steps.map(withPlusModelRequests);
   const versions = new Map(versionedSteps.map(({ id, version }) => [id.slice(0, 2), version]));
@@ -266,7 +273,7 @@ export function createPlusStoryGuidePipeline(
             text,
             merge,
             review,
-            [...ctx.results('profiles').values(), ...world.values()] as CardUnitResult[],
+            [...ctx.results('profiles').values(), ...ctx.results('openings').values(), ...world.values()] as CardUnitResult[],
             cards,
             ctx.subject.text.language,
             strands(ctx),

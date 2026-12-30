@@ -1,4 +1,5 @@
 import type { StoryGuidePayloadV1 } from '@bookorbit/types';
+import { firstSentence, trimProfile } from './profile-length';
 import { createStoryGuidePipeline } from '../../story-guides/pipeline/create-pipeline';
 import { mergeNames } from '../../story-guides/pipeline/merge-step';
 import { applyReview, reviewGroups } from '../../story-guides/pipeline/review-step';
@@ -16,6 +17,18 @@ import { snapshotStoryTextSource } from './snapshot-source';
 
 const namesOf = (merge: ReturnType<typeof mergeNames>, name: string) =>
   merge.entities.find((entity) => entity.name === name)?.names.map(({ text }) => text);
+
+describe('trimProfile', () => {
+  it('does not end a trimmed text at a title or initials', () => {
+    const line = 'Dr. Robert Redell is an engineer serving a life sentence.';
+    expect(trimProfile(`${line} He designs panels.`, 10)).toBe(line);
+    expect(trimProfile(line, 5)).toBeNull();
+    expect(trimProfile('Steve is a friendly U.S. Army soldier. He guards the lab door.', 8)).toBe('Steve is a friendly U.S. Army soldier.');
+    expect(firstSentence('J. R. Vale met Dr. Orveth. They argued.').trim()).toBe('J. R. Vale met Dr. Orveth.');
+    expect(firstSentence('Maren is a veteran of World War I. She leads the crew.').trim()).toBe('Maren is a veteran of World War I.');
+    expect(firstSentence('Steve left the U.S. He never returned.').trim()).toBe('Steve left the U.S.');
+  });
+});
 
 describe('Plus merge and review', () => {
   it('A1 dates a contained name independently from a later member', () => {

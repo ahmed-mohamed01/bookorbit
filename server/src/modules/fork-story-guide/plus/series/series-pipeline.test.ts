@@ -1,3 +1,4 @@
+import type { ForkStoryGuidePayload } from '@bookorbit/types';
 import { gunzipSync } from 'node:zlib';
 import { hashOf, upstreamDigest } from '../../../ai-jobs/ai-fingerprint';
 import { fakeStepContext, syntheticNames, syntheticText } from '../../../story-guides/pipeline/step-context.testing';
@@ -7,6 +8,7 @@ import { createPlusStoryGuidePipeline } from '../create-plus-pipeline';
 import { mergePlusNames } from '../plus-merge';
 import { applyPlusReview } from '../plus-review';
 import { rebaseCards, type CardUnitResult } from '../card/card-state';
+import { PORTRAIT_CHECK_SYSTEM, PORTRAIT_SYSTEM } from '../card/portrait';
 import type { SeriesIdentity } from './series-identity';
 import { seedReplay } from './series-replay';
 import type { ClosingState, MainVolume } from './series-state';
@@ -57,8 +59,8 @@ function fixture(
     data,
     custom?.reply ??
       ((request) =>
-        request.system.startsWith('Write a portrait')
-          ? '{"summary":""}'
+        request.system.startsWith(PORTRAIT_SYSTEM)
+          ? '{"defining":null,"points":[]}'
           : '{"people":[{"id":0,"reinforces":["N1"],"skills":["Weaving: master"],"looks":[{"text":"Red blister on right thumb","because":"P1"}]}],"events":[{"text":"Tavi finally untangled the rigging.","who":[0],"weight":3,"follows":"P1"}]}'),
     { key, volume, seed, text: { language: 'en', sections } as StoryGuideSubject['text'] },
   );
@@ -246,7 +248,7 @@ it('parses identity in book 1 and carries it through closing and seeded replay w
 it('keeps a carried identity fact when book 2 rewrites the line', async () => {
   const line = 'Tavi Mora is the captain of the island fleet.';
   const book = await carriedPerson(({ system }) =>
-    system.startsWith('Write a portrait') ? '{"summary":""}' : JSON.stringify({ people: [{ id: 0, line }] }),
+    system.startsWith(PORTRAIT_SYSTEM) ? '{"defining":null,"points":[]}' : JSON.stringify({ people: [{ id: 0, line }] }),
   );
   book.data.profiles.c1 = await book.step('profiles').run(book.ctx, { id: 'c1' });
   expect.soft(book.ctx.requests[0].user).toContain('identity: I1 Reincarnated from a human navigator [carried]');
@@ -259,17 +261,48 @@ it('keeps a carried identity fact when book 2 rewrites the line', async () => {
 });
 
 it('does not force a portrait rewrite for a carried card with no new facts', async () => {
-  const book = await carriedPerson(({ system }) => (system.startsWith('Write a portrait') ? '{"summary":""}' : '{"people":[]}'));
+  const book = await carriedPerson(({ system }) => (system.startsWith(PORTRAIT_SYSTEM) ? '{"defining":null,"points":[]}' : '{"people":[]}'));
   const result = (await book.step('profiles').run(book.ctx, { id: 'c1' })) as CardUnitResult;
-  expect.soft(book.ctx.requests.filter(({ system }) => system.startsWith('Write a portrait'))).toHaveLength(0);
+  expect.soft(book.ctx.requests.filter(({ system }) => system.startsWith(PORTRAIT_SYSTEM))).toHaveLength(0);
   expect(result.changes[0].clear ?? []).not.toContain('intro');
 });
 
-it('starts a carried portrait refresh from the earlier book’s intro', async () => {
-  const book = await carriedPerson();
-  await book.step('profiles').run(book.ctx, { id: 'c1' });
-  const portrait = book.ctx.requests.find(({ system }) => system.startsWith('Write a portrait'));
-  expect(JSON.parse(portrait!.user)).toMatchObject({ line: book.prior.line, previousIntro: book.prior.intro });
+it('uses carried identity deeds in a refreshed portrait and keeps closing prose plain', async () => {
+  const deed = 'Reincarnated from a human navigator';
+  const point = 'She was once a human navigator.';
+  const habit = 'Loose ends bother her.';
+  const book = await carriedPerson(({ system, user }) => {
+    if (system.startsWith(PORTRAIT_SYSTEM)) {
+      const { deeds } = JSON.parse(user) as { deeds: { id: string; text: string }[] };
+      const evidence = deeds.filter(({ text }) => text.includes('sails')).map(({ id }) => id);
+      return JSON.stringify({ defining: { text: point, evidence: ['d1'] }, points: [{ text: habit, evidence }] });
+    }
+    if (system === PORTRAIT_CHECK_SYSTEM) return '{"unsupported":[]}';
+    return '{"people":[{"id":0,"note":"Tavi checks the sails.","skills":["Weaving: master"],"looks":[{"text":"Red blister on right thumb","because":null}]}]}';
+  });
+  book.data.profiles.c1 = await book.step('profiles').run(book.ctx, { id: 'c1' });
+  book.data.openings = { c1: await book.step('openings').run(book.ctx, { id: 'c1' }) };
+  const portrait = book.ctx.requests.find(({ system }) => system.startsWith(PORTRAIT_SYSTEM));
+  expect(JSON.parse(portrait!.user)).toMatchObject({
+    line: book.prior.line,
+    deeds: expect.arrayContaining([{ id: 'd1', earlierBook: true, text: deed, kind: 'identity', past: true }]),
+  });
+  const payload = (await book.assemble()) as ForkStoryGuidePayload;
+  const versions = payload.entities[0].card?.sections.find(({ id }) => id === 'intro')?.versions ?? [];
+  expect(versions[0]).toMatchObject({ text: book.prior.intro, origin: { book: 1 } });
+  expect(versions[0]).not.toHaveProperty('points');
+  expect(versions[1]).toMatchObject({
+    through: { s: 0, end: true },
+    text: `${point} ${habit}`,
+    points: [
+      { text: point, evidence: [{ through: { s: 0, end: true }, text: deed, origin: { book: 1, chapter: 'Part 1' } }] },
+      { text: habit, evidence: [{ text: 'Tavi checks the sails.' }] },
+    ],
+  });
+  const closing = await closingSeed(book);
+  expect(closing.cards['tavi-mora'].texts.intro.text).toBe(`${point} ${habit}`);
+  expect(closing.cards['tavi-mora'].texts.intro).not.toHaveProperty('points');
+  expect(closing.cards['tavi-mora']).not.toHaveProperty('notes');
 });
 
 it('shows a carried world card’s line and intro without scheduling an opening check', async () => {
@@ -299,8 +332,8 @@ it('adds identity even to standalone builds and preserves equivalence with unsee
     const legacy = opening();
     const { texts, add } = legacy.changes[0];
     const reply: Parameters<typeof fakeStepContext>[1] = ({ system }) =>
-      system.startsWith('Write a portrait')
-        ? JSON.stringify({ summary: texts!.intro })
+      system.startsWith(PORTRAIT_SYSTEM)
+        ? '{"defining":null,"points":[]}'
         : JSON.stringify({
             people: [
               {
@@ -387,8 +420,8 @@ it.each([
 ] as const)('stores an identity cause from a shown %s event in the change, payload and closing state', async (_case, because, book, text) => {
   const fact = 'Became a licensed rigger';
   const second = await carriedPerson(({ system, user }) =>
-    system.startsWith('Write a portrait')
-      ? '{"summary":""}'
+    system.startsWith(PORTRAIT_SYSTEM)
+      ? '{"defining":null,"points":[]}'
       : because === 1 && user.includes('Recorded events:\nnone')
         ? JSON.stringify({ people: [], events: [{ text, who: [0], weight: 3, follows: null }] })
         : JSON.stringify({
@@ -421,8 +454,8 @@ it('resolves answer positions to recorded numbers and carries the event text thr
   const text = 'Tavi loses her left hand in a storm.';
   const fact = 'Missing left hand';
   const second = await carriedPerson(({ system, user }) =>
-    system.startsWith('Write a portrait')
-      ? '{"summary":""}'
+    system.startsWith(PORTRAIT_SYSTEM)
+      ? '{"defining":null,"points":[]}'
       : user.includes('Recorded events:\nnone')
         ? JSON.stringify({ people: [], events: [{ text: 'Tavi signs on with a new crew.', who: [0], weight: 2, follows: null }] })
         : JSON.stringify({
@@ -462,8 +495,8 @@ it.each([
   const text = 'A fire leaves a burn on Tavi’s cheek.';
   const second = await carriedPerson(
     ({ system }) =>
-      system.startsWith('Write a portrait')
-        ? '{"summary":""}'
+      system.startsWith(PORTRAIT_SYSTEM)
+        ? '{"defining":null,"points":[]}'
         : JSON.stringify({
             people: [{ id: 0, looks: [{ text: 'Burn on cheek', because: 'new 2' }], nature: [{ text: 'Fears darkness', because: 'new 1' }] }],
             events: [
@@ -627,7 +660,7 @@ it('carries a death as dated history without marking the new row deceased', asyn
   start.changes[0].died = true;
   first.data.profiles.c1 = start;
   const second = fixture('second', volume(2, 'first'), await closingSeed(first), {
-    reply: ({ system }) => (system.startsWith('Write a portrait') ? '{"summary":""}' : '{"people":[{"id":0,"died":true}]}'),
+    reply: ({ system }) => (system.startsWith(PORTRAIT_SYSTEM) ? '{"defining":null,"points":[]}' : '{"people":[{"id":0,"died":true}]}'),
   });
   second.data.series = { book: await second.step('series').run(second.ctx, { id: 'book' }) };
   const result = (await second.step('profiles').run(second.ctx, { id: 'c1' })) as CardUnitResult;
@@ -646,7 +679,7 @@ it('carries a death as dated history without marking the new row deceased', asyn
 it('holds the carried line at the first appearance and allows a lasting rewrite from the next present unit', async () => {
   const line = 'Tavi Mora commands the island fleet.';
   const book = await carriedPerson(({ system }) =>
-    system.startsWith('Write a portrait') ? '{"summary":""}' : JSON.stringify({ people: [{ id: 0, line }] }),
+    system.startsWith(PORTRAIT_SYSTEM) ? '{"defining":null,"points":[]}' : JSON.stringify({ people: [{ id: 0, line }] }),
   );
   const step = book.step('profiles');
   for (const id of ['c1', 'c2', 'c3', 'c4']) {
@@ -684,27 +717,35 @@ it('keeps world fingerprints stable when only people results change', () => {
   expect(fingerprint()).toEqual(before);
 });
 
-it('backs off a rejected carried portrait with unchanged inputs and accepts a concise refresh after a fact changes', async () => {
-  const summary = 'She weighs every decision carefully. She trusts her own judgment at sea.';
+it('backs off a rejected carried portrait and checks a new point when a deed changes', async () => {
+  const summary = 'She makes time for beginners.';
+  const note = 'Tavi teaches inexperienced sailors to rig the boat.';
   let attempts = 0;
   let peopleCalls = 0;
   const book = await carriedPerson(({ system, user }) => {
-    if (system.startsWith('Write a portrait')) {
+    if (system === PORTRAIT_CHECK_SYSTEM) return '{"unsupported":[]}';
+    if (system.startsWith(PORTRAIT_SYSTEM)) {
       attempts++;
-      expect.soft(system).toContain('Rewrite within 110 words');
-      return JSON.stringify({ summary: JSON.parse(user).nature.includes('Patient with apprentices') ? summary : 'One sentence only.' });
+      const deed = JSON.parse(user).deeds.find(({ text }: { text: string }) => text === note);
+      return JSON.stringify({ defining: null, points: [{ text: summary, evidence: [deed?.id ?? 'd99'] }] });
     }
     peopleCalls++;
     if (peopleCalls === 2) return '{"people":[]}';
-    if (peopleCalls === 3) return '{"people":[{"id":0,"nature":[{"text":"Patient with apprentices","because":null}]}]}';
-    return JSON.stringify({ people: [{ id: 0, skills: ['Weaving: master'], looks: [{ text: 'Red blister on right thumb', because: null }] }] });
+    if (peopleCalls === 3) return JSON.stringify({ people: [{ id: 0, note, nature: [{ text: 'Patient with apprentices', because: null }] }] });
+    return JSON.stringify({
+      people: [
+        { id: 0, note: 'Tavi raises the sails.', skills: ['Weaving: master'], looks: [{ text: 'Red blister on right thumb', because: null }] },
+      ],
+    });
   });
   const profiles = book.step('profiles');
-  book.data.profiles.c1 = await profiles.run(book.ctx, { id: 'c1' });
-  expect.soft((book.data.profiles.c1 as CardUnitResult).dropped).toMatchObject({ 'portrait-sentences': 1 });
-  book.data.profiles.c2 = await profiles.run(book.ctx, { id: 'c2' });
-  expect.soft(attempts).toBe(1);
-  const third = (await profiles.run(book.ctx, { id: 'c3' })) as CardUnitResult;
+  const openings = book.step('openings');
+  for (const id of ['c1', 'c2', 'c3']) book.data.profiles[id] = await profiles.run(book.ctx, { id });
+  expect.soft(openings.units(book.ctx).map(({ id }) => id)).toEqual(['c1', 'c3']);
+  expect.soft(attempts).toBe(0);
+  const first = (await openings.run(book.ctx, { id: 'c1' })) as CardUnitResult;
+  expect.soft(first.dropped).toMatchObject({ 'point-no-evidence': 1 });
+  const third = (await openings.run(book.ctx, { id: 'c3' })) as CardUnitResult;
   expect.soft(attempts).toBe(2);
   expect(third.changes[0].texts?.intro).toBe(summary);
 });

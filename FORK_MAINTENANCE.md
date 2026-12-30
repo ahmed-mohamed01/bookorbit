@@ -1843,9 +1843,9 @@ choices hook above.
 
 ### Story Guide Plus chapter-grounded portraits
 
-| Upstream file | Hook                                                                                                                                                                                                   | Footprint |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
-| None          | Longer portraits that read lines from the current chapter, the term and place descriptions, the guard against facts that are only a tag, and the star map panel's card sections all live in fork files | 0 lines   |
+| Upstream file | Hook                                                                                                                                                      | Footprint |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| None          | Character openings, series evidence ordering for deeds, nature and bonds, term and place descriptions, and the star map card sections live in fork files. | 0 lines   |
 
 ### Web Story Guide tab
 
@@ -1886,8 +1886,11 @@ The `StoryGuideInfo.build` field is a module augmentation in the fork types file
 
 Card facts show only their text. Where a fact has a cause or provenance, a small info button
 (`StoryGuideFactInfo.vue`, upstream's `ui/popover`) opens a box with Caused by, First mentioned and
-Mentioned again, built by `factInfo` in `story-guide-series.ts`. The intro, role, Now and text sections
-keep their inline marks.
+Mentioned again, built by `factInfo` in `story-guide-series.ts`. Each point of an opening has its own
+button with the evidence it rests on and the chapter of each item (`evidenceInfo`, drawn by
+`StoryGuideOpening.vue`). A point whose evidence all lies past the reader's place is left out. The role,
+Now and text sections keep their inline marks. The box sits outside the reader panel, so
+`useStoryGuideInfoBoxes.ts` tells the panel's `useModal` to leave Escape and Tab alone while one is open.
 
 The `en.json` row counts the fact info box and the peek links together, once. Measured with
 `git diff -w --numstat e7a8b8fb9` on 2026-12-03 (the removed line is `namedFact`, which gained a
@@ -5048,7 +5051,7 @@ Plus reuses upstream row membership, quote lookup and anchors. The narrator titl
 Fiction card guards strip echoed tags, trim fact text and check later names against the prose.
 A chapter-level strand step dates earlier facts and events as the main strand changes. World cards reuse that era and enforce chapter-independent place descriptions.
 Fiction cards now expire stale Now text, suppress repeated facts, filter card events by focus and use mention-specific idea evidence.
-Full fiction characters open with an identity and portrait, track dated bonds, and show Now events alongside the first and last three key events in story order.
+Full fiction characters open with an identity and short evidence-backed points, track dated bonds, and show Now events alongside the first and last three key events in story order.
 Links: nonfiction later-name checks on cards and people profiles flag only kept terms the text has not used by that unit, and drops record the flagged `names`. A fork step `nf-links` (packed as `nf`) links kept terms per passage with Plus's own type registry (`plus/fork-tie-types.ts`); nonfiction names requests collect terms and real people. Fiction relations get Plus types (protects, distrusts, opposes, likes, dislikes, creation types), first-person sides mapped to the ledger narrator and a passage-level evidence rule for non-family types. Plus-typed ties never reach upstream's `checkTies`, `shipTies` or assembler: `create-plus-pipeline.ts` splits them out, `plus/plus-ties.ts` places, merges and resolves contradictions, and they are appended to `payload.ties` with `label`, `reverseLabel` and a passage `count`. No upstream file changes.
 Character timeline: each people card row may return `note`, one sentence (asked under 25 words, kept up to 35) on what that character does or undergoes in the unit, in the unit's tense; rows not in the unit, guise rows and non-characters drop it (`note-row`), and it passes the card text guards. Fiction assembly (`plus/card/card-timeline.ts`) writes the format 1 `chronicle` (version 1, `basis` = `builtAt`, empty `about`): one timeline entry per unit an entry is named in, keyed by its payload or join key, `through` the unit end, `chapter` null, `note` the row's note or null. `at` is the anchor of the line that opens with the entry's first placed mention in the unit, so two characters' notes never share a quote anchor and the reader does not merge them; a mention that does not map, or an anchor another note already uses, falls back to the chapter end. The null entries give the reader's importance ranking and Last seen the same per-unit evidence a Book Knowledge chronicle does. Nonfiction Plus guides have no chronicle. The bench card renderer takes an optional chronicle and lists visible notes under Timeline; card replay keeps the chronicle `basis` in step with the restored `builtAt`.
 Often-together links: `plus/often-together.ts` gives fiction and nonfiction Plus guides Book Knowledge's untyped `links` (`{a, b, score, count, at}`, no `until`). It finds each passage's placed names (`merge.placement`) in the passage text, splits passages into sentences and runs Book Knowledge's `windowLinks` over them with passages as units and a chapter end as a section end, through a structural cast adapter; the status-line and heading-pair inputs are not used. A joined name counts for its own entry until the join (the next chapter for an end-of-chapter join), pairs inside one cast entity are dropped, and pairs with a tie are kept for the reader to skip, as Book Knowledge does. `at` is the last words of the passage where the pair is first admitted, through `StoryAnchors`, or the chapter end when that does not map. In a passage the narration ledger gives a narrator, a first-person word (the book lexicon's `firstPersonWords`) outside quoted speech counts as a mention of that narrator, so a narrator who is rarely named still gets links; quoted speech is evaluated per paragraph and includes nested single and double quotes, guillemets and line-opening dialogue dashes. Assembly logs start, duration and counts or failure for link computation.
@@ -5075,7 +5078,8 @@ of the chapter. People cards date their own stage phrases by unit. People and wo
 at the unit that shows a death or reclassifies an earlier opening. Personality and Bonds keep
 labelled earlier facts within the existing sections. Strand and stage headings use up to four words
 and appear above the facts in each section. Main-story rows seek missing nature and bonds, refresh
-the identity when it changes time, and use dated joins and personas to deduplicate bonds.
+the identity when it changes time (asked once, in the first main-story chapter; a full character keeps
+the earlier line if none comes back), and use dated joins and personas to deduplicate bonds.
 World rows get chapter counts by visible strand. Full and brief places and single-strand groups
 store a dated timeline role in the opening and ask for it again when the strand split changes.
 The strand step also returns each chapter's setting, picked from the places named in it; roles rank
@@ -5211,8 +5215,8 @@ Every other candidate of the same kind goes to the model, up to the candidate ca
 Carried cards enter replay and display once the matching cast member's name and join are visible.
 Carried lines and intros retain their identity and book of origin through the next volume's opening.
 After the first present appearance a carried line can be rewritten. A prior death is a historical
-fact with its origin. This book establishes its own deceased state. A rejected series portrait
-waits for changed portrait inputs before retrying.
+fact with its origin. This book establishes its own deceased state. A rejected series portrait follows
+the refresh rule for openings below.
 Earlier artifacts and state rows are left as built.
 
 The final `closing` unit saves the live card replay, ledger and events under the
@@ -5221,10 +5225,10 @@ Closing keeps the first death record of a card; a second `died` adds no second e
 Resumed jobs attach and publish state through the selected pipeline. Fork bootstrap SQL owns
 `fork_story_guide_series_state`. The 8 MiB uncompressed cap reduces the least recently seen brief
 cards to their lines first. Format 1 type extensions live in the fork's shared types.
-The pipeline is `x1.w4d4ag4785E42456.ca30.p27` with world cards and
-`x1.w4d4ag4785E42456.p27` without them. `series` is version 5, `closing` version 6,
-profiles version 38, the people guard version 18, world cards version 25, and assembly
-upstream + 25. World cards depend on their own inputs and replay. Legacy names still expand for update estimates. Remove the series providers
+The pipeline is `x1.w4d4ag4785F424572.ca30.p28` with world cards and
+`x1.w4d4ag4785F424572.p28` without them. The last packed character is the `openings` step (`op`); names
+from before it have 15 characters and still expand. `series` is version 5, `closing` version 7,
+profiles version 41 and assembly upstream + 26. The guard versions are with the openings below. World cards depend on their own inputs and replay. Legacy names still expand for update estimates. Remove the series providers
 and steps with the Plus overlay to remove the feature. The fork table can be dropped separately.
 
 **Series state.** Before selecting a seed, Plus republishes up to 20 completed same-series artifacts
@@ -5237,7 +5241,7 @@ Closing composes cards with empty focus, and its fingerprint omits the focus inp
 
 **Chains side by side.** Plus runs `summaries` and, when enabled, world `cards` alongside `profiles`
 through the `alongside` flag on the pipeline's steps (the runner hook is in the conflict surface);
-`closing` waits for all three. The three chains share one job progress field, so the displayed phase can
+`openings` starts once all three have finished, and `closing` waits for it. The three chains share one job progress field, so the displayed phase can
 jump. On pause or failure the sibling chains settle first and their saved units are reused on resume.
 Learned timings stay per step, so the summed build estimate can overstate elapsed time.
 Two chains can pass the budget and ownership checks at the same moment; the same race exists inside a
@@ -5289,12 +5293,50 @@ that person. Accepted causes carry into cards and closing state.
 A matched returning narrator carries their card from the opening when the book establishes the
 identity without a discovery. Discovery and guise reveals retain their dated openings.
 
-**Chapter-grounded portraits and descriptions.** Fiction portraits and world-card descriptions allow
-110 words: two to four sentences for portraits, one to four for descriptions. Both read up to six
-lines from the current chapter that name the entry (`portraitScenes`), only to judge what matters,
-never as a source of new details. Full world cards (place, group, object, idea, event, no guise) get
-a separate description call after the world-card call (`card/world-description.ts`). It runs when
-the world call wrote a draft intro, which goes along as input because facts it states were dropped
+**Chapter-grounded portraits and descriptions.** Full fiction character openings follow the
+identity sentence with an optional defining sentence and up to three other points. The deed window
+holds up to 40 unique timeline notes, key events and identity facts. Points can also cite live nature
+and bonds at the unit where each fact was first recorded. The prompt uses present-day facts once the
+main story has shown the character and compares them with up to eight others. Chapter scenes show
+pronoun and manner. Sentence checks and scene excerpts use the book lexicon's honorifics.
+Trimming a line that is too long uses the same splitter (`profile-length.ts`), so neither a title nor
+initials such as U.S. end a sentence.
+Identity facts covered by the current line stay out of the deed window. Points that repeat that
+line or retell a cited deed are dropped, and overlapping citations from the same chapter
+collapse to one. The defining sentence cites only identity or past deeds. Each point needs at least
+one citation unused by the defining sentence or an earlier kept point. A unit-level check drops
+points whose evidence does not support them, in batches of 40, and points it could not check. The writer
+offers up to five points and the first three that pass are shown, so a rejected one leaves no gap. A point that only repeats a listed trait or bond, with no deed behind it, is dropped
+(`point-restates-list`), because the card already shows it. A new opening with only its background sentence left
+(`thinOpening`) fills an empty place but does not replace a fuller one. It names
+the unsupported words, and a reply that is malformed or names an unknown item is asked for once more.
+The first opening needs at least three facts and deeds combined. An existing opening refreshes once
+list changes and newer unique deeds total three, or after one new weight-3 event for the character.
+The second needs only one change, because the first rests on a first meeting and may have yielded
+nothing. An identity fact counts once towards these totals. The people step decides from the facts alone which openings a chapter calls for
+(`unitOpenings`) and stores `opening` on the change; `CardState.opened` dates it for the next refresh.
+The `openings` step (`card/openings.ts`) writes and checks them once every people chapter is stored,
+one unit per chapter that has any, in any order. No people prompt reads an opening, so prose never
+holds up the chapter chain. A character later marked invented therefore starts that part of the card
+without the old opening in the prompt. A new opening replaces the old one when it is written. Only a death, a
+reveal or a move to the earlier time removes one before that. When the main story turns out to be the past
+(a strand rebase), everyone keeps their opening and whoever returns is due a new one, and while the only evidence is past deeds
+the old one stays. Its fingerprint digests the facts up to its own chapter in one pass, so it does not
+depend on the `profiles` step: a change in a later chapter keeps the openings before it. Assembly, series closing and bench replay apply these results right after
+the people results. Bench exports from before the step replay from the people results, but their replies
+have no points or checked claims, so ordinary openings are left out and only persona portraits return.
+Carried deeds, nature and bonds stay available for citations. Requests mark them `earlierBook`
+without a chapter and tell the model they precede every numbered chapter. The people guard is
+version 25 and the openings guard version 4.
+Intro versions keep the plain paragraph and optional points with evidence anchors for the reader's
+info popover. Replay retains the first five and newest twenty distinct notes per character for
+portrait requests. Series closing state carries only the opening prose. Persona portraits keep
+their existing format.
+
+World-card descriptions allow up to 110 words across one to four sentences and read up to six
+lines from the current chapter that name the entry. Full world cards (place, group, object, idea,
+event, no guise) get a separate description call after the world-card call
+(`card/world-description.ts`). It runs when the world call wrote a draft intro, which goes along as input because facts it states were dropped
 from the lists, when the card has none yet, or after three changed facts. Level, rank and upgrade
 progress is filtered out of its line and facts unless the entry is about levels. A card that needs
 a timeline role waits for it. The answer passes the portrait guard with the entry's own name words
@@ -5306,11 +5348,13 @@ again. In a series, the carried description goes along as
 `previousDescription`. The viewer shows the newest line, not the composed profile, when a card has
 fact sections but no intro, and the star map panel stops at Now.
 
-Standalone full fiction people cards keep up to three twelve-word Identity facts. In a seeded
+Standalone full fiction people cards keep up to three twelve-word Identity facts that the opening
+line does not already tell, and six in all, so a defining fact revealed late still fits. In a seeded
 series book, the limit applies to the prompt window. Keyed facts are also window-limited in all
 books. Carried facts rotate through a reserved window slot when the list overflows. Looks and nature
 show every eligible fact up to twice the field cap. Partial overlap leaves the old fact live. Distinct
-facts are added alongside it, duplicates are dropped, and restatements reinforce it. A restatement
+facts are added alongside it, duplicates are dropped, and restatements reinforce it. A duplicate must
+also share a third of the longer fact's words, so two events around one named thing both stay. A restatement
 requires one content-word set to contain the other and the shared words to cover at least 70% of
 the larger set. Old facts end only through an explicit `gone`. A restatement after `gone` keeps the
 fact's provenance, and a newly verified cause takes precedence over an inherited cause. A late

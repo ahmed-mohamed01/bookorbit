@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ForkStoryGuideCard, ForkStoryGuideCardSection, ForkStoryGuideEvent } from '@bookorbit/types'
 import { end, quote } from './story-guide.test-fixture'
-import { profileCard, shownFacts, SHOWN_FACTS, splitName, type ProfileCardSource } from './story-guide-card'
+import { openingText, profileCard, shownFacts, SHOWN_FACTS, splitName, type ProfileCardSource } from './story-guide-card'
 import { anchorVisibility } from './story-guide-view'
 
 const at = (s: number) => anchorVisibility({ s, placedQuotes: [] })
@@ -85,6 +85,58 @@ describe('profileCard', () => {
     )
     expect(profileCard(card, [], at(2), noLinks)?.intro).toEqual({ text: 'Line one. Intro.', s: 1 })
     expect(profileCard(card, [], at(3), noLinks)?.intro).toEqual({ text: 'Line two. Intro.', s: 2 })
+  })
+
+  it('opens with the visible identity and ordered points, and cuts each point’s evidence', () => {
+    const card = source(
+      {
+        sections: [
+          text('intro', '', [
+            { through: end(0), text: 'An older opening.' },
+            {
+              through: end(1),
+              text: 'Ben relies on Ana. Ana guards the lock.',
+              points: [
+                {
+                  text: 'Ben relies on Ana.',
+                  evidence: [
+                    { text: 'Ben handed Ana the key.', through: end(0) },
+                    { text: 'Ben asked Ana to lead.', through: end(2) },
+                  ],
+                },
+                { text: 'Ana guards the lock.', evidence: [{ text: 'Ana stayed at her post.', through: end(2) }] },
+              ],
+            },
+          ]),
+        ],
+      },
+      {
+        joinLine: true,
+        lines: [
+          { through: end(1), text: 'Ana is a locksmith.', origin: { book: 1, chapter: 'The Crossing', at: end(8) } },
+          { through: end(3), text: 'Ana runs the lock.' },
+        ],
+      },
+    )
+
+    expect(profileCard(card, [], at(1), noLinks)?.intro).toEqual({ text: 'An older opening.', s: 0 })
+    const intro = profileCard(card, [], at(2), noLinks, 2, () => 'The Flood')!.intro!
+    expect(intro.text).toBe('Ana is a locksmith.')
+    expect(intro.lead?.info.first?.label).toBe('Book 1, The Crossing')
+    expect(intro.points).toEqual([
+      {
+        text: 'Ben relies on Ana.',
+        info: {
+          fact: 'Ben relies on Ana.',
+          evidence: [{ text: 'Ben handed Ana the key.', where: { label: 'The Flood', through: end(0) } }],
+        },
+      },
+    ])
+    expect(openingText(intro)).toBe('Ana is a locksmith. Ben relies on Ana.')
+    expect(profileCard(card, [], at(4), noLinks)?.intro?.text).toBe('Ana runs the lock.')
+    const withoutLine = profileCard({ ...card, lines: [] }, [], at(2), noLinks)!.intro!
+    expect(withoutLine.text).toBe('')
+    expect(openingText(withoutLine)).toBe('Ben relies on Ana.')
   })
 
   it('describes an entry without an intro by its newest line instead of the composed profile', () => {

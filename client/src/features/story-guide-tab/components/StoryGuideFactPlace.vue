@@ -29,7 +29,7 @@ function handleClick(event: MouseEvent) {
         :aria-label="label"
         data-testid="story-guide-fact-place-link"
       >
-        {{ place.label }}
+        <span class="min-w-0">{{ place.label }}</span>
         <BookOpen class="size-3 shrink-0" aria-hidden="true" />
       </RouterLink>
     </span>

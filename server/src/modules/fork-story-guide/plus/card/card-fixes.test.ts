@@ -32,8 +32,9 @@ import { cardTimeline, priorCards } from './card-step';
 import { nameLocator } from './card-timeline';
 import { spellingPatterns } from './other-subject';
 import { peoplePrompt } from './people-prompt';
+import { runPeopleWithOpenings } from './openings.testing';
 import { peopleCardStep } from './people-step';
-import { PORTRAIT_SYSTEM } from './portrait';
+import { PORTRAIT_CHECK_SYSTEM, PORTRAIT_SYSTEM } from './portrait';
 import { WORLD_DESCRIPTION_SYSTEM } from './world-description';
 import { worldPrompt } from './world-prompts';
 import { worldCardStep } from './world-step';
@@ -81,6 +82,32 @@ describe('series fact updates', () => {
     expect(change.add).toBeUndefined();
     expect(change.retire).toBeUndefined();
     expect(dropped).toEqual({ 'duplicate-fact': 1 });
+  });
+
+  it('gives identity facts the line already tells no slot, up to twice the cap', () => {
+    const guardOne = (line: string, identity: string[], added: string[]) => {
+      const dropped = {};
+      const card = cardWith({ identity: identity.map((text) => ({ text, from: 0, era: 'present' })) });
+      card.texts.line = { text: line, from: 0 };
+      const [change] = guardCards(
+        [row],
+        [{ id: row.id, identity: added }],
+        new Map([[row.id, card]]),
+        'present',
+        { visible: [], later: [] },
+        new Set(),
+        dropped,
+      );
+      return { added: change.add?.map(({ text }) => text) ?? [], dropped };
+    };
+    const told = ['Commands the river ferries', 'Trained as a surgeon', 'Born in Saltmere'];
+    const line = 'Nera Vale, a trained surgeon born in Saltmere, commands the river ferries.';
+    const late = 'Sank the Heron with everyone aboard';
+    expect(guardOne(line, told, [late])).toEqual({ added: [late], dropped: {} });
+    expect(guardOne('Nera Vale is a harbour pilot.', told, ['Harbour pilot'])).toEqual({ added: ['Harbour pilot'], dropped: {} });
+    expect(guardOne('Nera Vale is a sailor.', told, [late])).toEqual({ added: [], dropped: { full: 1 } });
+    const more = ['Once ferried grain upriver', 'Widowed during the siege', 'Holds a forged pilot licence'];
+    expect(guardOne(`${line} ${more.join('. ')}.`, [...told, ...more], [late])).toEqual({ added: [], dropped: { full: 1 } });
   });
 
   it('preserves the provenance of a restated identity retired through gone', () => {
@@ -228,6 +255,9 @@ const rowIds = (request: AiStepRequest) => [...request.user.matchAll(/^\[(\d+)\]
 const peopleReply = (request: AiStepRequest, events: unknown[] = []) =>
   JSON.stringify({ people: rowIds(request).map((id) => ({ id, line: 'A sailor of the fleet.' })), events });
 
+const checked = '{"unsupported":[]}';
+const portraitReply = (text: string, evidence = ['d1']) => JSON.stringify({ defining: null, points: [{ text, evidence }] });
+
 const dumpedRequest = ({ system, user, schema }: AiStepRequest) =>
   expect.objectContaining({ system, user, ...(schema && { schema }), maxOutputTokens: expect.any(Number) });
 
@@ -250,21 +280,33 @@ it('dumps every card attempt, including retries, portraits and errors, without c
     const source = { read: vi.fn() };
     const unit = { id: 'c1' };
     const people = JSON.stringify({
-      people: [{ id: id(cast[0]), line: 'A sailor', looks: ['green cap'], nature: ['patient'], skills: ['reads tides'] }],
+      people: [
+        {
+          id: id(cast[0]),
+          line: 'A sailor',
+          note: 'She gives new sailors time to finish their work.',
+          looks: ['green cap'],
+          nature: ['patient'],
+          skills: ['reads tides'],
+        },
+      ],
     });
-    const portrait = '{"summary":"She values patience. She wears a green cap."}';
+    const portrait = portraitReply('She is a patient teacher.');
     const filtered = new AiUnitSkipped('filtered');
     const run = async (benchDumpDir?: string) => {
       const pipeline = createPlusStoryGuidePipeline(source, { benchDumpDir });
       const profiles = pipeline.steps.find(({ id }) => id === 'profiles')!;
+      const openings = pipeline.steps.find(({ id }) => id === 'openings')!;
       const cards = pipeline.steps.find(({ id }) => id === 'cards')!;
-      const profileCtx = fakeStepContext(results, (request, index) => {
+      const profileResults: Record<string, unknown> = {};
+      const profileCtx = fakeStepContext({ ...results, profiles: profileResults }, (request, index) => {
         if (index === 0) return 'retry me';
-        return request.system === PORTRAIT_SYSTEM ? portrait : people;
+        return request.system === PORTRAIT_SYSTEM ? portrait : request.system === PORTRAIT_CHECK_SYSTEM ? checked : people;
       });
       const cardCtx = fakeStepContext(results, () => filtered);
       const fingerprints = [profiles.fingerprint(profileCtx, unit), cards.fingerprint(cardCtx, unit)];
-      const output = [await profiles.run(profileCtx, unit), await cards.run(cardCtx, unit)];
+      profileResults.c1 = await profiles.run(profileCtx, unit);
+      const output = [profileResults.c1, await openings.run(profileCtx, unit), await cards.run(cardCtx, unit)];
       return { name: pipeline.name, fingerprints, output, profiles: profileCtx.requests, cards: cardCtx.requests };
     };
     vi.stubEnv('STORY_GUIDE_BENCH_DUMP_DIR', undefined);
@@ -274,7 +316,7 @@ it('dumps every card attempt, including retries, portraits and errors, without c
     expect(await run(dir)).toEqual(disabled);
 
     const steps = await readdir(dir);
-    expect(steps.sort()).toEqual(['cards', 'profiles']);
+    expect(steps.sort()).toEqual(['cards', 'openings', 'profiles']);
     const entries = async (step: string) => {
       const files = (await readdir(join(dir, step))).sort();
       const records = await Promise.all(files.map(async (file) => JSON.parse(await readFile(join(dir, step, file), 'utf8'))));
@@ -282,13 +324,15 @@ it('dumps every card attempt, including retries, portraits and errors, without c
     };
     const profiles = await entries('profiles');
     const portraitKey = `portrait:${id(cast[0])}`;
-    expect(profiles.files).toEqual(['c1-people:0-1.json', 'c1-people:0-2.json', `c1-${portraitKey}-1.json`]);
+    const openings = await entries('openings');
+    expect(profiles.files).toEqual(['c1-people:0-1.json', 'c1-people:0-2.json']);
+    expect(openings.files).toEqual([`c1-${portraitKey}-1.json`, 'c1-portrait:check-1.json']);
     expect(disabled.profiles[0].schema).toBeDefined();
-    expect(profiles.records).toEqual(
-      ['retry me', people, portrait].map((reply, index) => ({
-        step: 'profiles',
+    expect([...profiles.records, ...openings.records]).toEqual(
+      ['retry me', people, portrait, checked].map((reply, index) => ({
+        step: index < 2 ? 'profiles' : 'openings',
         unit: 'c1',
-        key: index === 2 ? portraitKey : 'people:0',
+        key: index === 3 ? 'portrait:check' : index === 2 ? portraitKey : 'people:0',
         request: dumpedRequest(disabled.profiles[index]),
         reply,
       })),
@@ -407,16 +451,22 @@ describe('card opening checks', () => {
     const step = peopleCardStep();
     const profiles: Record<string, CardUnitResult> = {};
     const line = 'A sailor of the fleet.';
-    const portrait = 'She is stubborn. Her hands are scarred.';
+    const portrait = 'She stands her ground.';
     const context = (chapter: string) =>
       fakeStepContext({ ...results, profiles }, (request) => {
-        if (request.system === PORTRAIT_SYSTEM) return JSON.stringify({ summary: portrait });
-        const fields = { looks: ['green cap', 'scarred hands'], nature: ['stubborn'], lately: 'Waiting by the quay.' };
+        if (request.system === PORTRAIT_SYSTEM) return portraitReply(portrait);
+        if (request.system === PORTRAIT_CHECK_SYSTEM) return checked;
+        const fields = {
+          note: 'She refuses to take down the signal under pressure.',
+          looks: ['green cap', 'scarred hands'],
+          nature: ['stubborn'],
+          lately: 'Waiting by the quay.',
+        };
         return JSON.stringify({ people: [{ id: person, ...(chapter === 'c1' ? fields : chapter === 'c3' ? { line } : {}) }] });
       });
     for (const chapter of ['c1', 'c2', 'c3', 'c4']) {
       const ctx = context(chapter);
-      profiles[chapter] = await step.run(ctx, { id: chapter });
+      profiles[chapter] = await runPeopleWithOpenings(step, ctx, { id: chapter });
       expect.soft(ctx.requests[0].user.includes('Line required')).toBe(chapter !== 'c4');
       expect.soft(ctx.requests.some(({ system }) => system === PORTRAIT_SYSTEM)).toBe(chapter === 'c3');
     }
@@ -434,29 +484,122 @@ describe('card opening checks', () => {
     const profiles: Record<string, CardUnitResult> = {};
     const context = (chapter: string) =>
       fakeStepContext({ ...results, profiles }, (request) => {
-        if (request.system === PORTRAIT_SYSTEM) return JSON.stringify({ summary: 'She wears a green cap and has scarred hands. She is stubborn.' });
+        if (request.system === PORTRAIT_SYSTEM) {
+          if (chapter === 'c3') return JSON.stringify({ defining: { text: 'She is sworn to the harbour guild.', evidence: ['d1'] }, points: [] });
+          return portraitReply('She stands her ground.');
+        }
+        if (request.system === PORTRAIT_CHECK_SYSTEM) return checked;
         if (chapter === 'c1')
           return JSON.stringify({
-            people: [{ id: id(person), line: 'A sailor of the fleet.', looks: ['green cap', 'scarred hands'], nature: ['stubborn'] }],
+            people: [
+              {
+                id: id(person),
+                line: 'A sailor of the fleet.',
+                note: 'She refuses to lower the warning signal under pressure.',
+                looks: ['green cap', 'scarred hands'],
+                nature: ['stubborn'],
+              },
+            ],
           });
         if (chapter === 'c3') return JSON.stringify({ people: [{ id: id(person), line }] });
         return peopleReply(request);
       });
     for (const chapter of ['c1', 'c2']) {
       const ctx = context(chapter);
-      profiles[chapter] = await step.run(ctx, { id: chapter });
+      profiles[chapter] = await runPeopleWithOpenings(step, ctx, { id: chapter });
       expect(ctx.requests[0].user).not.toContain('| check opening');
     }
     expect(profiles.c1.changes[0].texts?.intro).toBeDefined();
     const third = context('c3');
-    profiles.c3 = await step.run(third, { id: 'c3' });
+    profiles.c3 = await runPeopleWithOpenings(step, third, { id: 'c3' });
     expect.soft(third.requests[0].user).toContain('| check opening');
     expect.soft(third.requests[0].user).not.toContain('line: A sailor of the fleet.');
     expect.soft(profiles.c3.changes[0]).toMatchObject({ texts: { line }, rechecked: true });
+    expect.soft(profiles.c3.dropped).toMatchObject({ 'point-repeats-line': 1 });
     expect.soft(third.requests.some(({ system, user }) => system === PORTRAIT_SYSTEM && JSON.parse(user).line === line)).toBe(true);
     const fourth = context('c4');
     await step.run(fourth, { id: 'c4' });
     expect(fourth.requests[0].user).not.toContain('| check opening');
+  });
+
+  it.each(['passes', 'rejects', 'filters', 'skips'] as const)('stores points when the unit evidence check %s', async (check) => {
+    const { results, cast, id } = scene(2, 0);
+    const person = id(cast[0]);
+    const other = id(cast[1]);
+    const nature = 'patient with novices';
+    const bond = `${cast[1]}: trusts their judgment`;
+    const text = check === 'skips' ? `She leaves hard choices to ${cast[1]}.` : 'She gives beginners time to learn.';
+    const note = 'She is patient with novices, even after a deckhand drops a line.';
+    const evidence = check === 'skips' ? [bond] : [nature];
+    const ctx = fakeStepContext(results, (request) => {
+      if (request.system === PORTRAIT_CHECK_SYSTEM) {
+        expect(JSON.parse(request.user)).toEqual([{ id: 1, person: cast[0], point: text, evidence }]);
+        if (check === 'skips') return new AiUnitSkipped('filtered');
+        return check === 'rejects' ? '{"unsupported":[{"id":1,"claim":"x"}]}' : checked;
+      }
+      if (request.system === PORTRAIT_SYSTEM) return portraitReply(text, [check === 'filters' ? 'd99' : check === 'skips' ? 'b1' : 'n1']);
+      return JSON.stringify({
+        people: [
+          { id: person, line: 'A fleet sailor.', note, nature: [nature], bonds: [bond] },
+          { id: other, line: 'A harbour trader.', nature: ['values caution'] },
+        ],
+      });
+    });
+    const result = await runPeopleWithOpenings(peopleCardStep(), ctx, { id: 'c1' });
+    const change = result.changes.find(({ id }) => id === person)!;
+    expect(JSON.parse(ctx.requests.find(({ system }) => system === PORTRAIT_SYSTEM)!.user)).toMatchObject({
+      deeds: [{ id: 'd1', chapter: 1, text: note }],
+      nature: [{ id: 'n1', chapter: 1, text: nature }],
+      bonds: [{ id: 'b1', chapter: 1, text: bond }],
+      others: [{ name: cast[1], nature: ['values caution'] }],
+    });
+    if (check !== 'passes') {
+      expect(change.texts?.intro).toBeUndefined();
+      expect(change.points).toBeUndefined();
+      expect(result.dropped).toMatchObject(
+        check === 'filters' ? { 'point-no-evidence': 1 } : check === 'skips' ? { 'point-check-filtered': 1 } : { 'point-unsupported': 1 },
+      );
+      if (check === 'skips') expect(result.rawSkips).toEqual({ 'portrait:check': 'filtered' });
+    } else {
+      expect(change.texts?.intro).toBe(text);
+      expect(change.points).toEqual([{ text, evidence: evidence.map((text) => ({ unit: 0, text })) }]);
+    }
+    expect(result.rawKeys).toHaveLength(result.raw.length);
+    expect(result.rawKeys?.includes('portrait:check')).toBe(check !== 'filters');
+  });
+
+  it('numbers a busy unit across evidence check batches of 40', async () => {
+    const { results } = scene(12, 0);
+    const ctx = fakeStepContext(results, (request) => {
+      if (request.system === PORTRAIT_CHECK_SYSTEM) return checked;
+      if (request.system === PORTRAIT_SYSTEM)
+        return JSON.stringify({
+          defining: { text: 'She once worked without a licence.', evidence: ['d1'] },
+          points: [
+            { text: 'She stands with new sailors.', evidence: ['d2'] },
+            { text: 'Veterans trust her judgment.', evidence: ['d3'] },
+            { text: 'She values a fair hearing.', evidence: ['d4'] },
+          ],
+        });
+      return JSON.stringify({
+        people: rowIds(request).map((id) => ({
+          id,
+          line: 'A fleet sailor.',
+          identity: [
+            'Learned seamanship without formal training',
+            'Former instructor for apprentices',
+            'Chosen by retired captains to arbitrate disputes',
+          ],
+          note: 'The sailor hears both crews out before committing to a verdict.',
+        })),
+      });
+    });
+    const result = await runPeopleWithOpenings(peopleCardStep(), ctx, { id: 'c1' });
+    const batches = ctx.requests.filter(({ system }) => system === PORTRAIT_CHECK_SYSTEM).map(({ user }) => JSON.parse(user) as { id: number }[]);
+    expect(batches.map(({ length }) => length)).toEqual([40, 8]);
+    expect(batches.flat().map(({ id }) => id)).toEqual(Array.from({ length: 48 }, (_, index) => index + 1));
+    expect(result.rawKeys?.slice(-2)).toEqual(['portrait:check', 'portrait:check:1']);
+    expect(ctx.requests.filter(({ system }) => system === PORTRAIT_SYSTEM).every(({ user }) => JSON.parse(user).others.length === 8)).toBe(true);
   });
 
   it('checks a world entry once with labelled evidence through the current unit', async () => {
@@ -578,10 +721,20 @@ describe('card step failures stay inside their batch', () => {
     const { results } = scene(1, 0);
     const ctx = fakeStepContext(results, (request) =>
       request.schema?.properties?.people
-        ? JSON.stringify({ people: [{ id: 0, line: 'A sailor of the fleet.', looks: ['tall', 'scarred hands'], nature: ['stubborn'] }] })
+        ? JSON.stringify({
+            people: [
+              {
+                id: 0,
+                line: 'A sailor of the fleet.',
+                note: 'She refuses to surrender the warning signal.',
+                looks: ['tall', 'scarred hands'],
+                nature: ['stubborn'],
+              },
+            ],
+          })
         : new AiError('too-long', 'cut short'),
     );
-    const result = await peopleCardStep().run(ctx, { id: 'c1' });
+    const result = await runPeopleWithOpenings(peopleCardStep(), ctx, { id: 'c1' });
     expect(ctx.requests).toHaveLength(2);
     expect(result.changes[0].texts?.line).toBe('A sailor of the fleet.');
     expect(result.dropped).toMatchObject({ 'portrait-too-long': 1 });
@@ -706,19 +859,17 @@ const results: CardUnitResult[] = [
 ];
 
 describe('one card replay for the steps and the assembly', () => {
-  it('retires a portrait intro at a rebase and a lately at a guise mark, as the assembly does', () => {
+  it('keeps a portrait intro through a rebase and retires a lately at a guise mark, as the assembly does', () => {
     const replayed = replayCards(results, timeline(2), 2, book);
     expect(replayed.rebased).toEqual(new Set([0]));
-    expect(replayed.cards.get(0)?.texts.intro).toBeUndefined();
+    expect(replayed.cards.get(0)?.texts.intro).toBeDefined();
+    expect(replayed.cards.get(0)?.opened).toBeUndefined();
     expect(replayed.cards.get(0)?.texts.line.text).toBe('A pilot');
     expect(replayed.cards.get(1)?.texts.lately).toBeUndefined();
     const cards = replayCards(results, timeline(2), undefined, book).cards;
     expect(openCardUnit(cards, timeline(2), 2, book)).toEqual({
       changed: new Set([0]),
-      closed: [
-        { id: 0, field: 'intro' },
-        { id: 1, field: 'lately' },
-      ],
+      closed: [{ id: 1, field: 'lately' }],
       marked: [1],
     });
   });
@@ -813,7 +964,15 @@ describe('card steps leave the shared replay untouched', () => {
     stored.set('profiles', new Map());
     const reply = () =>
       JSON.stringify({
-        people: [{ id: 0, line: 'A sailor of the fleet.', looks: ['tall', 'scarred hands'], nature: ['stubborn'] }],
+        people: [
+          {
+            id: 0,
+            line: 'A sailor of the fleet.',
+            note: 'She refuses to surrender the warning signal.',
+            looks: ['tall', 'scarred hands'],
+            nature: ['stubborn'],
+          },
+        ],
         summary: 'A tall sailor. She is stubborn.',
       });
     const ctx = { ...fakeStepContext({}, reply), results: (step: string) => stored.get(step) ?? new Map() };

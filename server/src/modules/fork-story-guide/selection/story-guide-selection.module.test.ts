@@ -87,7 +87,7 @@ describe('storyGuideSelectionProviders', () => {
     expect(feature.pipeline).toBe(pipeline.select().name);
     expect(feature.steps.map(({ id }) => id)).toContain('cards');
     expect(feature.steps.map(({ id }) => id)).not.toContain('ties');
-    expect(feature.pipeline).toMatch(/\.w[a-zA-Z0-9]{15}\.ca\d+\.p27$/);
+    expect(feature.pipeline).toMatch(/\.w[a-zA-Z0-9]{16}\.ca\d+\.p28$/);
     expect(feature.pipeline.length).toBeLessThanOrEqual(40);
     const queuedPlus = feature.forPipeline();
     await settings.update({ pipeline: 'plus', cards: false });

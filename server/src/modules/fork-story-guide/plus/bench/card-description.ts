@@ -108,10 +108,11 @@ export function renderCardDescription(
   chronicle?: StoryGuideChronicle,
 ): string {
   const sections: string[] = [];
-  const textAt = (section: ForkStoryGuideCard['sections'][number] | undefined) => {
+  const versionAt = (section: ForkStoryGuideCard['sections'][number] | undefined) => {
     const version = section?.versions?.findLast(({ through }) => visible(through));
-    return version && (!version.until || !visible(version.until)) ? version.text : undefined;
+    return version && (!version.until || !visible(version.until)) ? version : undefined;
   };
+  const textAt = (section: ForkStoryGuideCard['sections'][number] | undefined) => versionAt(section)?.text;
   const guise = entity.guise && visible(entity.guise.from) ? entity.guise : undefined;
   const nameAt = (entry: Pick<Entity, 'name' | 'names'> & Partial<Pick<Entity, 'joins'>>) => {
     const names = [...entry.names, ...(entry.joins ?? []).filter(({ at }) => visible(at)).flatMap(({ names }) => names)]
@@ -239,12 +240,25 @@ export function renderCardDescription(
     guise?.type === 'persona' ? [] : appearances,
   );
   const bullet = ({ text, claim }: ForkStoryGuideEvent) => `- ${text}${claim ? ' (claim)' : ''}`;
-  const intro = textAt(card.sections.find(({ id }) => id === 'intro'));
+  const introVersion = versionAt(card.sections.find(({ id }) => id === 'intro'));
+  const intro = introVersion?.text;
   const role = textAt(card.sections.find(({ id }) => id === 'role'));
   if (portrait) {
     const identity = entity.lines.findLast(({ through }) => visible(through))?.text;
     const opening = fixed || personOpening(identity, intro);
     if (opening) write(earlierHeading, opening);
+    if (!fixed) {
+      const evidence = introVersion?.points?.flatMap(({ text, evidence }) => {
+        const visibleEvidence = evidence.filter(({ through }) => visible(through));
+        return visibleEvidence.length
+          ? [
+              `- ${text}
+${visibleEvidence.map(({ through, text, origin }) => `  - ${origin ? `Book ${origin.book}, ${origin.chapter}` : chapter(through.s)}: ${text}`).join('\n')}`,
+            ]
+          : [];
+      });
+      if (evidence?.length) write('Opening evidence', evidence.join('\n'));
+    }
   } else if (fixed) {
     sections.push(fixed);
   } else if (guise?.type === 'persona') {

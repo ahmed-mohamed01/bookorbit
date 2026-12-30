@@ -1,6 +1,13 @@
-import type { ForkStoryGuideCard, ForkStoryGuideCardSection, ForkStoryGuideEvent, StoryGuideAnchor, StoryGuideLine } from '@bookorbit/types'
+import type {
+  ForkStoryGuideCard,
+  ForkStoryGuideCardSection,
+  ForkStoryGuideEvent,
+  ForkStoryGuidePoint,
+  StoryGuideAnchor,
+  StoryGuideLine,
+} from '@bookorbit/types'
 import { asSentence } from './as-sentence'
-import { factInfo, followsLine, type FactInfo } from './story-guide-series'
+import { evidenceInfo, factInfo, followsLine, type FactInfo } from './story-guide-series'
 
 type Visible = (anchor: StoryGuideAnchor) => boolean
 
@@ -45,8 +52,18 @@ export interface ProfileNow {
   more: number
 }
 
+interface OpeningPart {
+  text: string
+  info?: FactInfo
+}
+
+export interface ProfileIntro extends ProfileLine {
+  lead?: { text: string; info: FactInfo }
+  points?: OpeningPart[]
+}
+
 export interface ProfileCard {
-  intro: (ProfileLine & { lead?: { text: string; info: FactInfo } }) | null
+  intro: ProfileIntro | null
   /** With an intro section, an ended intro leaves no description rather than the entry's older profile. */
   hasIntro: boolean
   role: string | null
@@ -103,12 +120,39 @@ export function profileLine({ text, through, origin }: StoryGuideLine): ProfileL
   return { text: asSentence(text), s: through.s, ...(origin && { info: factInfo({ origin }) }) }
 }
 
+export function openingParts({ lead, text, info, points }: ProfileIntro): OpeningPart[] {
+  return [...(lead ? [lead] : []), ...(text && !(lead && points) ? [{ text, info }] : []), ...(points ?? [])]
+}
+
+export function openingText(intro: ProfileIntro): string {
+  return openingParts(intro)
+    .map(({ text }) => text)
+    .join(' ')
+}
+
 /** With fallBack, an ended version gives way to the newest earlier one still open. */
-function newestText(versions: ForkStoryGuideCardSection['versions'], visible: Visible, fallBack = false) {
+function newestTextVersion(versions: ForkStoryGuideCardSection['versions'], visible: Visible, fallBack = false) {
   const open = (version: NonNullable<typeof versions>[number]) => !version.until || !visible(version.until)
   const version = newest(fallBack ? versions?.filter(open) : versions, visible)
-  if (!version || !open(version)) return null
-  return profileLine(version)
+  return version && open(version) ? version : null
+}
+
+function newestText(versions: ForkStoryGuideCardSection['versions'], visible: Visible) {
+  const version = newestTextVersion(versions, visible)
+  return version ? profileLine(version) : null
+}
+
+function openingIntro(
+  version: StoryGuideLine & { points?: ForkStoryGuidePoint[] },
+  visible: Visible,
+  chapterTitle?: (s: number) => string,
+): ProfileIntro | null {
+  if (!version.points?.length) return profileLine(version)
+  const points = version.points.flatMap((point) => {
+    const info = evidenceInfo(point, visible, chapterTitle)
+    return info ? [{ text: point.text, info }] : []
+  })
+  return points.length ? { text: '', s: version.through.s, points } : null
 }
 
 function sectionStyle(section: ForkStoryGuideCardSection): ProfileSectionStyle {
@@ -175,6 +219,7 @@ export function profileCard(
   visible: Visible,
   linkOf: (name: string) => string | null,
   position?: number,
+  chapterTitle?: (s: number) => string,
 ): ProfileCard | null {
   const { card } = source
   const brief = card.tier === 'brief'
@@ -185,8 +230,10 @@ export function profileCard(
   const sections: ProfileSection[] = []
   const texts: ProfileText[] = []
   for (const section of card.sections) {
-    if (section.id === 'intro') intro = newestText(section.versions, visible, true)
-    else if (section.id === 'role') role = newestText(section.versions, visible)
+    if (section.id === 'intro') {
+      const version = newestTextVersion(section.versions, visible, true)
+      intro = version ? openingIntro(version, visible, chapterTitle) : null
+    } else if (section.id === 'role') role = newestText(section.versions, visible)
     else if (brief) continue
     else if (section.type === 'facts') {
       const facts = factsOf(section, card, visible, linkOf, position)
@@ -203,7 +250,11 @@ export function profileCard(
       const line = profileLine(version)
       if (intro) {
         const s = Math.max(intro.s, line.s)
-        intro = line.info ? { ...intro, s, lead: { text: line.text, info: line.info } } : { ...intro, text: `${line.text} ${intro.text}`, s }
+        if (intro.points) {
+          intro = { ...intro, text: line.text, s, ...(line.info && { lead: { text: line.text, info: line.info } }) }
+        } else {
+          intro = line.info ? { ...intro, s, lead: { text: line.text, info: line.info } } : { ...intro, text: `${line.text} ${intro.text}`, s }
+        }
       } else {
         intro = line
       }

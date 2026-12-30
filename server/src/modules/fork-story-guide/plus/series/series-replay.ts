@@ -15,7 +15,10 @@ export function seedReplay(
     const source = Object.hasOwn(seed.cards, key) ? seed.cards[key] : undefined;
     if (!source) continue;
     const texts = Object.fromEntries(
-      ['line', 'intro', 'role'].flatMap((field) => (source.texts[field] ? [[field, { ...source.texts[field], from: -1 }]] : [])),
+      ['line', 'intro', 'role'].flatMap((field) => {
+        const item = source.texts[field];
+        return item ? [[field, { text: item.text, from: -1, origin: item.origin }]] : [];
+      }),
     );
     const lists: CardState['lists'] = Object.fromEntries(
       Object.entries(source.lists).map(([field, facts]) => [

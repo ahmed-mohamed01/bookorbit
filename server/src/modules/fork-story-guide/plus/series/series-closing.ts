@@ -44,9 +44,9 @@ export function seriesClosingStep(source: StoryTextSource, world: boolean): AiSt
   const strands = strandTimeline();
   return {
     id: 'closing',
-    version: 6,
+    version: 7,
     slot: null,
-    dependsOn: ['text', 'merge', 'review', 'identity', 'series', 'strands', 'profiles', ...(world ? ['cards'] : [])],
+    dependsOn: ['text', 'merge', 'review', 'identity', 'series', 'strands', 'profiles', 'openings', ...(world ? ['cards'] : [])],
     units: (ctx) => (seriesIdentity(ctx) && ctx.subject.volume?.role === 'main' ? [{ id: 'book' }] : []),
     fingerprint: (ctx) => hashOf(ctx.subject.volume, ctx.subject.seed, ctx.subject.text.language),
     async run(ctx): Promise<StoredClosing | null> {
@@ -64,7 +64,11 @@ export function seriesClosingStep(source: StoryTextSource, world: boolean): AiSt
       );
       const { book: sourceBook } = await source.read(ctx.subject.file);
       const anchors = new StoryAnchors(text, new Map(sourceBook.sections.map(({ index, text }) => [index, text])));
-      const results = [...ctx.results('profiles').values(), ...(world ? ctx.results('cards').values() : [])] as CardUnitResult[];
+      const results = [
+        ...ctx.results('profiles').values(),
+        ...ctx.results('openings').values(),
+        ...(world ? ctx.results('cards').values() : []),
+      ] as CardUnitResult[];
       const book = composeFictionCards(text, merge, review, results, world, ctx.subject.text.language, strands(ctx), [], {
         ...mapped,
         position: volume.position,
@@ -108,7 +112,7 @@ export function seriesClosingStep(source: StoryTextSource, world: boolean): AiSt
             facts.flatMap((fact) => {
               if (fact.until !== undefined) return [];
               const { strand } = fact;
-              const origin = fact.origin ?? at(fact.from);
+              const origin = fact.origin ?? at(fact.recordedAt ?? fact.from);
               const seen = seriesSeen(fact, origin, at);
               const mark = seen && {
                 first: seen.first,

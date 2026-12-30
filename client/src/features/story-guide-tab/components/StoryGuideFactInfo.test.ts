@@ -32,11 +32,11 @@ const info: FactInfo = {
 
 let wrapper: VueWrapper | undefined
 
-function mountInfo(context: { bookId: number; fileId: number; position?: number } | null) {
+function mountInfo(context: { bookId: number; fileId: number; position?: number } | null, details = info) {
   const Host = defineComponent({
     setup() {
       provideStoryGuidePeek(() => context)
-      return () => h(StoryGuideFactInfo, { info })
+      return () => h(StoryGuideFactInfo, { info: details })
     },
   })
   wrapper = mount(Host, { attachTo: document.body, global: { plugins: [router] } })
@@ -101,6 +101,32 @@ describe('StoryGuideFactInfo peek links', () => {
     })
     expect(box.textContent).toContain('Book 2, chapter 1')
     expect(box.textContent).toContain('and 2 more')
+  })
+
+  it('lists each piece of evidence and links a current-book chapter without a series position', async () => {
+    fetchPeek.mockResolvedValue([{ bookId: 431, fileId: 12, format: 'epub', cfi: 'epubcfi(/6/6!/4/2/1:0)', precision: 'chapter' }, null])
+    mountInfo(
+      { bookId: 431, fileId: 12, position: 2 },
+      {
+        fact: 'Isti repairs locks.',
+        evidence: [
+          { text: 'Isti replaced the tumblers.', where: { label: 'The Flood', through: end(2) } },
+          { text: 'Isti recut the keys.', where: { label: 'Book 1, The Crossing', origin: { book: 1, chapter: 'The Crossing', at: end(1) } } },
+        ],
+      },
+    )
+    expect(document.querySelector('[data-testid=story-guide-fact-info]')!.getAttribute('aria-label')).toBe(
+      'Where this comes from: Isti repairs locks.',
+    )
+    const box = await openBox()
+    expect([...box.querySelectorAll('p')].map((paragraph) => paragraph.textContent?.trim())).toEqual([
+      'Isti replaced the tumblers.',
+      'The Flood',
+      'Isti recut the keys.',
+      'Book 1, The Crossing',
+    ])
+    expect(fetchPeek).toHaveBeenCalledExactlyOnceWith(12, [{ s: 2 }, { book: 1, s: 1 }])
+    expect(links(box).map((link) => link.textContent?.trim())).toEqual(['The Flood'])
   })
 
   it('asks once per found place across openings', async () => {
