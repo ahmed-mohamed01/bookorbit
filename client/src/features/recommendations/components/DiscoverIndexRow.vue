@@ -67,7 +67,7 @@ function handleRequest(book: DiscoverItem) {
         class="group flex w-full min-w-0 items-center gap-2.5 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         @click="handleDetail"
       >
-        <DiscoverCover :book="book" :square="square" :eager="eager" class="w-9 shrink-0" flat />
+        <DiscoverCover :book="book" :shape="square ? 'square' : 'portrait'" :eager="eager" class="w-9 shrink-0" flat />
         <span class="min-w-0">
           <span class="block truncate text-[13px] font-semibold group-hover:underline" :title="book.title">{{ book.title }}</span>
           <span v-if="authors" class="block truncate text-xs text-muted-foreground" :title="authors">{{ authors }}</span>

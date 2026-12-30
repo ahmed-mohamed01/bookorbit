@@ -1,6 +1,7 @@
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import { pick } from '../__tests__/fixtures'
+import DiscoverCover from './DiscoverCover.vue'
 import DiscoverTodayCard from './DiscoverTodayCard.vue'
 
 function mountCard(book = pick('Nova')) {
@@ -18,6 +19,18 @@ function mountCard(book = pick('Nova')) {
 }
 
 describe('DiscoverTodayCard', () => {
+  it.each([
+    { audibleId: 'B000000001', shape: 'square' },
+    { audibleId: null, shape: 'portrait' },
+  ])('keeps its own cover shape outside the rows (audible=$audibleId)', ({ audibleId, shape }) => {
+    const wrapper = mount(DiscoverTodayCard, {
+      props: { book: pick('Nova', { audibleId }), canRequest: false, busy: false, pending: null },
+      global: { stubs: { RouterLink: RouterLinkStub, BookCoverPlaceholder: true } },
+    })
+    expect(wrapper.getComponent(DiscoverCover).props('shape')).toBe(shape)
+    wrapper.unmount()
+  })
+
   it('shows the description without its all-caps marketing run', () => {
     const wrapper = mountCard(
       pick('Nova', {

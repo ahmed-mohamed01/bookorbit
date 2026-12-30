@@ -853,9 +853,9 @@ watch(
           <span class="mb-3 block h-4 w-40 rounded bg-muted" />
           <div class="flex overflow-hidden" :style="{ gap: `${gridGap}px` }">
             <DiscoverCard
-              v-for="slot in 8"
-              :key="slot"
-              square
+              v-for="card in 8"
+              :key="card"
+              shape="row"
               :style="{ width: `${portraitCoverSize}px` }"
               :can-request="false"
               :busy="false"

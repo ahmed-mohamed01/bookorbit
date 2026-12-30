@@ -24,7 +24,7 @@ function handleSkip(bookId: number) {
     <h2 :id="headingId" class="text-sm font-semibold">{{ t('recommendations.picks.rateFinished') }}</h2>
     <ul class="mt-1 grid grid-cols-[repeat(auto-fill,minmax(min(100%,27rem),1fr))] gap-x-3">
       <li v-for="book in books" :key="book.bookId" class="flex min-w-0 items-center gap-2">
-        <DiscoverCover :book="book" :book-id="book.bookId" :square="false" eager class="h-9 w-6 shrink-0" />
+        <DiscoverCover :book="book" :book-id="book.bookId" eager class="h-9 w-6 shrink-0" />
         <p class="min-w-0 flex-1 truncate text-[13px] font-medium" :title="book.title">{{ book.title }}</p>
         <PersonalRatingStars
           :rating="null"

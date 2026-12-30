@@ -24,7 +24,7 @@ function openBook(book: DiscoverItem) {
         data-also-liked
         @click="openBook(entry.book)"
       >
-        <DiscoverCover :book="entry.book" :square="false" class="w-full" flat natural />
+        <DiscoverCover :book="entry.book" class="w-full" flat natural />
         <span class="wrap-anywhere">
           <span class="line-clamp-2 text-[13px] leading-snug font-medium">{{ entry.book.title }}</span>
           <span class="line-clamp-1 text-xs text-muted-foreground">{{ authorsText(entry.book.authors) }}</span>

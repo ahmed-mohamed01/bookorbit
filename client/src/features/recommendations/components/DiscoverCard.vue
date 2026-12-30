@@ -14,20 +14,23 @@ import { isAwardWinner } from '../lib/discover-awards'
 import DiscoverBookAction from './DiscoverBookAction.vue'
 import DiscoverCover from './DiscoverCover.vue'
 
-const props = defineProps<{
-  book?: DiscoverItem
-  square?: boolean
-  eager?: boolean
-  showReason?: boolean
-  /** The row the card sits in, so its line leaves out what the row's heading already says. */
-  row?: CardRow
-  showSentiment?: boolean
-  /** Winner or Nominee in place of the cover badge, where a year of an award or list is shown. */
-  tag?: 'winner' | 'nominee' | null
-  canRequest: boolean
-  busy: boolean
-  pending: string | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    book?: DiscoverItem
+    shape?: 'portrait' | 'row'
+    eager?: boolean
+    showReason?: boolean
+    /** The row the card sits in, so its line leaves out what the row's heading already says. */
+    row?: CardRow
+    showSentiment?: boolean
+    /** Winner or Nominee in place of the cover badge, where a year of an award or list is shown. */
+    tag?: 'winner' | 'nominee' | null
+    canRequest: boolean
+    busy: boolean
+    pending: string | null
+  }>(),
+  { shape: 'portrait' },
+)
 const emit = defineEmits<{ detail: [book: DiscoverItem, trigger: HTMLElement]; request: [book: DiscoverItem] }>()
 const { t } = useI18n()
 const { authorsText, cardReason } = useDiscoverLabels()
@@ -79,12 +82,12 @@ function handleRequest(book: DiscoverItem) {
 </script>
 
 <template>
-  <article class="flex shrink-0 flex-col" :class="square ? 'w-[190px]' : 'w-[127px]'">
+  <article class="flex shrink-0 flex-col" :class="shape === 'portrait' ? 'w-[127px]' : 'w-[190px]'">
     <template v-if="book">
       <div class="mt-auto flex flex-1 items-end">
         <DiscoverCover
           :book="book"
-          :square="square ?? false"
+          :shape="shape"
           natural
           :eager="eager"
           :winner="winner && tag === undefined"
@@ -161,7 +164,10 @@ function handleRequest(book: DiscoverItem) {
       />
     </template>
     <template v-else>
-      <span aria-hidden="true" class="w-full rounded-sm bg-muted" :class="square ? 'aspect-square' : 'aspect-2/3'" />
+      <span v-if="shape === 'row'" aria-hidden="true" data-discover-skeleton-slot class="relative block aspect-[5/6] w-full">
+        <span data-discover-skeleton-frame class="absolute inset-x-[10%] bottom-0 block aspect-2/3 rounded-sm bg-muted" />
+      </span>
+      <span v-else aria-hidden="true" class="aspect-2/3 w-full rounded-sm bg-muted" />
       <span aria-hidden="true" class="mt-3 h-3 w-4/5 rounded bg-muted" />
       <span aria-hidden="true" class="mt-2 h-2.5 w-3/5 rounded bg-muted" />
       <span v-if="tag !== undefined" aria-hidden="true" class="mt-2 h-2.5 w-2/5 rounded bg-muted" />

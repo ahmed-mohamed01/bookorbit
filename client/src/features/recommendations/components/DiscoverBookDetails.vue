@@ -121,7 +121,7 @@ function handleAwardLink() {
       <div class="flex gap-5">
         <DiscoverCover
           :book="book"
-          :square="usesSquareCover(section.kind)"
+          :shape="usesSquareCover(section.kind) ? 'square' : 'portrait'"
           :winner="book.reason?.kind === 'award' && book.reason.result === 'winner'"
           class="w-24 self-start sm:w-32"
         />

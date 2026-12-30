@@ -66,6 +66,20 @@ describe('Discover row', () => {
     fitting.unmount()
   })
 
+  it('gives grid rows the 5:6 cover slot and keeps list rows square', () => {
+    const preview = row(3, 'grid')
+    expect(preview.findAllComponents(DiscoverCard).map((card) => card.props('shape'))).toEqual(['row', 'row', 'row'])
+    preview.unmount()
+
+    const full = row(3, 'grid', true)
+    expect(full.findAllComponents(DiscoverCard).map((card) => card.props('shape'))).toEqual(['row', 'row', 'row'])
+    full.unmount()
+
+    const list = row(3, 'list')
+    expect(list.findAllComponents(DiscoverIndexRow).map((card) => card.props('square'))).toEqual([true, true, true])
+    list.unmount()
+  })
+
   it('shows six entries in list view and uses the same row for the entire list page', () => {
     const preview = row(8, 'list')
     expect(preview.findAllComponents(DiscoverIndexRow)).toHaveLength(6)

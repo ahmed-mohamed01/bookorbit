@@ -3,25 +3,36 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Check, Trophy } from '@lucide/vue'
 import type { DiscoverItem } from '@bookorbit/types'
-import { coverAspectRatioValue, fittedCoverFrameStyle } from '@/features/book/lib/cover-aspect-ratio'
+import { fittedCoverFrameStyle } from '@/features/book/lib/cover-aspect-ratio'
 import { useCoverVersions } from '@/features/book/composables/useCoverVersions'
 import BookCoverPlaceholder from '@/features/book/components/BookCoverPlaceholder.vue'
 import { httpsCoverUrl } from '../lib/discover-books'
 
 type CoverBook = Pick<DiscoverItem, 'title' | 'authors'> &
-  Partial<Pick<DiscoverItem, 'coverUrl' | 'subtitle' | 'seriesName' | 'seriesIndex' | 'workKey'>>
+  Partial<Pick<DiscoverItem, 'coverUrl' | 'subtitle' | 'seriesName' | 'seriesIndex' | 'workKey' | 'audibleId'>>
 
-const props = defineProps<{
-  book: CoverBook
-  square: boolean
-  bookId?: number
-  eager?: boolean
-  winner?: boolean
-  read?: boolean
-  flat?: boolean
-  natural?: boolean
-  local?: boolean
-}>()
+type CoverSlot = 'square' | 'portrait' | 'row'
+
+const SLOT_SHAPES: Record<CoverSlot, { ratio: number; aspect: string }> = {
+  square: { ratio: 1, aspect: 'aspect-square' },
+  portrait: { ratio: 2 / 3, aspect: 'aspect-2/3' },
+  row: { ratio: 5 / 6, aspect: 'aspect-[5/6]' },
+}
+
+const props = withDefaults(
+  defineProps<{
+    book: CoverBook
+    shape?: CoverSlot
+    bookId?: number
+    eager?: boolean
+    winner?: boolean
+    read?: boolean
+    flat?: boolean
+    natural?: boolean
+    local?: boolean
+  }>(),
+  { shape: 'portrait' },
+)
 const { t } = useI18n()
 const { coverUrl } = useCoverVersions()
 const failedSrc = ref<string | null>(null)
@@ -35,8 +46,14 @@ const showImage = computed(() => src.value !== null && src.value !== failedSrc.v
 // The slot is reserved up front; once the art loads, the frame shrinks to the art's own ratio so no grey shows around it.
 const loadedRatio = ref<{ src: string; ratio: number } | null>(null)
 const fitted = computed(() => (loadedRatio.value && loadedRatio.value.src === src.value ? loadedRatio.value.ratio : null))
-const slotRatio = computed(() => coverAspectRatioValue(props.square ? '1/1' : '2/3'))
-const frameStyle = computed(() => fittedCoverFrameStyle(fitted.value, slotRatio.value, props.natural ? 'bottom' : 'center'))
+const coverShape = computed(() => SLOT_SHAPES[props.shape])
+// A row holds the likely art shape on its bottom edge until the cover loads, so cards never move.
+const likelyShape = computed(() => (props.book.audibleId ? SLOT_SHAPES.square : SLOT_SHAPES.portrait))
+const frameRatio = computed(() => fitted.value ?? (props.shape === 'row' ? likelyShape.value.ratio : null))
+const frameAlign = computed(() => (props.shape === 'row' || props.natural ? 'bottom' : 'center'))
+const frameStyle = computed(() => fittedCoverFrameStyle(frameRatio.value, coverShape.value.ratio, frameAlign.value))
+const slotMuted = computed(() => props.shape !== 'row' && !fitted.value)
+const placeholderAudio = computed(() => (props.shape === 'row' ? !!props.book.audibleId : props.shape === 'square'))
 
 function handleError(event: Event) {
   if (event.currentTarget instanceof HTMLImageElement) failedSrc.value = event.currentTarget.getAttribute('src')
@@ -58,7 +75,7 @@ function handleLoad(event: Event) {
 <template>
   <span
     class="relative block shrink-0 rounded-sm"
-    :class="[square ? 'aspect-square' : 'aspect-2/3', fitted ? '' : 'bg-muted']"
+    :class="[coverShape.aspect, slotMuted ? 'bg-muted' : '']"
     data-discover-cover-slot
     :aria-hidden="$slots.cover ? undefined : true"
   >
@@ -82,7 +99,7 @@ function handleLoad(event: Event) {
         :subtitle="book.subtitle"
         :series-name="book.seriesName"
         :series-index="book.seriesIndex"
-        :is-audio="square"
+        :is-audio="placeholderAudio"
         :seed="book.workKey ?? String(bookId ?? book.title)"
       />
       <span

@@ -81,7 +81,7 @@ function restoreFocus(event: Event) {
           <p v-if="!books.books.length" class="py-4 text-sm text-muted-foreground">{{ t('recommendations.hidden.noBooks') }}</p>
           <ul v-else class="divide-y divide-border">
             <li v-for="book in books.books" :key="book.workKey" class="flex items-center gap-3 py-3">
-              <DiscoverCover :book="book" :square="false" class="w-10" flat local />
+              <DiscoverCover :book="book" class="w-10" flat local />
               <div class="min-w-0 flex-1">
                 <p class="break-words text-sm font-semibold">{{ book.title }}</p>
                 <p class="break-words text-xs text-muted-foreground">{{ authorsText(book.authors) }}</p>

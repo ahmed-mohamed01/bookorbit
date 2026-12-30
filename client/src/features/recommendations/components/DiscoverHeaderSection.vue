@@ -43,7 +43,7 @@ const { sectionTitle, headerDescription, sourceLabel, awardShortTitle } = useDis
 const heading = useId()
 const rail = useTemplateRef<HTMLElement>('rail')
 const { width } = useElementSize(rail)
-// Every cover gets one square slot of the reader's own cover size, so a row never mixes sizes; taller art fits inside it.
+// Every grid cover gets one 5:6 slot at the reader's cover width, so audiobook squares and 2:3 books line up on the row's bottom edge.
 const { portraitCoverSize, gridGap } = useDisplaySettings()
 const coverWidth = computed(() => Math.min(portraitCoverSize.value, width.value || portraitCoverSize.value))
 const railStyle = computed(() => ({
@@ -222,7 +222,7 @@ function handleRequest(book: DiscoverItem) {
         <DiscoverCard
           v-if="entry.book"
           :book="entry.book"
-          square
+          shape="row"
           :eager="eager"
           :show-reason="row.personal ?? false"
           :row="header"

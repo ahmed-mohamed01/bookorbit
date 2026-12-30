@@ -53,7 +53,7 @@ function handleDismiss() {
           :aria-label="t('recommendations.bookDetails', { title: book.title })"
           @click="handleDetail"
         >
-          <DiscoverCover :book="book" :square="!!book.audibleId" natural eager :read="book.read" />
+          <DiscoverCover :book="book" :shape="book.audibleId ? 'square' : 'portrait'" natural eager :read="book.read" />
         </button>
         <span v-else aria-hidden="true" class="aspect-2/3 w-full self-start rounded-sm bg-cover-chip-foreground/15 min-[700px]:row-span-2" />
         <div class="flex min-h-0 min-w-0 max-w-[100ch] flex-col gap-1 overflow-hidden [&>*]:shrink-0">

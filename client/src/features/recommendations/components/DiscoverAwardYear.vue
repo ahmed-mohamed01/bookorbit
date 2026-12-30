@@ -92,7 +92,7 @@ function handleRetry() {
             :aria-label="winnerLabel(book)"
             @click="handleWinner(book, $event)"
           >
-            <DiscoverCover :book="book" :square="false" :read="book.read" class="row-span-3 w-20" />
+            <DiscoverCover :book="book" :read="book.read" class="row-span-3 w-20" />
             <span class="flex items-center gap-1.5 text-xs font-semibold text-warning">
               <component :is="icon" :size="15" aria-hidden="true" />
               {{ t('recommendations.winner') }}

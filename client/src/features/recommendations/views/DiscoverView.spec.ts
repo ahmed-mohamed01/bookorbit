@@ -29,6 +29,7 @@ vi.mock('@/lib/api', async (original) => ({ ...(await original<object>()), api: 
 vi.mock('vue-sonner', () => ({ toast: Object.assign(mocks.toast, { error: mocks.error, success: mocks.success, dismiss: mocks.dismiss }) }))
 
 import DiscoverBrowseBar from '../components/DiscoverBrowseBar.vue'
+import DiscoverCard from '../components/DiscoverCard.vue'
 import DiscoverView from './DiscoverView.vue'
 
 const nova = pick('nova', {
@@ -721,6 +722,9 @@ describe('Discover page', () => {
     answer = response()
     const page = render()
     expect(page.text()).toContain('Loading Discover')
+    const skeleton = page.getComponent(DiscoverCard)
+    expect(skeleton.props('shape')).toBe('row')
+    expect(skeleton.get('[data-discover-skeleton-slot]').classes()).toContain('aspect-[5/6]')
     first.resolve(refused())
     await flushPromises()
     expect(page.text()).toContain('Discover could not be loaded.')
@@ -792,7 +796,7 @@ describe('Discover page', () => {
     expect(page.text()).not.toContain('Future')
     expect(page.findAll('img').map((img) => img.attributes('loading'))).toEqual(['lazy'])
     expect(page.get('img').attributes('referrerpolicy')).toBe('no-referrer')
-    expect(page.get('img').element.closest('[data-discover-cover-slot]')?.className).toMatch(/aspect-(?:square|2\/3)/)
+    expect(page.get('img').element.closest('[data-discover-cover-slot]')?.className).toContain('aspect-[5/6]')
     expect(page.findAll('[data-testid="generated-cover"]')).toHaveLength(0)
     await page.get('img').trigger('error')
     expect(page.findAll('[data-testid="generated-cover"]')).toHaveLength(1)

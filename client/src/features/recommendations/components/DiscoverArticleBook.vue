@@ -30,7 +30,7 @@ function request() {
     class="flex min-w-0"
     :class="list ? ['items-center gap-2.5 border-b border-border/65', densities[density]] : 'flex-col justify-end'"
   >
-    <DiscoverCover :book="cover" square :flat="list" :natural="!list" :class="list ? 'w-9' : 'w-full'" />
+    <DiscoverCover :book="cover" :shape="list ? 'square' : 'row'" :flat="list" :natural="!list" :class="list ? 'w-9' : 'w-full'" />
     <div class="min-w-0 flex-1" :class="list ? '' : 'mt-2.5 grow-0'">
       <p class="truncate text-[13px] leading-[18px] font-semibold" :title="entry.title">{{ entry.title }}</p>
       <p v-if="entry.author || !list" class="min-h-[17px] truncate text-xs leading-[17px] text-muted-foreground" :title="entry.author">

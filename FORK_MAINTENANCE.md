@@ -3616,8 +3616,10 @@ URL, and share Discover's display preferences, book details and request controls
 shows a toast when books are visible. An empty view offers Retry. Highly recommended
 items can show the stored reader and critic sentiment without an extra request. Titles and books
 still open the existing right-hand sheets for filters and details. Covers use HTTPS with no referrer
-and use the library's generated art when unavailable. Discover reserves square slots for Audible
-picks and portrait slots for awards, and fits the source art inside. When an Apple image URL ends
+and use the library's generated art when unavailable. Discover's grid rows reserve one 5:6 slot at
+the reader's cover width, so an audiobook square sits 1.25 times the width of a 2:3 book and both
+line up on the bottom edge. List thumbnails, the award year page, book details and the rate strip keep
+their square or portrait slots. The source art is fitted inside. When an Apple image URL ends
 in an Apple size filename, the display uses a 400×600 variant. The book request retains the original
 HTTPS URL.
 

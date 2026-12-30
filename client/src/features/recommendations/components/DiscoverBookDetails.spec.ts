@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import type { DiscoverAwardMention, DiscoverItem, DiscoverSection } from '@bookorbit/types'
 import DiscoverBookDetails from './DiscoverBookDetails.vue'
+import DiscoverCover from './DiscoverCover.vue'
 
 const awards: DiscoverAwardMention[] = Array.from({ length: 8 }, (_, index) => ({
   awardId: 'hugo',
@@ -94,5 +95,21 @@ describe('DiscoverBookDetails', () => {
     expect(wrapper.text()).toContain('Like Dune and 2 others')
     expect(wrapper.text()).not.toContain('on Audible')
     wrapper.unmount()
+  })
+
+  it('keeps its square pick cover and portrait award cover outside the rows', () => {
+    const mount_ = (kind: DiscoverSection['kind']) =>
+      mount(DiscoverBookDetails, {
+        props: { book: book('cover'), section: { ...section, kind }, canRequest: false, busy: false, pending: null },
+        global: {
+          stubs: { RouterLink: RouterLinkStub, SheetTitle: true, DiscoverBookAction: true, DiscoverOpinions: true, BookCoverPlaceholder: true },
+        },
+      })
+    const picks = mount_('for_you')
+    expect(picks.getComponent(DiscoverCover).props('shape')).toBe('square')
+    picks.unmount()
+    const awards = mount_('award')
+    expect(awards.getComponent(DiscoverCover).props('shape')).toBe('portrait')
+    awards.unmount()
   })
 })
