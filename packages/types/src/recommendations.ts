@@ -460,7 +460,7 @@ export interface DiscoverOpinionsResponse {
 }
 
 /** A tab on the Discover browse page. `awards` also covers each single award id. */
-export type DiscoverBrowseSource = "for_you" | "top_picks" | "npr" | "goodreads" | "guardian" | "hardcover" | "book_clubs" | "awards";
+export type DiscoverBrowseSource = "for_you" | "top_picks" | "npr" | "goodreads" | "guardian" | "collider" | "hardcover" | "book_clubs" | "awards";
 
 /** newest: latest year first; oldest: earliest first; source: grouped by source. */
 export type DiscoverBrowseSort = "newest" | "oldest" | "source";

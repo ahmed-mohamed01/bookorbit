@@ -50,6 +50,7 @@ export async function fetchDiscoverBrowse({
   ...query
 }: DiscoverBrowseQuery): Promise<DiscoverBrowseResponse> {
   const params = discoverPagingParams(query)
+  params.set('collider', '1')
   if (fullPersonal) params.set('fullPersonal', '1')
   if (byYear) params.set('byYear', '1')
   if (group) params.set('group', group)

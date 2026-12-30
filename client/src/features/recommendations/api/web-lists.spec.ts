@@ -5,7 +5,7 @@ vi.mock('@/lib/api', () => ({ api }))
 
 import { fetchWebListsSettings, fetchWebListsStatus, runWebLists, saveWebListsSettings } from './web-lists'
 
-const settings = { enabled: true, searchUrl: null, modelUrl: null, model: 'qwen3:8b', localJobs: [], localTimeoutSeconds: 120 }
+const settings = { enabled: true, searchUrl: null, modelUrl: null, model: 'qwen3:8b', localJobs: [], localTimeoutSeconds: 120, collider: true }
 
 describe('web lists api', () => {
   beforeEach(() => api.mockReset().mockImplementation(() => Promise.resolve(Response.json({}))))

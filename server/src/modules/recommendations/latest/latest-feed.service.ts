@@ -429,7 +429,7 @@ export class LatestFeedService {
         ));
       if (!found) throw new NotFoundException('Unknown Latest card');
       const { card, best, rest, matchedKeys, article, volumes } = await this.liveCard(user, rows, found, now);
-      const group = latestGroup(card.source, card.id);
+      const group = latestGroup(card);
       const snapshot: VolumeSnapshot = {
         card: { ...card, ...(group ? { group } : {}) },
         best,
@@ -446,7 +446,8 @@ export class LatestFeedService {
     if (!id.startsWith('award:') && !id.startsWith('list:')) return undefined;
     const row = await this.browse.catalogueRow(user, id, now, rows);
     if (!row) return undefined;
-    const current = latestDraft(row, new Map(rows.lists.map((list) => [list.listId, list])), rows.build.events);
+    const lists = row.stored ? [row.stored, ...rows.lists] : rows.lists;
+    const current = latestDraft(row, new Map(lists.map((list) => [list.listId, list])), rows.build.events);
     if (current) return { draft: current, row, catalogue: true };
     if (row.source !== 'guardian') return undefined;
     const draft: LatestDraft = {
@@ -535,7 +536,7 @@ export class LatestFeedService {
     const made = found.draft.kind === 'made';
     const marked = made ? counted.map((book) => ({ ...book, fit: book.fit ?? 0 })) : counted;
     const club = found.draft.source === 'book_clubs';
-    const webArticle = rows.lists.find(({ listId }) => listId === found.row.id)?.webArticle;
+    const webArticle = (found.row.stored ?? rows.lists.find(({ listId }) => listId === found.row.id))?.webArticle;
     const articles = webArticle
       ? await articlesForReader(
           [{ id: cardId, article: articleForDisplay(webArticle), matched: new Set(counted.map(({ item }) => item.workKey)) }],
@@ -594,7 +595,7 @@ export class LatestFeedService {
       restricted ? new Set<string>() : new Set(matchable.map(({ item }) => item.workKey)),
     );
     const openedAt = opens.get(cardId);
-    const group = found.catalogue ? latestGroup(card.source, card.id) : undefined;
+    const group = found.catalogue ? latestGroup(card) : undefined;
     const plain = swapCovers(
       { ...withoutRanking(card), ...(group ? { group } : {}), ...(article ? { articleTotal: swapArticle(article, swaps).shown } : {}) },
       swaps,

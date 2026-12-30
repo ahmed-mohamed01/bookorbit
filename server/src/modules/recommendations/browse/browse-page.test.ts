@@ -89,6 +89,14 @@ describe('browsePage', () => {
     expect(result.pinned).toEqual(pinned);
   });
 
+  it('puts Collider after the other lists of its year, by the day each came out', () => {
+    const dated = (id: string, day: number) => ({ ...draft(id, 'collider', 2026), publishedAt: new Date(Date.UTC(2026, 0, day)) });
+    const mixed = [dated('early', 1), dated('late', 9), draft('npr', 'npr', 2026), draft('older', 'npr', 2025)];
+    const order = (sort: 'newest' | 'oldest') => browsePage({ ...input, pinned: [], headers: [...mixed], sort }).headers.map(({ id }) => id);
+    expect(order('newest')).toEqual(['npr', 'late', 'early', 'older']);
+    expect(order('oldest')).toEqual(['older', 'npr', 'early', 'late']);
+  });
+
   it('sorts by the configured source order, then newest within a source', () => {
     const settings = normalizeSettings({ pageSize: 50 });
     const result = browsePage({ ...input, settings, sort: 'source' });

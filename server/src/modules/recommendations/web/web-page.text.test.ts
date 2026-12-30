@@ -32,6 +32,13 @@ describe('pageText', () => {
     expect(pageText(html, 'https://www.books.example/list')).toMatchObject({ siteName: 'books.example', publishedAt: null });
   });
 
+  it('dates a Collider list by when it came out, and any other page by its last change', () => {
+    const html =
+      '<html><head><meta property="article:published_time" content="2026-01-01"><meta property="article:modified_time" content="2026-09-01"></head><body><p>x</p></body></html>';
+    expect(pageText(html, 'https://collider.com/a/').publishedAt).toBe('2026-01-01T00:00:00.000Z');
+    expect(pageText(html, 'https://a.example/').publishedAt).toBe('2026-09-01T00:00:00.000Z');
+  });
+
   it('reads a date from JSON-LD', () => {
     const html =
       '<html><head><script type="application/ld+json">{"@type":"Article","datePublished":"2026-11-20"}</script></head><body><p>x</p></body></html>';

@@ -90,6 +90,8 @@ import { RedditThreadsService, type RedditThreadAnchor } from './threads/reddit-
 import { GoodreadsReaderListsService } from './providers/goodreads-reader-lists.service';
 import { identityKeys, tierWork } from './tiers/tier-matching';
 import { TierSuggestionsService } from './tiers/tier-suggestions.service';
+import { COLLIDER_LISTS_IN_LATEST } from './web/collider';
+import { WebListsService } from './web/web-lists.service';
 import { WEB_LIST_MAX_AGE_MS, WEB_LISTS_SHOWN } from './web/web-lists.config';
 
 type BuildDismissal = DismissedWork & { createdAt?: Date };
@@ -200,6 +202,7 @@ export class DiscoverBuilderService {
     @Optional()
     @Inject(TastePicksService)
     private readonly tastePicks?: Pick<TastePicksService, 'begin' | 'seedPasses' | 'gather' | 'place' | 'finish' | 'reorderSaved'>,
+    @Optional() @Inject(WebListsService) private readonly webLists?: Pick<WebListsService, 'colliderLists'>,
   ) {}
 
   /** `liked` holds the reader's likes, newest first; the newest seed the build ahead of the library. */
@@ -705,11 +708,13 @@ export class DiscoverBuilderService {
   /** Saved lists somebody chose the books for. Trending only says a book is popular, so it is no sign of shared taste. */
   private async votingLists(userId: number, current: StoredList[], now: Date): Promise<SharedList[]> {
     const store = this.listStore;
-    const [web, clubs] = await Promise.all([
-      this.optionalBuildStep(userId, 'lists.webLists', async () => store?.webLists?.(new Date(now.getTime() - WEB_LIST_MAX_AGE_MS), WEB_LISTS_SHOWN)),
+    const since = new Date(now.getTime() - WEB_LIST_MAX_AGE_MS);
+    const [web, collider, clubs] = await Promise.all([
+      this.optionalBuildStep(userId, 'lists.webLists', async () => store?.webLists?.(since, WEB_LISTS_SHOWN)),
+      this.optionalBuildStep(userId, 'lists.colliderLists', async () => this.webLists?.colliderLists(now, COLLIDER_LISTS_IN_LATEST)),
       this.optionalBuildStep(userId, 'lists.bookClubLists', async () => store?.bookClubLists?.(now)),
     ]);
-    return [...current, ...(web ?? []), ...(clubs ?? [])]
+    return [...current, ...(web ?? []), ...(collider ?? []), ...(clubs ?? [])]
       .filter(({ listId }) => listId !== HARDCOVER_TRENDING_ID)
       .map(({ listId, books }) => ({ id: listId, size: books.length, books }));
   }

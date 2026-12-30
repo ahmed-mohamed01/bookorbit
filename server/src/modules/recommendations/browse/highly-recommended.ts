@@ -15,6 +15,7 @@ import type { BuiltItem } from '../pipeline/pick-scoring';
 import { sameWork, workKey, workTitleParts, type WorkRef } from '../pipeline/work-identity';
 import { normalizeWebSettings, WEB_SETTINGS_KEY, type WebListsSettings } from '../web/web-lists.settings';
 import type { BrowseHeaderDraft } from './browse-header';
+import { isColliderUrl } from '../web/collider';
 import { LIST_IDENTITY_PARTS } from '../picking/picking-constants';
 
 const listSources = new Map<ListSource, { name: string; order: number }>([
@@ -169,10 +170,11 @@ export async function savedCommunityLists(
     store.goodreadsEnabled(now),
     settings.get<Partial<WebListsSettings>>(...WEB_SETTINGS_KEY),
   ]);
-  const web = normalizeWebSettings(saved).enabled;
-  return lists.filter(({ source, listId }) => {
+  const { enabled: web, collider } = normalizeWebSettings(saved);
+  return lists.filter(({ source, listId, url }) => {
     // Reddit lists are saved as web lists but come from public threads, and the web lists switch is not theirs.
     if (listSources.has(source) || (source === 'web' && !web && !listId.startsWith('reddit:'))) return false;
+    if (source === 'web' && !collider && isColliderUrl(url)) return false;
     if (goodreads) return true;
     if (source === 'goodreads_shelf' || source === 'goodreads_similar') return false;
     return source !== 'book_clubs' || !GOODREADS_CLUBS.some(({ id }) => listId.startsWith(`club:${id}:`));
@@ -181,9 +183,10 @@ export async function savedCommunityLists(
 
 export function communityListSources(lists: readonly StoredList[]): (works: readonly WorkRef[]) => number {
   const byTitle = new Map<string, { book: WorkRef; key: string }[]>();
-  for (const { listId, source, books } of lists) {
+  for (const { listId, source, url, books } of lists) {
     if (listSources.has(source)) continue;
-    const key = listId.split(':', LIST_IDENTITY_PARTS).join(':');
+    // Collider posts several lists a day, so all of them together are one opinion.
+    const key = isColliderUrl(url) ? 'collider' : listId.split(':', LIST_IDENTITY_PARTS).join(':');
     for (const book of books) {
       const { full, main } = workTitleParts(book.title);
       for (const title of new Set([full, main])) {

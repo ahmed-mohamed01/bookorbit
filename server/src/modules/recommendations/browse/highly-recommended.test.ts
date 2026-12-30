@@ -242,6 +242,16 @@ describe('savedCommunityLists', () => {
     expect(await ids({ enabled: true })).toEqual(['web:quiet:2026', 'reddit:like:abc', 'club:other:2026']);
   });
 
+  it('leaves Collider out while it is off, and counts all of its lists as one', async () => {
+    const collider = ['a', 'b'].map((id) => ({ ...named('web', `web:${id}`), url: `https://collider.com/${id}/` }));
+    const both = { ...store, forEvaluation: () => Promise.resolve([...stored, ...collider]) };
+    const read = (on: boolean) => savedCommunityLists(both, { get: () => Promise.resolve({ enabled: true, collider: on } as never) }, at);
+    expect(await read(false)).toHaveLength(3);
+    const lists = await read(true);
+    expect(lists).toHaveLength(5);
+    expect(communityListSources(lists.slice(3))([lists[0].books[0]])).toBe(1);
+  });
+
   it('keeps reddit lists while web lists are off, as they have no switch of their own', async () => {
     expect(await ids({ enabled: false })).toEqual(['reddit:like:abc', 'club:other:2026']);
     expect(await ids(undefined)).toEqual(['reddit:like:abc', 'club:other:2026']);

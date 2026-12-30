@@ -3884,6 +3884,22 @@ fork-owned, under `server/src/modules/recommendations/web/`:
   skip undefined fields. The latest report records query kind and lane without book query text, and
   status omits legacy reports.
 
+- `collider.ts`: Collider (collider.com) as a source of its own, off until an admin turns on `collider` in the web lists
+  settings. It needs web lists on, with a search server and a list model, as it is a step of the same run. Each run reads the
+  newest page of `https://collider.com/tag/books/`, then one older page of the first ten, and up to eight unread articles
+  whose headline counts out 4 to 60 books. Articles go through the same page fetcher, model and matching as any web page.
+  Only titles, authors, order and the link are kept. The general search never reads collider.com.
+  It runs after the searches and on its own, so its trouble never delays them. An article that fails is tried up to three
+  runs. Its date is when it came out, not when it was last edited. With the switch off, collider.com is not read at all.
+  Three runs in a row that Collider refuses (robots.txt, 401/402/403/407/429/451) leave it alone, shown as
+  `colliderBlocked` in the status, until an admin turns it off and on. An outage or a 503 does not count.
+  Its lists stay in `discover_lists` as source `web`, told apart by their URL (`isColliderUrl`), so they need no new
+  column. Unlike other web lists they are also in Lists and awards, as browse source `collider` that readers can turn
+  off, in the Critics group: the newest 40 of the last 120 days there, the newest 12 in Latest and the reader's picks.
+  `GET /recommendations/browse` adds them only for `collider=1` (server feature `discover-collider`), as older apps drop
+  rows of a source they do not know and would show empty pages. For the "named by
+  several lists" counts all Collider lists together are one.
+
 Settings, run state and page memory live in the `web-lists` cache kind, which is kept. Lists are stored in
 `discover_lists` as `"<site>: <page title>"`. The nullable `web_article` column, installed by the fork
 bootstrap, stores entry order, retry state and the article's count. `books` and `details` carry matched
@@ -3908,7 +3924,7 @@ read that book, without changing shared rows, ranking or matched counts. Books m
 The list repository excludes `web:` rows below four matched books from ordinary reads, including
 community votes and background enrichment. Retry and reread work can still access those rows.
 `ListStoreRepository.webLists` serves the 40 newest eligible rows from the last 120 days, and `DiscoverBrowseService.latestRows`
-adds them only to Latest rows, never to For you or Lists and awards. `latestDraft` names the card by the site and
+adds them only to Latest rows, never to For you or Lists and awards (Collider's are the exception). `latestDraft` names the card by the site and
 links its page. Routes: `GET /recommendations/web-lists/settings`, `PUT /recommendations/web-lists/settings`,
 `GET /recommendations/web-lists/status` and `POST /recommendations/web-lists/run`, all in `uncovered-routes.fork.json`.
 

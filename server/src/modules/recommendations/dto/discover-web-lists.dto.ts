@@ -55,4 +55,8 @@ export class DiscoverWebListsSettingsDto {
   @Min(1)
   @Max(WEB_MAX_QUERIES)
   queriesPerRun?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  collider?: boolean;
 }

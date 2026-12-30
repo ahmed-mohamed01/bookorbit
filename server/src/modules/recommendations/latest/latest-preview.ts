@@ -9,11 +9,17 @@ import {
 } from '@bookorbit/types';
 
 import { discoverDay } from '../discover-day';
+import { isColliderUrl } from '../web/collider';
 
 export const LATEST_PREVIEW_SIZE = 20;
 
-export function latestGroup(source: DiscoverLatestCard['source'], cardId?: string): DiscoverLatestGroup | undefined {
-  if (cardId?.startsWith('list:reddit:')) return 'readers';
+export function latestGroup({
+  source,
+  id: cardId,
+  articleUrl,
+}: Pick<DiscoverLatestCard, 'source' | 'id' | 'articleUrl'>): DiscoverLatestGroup | undefined {
+  if (articleUrl && isColliderUrl(articleUrl)) return 'critics';
+  if (cardId.startsWith('list:reddit:')) return 'readers';
   switch (source) {
     case 'made_for_you':
       return undefined;
@@ -32,7 +38,7 @@ export function latestGroup(source: DiscoverLatestCard['source'], cardId?: strin
 }
 
 export function withPreview<T extends DiscoverLatestCard>(card: T, books: DiscoverItem[]): T {
-  const group = latestGroup(card.source, card.id);
+  const group = latestGroup(card);
   return { ...card, ...(group ? { group } : {}), books };
 }
 

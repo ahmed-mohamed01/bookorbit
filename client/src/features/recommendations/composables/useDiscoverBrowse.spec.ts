@@ -172,13 +172,13 @@ describe('useDiscoverBrowse', () => {
     expect(router.currentRoute.value.query).toEqual({ page: '5', library: '7' })
     expect(browse.page.value).toBe(5)
     expect(browse.response.value?.page).toBe(5)
-    expect(browseRequests()).toEqual([{ page: '9', sort: 'newest', library: '7' }])
+    expect(browseRequests()).toEqual([{ page: '9', sort: 'newest', library: '7', collider: '1' }])
     expect(browse.loading.value).toBe(false)
 
     await browse.setPage(4)
     await flushPromises()
 
-    expect(browseRequests().at(-1)).toEqual({ page: '4', sort: 'newest', library: '7' })
+    expect(browseRequests().at(-1)).toEqual({ page: '4', sort: 'newest', library: '7', collider: '1' })
     expect(browse.response.value?.page).toBe(4)
   })
 
@@ -251,7 +251,7 @@ describe('useDiscoverBrowse', () => {
 
   it('hydrates route filters and saves awards and library', async () => {
     const { browse, router } = await openBrowse('/discover?page=3&sort=oldest&q=dune&library=7')
-    expect(browseRequests()[0]).toEqual({ page: '3', sort: 'oldest', q: 'dune', library: '7' })
+    expect(browseRequests()[0]).toEqual({ page: '3', sort: 'oldest', q: 'dune', library: '7', collider: '1' })
 
     await Promise.all([browse.toggleAward('hugo'), browse.setLibrary(8)])
     await flushPromises()

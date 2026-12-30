@@ -30,6 +30,8 @@ export interface WebListsSettings {
   localTimeoutSeconds: number;
   intervalHours: number;
   queriesPerRun: number;
+  /** Reads Collider's own page of book lists on each run. */
+  collider: boolean;
 }
 
 const DEFAULT_WEB_LISTS_SETTINGS: WebListsSettings = {
@@ -42,6 +44,7 @@ const DEFAULT_WEB_LISTS_SETTINGS: WebListsSettings = {
   localTimeoutSeconds: WEB_DEFAULT_LOCAL_TIMEOUT_SECONDS,
   intervalHours: WEB_DEFAULT_INTERVAL_HOURS,
   queriesPerRun: WEB_DEFAULT_QUERIES,
+  collider: false,
 };
 
 const PROTOCOLS = new Set(['http:', 'https:']);
@@ -74,6 +77,7 @@ export function normalizeWebSettings(raw: Partial<Record<keyof WebListsSettings,
     ),
     intervalHours: bounded(saved.intervalHours, WEB_MIN_INTERVAL_HOURS, WEB_MAX_INTERVAL_HOURS, defaults.intervalHours),
     queriesPerRun: bounded(saved.queriesPerRun, 1, WEB_MAX_QUERIES, defaults.queriesPerRun),
+    collider: saved.collider === true,
   };
 }
 

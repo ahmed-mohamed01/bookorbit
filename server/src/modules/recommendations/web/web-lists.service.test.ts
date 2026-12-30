@@ -114,7 +114,8 @@ function setup(
       return Promise.resolve();
     }),
     savedWebListForRead: vi.fn((id: string) => Promise.resolve(saved.find(({ listId }) => id === listId))),
-    webLists: vi.fn(() => Promise.resolve(saved.filter(({ books }) => books.length >= 4))),
+    webLists: vi.fn(() => Promise.resolve(saved.filter(({ books, url }) => books.length >= 4 && !url.includes('collider.com')))),
+    colliderLists: vi.fn(() => Promise.resolve(saved.filter(({ url }) => url.includes('collider.com')))),
     dueWebBooks: vi.fn((now: Date) =>
       Promise.resolve(
         saved.filter(({ webArticle }) => webArticle?.entries.some((entry) => 'retryAt' in entry && entry.retryAt <= now.toISOString())),
@@ -1621,4 +1622,150 @@ describe('WebListsService rereads, refusals and named volumes', () => {
 it('includes Reddit read usage in web-lists status', async () => {
   const { service } = setup();
   expect((await service.status()).reddit).toEqual({ enabled: true, month: '2026-12', reads: 1000, cap: 1000, stopped: 'cap' });
+});
+
+describe('Collider', () => {
+  const TAG = 'https://collider.com/tag/books/';
+  const tagPage = (...slugs: string[]): PageOutcome => ({
+    kind: 'page',
+    url: TAG,
+    html: slugs.map((slug) => `<h5 class="display-card-title"><a href="/${slug}/" title="7 Best Books, ${slug}">x</a></h5>`).join(''),
+  });
+  const news: PageOutcome = { kind: 'page', url: TAG, html: '<h5 class="display-card-title"><a href="/news/">News</a></h5>' };
+  const article = (slug: string): PageOutcome => ({ kind: 'page', url: `https://collider.com/${slug}/`, html: LIST_PAGE });
+  const refused: PageOutcome = { kind: 'refused', reason: 'status', status: 403 };
+  const noResults = () => Promise.resolve({ results: [], failedEngines: 0, engines: 4 });
+  const asked = (pages: { page: { mock: { calls: [string][] } } }) => pages.page.mock.calls.map(([url]) => url);
+  async function start(pages: Record<string, PageOutcome>, collider = true) {
+    const all = setup({ pages, search: noResults });
+    await all.service.saveSettings({ ...SETTINGS, collider });
+    return all;
+  }
+  // A finished run frees its lease at the real time, so a second run needs a later one.
+  const today = new Date();
+  const later = (days: number) => new Date(today.getTime() + days * 86_400_000);
+
+  it('is off until an admin turns it on', async () => {
+    const { service, pages } = await start({}, false);
+    expect((await service.settings()).collider).toBe(false);
+    await service.runNow(today);
+    expect(asked(pages)).toEqual([]);
+    expect(await service.colliderLists(today)).toEqual([]);
+  });
+
+  it('reads the newest lists and an older page, in the article order, and does not read one twice', async () => {
+    const { service, pages, saved } = await start({
+      [TAG]: tagPage('new'),
+      [`${TAG}2/`]: tagPage('old'),
+      'https://collider.com/new/': article('new'),
+      'https://collider.com/old/': article('old'),
+    });
+    await service.runNow(today);
+    expect(asked(pages)).toEqual([TAG, 'https://collider.com/new/', `${TAG}2/`, 'https://collider.com/old/']);
+    expect(saved.map(({ url }) => url)).toEqual(['https://collider.com/new/', 'https://collider.com/old/']);
+    expect(saved[0].books.slice(0, 2).map(({ title }) => title)).toEqual(['The Salt King', 'Green City Wars']);
+    expect(await service.colliderLists(today)).toHaveLength(2);
+    pages.page.mockClear();
+    await service.runNow(later(1));
+    expect(asked(pages)).toEqual([TAG, `${TAG}3/`]);
+  });
+
+  it('reads eight articles a run and returns to an older page it did not finish', async () => {
+    const slugs = Array.from({ length: 10 }, (_, index) => `n${index}`);
+    const all = Object.fromEntries(slugs.map((slug) => [`https://collider.com/${slug}/`, article(slug)]));
+    const { service, pages } = await start({ ...all, [TAG]: tagPage('n0'), [`${TAG}2/`]: tagPage(...slugs.slice(1)) });
+    await service.runNow(today);
+    expect(asked(pages).filter((url) => !url.startsWith(TAG))).toHaveLength(8);
+    pages.page.mockClear();
+    await service.runNow(later(1));
+    expect(asked(pages)).toEqual([TAG, `${TAG}2/`, 'https://collider.com/n8/', 'https://collider.com/n9/']);
+  });
+
+  it('stops at the first refusal, gives up after three runs, and starts again only when switched off and on', async () => {
+    const { service, pages } = await start({ [TAG]: refused });
+    for (const day of [0, 1, 2]) {
+      expect((await service.status()).colliderBlocked).toBe(false);
+      await service.runNow(later(day));
+    }
+    expect(asked(pages)).toEqual([TAG, TAG, TAG]);
+    expect((await service.status()).colliderBlocked).toBe(true);
+    await service.saveSettings({ intervalHours: 48 });
+    await service.runNow(later(3));
+    expect(pages.page).toHaveBeenCalledTimes(3);
+    await service.saveSettings({ collider: false });
+    await service.saveSettings({ collider: true });
+    expect((await service.status()).colliderBlocked).toBe(false);
+    await service.runNow(later(4));
+    expect(pages.page).toHaveBeenCalledTimes(4);
+  });
+
+  it('counts a refused article, but not an outage', async () => {
+    const articleRefused = await start({ [TAG]: tagPage('a', 'b'), 'https://collider.com/a/': refused });
+    await articleRefused.service.runNow(today);
+    expect(asked(articleRefused.pages)).toEqual([TAG, 'https://collider.com/a/']);
+    expect(await articleRefused.cache.get('web-lists', 'collider', 'state')).toMatchObject({ refusals: 1 });
+    const down = await start({ [TAG]: { kind: 'refused', reason: 'status', status: 503 } });
+    await down.service.runNow(today);
+    expect(await down.cache.get('web-lists', 'collider', 'state')).toMatchObject({ refusals: 0 });
+  });
+
+  it('tries a failed article again though its page is behind, three times at most', async () => {
+    const down: PageOutcome = { kind: 'failed', reason: 'timeout' };
+    const { service, pages } = await start({ [TAG]: news, [`${TAG}2/`]: tagPage('old'), 'https://collider.com/old/': down });
+    for (const day of [0, 2, 4, 6]) await service.runNow(later(day));
+    expect(asked(pages).filter((url) => url.endsWith('/old/'))).toHaveLength(3);
+    expect(asked(pages)).toContain(`${TAG}3/`);
+  });
+
+  it('reads an article again soon after an outage or a refusal', async () => {
+    for (const status of [503, 403]) {
+      const { service, pages } = await start({ [TAG]: tagPage('a'), 'https://collider.com/a/': { kind: 'refused', reason: 'status', status } });
+      await service.runNow(today);
+      await service.runNow(later(2));
+      expect(asked(pages).filter((url) => url.endsWith('/a/'))).toHaveLength(2);
+    }
+  });
+
+  it('is not read once turned off during the searches', async () => {
+    const { service, pages, search } = await start({ [TAG]: tagPage('a') });
+    search.search.mockImplementation(async () => {
+      await service.saveSettings({ collider: false });
+      return [];
+    });
+    await service.runNow(today);
+    expect(search.search).toHaveBeenCalled();
+    expect(asked(pages)).not.toContain(TAG);
+  });
+
+  it('does not hold back the searches when no model can read its articles', async () => {
+    const { service, search, pages } = setup({
+      pages: {
+        [TAG]: tagPage('a', 'b', 'c'),
+        ...Object.fromEntries(['a', 'b', 'c'].map((slug) => [`https://collider.com/${slug}/`, article(slug)])),
+      },
+      search: noResults,
+      extract: () => Promise.reject(new WebModelError('bad answer')),
+    });
+    await service.saveSettings({ ...SETTINGS, collider: true });
+    const report = await service.runNow(today);
+    expect(search.search).toHaveBeenCalled();
+    expect(report?.stopped).toBeUndefined();
+    expect(asked(pages)).toEqual([TAG, 'https://collider.com/a/', 'https://collider.com/b/']);
+    expect(await service.status()).toMatchObject({ colliderBlocked: false });
+  });
+
+  it('reads an article Collider moved', async () => {
+    const { service, saved } = await start({ [TAG]: tagPage('before'), [`${TAG}2/`]: tagPage(), 'https://collider.com/before/': article('after') });
+    await service.runNow(today);
+    expect(saved.map(({ url }) => url)).toEqual(['https://collider.com/after/']);
+  });
+
+  it('is never read through the general search', async () => {
+    const { service, pages } = setup({
+      search: () => Promise.resolve({ results: [{ url: 'https://collider.com/found/', title: '9 Best Books' }], failedEngines: 0, engines: 4 }),
+    });
+    await service.saveSettings(SETTINGS);
+    await service.runNow(today);
+    expect(asked(pages)).toEqual([]);
+  });
 });

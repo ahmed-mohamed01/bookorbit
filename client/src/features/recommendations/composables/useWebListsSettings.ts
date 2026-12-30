@@ -31,8 +31,8 @@ export function useWebListsSettings() {
   })
 
   function keep(settings: WebListsSettings): void {
-    const { enabled, searchUrl, modelUrl, model, localJobs, localTimeoutSeconds } = settings
-    saved.value = { enabled, searchUrl, modelUrl, model, localJobs, localTimeoutSeconds }
+    const { enabled, searchUrl, modelUrl, model, localJobs, localTimeoutSeconds, collider } = settings
+    saved.value = { enabled, searchUrl, modelUrl, model, localJobs, localTimeoutSeconds, collider }
     discard()
   }
 

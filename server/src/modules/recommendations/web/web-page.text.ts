@@ -1,5 +1,6 @@
 import { load } from 'cheerio';
 
+import { isColliderUrl } from './collider';
 import { WEB_TEXT_MAX_CHARS } from './web-lists.config';
 
 export interface PageText {
@@ -181,7 +182,9 @@ export function pageText(html: string, url: string): PageText {
   const siteName = oneLine(meta('meta[property="og:site_name"]')).slice(0, MAX_NAME) || host;
   const title = oneLine(meta('meta[property="og:title"]') || $('title').first().text() || $('h1').first().text()).slice(0, 300);
   const publishedAt = dateOf(
-    meta('meta[property="article:modified_time"]') ||
+    // Collider's lists are ordered by when they came out, and it often touches up old ones.
+    (isColliderUrl(url) && meta('meta[property="article:published_time"]')) ||
+      meta('meta[property="article:modified_time"]') ||
       meta('meta[property="article:published_time"]') ||
       $('time[datetime]').first().attr('datetime') ||
       jsonLdDate(

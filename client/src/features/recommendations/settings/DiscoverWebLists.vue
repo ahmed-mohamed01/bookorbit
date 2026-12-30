@@ -41,6 +41,8 @@ function siteOf(url: string): string {
   }
 }
 
+const blocked = computed(() => draft.value.collider && !!props.status?.colliderBlocked)
+
 function setAddress(event: Event): void {
   draft.value.searchUrl = (event.target as HTMLInputElement).value.trim() || null
 }
@@ -80,6 +82,16 @@ function run(): void {
             @input="setAddress"
           />
         </SettingsField>
+        <div class="flex items-start justify-between gap-4">
+          <div class="min-w-0">
+            <label for="discover-ai-collider" class="settings-label">{{ t('discoverAi.collider.label') }}</label>
+            <p id="discover-ai-collider-hint" class="settings-hint settings-prose">{{ t('discoverAi.collider.help') }}</p>
+            <p v-if="blocked" class="mt-1 text-xs text-destructive" role="status" data-testid="discover-ai-collider-blocked">
+              {{ t('discoverAi.collider.blocked') }}
+            </p>
+          </div>
+          <ToggleSwitch id="discover-ai-collider" v-model="draft.collider" :disabled="!draft.enabled" aria-describedby="discover-ai-collider-hint" />
+        </div>
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
           <Button
             size="sm"

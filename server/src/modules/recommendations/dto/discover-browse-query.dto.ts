@@ -44,6 +44,11 @@ export class DiscoverBrowseQueryDto extends DiscoverHeaderQueryDto {
   @IsIn(['1'])
   byYear?: '1';
 
+  /** Sent by clients that know the source. Older apps drop its rows, which would leave them empty pages. */
+  @IsOptional()
+  @IsIn(['1'])
+  collider?: '1';
+
   @IsOptional()
   @IsIn(groups)
   group?: DiscoverBrowseGroup;

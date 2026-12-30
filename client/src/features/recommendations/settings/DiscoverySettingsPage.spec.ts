@@ -36,6 +36,7 @@ const WEB: WebListsSettings = {
   model: 'qwen3:8b',
   localJobs: ['reviews', 'lists'],
   localTimeoutSeconds: 120,
+  collider: false,
 }
 
 async function open() {
@@ -98,6 +99,17 @@ describe('DiscoverySettingsPage', () => {
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({ ...WEB, searchUrl: null, localJobs: ['reviews', 'feel'], localTimeoutSeconds: 60 })
     expect(mocks.api).toHaveBeenCalledOnce()
     expect(bar().props('dirty')).toBe(false)
+  })
+
+  it('turns Collider on, and says when it has been refusing', async () => {
+    const { wrapper, save } = await open()
+    expect(wrapper.find('[data-testid="discover-ai-collider-blocked"]').exists()).toBe(false)
+    await wrapper.get('#discover-ai-collider').trigger('click')
+    await save()
+    expect(mocks.save).toHaveBeenCalledExactlyOnceWith({ ...WEB, collider: true })
+    mocks.settings.mockResolvedValue({ ...WEB, collider: true })
+    mocks.status.mockResolvedValue({ running: false, nextRunAt: null, last: null, colliderBlocked: true })
+    expect((await open()).wrapper.find('[data-testid="discover-ai-collider-blocked"]').exists()).toBe(true)
   })
 
   it('shows the Fast model on every job without an Ollama address, and remembers the picks', async () => {

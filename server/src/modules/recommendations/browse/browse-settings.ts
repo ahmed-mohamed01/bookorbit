@@ -15,6 +15,7 @@ const sources: ReadonlySet<string> = new Set<DiscoverBrowseSource>([
   'npr',
   'goodreads',
   'guardian',
+  'collider',
   'hardcover',
   'book_clubs',
   'awards',

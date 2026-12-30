@@ -71,6 +71,16 @@ describe('ListStoreRepository windows', () => {
     expect(shown.params).toContain(4);
   });
 
+  it('keeps Collider apart from the other web lists, newest published first', async () => {
+    const { store, statements } = setup();
+    await store.webLists(now, 40);
+    await store.colliderLists(now, 100);
+    const [web, collider] = statements();
+    expect(web.sql).toContain('not "discover_lists"."url" ~');
+    expect(collider.sql).toContain('and "discover_lists"."url" ~');
+    expect(collider.sql).toContain('order by "discover_lists"."published_at" desc nulls last');
+  });
+
   it('also picks up an unfinished reread once it is due, and counts its tries', async () => {
     const { store, statements } = setup();
     await store.legacyWebLists(now, 8);

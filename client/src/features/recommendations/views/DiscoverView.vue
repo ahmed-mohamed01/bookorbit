@@ -393,7 +393,7 @@ const sourceKey: Partial<Record<DiscoverLatestCard['source'], DiscoverBrowseSour
   book_clubs: 'book_clubs',
 }
 function cardEnabled(card: DiscoverLatestCard) {
-  const key = sourceKey[card.source]
+  const key = /^https?:\/\/(www\.)?collider\.com\//.test(card.articleUrl ?? '') ? 'collider' : sourceKey[card.source]
   return (!key || !settings.value?.sourcesOff.includes(key)) && (!card.awardId || !settings.value?.awardsOff.includes(card.awardId))
 }
 const savedRows = computed(() => {

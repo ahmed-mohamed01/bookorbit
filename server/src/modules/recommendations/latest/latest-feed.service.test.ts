@@ -250,6 +250,19 @@ describe('a named later volume', () => {
     expect((await full(reader)).entries).toEqual(['v1', 'w2', 'w3', 'w4']);
   });
 
+  it('opens and saves a Collider list Latest no longer carries as its article has it', async () => {
+    const { rows, full, service, readerState, browse, forget } = volumes();
+    const stored = { ...rows.lists.at(-1)!, title: 'Collider: 4 best books', url: 'https://collider.com/best/' };
+    const row = { ...rows.rows.at(-1)!, source: 'collider', stored };
+    forget();
+    browse.catalogueRow.mockResolvedValue(row);
+    const page = await full(other);
+    expect(page.entries).toEqual(keys);
+    expect(page.card).toMatchObject({ sourceName: 'Collider', title: '4 best books', group: 'critics', articleUrl: 'https://collider.com/best/' });
+    await service.save(other, id, now);
+    expect(readerState.saveList.mock.calls[0][1]).toMatchObject({ best: [], article: { entries: keys.map(() => expect.anything()) } });
+  });
+
   it('shows it on a saved list once the first book is read, after saving as before', async () => {
     const { saved, savedList, full, service, read, forget } = volumes();
     await service.save(other, id, now);

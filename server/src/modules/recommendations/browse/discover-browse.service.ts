@@ -35,6 +35,7 @@ import { RedditRowsService } from '../threads/reddit-rows.service';
 import { TasteStoreRepository } from '../tastes/taste-store.repository';
 import { WebListsService } from '../web/web-lists.service';
 import { primarySeries } from '../pipeline/pick-filter';
+import { isColliderUrl } from '../web/collider';
 import type { BrowseHeaderDraft } from './browse-header';
 import { allowsHeader, browsePage, inGroup, searchHeader, searchItems } from './browse-page';
 import { BrowseSettingsRepository } from './browse-settings.repository';
@@ -49,6 +50,7 @@ interface HeaderQuery {
 interface BrowseQuery extends HeaderQuery {
   fullPersonal?: '1';
   byYear?: '1';
+  collider?: '1';
   group?: DiscoverBrowseGroup;
   award?: AwardId;
   sort: DiscoverBrowseSort;
@@ -92,7 +94,7 @@ export class DiscoverBrowseService {
     @Inject(GuardianClient) private readonly guardian: Pick<GuardianClient, 'enabled'>,
     @Inject(LibraryService) private readonly libraries: Pick<LibraryService, 'findAccessibleLibraryIds'>,
     @Inject(DiscoverOpinionsService) private readonly opinions: Pick<DiscoverOpinionsService, 'forItems'>,
-    @Optional() @Inject(WebListsService) private readonly web?: Pick<WebListsService, 'shownLists'>,
+    @Optional() @Inject(WebListsService) private readonly web?: Pick<WebListsService, 'shownLists'> & Partial<Pick<WebListsService, 'colliderLists'>>,
     @Optional() @Inject(RedditRowsService) private readonly reddit?: Pick<RedditRowsService, 'listsFor'>,
     @Optional() @Inject(TasteStoreRepository) private readonly tastes?: Pick<TasteStoreRepository, 'find'>,
   ) {}
@@ -106,10 +108,16 @@ export class DiscoverBrowseService {
     return this.settings.save(userId, raw);
   }
 
-  async browse(user: RequestUser, { page, sort, q = '', library, fullPersonal, byYear, group, award }: BrowseQuery): Promise<DiscoverBrowseResponse> {
+  async browse(
+    user: RequestUser,
+    { page, sort, q = '', library, fullPersonal, byYear, collider, group, award }: BrowseQuery,
+  ): Promise<DiscoverBrowseResponse> {
     const now = new Date();
     const isSearch = !!q.trim();
-    const [rows, { settings, libraryId }] = await Promise.all([this.rows(user, now, undefined, byYear === '1'), this.librarySettings(user, library)]);
+    const [rows, { settings, libraryId }] = await Promise.all([
+      this.rows(user, now, undefined, byYear === '1', collider === '1'),
+      this.librarySettings(user, library),
+    ]);
     const series = await this.servedSeries(rows.pinned, rows.build.hideGoodreads, user, settings, libraryId, rows.mentions);
     const candidates = [...rows.pinned, ...rows.headers.filter((row) => inGroup(row, group, award))]
       .map((row) => this.withServedSeries(row, series))
@@ -154,6 +162,7 @@ export class DiscoverBrowseService {
 
     const sources: DiscoverBrowseSource[] = ['for_you', 'top_picks', 'npr', 'goodreads'];
     if (this.guardian.enabled) sources.push('guardian');
+    if (rows.collider) sources.push('collider');
     if (rows.hardcover) sources.push('hardcover');
     sources.push('book_clubs');
     if (rows.awardIds.length) sources.push('awards');
@@ -221,6 +230,8 @@ export class DiscoverBrowseService {
     sentiment: Awaited<ReturnType<DiscoverOpinionsService['forItems']>>,
   ): DiscoverBrowseHeader {
     const { source } = metadata;
+    delete metadata.publishedAt;
+    delete metadata.stored;
     // Web lists are only ever Latest rows, which never become a browse header.
     if (source === 'web') throw new NotFoundException('Unknown Discover header');
     const sources = source === 'for_you' ? annotated?.sources : undefined;
@@ -314,7 +325,7 @@ export class DiscoverBrowseService {
       );
       const draft: BrowseHeaderDraft = {
         id: list.listId,
-        source: list.source === 'goodreads_choice' ? 'goodreads' : list.source,
+        source: isColliderUrl(list.url) ? 'collider' : list.source === 'goodreads_choice' ? 'goodreads' : list.source,
         kind: 'list',
         title: list.title,
         year: listYear(list),
@@ -407,11 +418,39 @@ export class DiscoverBrowseService {
       return { id: cardId, items, kind: 'award', source: 'awards', title: `${award.title} ${year}`, awardId: award.id, year };
     }
     const id = cardId.startsWith('list:') ? cardId.slice(5) : '';
-    if (!listIdentity(id) || id === 'guardian:latest') return undefined;
+    const collider = id.startsWith('web:') ? (await this.colliderLists(now)).filter(({ listId }) => listId === id) : undefined;
+    if (!collider?.length && (!listIdentity(id) || id === 'guardian:latest')) return undefined;
     const lists = await this.sharedRows(now).lists;
-    const [row] = this.listHeaders(lists, now, build.dismissal, id);
+    const [row] = collider?.length ? this.colliderHeaders(collider, lists, build.dismissal) : this.listHeaders(lists, now, build.dismissal, id);
     if (!row || !allowsHeader(row, settings)) return undefined;
     return (await this.discover.browseVisible([row], user))[0];
+  }
+
+  /** Asked each time, so the admin's switch counts at once. A failed read leaves only Collider out. */
+  private async colliderLists(now: Date): Promise<StoredList[]> {
+    return (await this.web?.colliderLists?.(now).catch(() => [])) ?? [];
+  }
+
+  private colliderHeaders(lists: StoredList[], shared: StoredList[], dismissal: (work: DismissedWork) => boolean): BrowseHeaderDraft[] {
+    const otherLists = otherListCounter(shared);
+    return lists.map((list) => {
+      const publishedAt = new Date(list.publishedAt ?? list.refreshedAt);
+      const items = list.books.map((book, index) => rawItem(list, book, index));
+      return this.curated(
+        {
+          id: list.listId,
+          source: 'collider',
+          kind: 'list',
+          title: list.title,
+          year: publishedAt.getUTCFullYear(),
+          publishedAt,
+          sourceUrl: list.url,
+          stored: list,
+          items: withOtherLists(items, new Set([list.listId]), otherLists),
+        },
+        dismissal,
+      );
+    });
   }
 
   private sharedRows(now: Date): SharedRows {
@@ -462,7 +501,13 @@ export class DiscoverBrowseService {
     return [...headers, ...guardian].filter((row) => only === undefined || row.id === only).map((row) => this.curated(row, dismissal));
   }
 
-  private async rows(user: RequestUser, now: Date, headerId?: string, byYear = headerId !== undefined && AWARD_YEAR_ID.test(headerId)) {
+  private async rows(
+    user: RequestUser,
+    now: Date,
+    headerId?: string,
+    byYear = headerId !== undefined && AWARD_YEAR_ID.test(headerId),
+    withCollider = headerId !== undefined,
+  ) {
     const shared = this.sharedRows(now);
     const wantsHighly = !headerId || headerId === 'highly_recommended';
     if (wantsHighly && !shared.highly) {
@@ -472,10 +517,11 @@ export class DiscoverBrowseService {
       });
     }
     const currentAwards = this.discover.awardRows(now);
-    const [build, awardRows, lists, highly, mentions, awardYears] = await Promise.all([
+    const [build, awardRows, lists, collider, highly, mentions, awardYears] = await Promise.all([
       this.discover.personalBuild(user, now),
       currentAwards,
       shared.lists,
+      withCollider ? this.colliderLists(now) : [],
       wantsHighly ? shared.highly : undefined,
       this.awards.lookup(),
       byYear ? currentAwards.then((current) => this.sharedAwardYears(shared, current)).catch(() => []) : [],
@@ -485,6 +531,7 @@ export class DiscoverBrowseService {
     const headers: BrowseHeaderDraft[] = [
       // The year view already has the newest round-up inside its Guardian year.
       ...this.listHeaders(lists, now, build.dismissal).filter(({ id }) => !byYear || id !== 'guardian:latest'),
+      ...this.colliderHeaders(collider, lists, build.dismissal),
       ...[...awardRows, ...earlier].map(({ section: { id, kind, title, subtitle, items }, awardId, year }): BrowseHeaderDraft => ({
         id,
         kind,
@@ -506,6 +553,7 @@ export class DiscoverBrowseService {
       headers,
       mentions,
       awardIds: [...new Set([...awardRows, ...earlier].map(({ awardId }) => awardId))],
+      collider: collider.length > 0,
       hardcover: lists.some(({ source }) => source === 'hardcover'),
     };
   }

@@ -24,6 +24,18 @@ import { entryKey, mentionsAnchor, namedCount, type CheckedBook, type DroppedBoo
 import { WebListReader, WebModelError } from './web-list.extractor';
 import { exactWebTitle } from './web-match';
 import {
+  COLLIDER_ARTICLE_TRIES,
+  COLLIDER_ARTICLES_PER_RUN,
+  COLLIDER_LAST_PAGE,
+  COLLIDER_LISTS_IN_LATEST,
+  COLLIDER_LISTS_SHOWN,
+  COLLIDER_REFUSALS_BEFORE_STOP,
+  colliderArticles,
+  colliderPage,
+  isColliderUrl,
+  type ColliderArticle,
+} from './collider';
+import {
   WEB_DAY_MS,
   WEB_HOUR_MS,
   WEB_LIST_MAX_AGE_MS,
@@ -50,6 +62,7 @@ import { SearxngSearchClient, searchFailing } from './web-search.client';
 const KIND = 'web-lists';
 const STATE = ['run', 'state'] as const;
 const REPORT = ['run', 'last'] as const;
+const COLLIDER = ['collider', 'state'] as const;
 const LEASE = ['lease', 'run'] as const;
 const PAGES = 'page';
 /** Readers whose taste the queries are drawn from: those who opened Discover lately. */
@@ -62,6 +75,15 @@ interface RunState {
   nextRunAt: string | null;
   backoffMs: number;
   runs: number;
+}
+
+interface ColliderState {
+  /** The next of Collider's older pages to look through. */
+  older: number;
+  /** Runs in a row that ended with Collider refusing. */
+  refusals: number;
+  /** Articles that could not be read, by address, to try again before their page is out of reach. */
+  failed: Record<string, { title: string; tries: number }>;
 }
 
 /** What one page came to. Only titles, links and counts: never the page's text. */
@@ -88,6 +110,8 @@ export interface WebPageReport {
 
 export interface WebListsStatus {
   reddit: Omit<RedditReadStatus, 'reviewReads' | 'reviewCap'>;
+  /** Collider refused run after run, so it is left alone until an admin turns it off and on again. */
+  colliderBlocked: boolean;
   running: boolean;
   nextRunAt: string | null;
   last: WebRunReport | null;
@@ -149,6 +173,7 @@ export class WebListsService {
       | 'savedWebListForRead'
       | 'saveWebList'
       | 'webLists'
+      | 'colliderLists'
       | 'dueWebBooks'
       | 'saveWebRetry'
       | 'legacyWebLists'
@@ -179,7 +204,9 @@ export class WebListsService {
       await ensureSafeSelfHostedUrl(normalized);
     }
     const update = Object.fromEntries(Object.entries(raw).filter(([, value]) => value !== undefined));
-    const settings = normalizeWebSettings({ ...(await this.settings()), ...update });
+    const previous = await this.settings();
+    const settings = normalizeWebSettings({ ...previous, ...update });
+    if (settings.collider && !previous.collider) await this.saveCollider({ ...(await this.colliderState()), refusals: 0 });
     await this.cache.set(...WEB_SETTINGS_KEY, settings);
     // Turning it on, or pointing it elsewhere, should not wait out an old backoff.
     const state = await this.state();
@@ -189,17 +216,32 @@ export class WebListsService {
 
   /** The web lists Latest may show: none while the feature is off, so turning it off takes them away at once. */
   async shownLists(now: Date): Promise<StoredList[]> {
-    if (!(await this.settings()).enabled) return [];
-    return this.lists.webLists(new Date(now.getTime() - WEB_LIST_MAX_AGE_MS), WEB_LISTS_SHOWN);
+    const { enabled, collider } = await this.settings();
+    if (!enabled) return [];
+    const since = new Date(now.getTime() - WEB_LIST_MAX_AGE_MS);
+    const [web, fromCollider] = await Promise.all([
+      this.lists.webLists(since, WEB_LISTS_SHOWN),
+      collider ? this.lists.colliderLists(since, COLLIDER_LISTS_IN_LATEST) : [],
+    ]);
+    return [...web, ...fromCollider];
+  }
+
+  /** Collider's newest lists, none while it is off. */
+  async colliderLists(now: Date, limit = COLLIDER_LISTS_SHOWN): Promise<StoredList[]> {
+    const { enabled, collider } = await this.settings();
+    if (!enabled || !collider) return [];
+    return this.lists.colliderLists(new Date(now.getTime() - WEB_LIST_MAX_AGE_MS), limit);
   }
 
   async status(): Promise<WebListsStatus> {
-    const [state, last, { enabled, month, reads, cap, stopped }] = await Promise.all([
+    const [state, collider, last, { enabled, month, reads, cap, stopped }] = await Promise.all([
       this.state(),
+      this.colliderState(),
       this.cache.get<WebRunReport>(KIND, ...REPORT).catch(() => undefined),
       this.reddit.status(),
     ]);
     return {
+      colliderBlocked: collider.refusals >= COLLIDER_REFUSALS_BEFORE_STOP,
       running: this.running,
       nextRunAt: state.nextRunAt,
       // Reports written before query kinds were stored can expose titles from reading history.
@@ -250,6 +292,15 @@ export class WebListsService {
     return { nextRunAt: saved?.nextRunAt ?? null, backoffMs: saved?.backoffMs ?? 0, runs: saved?.runs ?? 0 };
   }
 
+  private async colliderState(): Promise<ColliderState> {
+    const saved = await this.cache.get<Partial<ColliderState>>(KIND, ...COLLIDER).catch(() => undefined);
+    return { older: saved?.older ?? 2, refusals: saved?.refusals ?? 0, failed: saved?.failed ?? {} };
+  }
+
+  private saveCollider(state: ColliderState): Promise<void> {
+    return this.cache.set(KIND, ...COLLIDER, state);
+  }
+
   /** One run at a time, here and across processes. */
   private async guarded(settings: WebListsSettings & { searchUrl: string }, now: Date): Promise<WebRunReport | null> {
     if (this.running) return null;
@@ -280,12 +331,7 @@ export class WebListsService {
     const queries = planQueries(await this.taste(now), now, state.runs, settings.queriesPerRun);
     this.logger.log(`[discover.web_lists_run] [start] queries=${queries.length} - web list search started`);
     const report: WebRunReport = { startedAt: now.toISOString(), durationMs: 0, queries: [], pages: [], lists: [], nextRunAt: '' };
-    let previousModelFailure = false;
-    const recordModelOutcome = (page: WebPageReport) => {
-      const modelFailure = !!page.modelFailure || (page.outcome === 'failed' && (page.reason === 'model timeout' || page.reason === 'model answer'));
-      if (modelFailure && previousModelFailure) throw new StopRun('model');
-      previousModelFailure = modelFailure;
-    };
+    const recordModelOutcome = modelBreaker();
     const reportedSkips = new Set<string>();
     let first = true;
     const spaced = async () => {
@@ -351,6 +397,11 @@ export class WebListsService {
       }
     }
 
+    // Last and apart: it needs no search server, and trouble reading it should not hold back the searches.
+    // Asked again, as the searches can take an hour and the admin may have turned it off since.
+    if (report.stopped !== 'model' && !overBudget() && (await this.settings().catch(() => settings)).collider)
+      await this.readCollider(now, spaced, overBudget, report);
+
     // Running out of time is not an outage: the next run comes at the usual interval.
     const failed = !!report.stopped && report.stopped !== 'time';
     // Settings saved during the run are due at once, as they are when saved between runs.
@@ -366,6 +417,76 @@ export class WebListsService {
       `[discover.web_lists_run] [end] durationMs=${report.durationMs} queries=${report.queries.length} pages=${report.pages.length} refused=${count('refused')} notList=${count('not_list')} offTopic=${count('off_topic')} lists=${report.lists.length} stopped=${report.stopped ?? 'no'} - web list search finished`,
     );
     return report;
+  }
+
+  /** Articles that failed before, then Collider's newest book lists and one older page of them, up to the run's share. */
+  private async readCollider(now: Date, spaced: () => Promise<void>, overBudget: () => boolean, report: WebRunReport): Promise<void> {
+    const state = await this.colliderState();
+    if (state.refusals >= COLLIDER_REFUSALS_BEFORE_STOP) return;
+    const started = Date.now();
+    this.logger.log(`[discover.collider] [start] older=${state.older} retries=${Object.keys(state.failed).length} - reading Collider's book lists`);
+    const recordModelOutcome = modelBreaker();
+    const failed = { ...state.failed };
+    let { older } = state;
+    let read = 0;
+    let listed = 0;
+    let answered = false;
+    let refusal: string | undefined;
+    let problem: string | undefined;
+    /** Reads what is due. False when it had to leave some for the next run. */
+    const readArticles = async (articles: ColliderArticle[]): Promise<boolean> => {
+      for (const { url, title } of articles) {
+        const memory = await this.cache.get<PageMemory>(KIND, PAGES, hash(url));
+        if (!isDue(memory, now)) continue;
+        if (read >= COLLIDER_ARTICLES_PER_RUN || overBudget()) return false;
+        read++;
+        await spaced();
+        const page = await this.readPage(undefined, url, title, now, report, overBudget, undefined, memory?.listId);
+        report.pages.push(page);
+        const tries = (failed[url]?.tries ?? 0) + 1;
+        delete failed[url];
+        if (page.outcome === 'failed' && tries < COLLIDER_ARTICLE_TRIES) failed[url] = { title, tries };
+        if (page.outcome === 'listed') listed++;
+        if (page.outcome === 'refused') {
+          refusal = page.reason;
+          return false;
+        }
+        recordModelOutcome(page);
+      }
+      return true;
+    };
+    try {
+      await readArticles(Object.entries(failed).map(([url, { title }]) => ({ url, title })));
+      for (const number of older <= COLLIDER_LAST_PAGE ? [1, older] : [1]) {
+        if (refusal || read >= COLLIDER_ARTICLES_PER_RUN || overBudget()) break;
+        await spaced();
+        const outcome = await this.pages.page(colliderPage(number));
+        if (outcome.kind !== 'page') {
+          const reason = `${outcome.reason}${outcome.kind === 'refused' && outcome.status ? ` ${outcome.status}` : ''}`;
+          // A robots.txt that could not be read and a 503 are outages, not Collider saying no.
+          if (outcome.kind === 'refused' && !outcome.unread && outcome.status !== 503) refusal = reason;
+          else problem = reason;
+          break;
+        }
+        const articles = colliderArticles(outcome.html);
+        if (!articles) {
+          problem = 'page has no articles';
+          break;
+        }
+        answered = true;
+        if ((await readArticles(articles)) && number === older) older++;
+      }
+    } catch (error) {
+      problem = error instanceof StopRun ? 'no AI could read the articles' : error instanceof Error ? error.message : 'operation failed';
+    }
+    await this.saveCollider({ older, refusals: refusal ? state.refusals + 1 : answered ? 0 : state.refusals, failed });
+    const outcomes = `durationMs=${Date.now() - started} read=${read} listed=${listed}`;
+    if (refusal || problem) {
+      const stopped = !!refusal && state.refusals + 1 >= COLLIDER_REFUSALS_BEFORE_STOP;
+      this.logger.warn(
+        `[discover.collider] [fail] ${outcomes} stopped=${stopped} errorClass=${refusal ? 'SiteRefused' : 'SiteUnread'} error="${sanitizeLogValue(refusal ?? problem)}" - could not read all of Collider's book lists`,
+      );
+    } else this.logger.log(`[discover.collider] [end] ${outcomes} older=${older} - read Collider's book lists`);
   }
 
   private async rereadLists(
@@ -481,8 +602,13 @@ export class WebListsService {
         await remember('failed');
         return { ...page, outcome: 'failed', reason: `robots unread${outcome.status ? ` ${outcome.status}` : ''}` };
       }
-      await remember(outcome.kind);
       const reason = outcome.kind === 'refused' ? `${outcome.reason}${outcome.status ? ` ${outcome.status}` : ''}` : outcome.reason;
+      if (outcome.kind === 'refused' && isColliderUrl(url)) {
+        // Collider refusing is kept for the whole site, so its articles are not put away for months as well.
+        await remember('failed');
+        return { ...page, outcome: outcome.status === 503 ? 'failed' : 'refused', reason };
+      }
+      await remember(outcome.kind);
       return { ...page, outcome: outcome.kind, reason };
     }
 
@@ -490,7 +616,8 @@ export class WebListsService {
     if (landed && landed !== url) {
       seenAs = [url, landed];
       const source = (await coveredSourceUrls([landed], this.cache, this.lists)).get(landed);
-      if (source) {
+      // An article Collider renamed redirects to its new address, which is still ours to read.
+      if (source && !(isColliderUrl(url) && isColliderUrl(landed))) {
         await remember('skipped');
         return { ...page, outcome: 'skipped', reason: `covered by ${source}` };
       }
@@ -847,6 +974,16 @@ export class WebListsService {
       moods: [...moods],
     };
   }
+}
+
+/** Two pages in a row that no model could read end the run, as the next would fail too. */
+function modelBreaker(): (page: WebPageReport) => void {
+  let previous = false;
+  return (page) => {
+    const failure = !!page.modelFailure || (page.outcome === 'failed' && (page.reason === 'model timeout' || page.reason === 'model answer'));
+    if (failure && previous) throw new StopRun('model');
+    previous = failure;
+  };
 }
 
 function logError(error: unknown): string {

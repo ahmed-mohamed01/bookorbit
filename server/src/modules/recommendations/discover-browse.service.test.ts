@@ -47,7 +47,12 @@ const list = (count: number): StoredList => ({
   refreshedAt: new Date(),
 });
 
-function setup(count = 38, daily?: TodaysPickService, comingSoon?: Pick<ComingSoonService, 'section'>) {
+function setup(
+  count = 38,
+  daily?: TodaysPickService,
+  comingSoon?: Pick<ComingSoonService, 'section'>,
+  web?: ConstructorParameters<typeof DiscoverBrowseService>[7],
+) {
   const saved = list(count);
   const settings = { get: vi.fn().mockResolvedValue(normalizeSettings(null)), save: vi.fn() };
   const lists = {
@@ -132,7 +137,7 @@ function setup(count = 38, daily?: TodaysPickService, comingSoon?: Pick<ComingSo
     ),
   );
   const tastes = { find: vi.fn().mockResolvedValue(null) };
-  const service = new DiscoverBrowseService(discover, settings, lists, mentions, guardian, libraries, { forItems }, undefined, undefined, tastes);
+  const service = new DiscoverBrowseService(discover, settings, lists, mentions, guardian, libraries, { forItems }, web, undefined, tastes);
   return {
     service,
     discover,
@@ -647,6 +652,47 @@ describe('DiscoverBrowseService', () => {
     const { header } = await service.header(user, 'lighter', { page: 1 });
     expect(header.items.map(({ workKey }) => workKey)).not.toContain(items[0].workKey);
     expect(header.total).toBe(4);
+  });
+
+  it('shows Collider lists among the critics only while they are on, by the day they came out', async () => {
+    const article = (id: string, publishedAt: string): StoredList => ({
+      ...list(5),
+      listId: `web:${id}`,
+      source: 'web',
+      title: `Collider: ${id}`,
+      year: null,
+      publishedAt,
+      url: `https://collider.com/${id}/`,
+    });
+    const colliderLists = vi.fn().mockResolvedValue([article('older', '2026-03-01T00:00:00Z'), article('newer', '2026-04-01T00:00:00Z')]);
+    const { service, settings } = setup(5, undefined, undefined, { shownLists: vi.fn().mockResolvedValue([]), colliderLists });
+    // Older apps do not ask for it, and get pages without rows they would drop.
+    expect((await service.browse(user, browseQuery)).headers.some(({ source }) => source === 'collider')).toBe(false);
+    const asking = { ...browseQuery, collider: '1' as const };
+    const first = await service.browse(user, asking);
+    expect(first.offered.sources).toContain('collider');
+    const shown = first.headers.filter(({ source }) => source === 'collider');
+    expect(shown).toMatchObject([
+      { id: 'web:newer', kind: 'list', year: 2026, sourceUrl: 'https://collider.com/newer/', total: 5 },
+      { id: 'web:older' },
+    ]);
+    expect(shown[0]).not.toHaveProperty('publishedAt');
+    expect(shown[0]).not.toHaveProperty('stored');
+    expect((await service.header(user, 'web:older', { page: 1 })).header.title).toBe('Collider: older');
+
+    const rows = await service.latestRows(user, new Date());
+    expect(await service.catalogueRow(user, 'list:web:older', new Date(), rows)).toMatchObject({
+      source: 'collider',
+      title: 'Collider: older',
+      stored: { listId: 'web:older' },
+    });
+    expect(await service.catalogueRow(user, 'list:web:other', new Date(), rows)).toBeUndefined();
+
+    settings.get.mockResolvedValue(normalizeSettings({ sourcesOff: ['collider'] }));
+    expect((await service.browse(user, asking)).headers.some(({ source }) => source === 'collider')).toBe(false);
+
+    const off = setup(5, undefined, undefined, { shownLists: vi.fn().mockResolvedValue([]), colliderLists: vi.fn().mockResolvedValue([]) });
+    expect((await off.service.browse(user, asking)).offered.sources).not.toContain('collider');
   });
 
   it('lists enabled sources and their existing headers newest first, with dismissed works removed and no build scheduled', async () => {

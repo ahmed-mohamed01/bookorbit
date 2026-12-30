@@ -15,9 +15,12 @@ export interface WebListsSettings {
   model: string
   localJobs: LocalAiJob[]
   localTimeoutSeconds: number
+  collider: boolean
 }
 
 export interface WebListsStatus {
+  /** Collider kept refusing, so the server leaves it alone until it is turned off and on again. */
+  colliderBlocked?: boolean
   running: boolean
   nextRunAt: string | null
   last: DiscoverWebListsRun | null
@@ -35,8 +38,8 @@ export async function fetchWebListsSettings(): Promise<WebListsSettings> {
 }
 
 export async function saveWebListsSettings(settings: WebListsSettings): Promise<WebListsSettings> {
-  const { enabled, searchUrl, modelUrl, model, localJobs, localTimeoutSeconds } = settings
-  const body = JSON.stringify({ enabled, searchUrl, modelUrl, model, localJobs, localTimeoutSeconds })
+  const { enabled, searchUrl, modelUrl, model, localJobs, localTimeoutSeconds, collider } = settings
+  const body = JSON.stringify({ enabled, searchUrl, modelUrl, model, localJobs, localTimeoutSeconds, collider })
   const res = await api(`${BASE}/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body })
   return (await checked(res)).json() as Promise<WebListsSettings>
 }

@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, like, lt, lte, notInArray, notLike, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, like, lt, lte, not, notInArray, notLike, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../../db';
@@ -27,6 +27,8 @@ import {
 } from './list.config';
 
 const CLUB_HISTORY_SNAPSHOTS = 50;
+/** The addresses isColliderUrl takes. */
+const fromCollider = sql`${discoverLists.url} ~ '^https?://(www[.])?collider[.]com/'`;
 const visibleWebList = or(notLike(discoverLists.listId, 'web:%'), sql`jsonb_array_length(${discoverLists.books}) >= ${WEB_MIN_BOOKS}`);
 
 export interface ListDetail extends BuiltItem, CoverCheckState {
@@ -245,13 +247,22 @@ export class ListStoreRepository {
   }
 
   /** Lists a web search found, newest first, while young enough for Latest. Never part of For you or Lists and awards. */
-  async webLists(since: Date, limit: number): Promise<StoredList[]> {
+  webLists(since: Date, limit: number): Promise<StoredList[]> {
+    return this.newestWebLists(not(fromCollider), desc(discoverLists.refreshedAt), since, limit);
+  }
+
+  /** Collider's lists, by the day Collider published them: older ones are read later. */
+  colliderLists(since: Date, limit: number): Promise<StoredList[]> {
+    return this.newestWebLists(fromCollider, sql`${discoverLists.publishedAt} desc nulls last`, since, limit);
+  }
+
+  private async newestWebLists(site: SQL, order: SQL, since: Date, limit: number): Promise<StoredList[]> {
     const table = discoverLists;
     const newest = await this.db
       .select({ listId: table.listId })
       .from(table)
-      .where(and(eq(table.source, 'web'), gt(table.refreshedAt, since), notLike(table.listId, 'reddit:%'), visibleWebList))
-      .orderBy(desc(table.refreshedAt), table.listId)
+      .where(and(eq(table.source, 'web'), gt(table.refreshedAt, since), notLike(table.listId, 'reddit:%'), visibleWebList, site))
+      .orderBy(order, table.listId)
       .limit(limit);
     return this.saved(newest.map(({ listId }) => listId));
   }

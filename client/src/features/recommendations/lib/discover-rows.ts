@@ -41,7 +41,9 @@ export function headerRow(header: DiscoverBrowseHeader, generatedAt?: string): D
   const id =
     header.kind === 'award' && header.awardId && header.year
       ? `award:${header.awardId}:${header.year}`
-      : header.kind === 'list' && /^(guardian|npr|hardcover|goodreads-choice):/.test(header.id) && header.id !== 'guardian:latest'
+      : header.kind === 'list' &&
+          (header.source === 'collider' || /^(guardian|npr|hardcover|goodreads-choice):/.test(header.id)) &&
+          header.id !== 'guardian:latest'
         ? `list:${header.id}`
         : null
   return {

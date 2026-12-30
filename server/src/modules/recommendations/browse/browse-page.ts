@@ -3,11 +3,11 @@ import type { DiscoverBrowseGroup, DiscoverBrowseSettings, DiscoverBrowseSort, D
 import { AWARDS, type AwardId } from '../awards/award.config';
 import type { BrowseHeaderDraft } from './browse-header';
 
-const sourceOrder: DiscoverBrowseSource[] = ['npr', 'goodreads', 'guardian', 'hardcover', 'awards'];
+const sourceOrder: DiscoverBrowseSource[] = ['npr', 'goodreads', 'guardian', 'collider', 'hardcover', 'awards'];
 const awardTitles = new Map(AWARDS.map(({ id, title }) => [id, title]));
 // The newest award of a year first, as the award rows are.
 const awardOrder = new Map([...AWARDS].sort((a, b) => b.month - a.month).map(({ id }, index) => [id, index]));
-const yearOrder: BrowseHeaderDraft['source'][] = ['npr', 'awards', 'guardian', 'goodreads', 'hardcover'];
+const yearOrder: BrowseHeaderDraft['source'][] = ['npr', 'awards', 'guardian', 'goodreads', 'hardcover', 'collider'];
 
 function fold(value: string): string {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -32,9 +32,16 @@ function sourceRank(source: BrowseHeaderDraft['source']): number {
   return source === 'web' ? sourceOrder.length : sourceOrder.indexOf(source);
 }
 
+/** Only a source with many lists a year dates them. */
+function publishedLast(a: BrowseHeaderDraft, b: BrowseHeaderDraft): number {
+  return (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0);
+}
+
 function compareHeaders(a: BrowseHeaderDraft, b: BrowseHeaderDraft, sort: DiscoverBrowseSort): number {
   const newest = (b.year ?? -Infinity) - (a.year ?? -Infinity);
-  const title = a.title.localeCompare(b.title);
+  // Collider has many lists a year, so they come after everyone else's.
+  const crowd = Number(a.source === 'collider') - Number(b.source === 'collider') || (sort === 'oldest' ? publishedLast(b, a) : publishedLast(a, b));
+  const title = crowd || a.title.localeCompare(b.title);
   if (sort === 'oldest') return -newest || title;
   if (sort === 'source') {
     const group = sourceRank(a.source) - sourceRank(b.source);
@@ -61,7 +68,9 @@ export function yearByYear(headers: BrowseHeaderDraft[], sort: DiscoverBrowseSor
       const queues = yearOrder.map((source) =>
         rows
           .filter((row) => row.source === source)
-          .sort((a, b) => (awardOrder.get(a.awardId!) ?? 0) - (awardOrder.get(b.awardId!) ?? 0) || a.title.localeCompare(b.title)),
+          .sort(
+            (a, b) => (awardOrder.get(a.awardId!) ?? 0) - (awardOrder.get(b.awardId!) ?? 0) || publishedLast(a, b) || a.title.localeCompare(b.title),
+          ),
       );
       return Array.from({ length: Math.max(...queues.map(({ length }) => length)) }, (_, turn) =>
         queues.flatMap((queue) => queue[turn] ?? []),

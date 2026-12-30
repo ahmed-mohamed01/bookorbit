@@ -13,6 +13,7 @@ import {
   NPR_ORIGIN,
 } from '../lists/list.config';
 import type { ListStoreRepository } from '../lists/list-store.repository';
+import { isColliderUrl } from './collider';
 import { WEB_EXCLUDED_HOSTS } from './web-lists.config';
 
 const GOODREADS_HOST = new URL(GOODREADS_ORIGIN).hostname;
@@ -75,7 +76,7 @@ export async function coveredSourceUrls(
     const path = target.pathname.replace(/\/+$/, '');
     if (target.protocol !== 'https:' && target.protocol !== 'http:') continue;
     const excluded = Object.entries(WEB_EXCLUDED_HOSTS).find(([domain]) => onHost(host, domain));
-    const fixed = excluded?.[1] ?? (target.port ? undefined : fixedCoverage(host, path));
+    const fixed = excluded?.[1] ?? (target.port ? undefined : isColliderUrl(url) ? 'Collider reader' : fixedCoverage(host, path));
     if (fixed) {
       covered.set(url, fixed);
       continue;

@@ -24087,6 +24087,11 @@
       "label": "Search server",
       "help": "Your SearXNG address. JSON output must be on."
     },
+    "collider": {
+      "label": "Collider’s book lists",
+      "help": "Reads the newest book lists on collider.com at each search. Readers can hide them on Discover.",
+      "blocked": "Collider refused three searches in a row, so it is left alone. Turn this off, save, then turn it on again to retry."
+    },
     "run": {
       "now": "Search now",
       "saveFirst": "Turn this on and save first.",
@@ -25365,6 +25370,7 @@
         "npr": "NPR",
         "goodreads": "Goodreads",
         "guardian": "Guardian",
+        "collider": "Collider",
         "hardcover": "Hardcover",
         "book_clubs": "Book clubs",
         "awards": "Awards"
