@@ -98,9 +98,9 @@ function compareUnits(a: LibraryUnit, b: LibraryUnit): number {
 
 /** The language most books the reader opened are in, or most of the library when none of those say. */
 export function mainLanguage(units: readonly LibraryUnit[]): string {
-  for (const of of [units.filter((unit) => tierOf(unit) < 2), units]) {
+  for (const group of [units.filter((unit) => tierOf(unit) < 2), units]) {
     const counts = new Map<string, number>();
-    for (const { volumes } of of) {
+    for (const { volumes } of group) {
       const language = languageOf(volumes[0].language);
       if (language) counts.set(language, (counts.get(language) ?? 0) + 1);
     }
