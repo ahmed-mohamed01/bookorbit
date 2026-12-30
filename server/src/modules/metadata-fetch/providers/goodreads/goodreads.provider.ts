@@ -48,6 +48,7 @@ export class GoodreadsProvider implements IdentifiableProvider {
   readonly label = 'Goodreads';
   readonly identifiable = true as const;
   readonly coverShape = 'portrait' as const;
+  onBookPage?: (bookId: string, html: string) => void;
 
   private readonly logger = new Logger(GoodreadsProvider.name);
 
@@ -202,6 +203,7 @@ export class GoodreadsProvider implements IdentifiableProvider {
     const url = `https://www.goodreads.com/book/show/${bookId}`;
     const { html, outcome } = await this.fetchHtml(url, 'lookup', { providerId: bookId, deadline });
     if (!html) return { candidate: null, outcome };
+    this.onBookPage?.(bookId, html);
     const nextData = extractNextData(html);
     const state = nextData?.props?.pageProps?.apolloState;
     const candidate = state ? mapGoodreadsApolloState(state, bookId) : null;

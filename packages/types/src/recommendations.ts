@@ -409,8 +409,8 @@ export interface DiscoverRedditThread {
   /** https://www.reddit.com/r/<subreddit>/comments/<id>/ */
   url: string;
   score: number;
-  /** "warn" when every comment here that names the book advises against it. */
-  lean: "recommend" | "warn";
+  /** "warn" when every comment advises against the book, "neutral" for mixed opinions without a recommendation. */
+  lean: "recommend" | "warn" | "neutral";
   comments: DiscoverRedditComment[];
 }
 
@@ -443,6 +443,7 @@ export interface DiscoverOpinionsResponse {
   criticTone?: { positive: number; mixed: number; negative: number } | null;
   /** Hardcover's and Goodreads' reviews. Absent from older servers. */
   siteReviews?: DiscoverSiteReview[];
+  goodreads?: "queued" | "unavailable";
   /** A site's own overall rating, when one is saved. Absent from older servers. */
   siteRatings?: { source: "hardcover" | "goodreads" | "amazon"; rating: number; count: number | null }[];
   /** Null when no Reddit comment and no also-liked book is saved. Absent from older servers. */
@@ -691,3 +692,36 @@ export interface DiscoverWebListsRun {
   /** Why the run stopped early, when it did. */
   stopped?: "search" | "model" | "error" | "time";
 }
+
+export interface DiscoverReviewFetching {
+  settings: {
+    /** Enables unattended Goodreads review lookups across the library. Defaults to false. */
+    goodreadsReviews: boolean;
+    redditReadsPerMonth: number | null;
+    redditBooksPerDay: number;
+  };
+  goodreads: {
+    enabled: boolean;
+    /** The saved setting for unattended lookups. */
+    on: boolean;
+    booksWithReviews: number;
+    lastStop: { at: string; status: number | null; reason: "challenge" | "refused" | "too many requests" } | null;
+    /** Goodreads stopped the worker twice and it needs an administrative restart. */
+    off: boolean;
+  };
+  reddit: {
+    enabled: boolean;
+    month: string;
+    reads: number;
+    cap: number;
+    defaultReads: number;
+    reviewReads: number;
+    reviewCap: number;
+    readsKeptForOpens: number;
+    booksToday: number;
+    background: "off" | "waiting" | "resting" | "monthly_reserve" | "stopped";
+    stopped: "credit" | "cap" | null;
+  };
+}
+
+export type DiscoverReviewFetchingUpdate = Partial<DiscoverReviewFetching["settings"]> & { restartGoodreads?: boolean };

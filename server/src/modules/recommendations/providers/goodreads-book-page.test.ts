@@ -132,6 +132,7 @@ describe('saved Goodreads book pages', () => {
     await saveBookPage(cache, '7', { workId: '42', ...found });
     expect(await cache.get('goodreads-work', 'www.goodreads.com', '7@2')).toBe('42');
     expect(await cache.get('feel', 'goodreads-page', '7')).toEqual({ savedAt: expect.any(Number), ...found });
+    expect(await cache.get('feel', 'goodreads-page', 'reviews:7')).toBe(true);
     expect((await savedBookPages(cache, ['7', '8'])).get('7')).toMatchObject(found);
   });
 
@@ -140,6 +141,7 @@ describe('saved Goodreads book pages', () => {
     await saveBookPage(cache, '7', parseGoodreadsBookPage(`<html>{${WORK}</html>`));
     expect(await cache.get('goodreads-work', 'www.goodreads.com', '7@2')).toBe('42');
     expect((await savedBookPages(cache, ['7'])).size).toBe(0);
+    expect(await cache.get('feel', 'goodreads-page', 'reviews:7')).toBeUndefined();
   });
 
   it('replaces saved genres and reviews only with newer ones, each on its own', async () => {
@@ -150,6 +152,7 @@ describe('saved Goodreads book pages', () => {
     await saveBookPage(cache, '7', { workId: '42', genres: ['Fantasy'], reviews: old });
     await saveBookPage(cache, '7', { workId: '42', genres: ['Horror'], reviews: [] });
     expect(await saved()).toMatchObject({ genres: ['Horror'], reviews: old });
+    expect(await cache.get('feel', 'goodreads-page', 'reviews:7')).toBe(true);
     await saveBookPage(cache, '7', { workId: '42', genres: [], reviews: newer });
     expect(await saved()).toMatchObject({ genres: ['Horror'], reviews: newer });
   });
@@ -159,5 +162,6 @@ describe('saved Goodreads book pages', () => {
     await saveBookPage(cache, '7', { workId: null, genres: [], reviews: [] });
     expect(await cache.get('goodreads-work', 'www.goodreads.com', '7@2')).toBeUndefined();
     expect((await savedBookPages(cache, ['7'])).has('7')).toBe(true);
+    expect(await cache.get('feel', 'goodreads-page', 'reviews:7')).toBe(false);
   });
 });

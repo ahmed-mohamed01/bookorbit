@@ -2,6 +2,8 @@ import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import type { DiscoverCriticSettings as Settings } from '@bookorbit/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { REVIEW_FETCHING_FIXTURE } from './review-fetching.fixture'
+
 const mocks = vi.hoisted(() => ({
   load: vi.fn<() => Promise<Settings>>(),
   save: vi.fn<(site: 'kirkus' | 'bookmarks', enabled: boolean) => Promise<Settings>>(),
@@ -9,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn<(message: string) => void>(),
   permissions: new Set<string>(),
 }))
+vi.mock('../api/review-fetching', () => ({ fetchReviewFetching: async () => REVIEW_FETCHING_FIXTURE }))
 vi.mock('@/features/auth/composables/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: (permission: string) => mocks.permissions.has(permission) }),
 }))

@@ -4,22 +4,38 @@ import type { ConfigType } from '@nestjs/config';
 import { readBoundedText } from '../../../common/utils/bounded-response';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { safeFetch } from '../../../common/utils/safe-fetch';
+import { utcDay } from '../feel/feel-ai.service';
 import { discoverListsConfig, LIST_TIMEOUT_MS } from '../lists/list.config';
 import { RequestSpacer } from '../lists/request-spacer';
 import { asRecord, DiscoverSourceError } from '../providers/discover-source';
+import { ReviewFetchSettingsService, type ReviewFetchSettings } from '../reviews/review-fetch-settings.service';
 import { readRedditComments, readRedditPost, REDDIT_ID, SUBREDDIT_NAME, type RedditComment, type RedditThread } from './reddit-data';
 import { redditReadMonth, RedditReadsRepository } from './reddit-reads.repository';
+import { reviewCommentAccountFilter } from './reddit-review-sampling';
 
 const API_ORIGIN = 'https://api.redditapis.com';
 const MAX_BYTES = 4 * 1024 * 1024;
 const REQUEST_SPACING_MS = 2_000;
 export const REDDIT_READS_PER_RUN = 40;
+export const REDDIT_READS_KEPT = 300;
 
 export interface RedditReadRun {
   remaining: number;
   rateLimited: boolean;
   blockedMonth?: string;
   priority?: 'club';
+  reviews?: true;
+  backgroundReview?: boolean;
+  backgroundBlockedMonth?: string;
+  creditStopped?: boolean;
+  dailyBookCap?: number;
+  reviewBook?: { key: string; cap: number };
+  firstReadSent?: boolean;
+  dailyBlocked?: boolean;
+  bookBlocked?: boolean;
+  unavailable?: boolean;
+  canSend?: () => Promise<boolean>;
+  queuePaused?: boolean;
 }
 
 export interface RedditReadStatus {
@@ -27,6 +43,8 @@ export interface RedditReadStatus {
   month: string;
   reads: number;
   cap: number;
+  reviewReads: number;
+  reviewCap: number;
   stopped: 'credit' | 'cap' | null;
 }
 
@@ -41,17 +59,34 @@ export class RedditClient {
   constructor(
     @Inject(discoverListsConfig.KEY) private readonly config: Pick<ConfigType<typeof discoverListsConfig>, 'redditApisKey' | 'redditMonthlyReads'>,
     private readonly reads: RedditReadsRepository,
+    private readonly settings: ReviewFetchSettingsService,
   ) {}
 
   get enabled(): boolean {
-    return this.config.redditApisKey !== null;
+    return !!this.config.redditApisKey;
   }
 
-  async status(): Promise<RedditReadStatus> {
+  async status(settings?: Pick<ReviewFetchSettings, 'redditReadsPerMonth'>): Promise<RedditReadStatus> {
     const month = redditReadMonth();
-    const cap = this.config.redditMonthlyReads;
-    const usage = await this.reads.get(month);
-    return { enabled: this.enabled, month, reads: usage.reads, cap, stopped: usage.stopped ?? (usage.reads >= cap ? 'cap' : null) };
+    const [cap, usage, reviews] = await Promise.all([
+      settings ? (settings.redditReadsPerMonth ?? this.config.redditMonthlyReads) : this.monthlyCap(),
+      this.reads.get(month),
+      this.reads.get(`reviews:${month}`),
+    ]);
+    return {
+      enabled: this.enabled,
+      month,
+      reads: usage.reads,
+      cap,
+      reviewReads: reviews.reads,
+      reviewCap: reviewCap(cap),
+      stopped: usage.stopped ?? (usage.reads >= cap ? 'cap' : null),
+    };
+  }
+
+  private async monthlyCap(): Promise<number> {
+    const { redditReadsPerMonth } = await this.settings.read();
+    return redditReadsPerMonth ?? this.config.redditMonthlyReads;
   }
 
   async searchThreads(run: RedditReadRun, query: string, limit = 10, subreddit?: string): Promise<RedditThread[] | null> {
@@ -104,7 +139,8 @@ export class RedditClient {
       return 'gone';
     const post = readRedditPost(raw, run.priority === 'club' ? { allowSticky: true, maxText: 12_000 } : undefined);
     if (post?.id !== threadId || !Array.isArray(body?.comments)) return null;
-    return { post, comments: readRedditComments(body.comments, limit) };
+    const accept = run.reviews ? reviewCommentAccountFilter(post.title, post.body, raw?.author) : undefined;
+    return { post, comments: readRedditComments(body.comments, limit, accept) };
   }
 
   private async get(run: RedditReadRun, url: URL): Promise<ReadResult> {
@@ -115,7 +151,23 @@ export class RedditClient {
   }
 
   private async attempt(run: RedditReadRun, url: URL, key: string): Promise<ReadResult> {
-    const blocked = (month: string) => run.remaining <= 0 || run.rateLimited || run.blockedMonth === month || this.creditMonth === month;
+    const blocked = (month: string) => {
+      if (run.reviews && this.creditMonth === month) {
+        run.blockedMonth = month;
+        run.creditStopped = true;
+      }
+      return (
+        run.remaining <= 0 ||
+        run.rateLimited ||
+        run.unavailable ||
+        run.dailyBlocked ||
+        run.bookBlocked ||
+        run.backgroundBlockedMonth === month ||
+        run.queuePaused ||
+        run.blockedMonth === month ||
+        this.creditMonth === month
+      );
+    };
     if (blocked(redditReadMonth())) return {};
     return this.spacer.run(async () => {
       const month = redditReadMonth();
@@ -123,11 +175,15 @@ export class RedditClient {
       const startedAt = Date.now();
       let status: number | 'unknown' = 'unknown';
       try {
-        if (!(await this.reads.reserve(month, this.config.redditMonthlyReads))) {
-          run.blockedMonth = month;
-          return {};
+        if (run.canSend) {
+          const allowed = await run.canSend().catch(() => null);
+          if (allowed === null) run.unavailable = true;
+          else if (!allowed) run.queuePaused = true;
+          if (!allowed) return {};
         }
+        if (!(await this.reserve(run, month, startedAt))) return {};
         run.remaining -= 1;
+        if (run.reviews) run.firstReadSent = true;
         const response = await safeFetch(url.href, {
           method: 'GET',
           headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
@@ -141,15 +197,20 @@ export class RedditClient {
         this.logFailure(month, startedAt, status, 'HttpError', `HTTP ${status}`);
         if (status === 402) {
           this.creditMonth = month;
+          if (run.reviews) {
+            run.blockedMonth = month;
+            run.creditStopped = true;
+          }
           await this.reads.stopForCredit(month);
         }
         if (status === 429) run.rateLimited = true;
         return { retry: status >= 500, gone: status === 404 || status === 410 };
       } catch (error) {
+        if (run.reviews && !run.firstReadSent) run.unavailable = true;
         const name = error instanceof Error ? error.name : '';
         const errorClass = /^[\w.-]+$/.test(name) && !name.includes(key) ? name : 'UnknownError';
         const query = url.searchParams.get('q');
-        const message = error instanceof Error ? error.message.replaceAll(key, '[redacted]') : '';
+        const message = error instanceof Error && status === 'unknown' ? error.message.replaceAll(key, '[redacted]') : '';
         const redacted = query ? message.replaceAll(query, '[redacted]') : message;
         const detail = redacted.split(/(?:\s+for\s+)?https?:\/\/|\?|\b(?:q=|authorization\b|bearer\b|headers?\b|accept\s*:)/i, 1)[0].trim();
         this.logFailure(month, startedAt, status, errorClass, detail || 'Reddit request failed');
@@ -158,9 +219,46 @@ export class RedditClient {
     });
   }
 
+  private async reserve(run: RedditReadRun, month: string, now: number): Promise<boolean> {
+    const cap = await this.monthlyCap().catch(() => null);
+    if (cap === null) {
+      if (run.reviews) run.unavailable = true;
+      else run.blockedMonth = month;
+      return false;
+    }
+    if (run.reviews) {
+      const daily =
+        (run.reviewBook || !run.firstReadSent) && run.dailyBookCap !== undefined ? { key: `books:${utcDay(now)}`, cap: run.dailyBookCap } : undefined;
+      const allowance = reviewCap(cap);
+      const kept = run.backgroundReview ? redditReadsKeptForOpens(allowance) : 0;
+      const work = run.reviewBook && { ...run.reviewBook, started: new Date(now) };
+      const result = await this.reads
+        .reserveReview(month, cap, allowance, daily, work, kept > 0 ? allowance - kept : undefined)
+        .catch(() => 'unavailable' as const);
+      if (result === 'reserved') return true;
+      if (result === 'unavailable') run.unavailable = true;
+      else if (result === 'daily') run.dailyBlocked = true;
+      else if (result === 'work') run.bookBlocked = true;
+      else if (result === 'background') run.backgroundBlockedMonth = month;
+      else run.blockedMonth = month;
+      return false;
+    }
+    if (await this.reads.reserve(month, cap)) return true;
+    run.blockedMonth = month;
+    return false;
+  }
+
   private logFailure(month: string, startedAt: number, status: number | 'unknown', errorClass: string, detail: string): void {
     this.logger.warn(
       `[discover.reddit_read] [fail] month=${month} durationMs=${Date.now() - startedAt} status=${status} errorClass=${errorClass} error="${sanitizeLogValue(detail)}" - reddit read failed`,
     );
   }
+}
+
+function reviewCap(monthlyCap: number): number {
+  return Math.max(0, monthlyCap - REDDIT_READS_KEPT);
+}
+
+export function redditReadsKeptForOpens(reviewCap: number): number {
+  return Math.min(100, Math.floor(reviewCap / 7));
 }

@@ -24160,6 +24160,41 @@
       "bookmarks": "Book Marks"
     }
   },
+  "discoverReviewFetching": {
+    "heading": "Reader reviews",
+    "loadFailed": "Could not load the reader review settings.",
+    "saveFailed": "Could not save the reader review settings. Your changes are still here.",
+    "goodreads": "Background Goodreads reviews",
+    "goodreadsHelp": "It reads Goodreads pages for books in the library in the background, and Goodreads may refuse these requests.",
+    "goodreadsBackgroundOff": "Background Goodreads reviews are off.",
+    "goodreadsSaved": "Reviews saved for {count, plural, one {# book} other {# books}}.",
+    "goodreadsLastStop": "Last stopped {date}: {reason}{status}.",
+    "goodreadsStopReasons": {
+      "challenge": "Goodreads sent a challenge",
+      "refused": "Goodreads refused the request",
+      "too many requests": "Goodreads reported too many requests"
+    },
+    "goodreadsOffAfterStops": "Stopped twice in a day. It stays off until you start it again.",
+    "goodreadsRestart": "Start again",
+    "goodreadsOff": "Goodreads is off. Turn it on under {page}.",
+    "providerPage": "Settings > Metadata > Providers",
+    "redditReads": "Paid Reddit reads a month",
+    "redditReadsHelp": "Enter 0 to stop paid reads, or leave empty to use the server limit.",
+    "redditReadsUsed": "{used} of {cap} used this month",
+    "redditReadsKept": "{count} are kept for recommendations.",
+    "redditCredit": "Stopped: the Reddit account is out of credit.",
+    "redditBooks": "Books looked up on Reddit a day",
+    "redditBooksHelp": "This covers books looked up automatically (being read, rated or reviewed, recently added, or recently read) and books someone opens. 5 are kept for books someone opens. Enter 0 to turn lookups off.",
+    "redditReadsKeptForOpens": "{count, plural, one {# monthly Reddit read is kept} other {# of the monthly Reddit reads are kept}} for books someone opens.",
+    "redditBooksUsed": "{count, plural, one {# book} other {# books}} looked up today",
+    "redditOff": "Reddit is not set up on this server.",
+    "redditBackground": {
+      "off": "Background Reddit lookups are off.",
+      "waiting": "Waiting for the next eligible book.",
+      "resting": "Background Reddit lookups are resting.",
+      "monthly_reserve": "Background Reddit lookups have reached their monthly limit. The remaining review reads are reserved for books someone opens."
+    }
+  },
   "absorbSettingsSync": {
     "heading": "Settings sync",
     "enable": {
@@ -25525,6 +25560,7 @@
     },
     "panelBackTo": "Back to {title}",
     "opinions": {
+      "goodreadsUnavailable": "No saved Goodreads page matches this book.",
       "title": "What readers say",
       "summaryHeading": "AI summary",
       "summarizing": "Summarizing reviews…",

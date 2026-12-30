@@ -41,6 +41,7 @@ const hasReviews = computed(
   () => readerReviews.value.length > 0 || siteReviews.value.length > 0 || siteRatings.value.length > 0 || reddit.value !== null,
 )
 const hasSummary = computed(() => Boolean(summary.value || summarizing.value || limited.value || audible.value || readers.value || criticTone.value))
+const goodreadsUnavailable = computed(() => answer.value?.goodreads === 'unavailable')
 const empty = computed(() => !hasSummary.value && !hasReviews.value && !critics.value.length && !alsoLiked.value.length)
 
 watch(
@@ -90,8 +91,8 @@ function openBook(book: DiscoverItem) {
         >{{ t('common.retry') }}</Button
       >
     </div>
-    <p v-else-if="empty" class="text-[13px] text-muted-foreground">{{ t('recommendations.opinions.none') }}</p>
     <template v-else>
+      <p v-if="empty" class="text-[13px] text-muted-foreground">{{ t('recommendations.opinions.none') }}</p>
       <section v-if="hasSummary" class="space-y-1.5" data-opinions="summary">
         <h3 class="text-[13px] leading-7 font-semibold text-primary">
           {{ t(summary || summarizing || limited ? 'recommendations.opinions.summaryHeading' : 'recommendations.opinions.title') }}
@@ -123,6 +124,7 @@ function openBook(book: DiscoverItem) {
         :pending="summarizing"
         @open="openBook"
       />
+      <p v-if="goodreadsUnavailable" class="text-[13px] text-muted-foreground">{{ t('recommendations.opinions.goodreadsUnavailable') }}</p>
       <section v-if="!reddit && alsoLiked.length" class="space-y-1.5" data-opinions="also-liked">
         <h3 class="text-[13px] leading-7 font-semibold text-primary">{{ t('recommendations.opinions.alsoLiked') }}</h3>
         <article class="space-y-2.5 rounded-lg border border-border bg-card px-3.5 pt-3 pb-1">

@@ -1103,6 +1103,7 @@ it('contains no legacy feature source, locale keys or environment configuration'
   const threadsSource = (path: string) =>
     path.startsWith('server/src/modules/recommendations/') ||
     path.startsWith('client/src/features/recommendations/') ||
+    path === 'server/test/recommendations-review-order.e2e-spec.ts' ||
     path === 'client/src/locales/en.json' ||
     path === 'packages/types/src/recommendations.ts' ||
     path === 'server/src/scripts/replay-discover-feel.ts' ||

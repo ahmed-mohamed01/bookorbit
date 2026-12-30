@@ -48,6 +48,9 @@ function setup({ audible = audibleAnswer as AudibleOpinions | null, saved = noth
   const guardian = { enabled: false, reviews: vi.fn(() => Promise.resolve([])) };
   const forBook = vi.fn<(book: unknown, reader: RequestUser | null, region: string) => Promise<SavedBookReviews>>().mockResolvedValue(saved);
   const set = vi.spyOn(cache, 'set');
+  const redditOpen = vi.fn();
+  const goodreadsOpen = vi.fn();
+  const openStatus = vi.fn<() => Promise<'queued' | 'unavailable' | undefined>>().mockResolvedValue(undefined);
   const service = new DiscoverOpinionsService(
     { get: audibleGet } as never,
     guardian as never,
@@ -57,6 +60,8 @@ function setup({ audible = audibleAnswer as AudibleOpinions | null, saved = noth
     { forBook: () => Promise.resolve([]) } as never,
     undefined,
     { forBook } as never,
+    { open: redditOpen } as never,
+    { open: goodreadsOpen, openStatus } as never,
   );
   const sent = () => {
     const [{ user, system, schema }] = complete.mock.calls[0];
@@ -82,7 +87,26 @@ function setup({ audible = audibleAnswer as AudibleOpinions | null, saved = noth
     return [summaryState, summary?.points];
   };
   const state = async () => (await service.savedState([book], now)).get(key);
-  return { service, cache, complete, spend, feature, forBook, sent, makeOld, open, ask, state, key, audibleGet, guardian, settings };
+  return {
+    service,
+    cache,
+    complete,
+    spend,
+    feature,
+    forBook,
+    sent,
+    makeOld,
+    open,
+    ask,
+    state,
+    key,
+    audibleGet,
+    guardian,
+    settings,
+    redditOpen,
+    goodreadsOpen,
+    openStatus,
+  };
 }
 
 let now: number;
@@ -93,6 +117,30 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('the reviews of every source', () => {
+  it('opens Goodreads only on a reader request and shows status only without reviews', async () => {
+    const { service, forBook, goodreadsOpen, openStatus } = setup({ saved: { ...nothing, ownGoodreadsIds: ['55'] } });
+    await service.warm(book, false);
+    expect(goodreadsOpen).not.toHaveBeenCalled();
+    openStatus.mockResolvedValueOnce('queued').mockResolvedValueOnce('unavailable').mockResolvedValue(undefined);
+    expect(await service.get(book, 1, true, reader)).toMatchObject({ goodreads: 'queued' });
+    expect(goodreadsOpen).toHaveBeenCalledExactlyOnceWith(book, ['55']);
+    expect(await service.get(book, 1, true, reader)).toMatchObject({ goodreads: 'unavailable' });
+    expect(await service.get(book, 1, true, reader)).not.toHaveProperty('goodreads');
+    forBook.mockResolvedValue({ ...nothing, goodreads: [review('g1')] });
+    expect(await service.get(book, 1, true, reader)).not.toHaveProperty('goodreads');
+  });
+
+  it('starts the Reddit lookup on a reader’s open and keeps the warm path quiet', async () => {
+    const { service, redditOpen, forBook } = setup();
+    await service.warm(book, false);
+    expect(redditOpen).not.toHaveBeenCalled();
+    redditOpen.mockReturnValue(new Promise(() => undefined));
+    expect((await service.get(book, 1, true, reader)).reddit).toBeNull();
+    expect(redditOpen).toHaveBeenCalledExactlyOnceWith(book);
+    forBook.mockResolvedValue({ ...nothing, comments: [comment('later')] });
+    expect((await service.get(book, 1, true, reader)).reddit?.otherComments).toEqual([comment('later')]);
+  });
+
   it("keeps the answer of older apps, and never puts another site's review in `reviews`", async () => {
     const { siteReviews, siteRatings, reddit, ...older } = await setup().service.get(book, 1, true, reader);
     expect({ siteReviews, siteRatings, reddit }).toEqual({ siteReviews: [], siteRatings: [], reddit: null });

@@ -49,14 +49,14 @@ describe('FeelWarmService and waiting Goodreads pages', () => {
     expect(reviews.resume).toHaveBeenCalledTimes(2);
     expect(reviews.resume.mock.invocationCallOrder[0]).toBeLessThan(cache.claimLease.mock.invocationCallOrder[0]);
     await reviews.resume.mock.calls[0][0](book);
-    expect(feel.queue).toHaveBeenCalledExactlyOnceWith([book]);
+    expect(feel.queue).toHaveBeenCalledExactlyOnceWith([{ ...book, own: true }], { behindOwn: true });
   });
 
-  it('leaves Goodreads waiting while no matching model is chosen', async () => {
+  it('resumes Goodreads for opened books while no matching model is chosen', async () => {
     const { warm, feel, reviews } = withReviews();
     feel.matching.mockResolvedValue(false);
     await warm.tick();
-    expect(reviews.resume).not.toHaveBeenCalled();
+    expect(reviews.resume).toHaveBeenCalledOnce();
   });
 
   it('resumes them while a long turn runs', async () => {
@@ -92,6 +92,28 @@ describe('FeelWarmService and waiting Goodreads pages', () => {
     expect(critics.resume).toHaveBeenCalledTimes(1);
     await critics.resume.mock.calls[0][0](book);
     expect(feel.queue).toHaveBeenCalledExactlyOnceWith([book]);
+  });
+
+  it('resumes Reddit reviews when tastes are off and another process is warming feel', async () => {
+    const { feel, cache } = withReviews();
+    feel.matching.mockResolvedValue(false);
+    const reddit = { resume: vi.fn(), fillOwn: vi.fn().mockResolvedValue(undefined) };
+    const warm = new FeelWarmService(
+      feel as never,
+      cache as never,
+      { nodeEnv: 'development' },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      reddit,
+    );
+    await warm.tick();
+    expect(reddit.resume).toHaveBeenCalledOnce();
+    expect(reddit.fillOwn).toHaveBeenCalledOnce();
+    expect(reddit.resume.mock.invocationCallOrder[0]).toBeLessThan(cache.claimLease.mock.invocationCallOrder[0]);
   });
 
   it('starts a candidate pass each minute, whoever holds the turn', async () => {

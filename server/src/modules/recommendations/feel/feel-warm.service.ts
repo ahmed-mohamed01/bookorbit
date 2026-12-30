@@ -12,6 +12,7 @@ import { DiscoverStoreRepository } from '../discover-store.repository';
 import { MyReviewsService } from '../my-reviews/my-reviews.service';
 import { workKey } from '../pipeline/work-identity';
 import { GoodreadsReviewsService } from '../providers/goodreads-reviews.service';
+import { RedditBookReviewsService } from '../threads/reddit-book-reviews.service';
 import { FeelService } from './feel.service';
 
 const MINUTE_MS = 60_000;
@@ -40,12 +41,15 @@ export class FeelWarmService {
     @Optional() @Inject(CandidateTitles) private readonly titles?: Pick<CandidateTitles, 'catalog' | 'saved' | 'pages'>,
     @Optional() @Inject(LibraryListsService) private readonly library?: Pick<LibraryListsService, 'wanted' | 'worthARecord'>,
     @Optional() @Inject(MyReviewsService) private readonly myReviews?: Pick<MyReviewsService, 'read'>,
+    @Optional() @Inject(RedditBookReviewsService) private readonly redditReviews?: Pick<RedditBookReviewsService, 'resume' | 'fillOwn'>,
   ) {}
 
   @Interval(MINUTE_MS)
   async tick(): Promise<void> {
     if (this.app.nodeEnv === 'test') return;
-    await this.resumeReviews();
+    this.redditReviews?.resume(true);
+    void this.redditReviews?.fillOwn();
+    this.resumeReviews();
     this.candidates?.resume();
     const reviewsStartedAt = Date.now();
     void this.myReviews?.read().catch(() => {
@@ -69,19 +73,21 @@ export class FeelWarmService {
     }
   }
 
-  /** Only starts the fills: their pages are a minute or more apart. */
-  private async resumeReviews(): Promise<void> {
-    // Goodreads pages are read for book records only; critics' reviews are shown to readers too.
-    const goodreads = this.goodreadsReviews && (await this.feel.matching()) ? this.goodreadsReviews : undefined;
-    for (const source of [goodreads, this.criticPages]) {
-      const startedAt = Date.now();
-      try {
-        source?.resume(async (book) => {
-          await this.feel.queue([book]);
-        });
-      } catch (error) {
-        this.logFailure('operation=resume_reviews', startedAt, error, 'Could not resume a reviews fill');
-      }
+  private resumeReviews(): void {
+    const startedAt = Date.now();
+    try {
+      this.goodreadsReviews?.resume(async (book) => {
+        await this.feel.queue([{ ...book, own: true }], { behindOwn: true });
+      });
+    } catch (error) {
+      this.logFailure('operation=resume_reviews', startedAt, error, 'Could not resume the Goodreads reviews fill');
+    }
+    try {
+      this.criticPages?.resume(async (book) => {
+        await this.feel.queue([book]);
+      });
+    } catch (error) {
+      this.logFailure('operation=resume_reviews', startedAt, error, 'Could not resume the critic reviews fill');
     }
   }
 

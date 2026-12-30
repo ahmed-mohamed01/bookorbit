@@ -74,7 +74,6 @@ import { recency } from './pipeline/seed-weight';
 import { authorToken, sameWork, shownTitle, shownWorkKey, workKey, type WorkRef } from './pipeline/work-identity';
 import { normalizeDiscoverAsin, type DiscoverTitle } from './providers/audible-similar.client';
 import { addGoodreadsVotes } from './pipeline/goodreads-votes';
-import { GoodreadsReviewsService } from './providers/goodreads-reviews.service';
 import { GoodreadsSimilarService } from './providers/goodreads-similar.client';
 import { DiscoverSourceError } from './providers/discover-source';
 import { FeelService, type QueuedFeelBook } from './feel/feel.service';
@@ -196,7 +195,6 @@ export class DiscoverBuilderService {
     @Optional() @Inject(DiscoverOwnershipService) private readonly ownership?: Pick<DiscoverOwnershipService, 'visibleWorks'>,
     @Optional() @Inject(TierSuggestionsService) private readonly tiers?: Pick<TierSuggestionsService, 'forReader'>,
     @Optional() @Inject(RedditRowsService) private readonly redditRows?: Pick<RedditRowsService, 'plan'>,
-    @Optional() @Inject(GoodreadsReviewsService) private readonly goodreadsReviews?: Pick<GoodreadsReviewsService, 'warm'>,
     @Optional() @Inject(CriticPagesService) private readonly criticPages?: Pick<CriticPagesService, 'warm' | 'switches'>,
     @Optional() @Inject(ReaderTastesService) private readonly tastes?: Pick<ReaderTastesService, 'build'>,
     @Optional()
@@ -611,7 +609,7 @@ export class DiscoverBuilderService {
     }
     const picks = byTaste?.picks ?? scored;
 
-    const own = await this.queueFeel(likedFirst(anchors, pool), tasteRows, lists, byTaste?.queue ?? scored, goodreadsEnabled, !!byTaste);
+    const own = await this.queueFeel(likedFirst(anchors, pool), tasteRows, lists, byTaste?.queue ?? scored, !!byTaste);
     const redditRows = this.redditRows;
     if (redditRows) {
       await this.optionalBuildStep(userId, 'redditRows.plan', () =>
@@ -823,7 +821,6 @@ export class DiscoverBuilderService {
     rows: ReadingRow[],
     lists: SeedList[],
     picks: DiscoverPick[],
-    goodreadsEnabled: boolean,
     byTaste: boolean,
   ): Promise<QueuedFeelBook[]> {
     const feel = this.feel;
@@ -846,11 +843,6 @@ export class DiscoverBuilderService {
       ...mark,
     }));
     await feel.queue([...own, ...others]);
-    if (goodreadsEnabled && this.goodreadsReviews && matching) {
-      this.goodreadsReviews.warm(own, async (book) => {
-        await feel.queue([book]);
-      });
-    }
     return own;
   }
 

@@ -33,9 +33,12 @@ describe('Architecture boundaries', () => {
     expect(violations.sort()).toEqual(allowlist);
   });
 
-  it('records DB injection in the release facts repository explicitly', async () => {
-    const allowlist = ['src/modules/book-request/indexers/release-inspection-facts.repository.ts'];
-    const files = (await listFilesRecursive(modulesRoot)).filter((file) => file.endsWith('/release-inspection-facts.repository.ts'));
+  it('records DB injection in the release facts and review order repositories explicitly', async () => {
+    const allowlist = [
+      'src/modules/book-request/indexers/release-inspection-facts.repository.ts',
+      'src/modules/recommendations/reviews/review-wanted.repository.ts',
+    ];
+    const files = (await listFilesRecursive(modulesRoot)).filter((file) => /\/(release-inspection-facts|review-wanted)\.repository\.ts$/.test(file));
     const actual: string[] = [];
     for (const file of files) {
       if ((await readFile(file, 'utf8')).includes('@Inject(DB)')) actual.push(relative(process.cwd(), file));

@@ -109,10 +109,19 @@ describe('SavedReviewsService', () => {
       const saved = await service.forBook(book, reader, 'com');
       expect(library.savedSiteData).toHaveBeenCalledWith([3, 4]);
       expect(saved.goodreads).toEqual([review('g1')]);
+      expect(saved.ownGoodreadsIds).toEqual(['55']);
       expect(saved.siteRatings).toEqual([
         { source: 'goodreads', rating: 4.5, count: 1_000 },
         { source: 'amazon', rating: 4.6, count: null },
       ]);
+    });
+
+    it('shares a saved list match without looking up any other reader’s copies', async () => {
+      const { service, cache, library } = setup();
+      await cache.set('feel', 'goodreads-page', '55', { savedAt: 1, genres: [], reviews: [review('g1')] });
+      await cache.set('feel', 'goodreads-open', key, { at: 1, from: 'list', goodreadsId: '55' });
+      expect(await service.forBook(book, reader, 'com')).toMatchObject({ goodreads: [review('g1')] });
+      expect(library.savedSiteData).not.toHaveBeenCalled();
     });
 
     it('reveals nothing of a book in a library the reader cannot open', async () => {

@@ -30,9 +30,11 @@ const foot = computed(() => {
     threads: t('recommendations.opinions.threadCount', { count: threads.length }),
   })
 })
-const threadsHeading = computed(() =>
-  t(props.reddit.threads.some(({ lean }) => lean !== 'warn') ? 'recommendations.opinions.recommendedIn' : 'recommendations.opinions.mentionedIn'),
-)
+const threadsHeading = computed(() => {
+  const { threads } = props.reddit
+  const recommended = threads.some(({ lean }) => lean === 'recommend') && threads.every(({ lean }) => lean !== 'neutral')
+  return t(recommended ? 'recommendations.opinions.recommendedIn' : 'recommendations.opinions.mentionedIn')
+})
 
 function threadMeta({ subreddit, score, comments: list }: DiscoverRedditThread) {
   return [`r/${subreddit.replace(/^r\//i, '')}`, t('recommendations.opinions.upvotes', { count: score }), comments(list.length)].join(' · ')

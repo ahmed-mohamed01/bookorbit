@@ -212,7 +212,6 @@ export class ReplayWays {
       undefined,
       undefined,
       undefined,
-      undefined,
       byTaste ? watched(this.picksService(carried, hidden ? volumesOf(this.saved.library, reader) : this.saved.library), seen, own) : undefined,
     );
     const result = await builder

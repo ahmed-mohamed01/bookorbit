@@ -15,6 +15,8 @@ import type { DiscoverCacheKind } from '../discover-cache';
 import { DiscoverStoreRepository } from '../discover-store.repository';
 import { GuardianClient } from '../lists/guardian.client';
 import { redditThreads } from '../reviews/reddit-view';
+import { RedditBookReviewsService } from '../threads/reddit-book-reviews.service';
+import { GoodreadsReviewsService } from '../providers/goodreads-reviews.service';
 import { SavedReviewsService, type SavedBookReviews } from '../reviews/saved-reviews.service';
 import { shownText } from '../reviews/shown-text';
 import { AudibleOpinionsService } from './audible-opinions.service';
@@ -252,6 +254,8 @@ export class DiscoverOpinionsService {
     private readonly npr: NprWriteupsService,
     @Optional() private readonly criticPages?: CriticPagesService,
     @Optional() private readonly savedReviews?: SavedReviewsService,
+    @Optional() private readonly redditReviews?: RedditBookReviewsService,
+    @Optional() private readonly goodreadsReviews?: GoodreadsReviewsService,
   ) {}
 
   /**
@@ -261,6 +265,7 @@ export class DiscoverOpinionsService {
    */
   async get(book: OpinionBook, userId: number, skipSummary = false, reader: RequestUser | null = null): Promise<DiscoverOpinionsResponse> {
     this.criticPages?.open(book);
+    this.redditReviews?.open(book);
     return (await this.answer(book, { userId }, skipSummary, false, reader)).response;
   }
 
@@ -397,6 +402,12 @@ export class DiscoverOpinionsService {
     const site: SiteText = saved
       ? { hardcover: saved.hardcover, goodreads: saved.goodreads, reddit: saved.comments.map(({ text }) => text) }
       : NO_SITE_TEXT;
+    let goodreads: DiscoverOpinionsResponse['goodreads'];
+    if (!waitForRefresh && this.goodreadsReviews && !site.goodreads.length) {
+      const ownGoodreadsIds = saved?.ownGoodreadsIds ?? [];
+      this.goodreadsReviews.open(book, ownGoodreadsIds);
+      goodreads = await this.goodreadsReviews.openStatus(book, ownGoodreadsIds).catch(() => undefined);
+    }
     const material: SummaryMaterial = {
       book,
       sources: { ...sources, critics: allCritics },
@@ -415,7 +426,7 @@ export class DiscoverOpinionsService {
         .sort(),
     ];
     const shared: SummaryPlace = { key: hash(reviewed), latestKey: key };
-    // Goodreads is read for library books only, so a summary that used it is kept apart from the one every reader may see.
+    // A summary may use Goodreads text only when this reader has access to a saved page for the work.
     const places = site.goodreads.length ? [{ key: hash([...reviewed, 'goodreads']), latestKey: `${key}:goodreads` }, shared] : [shared];
     const outcome: SummaryOutcome = material.kinds.length
       ? await this.summarize(places, material, charge, skipSummary)
@@ -450,6 +461,7 @@ export class DiscoverOpinionsService {
         readers,
         criticTone,
         ...(saved ? siteFields(saved, outcome.saved) : {}),
+        ...(goodreads ? { goodreads } : {}),
         ...outcome.result,
       },
       guardianAsked: loaded.guardianAsked,

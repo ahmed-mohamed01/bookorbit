@@ -193,7 +193,11 @@ function setup(
       return Promise.resolve(known ? matched(item(book.title, known)) : { item: item(book.title), matched: false, failed: false });
     }),
   };
-  const reddit = { status: vi.fn(() => Promise.resolve({ enabled: true, month: '2026-12', reads: 1000, cap: 1000, stopped: 'cap' as const })) };
+  const reddit = {
+    status: vi.fn(() =>
+      Promise.resolve({ enabled: true, month: '2026-12', reads: 1000, cap: 1000, reviewReads: 7, reviewCap: 700, stopped: 'cap' as const }),
+    ),
+  };
   const matchProviders = options.candidateSearch;
   const realMatcher =
     matchProviders &&
@@ -1616,7 +1620,5 @@ describe('WebListsService rereads, refusals and named volumes', () => {
 
 it('includes Reddit read usage in web-lists status', async () => {
   const { service } = setup();
-  expect(await service.status()).toMatchObject({
-    reddit: { enabled: true, month: '2026-12', reads: 1000, cap: 1000, stopped: 'cap' },
-  });
+  expect((await service.status()).reddit).toEqual({ enabled: true, month: '2026-12', reads: 1000, cap: 1000, stopped: 'cap' });
 });

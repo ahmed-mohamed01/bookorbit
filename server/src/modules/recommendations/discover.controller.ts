@@ -8,6 +8,7 @@ import type {
   DiscoverBrowseResponse,
   DiscoverBrowseSettings,
   DiscoverCriticSettings,
+  DiscoverReviewFetching,
   DiscoverHeaderPage,
   DiscoverLatestCardPage,
   DiscoverLatestResponse,
@@ -36,6 +37,7 @@ import { CreateDiscoverRateSkipDto } from './dto/create-discover-rate-skip.dto';
 import { DiscoverAwardParamDto, DiscoverAwardYearsQueryDto } from './dto/discover-award-years.dto';
 import { DiscoverBrowseQueryDto, DiscoverHeaderQueryDto } from './dto/discover-browse-query.dto';
 import { DiscoverBrowseSettingsDto } from './dto/discover-browse-settings.dto';
+import { DiscoverReviewFetchingDto } from './dto/discover-review-fetching.dto';
 import { DiscoverCriticSiteDto } from './dto/discover-critic-site.dto';
 import { DiscoverDismissalParamDto } from './dto/discover-dismissal-param.dto';
 import { DiscoverFeelRankingDto } from './dto/discover-feel-ranking.dto';
@@ -51,6 +53,7 @@ import { MyReviewsSettingsDto } from './my-reviews/my-reviews.dto';
 import { MyReviewsService } from './my-reviews/my-reviews.service';
 import { DiscoverOpinionsQueryDto } from './opinions/dto/discover-opinions-query.dto';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
+import { ReviewFetchStatusService } from './reviews/review-fetch-status.service';
 import { ReaderTastesService } from './tastes/reader-tastes.service';
 import { TasteSettingsService } from './tastes/taste-settings.service';
 import type { WebListsSettings } from './web/web-lists.settings';
@@ -70,6 +73,7 @@ export class RecommendationsController {
     private readonly tasteSettings: TasteSettingsService,
     private readonly tastes: ReaderTastesService,
     private readonly myReviews: MyReviewsService,
+    private readonly reviewFetchStatus: ReviewFetchStatusService,
   ) {}
 
   @Get('opinions')
@@ -181,6 +185,18 @@ export class RecommendationsController {
   @HttpCode(HttpStatus.ACCEPTED)
   runWebLists(): Promise<{ started: boolean }> {
     return this.webLists.start();
+  }
+
+  @Get('review-fetching')
+  @RequirePermission(Permission.ManageAppSettings)
+  reviewFetching(): Promise<DiscoverReviewFetching> {
+    return this.reviewFetchStatus.get();
+  }
+
+  @Put('review-fetching')
+  @RequirePermission(Permission.ManageAppSettings)
+  saveReviewFetching(@Body() dto: DiscoverReviewFetchingDto): Promise<DiscoverReviewFetching> {
+    return this.reviewFetchStatus.save(dto);
   }
 
   @Get('critic-sites/settings')

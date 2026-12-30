@@ -39,11 +39,15 @@ describe('redditThreads', () => {
     ]);
   });
 
-  it('warns only when every shown comment of the thread warns', () => {
-    const lean = (...says: ('recommend' | 'warn')[]) =>
+  it('keeps mixed opinions neutral and retains the recommendation fallback for legacy comments', () => {
+    const lean = (...says: ThreadWords['says'][]) =>
       redditThreads(says.map((said, index) => words(`c${index}`, 1, { thread: thread('t1'), says: said }))).threads[0].lean;
     expect(lean('warn', 'warn')).toBe('warn');
     expect(lean('warn', 'recommend')).toBe('recommend');
+    expect(lean(null, null)).toBe('neutral');
+    expect(lean(null, 'warn')).toBe('neutral');
+    expect(lean(null, 'recommend')).toBe('recommend');
+    expect(lean('warn', undefined)).toBe('recommend');
   });
 
   it('gives a comment saved before its thread was kept as another comment', () => {

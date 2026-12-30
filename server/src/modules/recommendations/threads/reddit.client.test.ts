@@ -26,14 +26,26 @@ function setup(cap = 1000, redditApisKey: string | null = key) {
       rows.set(month, { ...row, reads: row.reads + 1 });
       return Promise.resolve(true);
     }),
+    reserveReview: vi.fn((month: string, total: number, review: number, _day?: unknown, _work?: unknown, backgroundCap?: number) => {
+      const current = rows.get(month) ?? { reads: 0, stopped: null };
+      const key = `reviews:${month}`;
+      const reviewRow = rows.get(key) ?? { reads: 0, stopped: null };
+      if (current.stopped || current.reads >= total) return Promise.resolve('month');
+      if (reviewRow.reads >= review) return Promise.resolve('reviews');
+      if (backgroundCap !== undefined && reviewRow.reads >= backgroundCap) return Promise.resolve('background');
+      rows.set(month, { ...current, reads: current.reads + 1 });
+      rows.set(key, { ...reviewRow, reads: reviewRow.reads + 1 });
+      return Promise.resolve('reserved');
+    }),
     stopForCredit: vi.fn((month: string) => {
       const row = rows.get(month);
       if (row) row.stopped = 'credit';
       return Promise.resolve();
     }),
   };
-  const client = new RedditClient({ redditApisKey, redditMonthlyReads: cap }, repository as never);
-  return { client, repository, rows };
+  const settings = { read: vi.fn().mockResolvedValue({ redditReadsPerMonth: null }) };
+  const client = new RedditClient({ redditApisKey, redditMonthlyReads: cap }, repository as never, settings as never);
+  return { client, repository, rows, settings };
 }
 
 beforeEach(() => {
@@ -128,6 +140,109 @@ describe('Reddit API transport', () => {
 });
 
 describe('Reddit paid read limits', () => {
+  it.each([
+    [1_000, 599, true],
+    [1_000, 600, false],
+    [370, 59, true],
+    [370, 60, false],
+    [307, 6, false],
+    [306, 5, true],
+    [300, 0, false],
+    [299, 0, false],
+  ])('with a %i monthly cap and %i used review reads allows background reads: %s', async (cap, used, allowed) => {
+    const { client, rows } = setup(cap);
+    rows.set(december, { reads: used, stopped: null });
+    rows.set(`reviews:${december}`, { reads: used, stopped: null });
+    const result = await client.searchThreads({ ...run(), reviews: true, backgroundReview: true }, 'book opinions');
+    expect(result !== null).toBe(allowed);
+    expect(safeFetchMock).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  });
+
+  it('lets two background clients contend for the last read and leaves the reserve available to opens', async () => {
+    const { client, rows, repository, settings } = setup(1_000);
+    const other = new RedditClient({ redditApisKey: key, redditMonthlyReads: 1_000 }, repository as never, settings as never);
+    const opened = new RedditClient({ redditApisKey: key, redditMonthlyReads: 1_000 }, repository as never, settings as never);
+    rows.set(december, { reads: 899, stopped: null });
+    rows.set(`reviews:${december}`, { reads: 599, stopped: null });
+    const runs = [client, other].map((item) => item.searchThreads({ ...run(), reviews: true, backgroundReview: true }, 'book opinions'));
+    expect((await Promise.all(runs)).filter(Boolean)).toHaveLength(1);
+    expect(await client.status()).toMatchObject({ reads: 900, reviewReads: 600 });
+    expect(await opened.searchThreads({ ...run(), reviews: true }, 'another book')).toHaveLength(1);
+    expect(await client.status()).toMatchObject({ reads: 901, reviewReads: 601 });
+  });
+
+  it('reserves the review allowance with the monthly total, leaving 300 for other reads', async () => {
+    const { client, repository } = setup(301);
+    const reviews: RedditReadRun = { ...run(3), reviews: true };
+    const work = (async () => {
+      expect(await client.searchThreads(reviews, 'book opinions')).toHaveLength(1);
+      expect(await client.searchThreads(reviews, 'book opinions')).toBeNull();
+      expect(await client.searchThreads(run(), 'other books')).toHaveLength(1);
+    })();
+    await vi.runAllTimersAsync();
+    await work;
+    expect(safeFetchMock).toHaveBeenCalledTimes(2);
+    expect(repository.reserveReview.mock.calls).toEqual([
+      [december, 301, 1, undefined, undefined, undefined],
+      [december, 301, 1, undefined, undefined, undefined],
+    ]);
+    expect(repository.reserve.mock.calls).toEqual([[december, 301]]);
+    expect(await client.status()).toMatchObject({ reads: 2, cap: 301, reviewReads: 1, reviewCap: 1 });
+  });
+
+  it('does not increment the review counter when the month is full', async () => {
+    const { client, rows } = setup(301);
+    rows.set(december, { reads: 301, stopped: null });
+    expect(await client.searchThreads({ ...run(), reviews: true }, 'book opinions')).toBeNull();
+    expect(safeFetchMock).not.toHaveBeenCalled();
+    expect(await client.status()).toMatchObject({ reads: 301, reviewReads: 0 });
+  });
+
+  it('counts only the request sent when two clients contend for the final read', async () => {
+    const { client, rows, repository, settings } = setup(302);
+    const other = new RedditClient({ redditApisKey: key, redditMonthlyReads: 302 }, repository as never, settings as never);
+    rows.set(december, { reads: 301, stopped: null });
+    const outcomes = await Promise.all([client, other].map((item) => item.searchThreads({ ...run(), reviews: true }, 'book opinions')));
+    expect(outcomes.filter(Boolean)).toHaveLength(1);
+    expect(safeFetchMock).toHaveBeenCalledOnce();
+    expect(await client.status()).toMatchObject({ reads: 302, reviewReads: 1 });
+  });
+
+  it('applies cap edits to new runs but keeps a credit stop through an increase', async () => {
+    const { client, settings } = setup();
+    const work = (async () => {
+      expect(await client.searchThreads(run(), 'books')).toHaveLength(1);
+      settings.read.mockResolvedValue({ redditReadsPerMonth: 1 });
+      const blocked = run();
+      expect(await client.searchThreads(blocked, 'books')).toBeNull();
+      expect(await client.status()).toMatchObject({ cap: 1, stopped: 'cap' });
+      settings.read.mockResolvedValue({ redditReadsPerMonth: 2 });
+      expect(await client.searchThreads(blocked, 'books')).toBeNull();
+      safeFetchMock.mockResolvedValueOnce(new Response(null, { status: 402 }));
+      expect(await client.searchThreads(run(), 'books')).toBeNull();
+      settings.read.mockResolvedValue({ redditReadsPerMonth: 100 });
+      expect(await client.searchThreads(run(), 'books')).toBeNull();
+      expect(await client.status()).toMatchObject({ cap: 100, reads: 2, stopped: 'credit' });
+    })();
+    await vi.runAllTimersAsync();
+    await work;
+    expect(safeFetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails closed on a settings read failure and applies a saved zero', async () => {
+    const { client, settings } = setup();
+    settings.read.mockRejectedValueOnce(new Error('store unavailable'));
+    const work = (async () => {
+      expect(await client.searchThreads(run(), 'books')).toBeNull();
+      settings.read.mockResolvedValue({ redditReadsPerMonth: 0 });
+      expect(await client.searchThreads(run(), 'books')).toBeNull();
+      expect(await client.status()).toMatchObject({ reads: 0, cap: 0, stopped: 'cap' });
+    })();
+    await vi.runAllTimersAsync();
+    await work;
+    expect(safeFetchMock).not.toHaveBeenCalled();
+  });
+
   it('charges at most three club reads to the same cap and keeps the full bounded post text', async () => {
     const { client, repository } = setup(10);
     const club: RedditReadRun = { ...run(3), priority: 'club' };
@@ -145,7 +260,7 @@ describe('Reddit paid read limits', () => {
       return full;
     })();
     await vi.runAllTimersAsync();
-    expect((await work)?.post.body).toBe(text);
+    expect(await work).toMatchObject({ post: { body: text } });
     expect(repository.reserve).toHaveBeenCalledTimes(3);
     expect(safeFetchMock).toHaveBeenCalledTimes(3);
     expect((await client.status()).reads).toBe(3);
@@ -178,16 +293,16 @@ describe('Reddit paid read limits', () => {
     await vi.runAllTimersAsync();
     expect(await last).toBeNull();
     expect(safeFetchMock).toHaveBeenCalledTimes(3);
-    expect(await client.status()).toEqual({ enabled: true, month: december, reads: 3, cap: 3, stopped: 'cap' });
+    expect(await client.status()).toEqual({ enabled: true, month: december, reads: 3, cap: 3, reviewReads: 0, reviewCap: 0, stopped: 'cap' });
   });
 
   it('marks a 402 in the database and lets other runs resume in the next UTC month', async () => {
-    const { client, repository } = setup();
+    const { client, repository, settings } = setup();
     safeFetchMock.mockResolvedValueOnce(new Response(null, { status: 402 }));
     const currentRun = run();
     expect(await client.searchThreads(currentRun, 'books')).toBeNull();
     expect(repository.stopForCredit).toHaveBeenCalledExactlyOnceWith(december);
-    const restarted = new RedditClient({ redditApisKey: key, redditMonthlyReads: 1000 }, repository as never);
+    const restarted = new RedditClient({ redditApisKey: key, redditMonthlyReads: 1000 }, repository as never, settings as never);
     expect(await restarted.searchThreads(run(), 'other books')).toBeNull();
     expect(safeFetchMock).toHaveBeenCalledTimes(1);
     expect(await restarted.status()).toMatchObject({ month: december, reads: 1, stopped: 'credit' });

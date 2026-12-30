@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { VueWrapper } from '@vue/test-utils'
 import DiscoveryEngineSettings from '../settings/DiscoveryEngineSettings.vue'
+import { REVIEW_FETCHING_FIXTURE } from './review-fetching.fixture'
 
 const auth = vi.hoisted(() => ({ admin: true }))
 vi.mock('@/features/auth/composables/usePermissions', () => ({ usePermissions: () => ({ hasPermission: () => auth.admin }) }))
@@ -19,7 +20,8 @@ beforeEach(() => {
   auth.admin = true
   api.mockReset()
   api.mockImplementation(async (path, init) => {
-    if (path.endsWith('/critic-sites')) return Response.json({ kirkus: false, bookmarks: false, offReason: {}, searchReady: true })
+    if (path.endsWith('/review-fetching')) return Response.json(REVIEW_FETCHING_FIXTURE)
+    if (path.endsWith('/critic-sites/settings')) return Response.json({ kirkus: false, bookmarks: false, offReason: {}, searchReady: true })
     if (path === endpoint) return init?.method === 'PUT' ? new Response(String(init.body)) : Response.json(settings)
     if (path.endsWith('/connections'))
       return Response.json([

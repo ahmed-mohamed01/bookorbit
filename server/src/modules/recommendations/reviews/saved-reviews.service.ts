@@ -17,7 +17,8 @@ import { isStandIn } from '../pipeline/listed-year';
 import { toBuiltItem, type BuiltItem } from '../pipeline/pick-scoring';
 import { authorToken, sameWork, seriesToken, workHash, workKey, type WorkRef } from '../pipeline/work-identity';
 import { normalizeDiscoverAsin, type DiscoverTitle } from '../providers/audible-similar.client';
-import { savedBookPages } from '../providers/goodreads-book-page';
+import { savedBookPage, savedBookPages } from '../providers/goodreads-book-page';
+import type { GoodreadsOpen } from '../providers/goodreads-reviews.service';
 import { likeListId, SAVED_THREADS, SAVED_THREADS_VERSION, type ThreadBook } from '../threads/thread-books';
 import { savedThreadWords, type ThreadWords } from '../threads/thread-words';
 
@@ -33,8 +34,8 @@ type SiteRatings = NonNullable<DiscoverOpinionsResponse['siteRatings']>;
 
 export interface SavedBookReviews {
   hardcover: ReaderReview[];
-  /** Only for a reader who can open a copy of the book: the page is read for library books alone. */
   goodreads: ReaderReview[];
+  ownGoodreadsIds?: string[];
   siteRatings: SiteRatings;
   comments: ThreadWords[];
   alsoLiked: DiscoverReddit['alsoLiked'];
@@ -65,20 +66,27 @@ export class SavedReviewsService {
   async forBook(book: OpinionBook, reader: RequestUser | null, region: string): Promise<SavedBookReviews> {
     const work = { title: book.title, authors: [book.author] };
     const key = workKey(work);
-    const [hardcover, feel, comments, cards] = await Promise.all([
+    const [hardcover, feel, comments, cards, publicMatch] = await Promise.all([
       this.saved(key, 'hardcover', () => this.cache.get<SavedReviews>('feel', HARDCOVER_REVIEWS, key)),
       reader ? this.saved(key, 'hardcover_rating', () => this.cache.get<SavedFeel>('feel', FEEL_PROFILES, key)) : undefined,
       this.saved(key, 'reddit', () => savedThreadWords(this.cache, key)),
       reader ? this.saved(key, 'cards', () => this.cards(work, key, reader, region)) : undefined,
+      this.saved(key, 'goodreads_open', () => this.cache.get<GoodreadsOpen>('feel', 'goodreads-open', key)),
     ]);
     const forReader = reader ? await this.saved(key, 'library', () => this.readerData(book, reader, cards ?? [])) : undefined;
+    const ownGoodreads = forReader?.goodreads ?? [];
+    const publicGoodreads =
+      !ownGoodreads.length && publicMatch?.goodreadsId
+        ? await this.saved(key, 'goodreads_page', () => savedBookPage(this.cache, publicMatch.goodreadsId))
+        : undefined;
     const siteRatings: SiteRatings = [
       ...(feel?.rating ? [{ source: 'hardcover' as const, rating: feel.rating.rating, count: feel.rating.count }] : []),
       ...(forReader?.ratings ?? []),
     ];
     return {
       hardcover: hardcover?.reviews ?? [],
-      goodreads: forReader?.goodreads ?? [],
+      goodreads: ownGoodreads.length ? ownGoodreads : (publicGoodreads?.reviews ?? []),
+      ...(forReader?.ownGoodreadsIds.length ? { ownGoodreadsIds: forReader.ownGoodreadsIds } : {}),
       siteRatings: siteRatings.filter(({ source }, index) => siteRatings.findIndex((rating) => rating.source === source) === index),
       comments: comments ?? [],
       alsoLiked: forReader?.alsoLiked ?? [],
@@ -117,7 +125,7 @@ export class SavedReviewsService {
     book: OpinionBook,
     reader: RequestUser,
     cards: Card[],
-  ): Promise<Pick<SavedBookReviews, 'goodreads' | 'alsoLiked'> & { ratings: SiteRatings }> {
+  ): Promise<Pick<SavedBookReviews, 'goodreads' | 'alsoLiked'> & { ratings: SiteRatings; ownGoodreadsIds: string[] }> {
     const annotated = await this.ownership.annotate([thisBook(book), ...cards.map(({ item }) => item)], reader);
     const own = annotated.find((item) => item.workKey === THIS_BOOK);
     const bookIds = [...new Set([own?.ebook.ownedBookId, own?.audiobook.ownedBookId].filter((id) => typeof id === 'number'))];
@@ -132,7 +140,10 @@ export class SavedReviewsService {
     return { ...site, alsoLiked };
   }
 
-  private async siteData(book: OpinionBook, bookIds: number[]): Promise<{ goodreads: ReaderReview[]; ratings: SiteRatings }> {
+  private async siteData(
+    book: OpinionBook,
+    bookIds: number[],
+  ): Promise<{ goodreads: ReaderReview[]; ratings: SiteRatings; ownGoodreadsIds: string[] }> {
     const rows = bookIds.length ? (await this.library.savedSiteData(bookIds)).filter((row) => isCopyOf(row, book)) : [];
     const pageIds = [...new Set(rows.flatMap(({ goodreadsId }) => goodreadsId ?? []))];
     const pages = pageIds.length ? await savedBookPages(this.cache, pageIds) : undefined;
@@ -143,7 +154,7 @@ export class SavedReviewsService {
         .sort((a, b) => (b.count ?? 0) - (a.count ?? 0));
       return best ? [best] : [];
     });
-    return { goodreads, ratings };
+    return { goodreads, ratings, ownGoodreadsIds: pageIds };
   }
 
   private async alsoLiked(items: OwnedDiscoverItem[], cards: Card[], reader: RequestUser): Promise<DiscoverReddit['alsoLiked']> {

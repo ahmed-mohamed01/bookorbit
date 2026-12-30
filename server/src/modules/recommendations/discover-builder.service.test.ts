@@ -138,7 +138,7 @@ describe('DiscoverBuilderService', () => {
     titles.matchSeed.mockResolvedValue(seed);
     titles.similarTo.mockResolvedValue(Array.from({ length: 8 }, (_, i) => book(`Suggestion ${i}`, { rating: 4.8, ratingCount: 2000 })));
     const feel = feelMocks();
-    const none = Array.from({ length: 9 }, () => undefined) as [];
+    const none = [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined] as const;
     const withTastes = (build?: () => Promise<null>) => {
       const tastes = build && { build: vi.fn((...args: unknown[]) => (void args, build())) };
       const service = new DiscoverBuilderService(reading, titles, config, awards, undefined, undefined, undefined, feel, ...none, tastes);
@@ -419,50 +419,6 @@ describe('DiscoverBuilderService', () => {
     expect(order.indexOf(liked.title)).toBe(0);
   });
 
-  describe('Goodreads reviews of own books', () => {
-    const now = new Date();
-    const seed = book('Seed');
-    const run = async (goodreads: { enabled: boolean } | undefined, warm: (books: QueuedFeelBook[], onSaved: SavedPage) => void, model = true) => {
-      const feel = feelMocks();
-      feel.matching.mockResolvedValue(model);
-      config.getConfig.mockResolvedValue({ audible: { enabled: true, domain }, goodreads });
-      reading.readingRows.mockResolvedValue([row(seed, { rating: 4, ratedAt: now, finishedAt: now, goodreadsId: '7' })]);
-      titles.matchSeed.mockResolvedValue(seed);
-      titles.similarTo.mockResolvedValue([book('Suggestion', { rating: 4.9, ratingCount: 2000 })]);
-      const none = undefined;
-      const service = new DiscoverBuilderService(reading, titles, config, awards, none, none, none, feel, none, none, none, none, none, none, none, {
-        warm,
-      });
-      await service.build(7, [], undefined, now);
-      return feel;
-    };
-    type SavedPage = (book: QueuedFeelBook) => Promise<void>;
-
-    it('fetches them after the queue is written, own books only, and queues a book whose page arrived', async () => {
-      const warm = vi.fn<(books: QueuedFeelBook[], onSaved: SavedPage) => void>();
-      const feel = await run({ enabled: true }, warm);
-      expect(warm).toHaveBeenCalledTimes(1);
-      expect(warm.mock.invocationCallOrder[0]).toBeGreaterThan(feel.queue.mock.invocationCallOrder[0]);
-      const [books, onSaved] = warm.mock.calls[0];
-      expect(books.length).toBeGreaterThan(0);
-      expect(books.every(({ own, goodreadsId }) => own && goodreadsId === '7')).toBe(true);
-      await onSaved(books[0]);
-      expect(feel.queue).toHaveBeenLastCalledWith([books[0]]);
-    });
-
-    it('fetches none while no matching model is chosen', async () => {
-      const warm = vi.fn();
-      await run({ enabled: true }, warm, false);
-      expect(warm).not.toHaveBeenCalled();
-    });
-
-    it('fetches none while Goodreads is off', async () => {
-      const warm = vi.fn();
-      await run({ enabled: false }, warm);
-      expect(warm).not.toHaveBeenCalled();
-    });
-  });
-
   describe('critic pages', () => {
     const now = new Date();
     type SavedPage = (book: QueuedFeelBook) => Promise<void>;
@@ -491,7 +447,6 @@ describe('DiscoverBuilderService', () => {
         none,
         none,
         feel,
-        none,
         none,
         none,
         none,

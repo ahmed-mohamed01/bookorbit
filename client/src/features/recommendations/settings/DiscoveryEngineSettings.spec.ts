@@ -2,6 +2,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { DiscoverCriticSettings, DiscoverTasteRanking } from '@bookorbit/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { REVIEW_FETCHING_FIXTURE } from '../components/review-fetching.fixture'
+
 const mocks = vi.hoisted(() => ({
   fetchTaste: vi.fn<() => Promise<DiscoverTasteRanking>>(),
   saveTaste: vi.fn<(settings: DiscoverTasteRanking) => Promise<DiscoverTasteRanking>>(),
@@ -11,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn<(message: string) => void>(),
   leave: vi.fn<(guard: () => boolean) => void>(),
 }))
+vi.mock('../api/review-fetching', () => ({ fetchReviewFetching: async () => REVIEW_FETCHING_FIXTURE }))
 vi.mock('../api/tastes', () => ({ fetchTasteRanking: mocks.fetchTaste, saveTasteRanking: mocks.saveTaste }))
 vi.mock('../api/critic-sites', () => ({ fetchCriticSettings: mocks.fetchCritics, saveCriticSite: mocks.saveCritic }))
 vi.mock('@/features/ai/api/ai.api', () => ({ listConnections: async () => [], listModels: async () => ({ listed: false, models: [] }) }))
@@ -47,10 +50,10 @@ describe('DiscoveryEngineSettings', () => {
     mocks.saveCritic.mockResolvedValue({ ...CRITICS, kirkus: true })
   })
 
-  it('shows the ranking, then the critic sites, in one form', async () => {
+  it('shows the ranking, critic reviews and reader reviews in one form', async () => {
     const { wrapper } = await open()
     expect(wrapper.findAll('form')).toHaveLength(1)
-    expect(wrapper.findAll('h3').map((heading) => heading.text())).toEqual(['Taste ranking', 'Critic reviews'])
+    expect(wrapper.findAll('h3').map((heading) => heading.text())).toEqual(['Taste ranking', 'Critic reviews', 'Reader reviews'])
   })
 
   it('saves both parts together and sends only what changed', async () => {

@@ -751,6 +751,7 @@ watch(
         :settings="settings"
         :library-id="browse.library.value"
         :libraries="libraries"
+        :scroll-container="scroller"
         @search="setSearch"
         @toggle-source="handleSource"
         @toggle-award="handleAward"

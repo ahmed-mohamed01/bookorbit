@@ -36,6 +36,8 @@ const props = defineProps<{
   picks?: { reviews: boolean | null | undefined; reviewsBusy: boolean; tastes: DiscoverTaste[]; pending: ReadonlySet<string> }
   /** Holds the place of "Your picks" while it is not known whether there is anything to offer. */
   reservePicks?: boolean
+  /** The page's scroller; the title row folds as it scrolls. */
+  scrollContainer?: HTMLElement | null
 }>()
 const emit = defineEmits<{
   search: [value: string]
@@ -131,13 +133,14 @@ function handleHiddenChanged() {
     :title="t('titles.discover')"
     icon="Compass"
     fallback-icon="Compass"
+    :scroll-container="scrollContainer"
     data-discover-shell
-    class="max-md:[&>div:last-child]:h-auto max-md:[&>div:last-child]:min-h-12 max-md:[&>div:last-child]:flex-wrap max-md:[&>div:last-child]:gap-y-1 max-md:[&>div:last-child]:py-[5px] max-md:[&>div:last-child_button]:min-h-11 max-md:[&>div:last-child_button]:min-w-11 max-[699px]:[&_[data-testid=page-title-row]>span]:inline-grid!"
+    class="max-md:[&>div:last-child]:h-auto max-md:[&>div:last-child]:min-h-12 max-md:[&>div:last-child]:flex-wrap max-md:[&>div:last-child]:gap-y-1 max-md:[&>div:last-child]:py-[5px] max-md:[&>div:last-child_button]:min-h-11 max-md:[&>div:last-child_button]:min-w-11 max-[699px]:[&_[data-testid=page-title-row]>span]:inline-grid! max-md:[&>div:last-child>div:first-child>span.truncate]:max-w-[4.25rem] max-[359px]:[&>div:last-child>div:first-child>span.truncate]:hidden md:max-[1023px]:[&>div:last-child>div:first-child>span.truncate]:hidden"
   >
     <template #tabs><slot name="tabs" /></template>
     <template #bar>
       <BrowseSearchField
-        class="min-w-0 max-w-96 flex-1"
+        class="min-w-0 max-w-96 flex-1 max-md:basis-24!"
         :model-value="q"
         :placeholder="placeholder"
         @update:model-value="handleSearch"

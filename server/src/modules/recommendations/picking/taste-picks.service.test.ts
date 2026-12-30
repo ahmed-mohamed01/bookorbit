@@ -195,7 +195,7 @@ function setup({
     firstInSeries: () => Promise.resolve([]),
     readerTitles: () => Promise.resolve(new Map<string, DiscoverTitle>()),
   };
-  const none = Array.from({ length: 9 }, () => undefined) as [];
+  const none = [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined] as const;
   /** With 'none', a builder that has no tastes services at all. */
   const build = async (withPicks: boolean | 'none' = true, useLately = true) => {
     const builder = new DiscoverBuilderService(

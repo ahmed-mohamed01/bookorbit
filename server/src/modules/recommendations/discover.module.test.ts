@@ -14,6 +14,7 @@ import { BookRequestModule } from '../book-request/book-request.module';
 import { BookRequestService } from '../book-request/book-request.service';
 import { LibraryModule } from '../library/library.module';
 import { LibraryService } from '../library/library.service';
+import { ProviderThrottleTracker } from '../metadata-fetch/provider-throttle.tracker';
 import { GoodreadsProvider } from '../metadata-fetch/providers/goodreads/goodreads.provider';
 import { HardcoverClient } from '../metadata-fetch/providers/hardcover/hardcover.client';
 import { AudibleDiscoveryService } from '../metadata-fetch/audible-discovery.service';
@@ -33,7 +34,6 @@ import { DiscoverRefreshService } from './discover-refresh.service';
 import { DiscoverStoreRepository } from './discover-store.repository';
 import { DiscoverTitlesService } from './discover-titles.service';
 import { RecommendationsModule } from './discover.module';
-import { ListStoreRepository } from './lists/list-store.repository';
 import { TasteSettingsService } from './tastes/taste-settings.service';
 import { CriticPagesService } from './critics/critic-pages.service';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
@@ -63,10 +63,11 @@ class StubLibraryModule {}
   providers: [
     { provide: MetadataFetchService, useValue: { search: vi.fn() } },
     { provide: GoodreadsProvider, useValue: {} },
+    ProviderThrottleTracker,
     { provide: HardcoverClient, useValue: {} },
     { provide: AudibleDiscoveryService, useValue: {} },
   ],
-  exports: [MetadataFetchService, GoodreadsProvider, HardcoverClient, AudibleDiscoveryService],
+  exports: [MetadataFetchService, GoodreadsProvider, ProviderThrottleTracker, HardcoverClient, AudibleDiscoveryService],
 })
 class StubMetadataFetchModule {}
 
@@ -101,6 +102,7 @@ describe('RecommendationsModule', () => {
       vi.spyOn(module.get(MetadataPreferencesService), 'onApplicationBootstrap').mockResolvedValue(undefined);
       vi.spyOn(module.get(AiConnectionService), 'onApplicationBootstrap').mockResolvedValue(undefined);
       await module.init();
+      expect(module.get(GoodreadsProvider)).toHaveProperty('onBookPage', expect.any(Function));
       expect(module.get(ComingSoonService)).toBeInstanceOf(ComingSoonService);
       expect(module.get(DiscoverOpinionsService)).toBeInstanceOf(DiscoverOpinionsService);
       expect(module.get(SavedReviewsService)).toBeInstanceOf(SavedReviewsService);
@@ -112,14 +114,13 @@ describe('RecommendationsModule', () => {
       expect((module.get(FeelWarmService) as unknown as { myReviews?: unknown }).myReviews).toBeInstanceOf(MyReviewsService);
       expect(module.get(CriticPagesService)).toBeInstanceOf(CriticPagesService);
       expect(module.get(GoodreadsReviewsService)).toBeInstanceOf(GoodreadsReviewsService);
-      const fills = module.get(GoodreadsReviewsService) as unknown as { enabled: () => Promise<boolean> };
-      vi.spyOn(module.get(ListStoreRepository), 'goodreadsEnabled').mockResolvedValue(true);
+      const { options } = module.get(GoodreadsReviewsService) as unknown as { options: { background: () => Promise<boolean> } };
       const model = vi.spyOn(module.get(TasteSettingsService), 'matchModel').mockResolvedValue({ connectionId: 1, model: 'embed' } as never);
-      await expect(fills.enabled()).resolves.toBe(true);
+      await expect(options.background()).resolves.toBe(true);
       model.mockResolvedValue(null);
-      await expect(fills.enabled()).resolves.toBe(false);
+      await expect(options.background()).resolves.toBe(false);
       model.mockRejectedValue(new Error('unreadable'));
-      await expect(fills.enabled()).resolves.toBe(false);
+      await expect(options.background()).resolves.toBe(false);
       expect(module.get(DiscoverRefreshService)).toBeInstanceOf(DiscoverRefreshService);
       expect(module.get(DiscoverOwnershipService)).toBeInstanceOf(DiscoverOwnershipService);
       expect(module.get(AwardRefreshService)).toBeInstanceOf(AwardRefreshService);

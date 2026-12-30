@@ -1,8 +1,10 @@
+import type { DiscoverReviewFetching } from '@bookorbit/types';
 import { Logger } from '@nestjs/common';
 
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { readBoundedText, ResponseTooLargeError } from '../../../common/utils/bounded-response';
-import { PROVIDER_TIMEOUT_MS } from '../../metadata-fetch/providers/provider-constants';
+import { PROVIDER_RETRY, PROVIDER_TIMEOUT_MS } from '../../metadata-fetch/providers/provider-constants';
+import { sleep } from '../../metadata-fetch/providers/provider-utils';
 import type { DiscoverCache } from '../discover-cache';
 import type { GoodreadsBudget } from '../lists/goodreads-budget';
 import {
@@ -14,7 +16,7 @@ import {
   similarUrl,
   type ReaderList,
 } from '../lists/goodreads-pages.parser';
-import type { GoodreadsRobots } from '../lists/goodreads-robots';
+import { GoodreadsRobots } from '../lists/goodreads-robots';
 import type { ListBook } from '../lists/list-book';
 import { GOODREADS_ORIGIN, GOODREADS_PAGE_MAX_CHARACTERS, LIST_TIMEOUT_MS, LIST_USER_AGENT } from '../lists/list.config';
 import { DiscoverSourceError, toSourceError } from './discover-source';
@@ -27,6 +29,56 @@ const HEADERS = {
   Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
   'Accept-Language': 'en-US,en;q=0.9',
 };
+
+const CHALLENGE = /awsWafCookieDomainList|AwsWafIntegration|id=["']challenge-container["']/;
+const TRANSIENT = new Set([408, 425, 500, 502, 503, 504]);
+const ROBOTS_LIMIT = 64 * 1024;
+const MAX_RETRY_AFTER_SECONDS = 7 * 24 * 60 * 60;
+
+export type GoodreadsStopReason = NonNullable<DiscoverReviewFetching['goodreads']['lastStop']>['reason'];
+
+export class GoodreadsReviewRequestError extends Error {
+  constructor(
+    readonly outcome: 'blocked' | 'stopped' | 'robots' | 'disallowed' | 'gone' | 'failed',
+    readonly status: number | null = null,
+    readonly reason?: GoodreadsStopReason,
+    readonly retryAfterSeconds?: number,
+  ) {
+    super(outcome);
+  }
+}
+
+export interface GoodreadsReviewRequests {
+  statuses: number[];
+  sent: () => void;
+  beforeRequest: (newPage: boolean) => Promise<boolean>;
+}
+
+function request(url: string, timeout = Math.min(LIST_TIMEOUT_MS, PROVIDER_TIMEOUT_MS.SCRAPE)): Promise<Response> {
+  return fetch(url, { headers: HEADERS, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
+}
+
+async function readPage(response: Response, limit = GOODREADS_PAGE_MAX_CHARACTERS): Promise<{ body: string; challenge: boolean }> {
+  const body = await readBoundedText(response, limit);
+  return { body, challenge: CHALLENGE.test(body) };
+}
+
+function redirectTarget(response: Response, url: string): URL | undefined {
+  const location = response.headers.get('location');
+  if (response.status >= 300 && response.status < 400 && location) return new URL(location, url);
+}
+
+function retryAfter(response: Response): number | undefined {
+  const value = response.headers.get('retry-after');
+  if (value === null) return undefined;
+  const seconds = /^\d+$/.test(value) ? Number(value) : Math.ceil((Date.parse(value) - Date.now()) / 1000);
+  return seconds > 0 ? Math.min(seconds, MAX_RETRY_AFTER_SECONDS) : 0;
+}
+
+function stopped(response: Response, reason: GoodreadsStopReason): never {
+  void response.body?.cancel().catch(() => undefined);
+  throw new GoodreadsReviewRequestError('stopped', response.status, reason, retryAfter(response) || undefined);
+}
 
 /** A failure of one page: it is gone, it failed this time, or the budget let no request out. */
 export class GoodreadsPageError extends DiscoverSourceError {
@@ -104,6 +156,72 @@ export class GoodreadsSimilarClient {
     return html === null ? [] : parseReaderListPage(html);
   }
 
+  reviewRobots(read: () => GoodreadsReviewRequests): GoodreadsRobots {
+    return new GoodreadsRobots(() =>
+      this.reviewResponse(`${GOODREADS_ORIGIN}/robots.txt`, read(), true).then((html) => {
+        if (typeof html !== 'string' || !/^[ \t]*user-agent:[ \t]*[^#\s]/im.test(html)) throw new GoodreadsReviewRequestError('robots');
+        return html;
+      }),
+    );
+  }
+
+  async reviewPage(bookId: string, robots: GoodreadsRobots, requests: GoodreadsReviewRequests): Promise<string> {
+    if (!ID.test(bookId)) throw new GoodreadsReviewRequestError('gone');
+    const url = `${GOODREADS_ORIGIN}/book/show/${bookId}`;
+    if (!(await robots.allows(url))) throw new GoodreadsReviewRequestError('disallowed');
+    const first = await this.reviewResponse(url, requests);
+    if (typeof first === 'string') return first;
+    if (first.href === url || first.origin !== GOODREADS_ORIGIN || !first.pathname.startsWith('/book/show/')) {
+      throw new GoodreadsReviewRequestError('failed');
+    }
+    if (!(await robots.allows(first.href))) throw new GoodreadsReviewRequestError('disallowed');
+    const followed = await this.reviewResponse(first.href, requests);
+    if (typeof followed !== 'string') throw new GoodreadsReviewRequestError('failed');
+    return followed;
+  }
+
+  private async reviewResponse(url: string, requests: GoodreadsReviewRequests, robots = false): Promise<string | URL> {
+    const backoff = PROVIDER_RETRY.GOODREADS_TRANSIENT_BACKOFF_MS;
+    for (let attempt = 0; attempt < PROVIDER_RETRY.GOODREADS_TRANSIENT_ATTEMPTS; attempt++) {
+      if (attempt) await sleep(backoff[Math.min(attempt - 1, backoff.length - 1)]);
+      if (!(await requests.beforeRequest(attempt === 0))) throw new GoodreadsReviewRequestError('blocked');
+      requests.sent();
+      const response = await request(url, robots ? LIST_TIMEOUT_MS : undefined).catch(() => {
+        throw new GoodreadsReviewRequestError(robots ? 'robots' : 'failed');
+      });
+      const { status } = response;
+      requests.statuses.push(status);
+      if (status === 202) stopped(response, 'challenge');
+      if (status === 401 || status === 403) stopped(response, 'refused');
+      if (status === 429) stopped(response, 'too many requests');
+      if (!robots && status >= 300 && status < 400) {
+        void response.body?.cancel().catch(() => undefined);
+        const target = this.reviewRedirect(response, url);
+        if (target) return target;
+      } else {
+        const page = await readPage(response, robots ? ROBOTS_LIMIT : undefined).catch(() => null);
+        if (page?.challenge) stopped(response, 'challenge');
+        if (response.ok && page) return page.body;
+        if (status === 503) {
+          const wait = retryAfter(response);
+          if (wait !== undefined) throw new GoodreadsReviewRequestError(robots ? 'robots' : 'failed', status, undefined, wait);
+        }
+        if (page && TRANSIENT.has(status) && attempt + 1 < PROVIDER_RETRY.GOODREADS_TRANSIENT_ATTEMPTS) continue;
+        if (!robots && (status === 404 || status === 410)) throw new GoodreadsReviewRequestError('gone', status);
+      }
+      throw new GoodreadsReviewRequestError(robots ? 'robots' : 'failed', status);
+    }
+    throw new GoodreadsReviewRequestError(robots ? 'robots' : 'failed');
+  }
+
+  private reviewRedirect(response: Response, url: string): URL | undefined {
+    try {
+      return redirectTarget(response, url);
+    } catch {
+      throw new GoodreadsReviewRequestError('failed', response.status);
+    }
+  }
+
   private async page(kind: 'book' | 'similar' | 'lists' | 'list', url: string, follow = true): Promise<string | null> {
     const started = Date.now();
     let sent = false;
@@ -112,19 +230,13 @@ export class GoodreadsSimilarClient {
       if (!(await this.robots.allows(url))) throw new DiscoverSourceError('Goodreads robots.txt disallows this path', 'lookup');
       const html = await this.budget.run(async () => {
         sent = true;
-        // The metadata provider follows redirects and reads the full body.
-        const response = await fetch(url, {
-          headers: HEADERS,
-          redirect: 'manual',
-          signal: AbortSignal.timeout(Math.min(LIST_TIMEOUT_MS, PROVIDER_TIMEOUT_MS.SCRAPE)),
-        }).catch(noAnswer);
+        const response = await request(url).catch(noAnswer);
         const { status } = response;
         if (!response.ok || status === 202) {
           void response.body?.cancel().catch(() => undefined);
           if ([202, 403, 429, 503].includes(status)) this.refused();
-          const location = response.headers.get('location');
-          if (status >= 300 && status < 400 && location) {
-            const target = new URL(location, url);
+          const target = redirectTarget(response, url);
+          if (target) {
             if (kind === 'similar' && target.origin === GOODREADS_ORIGIN && /^\/book\/show\/\d/.test(target.pathname)) return null;
             const followed = { book: '/book/show/', similar: '/book/similar/', lists: '/list/book/', list: '/list/show/' }[kind];
             if (follow && target.origin === GOODREADS_ORIGIN && target.pathname.startsWith(followed)) {
@@ -135,8 +247,8 @@ export class GoodreadsSimilarClient {
           if (status >= 500) throw new GoodreadsPageError('Goodreads page is unavailable', 'source', 'failed');
           throw new DiscoverSourceError('Goodreads page is unavailable', 'lookup');
         }
-        const body = await readBoundedText(response, GOODREADS_PAGE_MAX_CHARACTERS).catch(noAnswer);
-        if (/awsWafCookieDomainList|AwsWafIntegration|id=["']challenge-container["']/.test(body)) this.refused();
+        const { body, challenge } = await readPage(response).catch(noAnswer);
+        if (challenge) this.refused();
         return body;
       });
       if (html instanceof URL) {

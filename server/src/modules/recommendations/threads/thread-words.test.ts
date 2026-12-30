@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { MemoryDiscoverCache } from '../discover-cache';
 import { workKey } from '../pipeline/work-identity';
@@ -14,6 +14,24 @@ async function savedAfter(...reads: ReturnType<typeof comment>[][]) {
 }
 
 describe('thread words', () => {
+  it('serializes overlapping saves from two servers sharing the thread words', async () => {
+    const cache = new MemoryDiscoverCache();
+    let held = false;
+    const claimLease = vi.fn(() => {
+      if (held) return Promise.resolve(false);
+      held = true;
+      return Promise.resolve(true);
+    });
+    const releaseLease = vi.fn(() => {
+      held = false;
+      return Promise.resolve();
+    });
+    const writer = () => ({ getMany: cache.getMany.bind(cache), setMany: cache.setMany.bind(cache), claimLease, releaseLease });
+    await Promise.all([addThreadWords(writer(), new Map([[key, [comment('a', 2)]]])), addThreadWords(writer(), new Map([[key, [comment('b', 1)]]]))]);
+    expect((await savedThreadWords(cache, key)).map(({ id }) => id)).toEqual(['a', 'b']);
+    expect(releaseLease).toHaveBeenCalledTimes(2);
+  });
+
   it('adds the comments of a later thread, keeping the best 6 by score', async () => {
     const saved = await savedAfter(
       [comment('a', 1), comment('b', 9), comment('c', 3), comment('d', 4)],
@@ -61,6 +79,15 @@ describe('thread words', () => {
     const full = { ...comment('a', 5), thread, says: 'recommend' as const };
     expect(await savedAfter([comment('a', 3)], [full])).toEqual([{ id: 'a', text: 'Comment a', score: 5, thread, says: 'recommend' }]);
     expect(await savedAfter([full], [comment('a', 7)])).toEqual([{ id: 'a', text: 'Comment a', score: 7, thread, says: 'recommend' }]);
+  });
+
+  it('clears a previous recommendation when the same comment is labeled mixed', async () => {
+    const original = { ...comment('a', 5), thread, says: 'recommend' as const };
+    const [saved] = await savedAfter([original], [{ ...original, says: null }]);
+    expect(saved).toEqual({ id: 'a', text: 'Comment a', score: 5, thread, says: null });
+    expect(await savedAfter([original], [{ ...original, says: null }], [comment('a', 7)])).toEqual([
+      { id: 'a', text: 'Comment a', score: 7, thread, says: null },
+    ]);
   });
 
   it('gives nothing for a book no thread named', async () => {

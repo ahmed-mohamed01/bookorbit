@@ -15,6 +15,8 @@ import { ComingSoonService } from './releases/coming-soon.service';
 import { UserModule } from '../user/user.module';
 import { TodaysPickService } from './todays-pick';
 import { LibraryModule } from '../library/library.module';
+import { ProviderThrottleTracker } from '../metadata-fetch/provider-throttle.tracker';
+import { ProviderConfigService } from '../metadata-preferences/provider-config.service';
 import { GoodreadsProvider } from '../metadata-fetch/providers/goodreads/goodreads.provider';
 import { MetadataFetchModule } from '../metadata-fetch/metadata-fetch.module';
 import { MetadataPreferencesModule } from '../metadata-preferences/metadata-preferences.module';
@@ -57,6 +59,7 @@ import { DiscoverTitlesService } from './discover-titles.service';
 import { RecommendationsController } from './discover.controller';
 import { RecommendationsService } from './discover.service';
 import { AudibleSimilarClient } from './providers/audible-similar.client';
+import { GoodreadsPageSaverService } from './providers/goodreads-page-saver.service';
 import { GoodreadsReaderListsService } from './providers/goodreads-reader-lists.service';
 import { GoodreadsReviewsService } from './providers/goodreads-reviews.service';
 import { GoodreadsSimilarClient, GoodreadsSimilarService } from './providers/goodreads-similar.client';
@@ -89,7 +92,11 @@ import { ReadyBuildsService } from './candidates/ready-builds.service';
 import { CandidateTitles } from './candidates/candidate-titles.service';
 import { TasteNamesService } from './tastes/taste-names.service';
 import { TasteStoreRepository } from './tastes/taste-store.repository';
+import { ReviewFetchSettingsService } from './reviews/review-fetch-settings.service';
+import { ReviewFetchStatusService } from './reviews/review-fetch-status.service';
+import { ReviewWantedRepository } from './reviews/review-wanted.repository';
 import { TasteSettingsService } from './tastes/taste-settings.service';
+import { RedditBookReviewsService } from './threads/reddit-book-reviews.service';
 import { RedditReadsRepository } from './threads/reddit-reads.repository';
 import { RedditClient } from './threads/reddit.client';
 import { TierAdminController } from './tiers/tier-admin.controller';
@@ -135,6 +142,7 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     { provide: CRITIC_SITES, useValue: CRITIC_SITE_CONFIGS },
     CriticPagesService,
     DiscoverAiClient,
+    GoodreadsPageSaverService,
     SavedReviewsService,
     DiscoverOpinionsService,
     OpinionsSummaryService,
@@ -162,6 +170,9 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     LibraryListsService,
     ReadyBuildsService,
     TasteSettingsService,
+    ReviewFetchSettingsService,
+    ReviewFetchStatusService,
+    ReviewWantedRepository,
     AiHttpService,
     MatchModelClient,
     BookVectorsService,
@@ -170,6 +181,7 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     TasteStoreRepository,
     ReaderTastesService,
     TastePicksService,
+    RedditBookReviewsService,
     RedditReadsRepository,
     RedditClient,
     RedditThreadsService,
@@ -203,13 +215,33 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     },
     {
       provide: GoodreadsReviewsService,
-      inject: [DiscoverStoreRepository, ListStoreRepository, GoodreadsSimilarClient, TasteSettingsService],
-      useFactory: (cache: DiscoverStoreRepository, lists: ListStoreRepository, client: GoodreadsSimilarClient, tastes: TasteSettingsService) =>
-        new GoodreadsReviewsService(
-          cache,
-          client,
-          async () => (await tastes.matchModel().catch(() => null)) !== null && lists.goodreadsEnabled(undefined, true),
-        ),
+      inject: [
+        DiscoverStoreRepository,
+        GoodreadsSimilarClient,
+        ProviderThrottleTracker,
+        ProviderConfigService,
+        TasteSettingsService,
+        ReviewWantedRepository,
+        ReviewFetchSettingsService,
+      ],
+      useFactory: (
+        cache: DiscoverStoreRepository,
+        client: GoodreadsSimilarClient,
+        throttle: ProviderThrottleTracker,
+        providers: ProviderConfigService,
+        tastes: TasteSettingsService,
+        wanted: ReviewWantedRepository,
+        settings: ReviewFetchSettingsService,
+      ) =>
+        new GoodreadsReviewsService(cache, client, throttle, {
+          enabled: async () => (await providers.getConfig()).goodreads.enabled,
+          on: async () => (await settings.read()).goodreadsReviews,
+          background: async () => (await tastes.matchModel().catch(() => null)) !== null,
+          wanted,
+          metadataBusy: () => wanted.metadataBusy(),
+          lastMetadataPage: () => wanted.lastMetadataPage(),
+          listId: (work) => wanted.listId(work),
+        }),
     },
     {
       provide: GoodreadsReaderListsService,

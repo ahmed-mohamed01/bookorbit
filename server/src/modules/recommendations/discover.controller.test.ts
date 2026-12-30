@@ -11,6 +11,7 @@ import { DiscoverBrowseService } from './browse/discover-browse.service';
 import { CriticPagesService } from './critics/critic-pages.service';
 import { RecommendationsController } from './discover.controller';
 import { RecommendationsService } from './discover.service';
+import { ReviewFetchStatusService } from './reviews/review-fetch-status.service';
 import { ReaderStateService } from './reader-state/reader-state.service';
 import { LatestFeedService } from './latest/latest-feed.service';
 import { MyReviewsService } from './my-reviews/my-reviews.service';
@@ -109,6 +110,13 @@ describe('RecommendationsController', () => {
         { provide: TasteSettingsService, useValue: tasteSettings },
         { provide: ReaderTastesService, useValue: tastes },
         { provide: MyReviewsService, useValue: myReviews },
+        {
+          provide: ReviewFetchStatusService,
+          useValue: {
+            get: () => ({ settings: {}, reddit: { defaultReads: 987 } }),
+            save: (settings: object) => ({ settings, reddit: { defaultReads: 987 } }),
+          },
+        },
       ],
     }).compile();
     app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter({ maxParamLength: 1000 }));
@@ -125,6 +133,50 @@ describe('RecommendationsController', () => {
   });
 
   afterAll(async () => app?.close());
+
+  it('protects both review-fetching handlers and accepts sparse updates, zero and null', async () => {
+    const url = '/recommendations/review-fetching';
+    for (const route of ['reviewFetching', 'saveReviewFetching'] as const) {
+      expect(Reflect.getMetadata(PERMISSION_KEY, RecommendationsController.prototype[route])).toBe(Permission.ManageAppSettings);
+    }
+    const response = await app.inject({ method: 'GET', url });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['x-reddit-default-monthly-reads']).toBeUndefined();
+    expect(response.json().reddit.defaultReads).toBe(987);
+    for (const payload of [
+      {},
+      { goodreadsReviews: false },
+      { goodreadsReviews: true },
+      { restartGoodreads: true },
+      { redditReadsPerMonth: 2147483647 },
+      { redditReadsPerMonth: null },
+      { redditReadsPerMonth: 0, redditBooksPerDay: 0 },
+      { redditBooksPerDay: 500 },
+    ]) {
+      const reply = await app.inject({ method: 'PUT', url, payload });
+      expect(reply.statusCode).toBe(200);
+      expect(reply.headers['x-reddit-default-monthly-reads']).toBeUndefined();
+      expect(reply.json().reddit.defaultReads).toBe(987);
+      expect(reply.json().settings).toMatchObject(payload);
+    }
+  });
+
+  it.each([
+    { goodreadsReviews: null },
+    { goodreadsReviews: 'true' },
+    { restartGoodreads: null },
+    { restartGoodreads: 'true' },
+    { redditReadsPerMonth: -1 },
+    { redditReadsPerMonth: 2147483648 },
+    { redditReadsPerMonth: 1.5 },
+    { redditBooksPerDay: -1 },
+    { redditBooksPerDay: 501 },
+    { redditBooksPerDay: null },
+    { redditBooksPerDay: 4.5 },
+    { key: 'unexpected' },
+  ])('rejects invalid review settings %j', async (payload) => {
+    expect((await app.inject({ method: 'PUT', url: '/recommendations/review-fetching', payload })).statusCode).toBe(400);
+  });
 
   it('marks the review switch as shown for the signed-in reader only', async () => {
     const reply = await app.inject({ method: 'POST', url: '/recommendations/my-reviews/shown', headers: { 'x-test-reader': 'other' } });

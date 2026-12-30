@@ -14,7 +14,7 @@ export const READING_HALF_LIFE_DAYS = 21;
 const ANCHOR_HALF_LIFE_DAYS = 120;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** One chapter of a serial, such as "ONE PIECE Ch. 1189": nobody recommends books like a chapter, and asking costs reads. */
-const SINGLE_CHAPTER = /\bch(?:apter|\.)\s*\d+/i;
+export const SINGLE_CHAPTER = /\bch(?:apter|\.)\s*\d+/i;
 const READING_STATUSES = new Set<ReadStatus>(['reading', 'rereading']);
 
 export interface AnchorWork extends WorkRef {

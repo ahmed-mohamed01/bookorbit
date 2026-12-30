@@ -7,20 +7,28 @@ import { clubMonth, REDDIT_CLUB } from '../lists/book-clubs';
 import { cleanClubText, splitSeriesTitle, type ListBook } from '../lists/list-book';
 import { DiscoverAiClient } from '../discover-ai.client';
 import { FeelAiService, isAiOutage } from '../feel/feel-ai.service';
-import { authorToken, workKey, type WorkRef } from '../pipeline/work-identity';
-import { asRecord } from '../providers/discover-source';
+import { workKey, type WorkRef } from '../pipeline/work-identity';
 import { WebListsService } from '../web/web-lists.service';
 import { SearxngSearchClient } from '../web/web-search.client';
 import { RedditClient, REDDIT_READS_PER_RUN, type RedditReadRun } from './reddit.client';
 import { redditPreview, type RedditComment, type RedditThread } from './reddit-data';
+import {
+  BOOK_FIELDS,
+  bookRows,
+  MAX_POST_CHARACTERS,
+  MAX_THREAD_CHARACTERS,
+  mentions,
+  promptJson,
+  readThreadRows,
+  showComments,
+  THREAD_BOOKS_SCHEMA,
+} from './reddit-thread-extraction';
 import { SAVED_THREADS, SAVED_THREADS_VERSION, threadConsensus, type ThreadBook, type ThreadMention } from './thread-books';
 import { addThreadWords, type NamedComment } from './thread-words';
 
 const DAILY = 'threads-daily';
 const THREADS_PER_ANCHOR = 5;
 const COMMENTS_PER_THREAD = 60;
-const MAX_COMMENT_CHARACTERS = 500;
-const MAX_THREAD_CHARACTERS = 12_000;
 /** Each anchor costs about six requests and five AI calls, charged to the feel profiles' daily cap; a reader's anchors change slowly. */
 const ANCHORS_PER_DAY = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -72,11 +80,6 @@ function readsStopped(run: RedditReadRun): boolean {
   return run.remaining <= 0 || run.rateLimited || !!run.blockedMonth;
 }
 
-const BOOK_FIELDS = {
-  title: { type: 'string', minLength: 1, maxLength: 200 },
-  author: { type: 'string', maxLength: 120 },
-} as const;
-
 const CLUB_HUB_QUERY = '"Book Club hub" Megathread';
 const CLUB_HUB = /\bmegathread and book club hub\b/i;
 const CLUB_PICK = /^(.+?)\s+([a-z]+)\s+(\d{4})\s+(?:read|selection|pick):\s*(.+)\s+by\s+(.+)$/i;
@@ -92,29 +95,6 @@ const CLUB_SCHEMA: JsonSchema = {
         type: 'object',
         properties: { ...BOOK_FIELDS, club: { type: 'string', maxLength: 100 } },
         required: ['title', 'author'],
-        additionalProperties: false,
-      },
-    },
-  },
-  required: ['books'],
-  additionalProperties: false,
-};
-
-const SCHEMA: JsonSchema = {
-  type: 'object',
-  properties: {
-    books: {
-      type: 'array',
-      maxItems: 40,
-      items: {
-        type: 'object',
-        properties: {
-          ...BOOK_FIELDS,
-          sentiment: { type: 'string', enum: ['recommend', 'warn'] },
-          comments: { type: 'array', maxItems: 20, items: { type: 'string', maxLength: 20 } },
-        },
-        // A book without its author is dropped, and a small model skips whatever it may leave out.
-        required: ['title', 'author', 'sentiment', 'comments'],
         additionalProperties: false,
       },
     },
@@ -484,20 +464,11 @@ export class RedditThreadsService {
     choice: AiSlotChoice,
     preview: boolean,
   ): Promise<ThreadMention[] | null> {
-    const scores = new Map<string, number>();
-    const wordsByBook = new Map<string, Map<string, ThreadMention['sentiment']>>();
-    let budget = MAX_THREAD_CHARACTERS;
-    const shown = comments.flatMap(({ id, body, score }) => {
-      const text = body.slice(0, MAX_COMMENT_CHARACTERS);
-      if (budget - text.length < 0) return [];
-      budget -= text.length;
-      scores.set(id, score);
-      return [{ id, text }];
-    });
-    const rows = await this.bookRows(choice, SCHEMA, prompt, {
+    const shown = showComments(thread, comments, MAX_THREAD_CHARACTERS);
+    const rows = await this.bookRows(choice, THREAD_BOOKS_SCHEMA, prompt, {
       title: thread.title,
-      body: thread.body.slice(0, 1_500),
-      comments: shown,
+      body: thread.body.slice(0, MAX_POST_CHARACTERS),
+      comments: shown.map(({ excerpt }) => excerpt),
     }).catch((error: unknown) => {
       if (isAiOutage(error)) throw error;
       const errorClass = error instanceof Error ? error.name : 'UnknownError';
@@ -506,42 +477,7 @@ export class RedditThreadsService {
       return null;
     });
     if (!rows) return null;
-    const mentionsFound = rows.flatMap((row): ThreadMention[] => {
-      const { title, author: writtenAuthor, sentiment, comments: ids } = row;
-      if (typeof title !== 'string' || !title.trim() || (sentiment !== 'recommend' && sentiment !== 'warn')) return [];
-      const named = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string' && scores.has(id)) : [];
-      // A book no shown comment names was made up or came from the asker, so it doesn't count.
-      if (!named.length) return [];
-      const author =
-        typeof writtenAuthor === 'string' && writtenAuthor.trim() && !/^unknown( author)?$/i.test(writtenAuthor.trim()) ? writtenAuthor.trim() : null;
-      if (author && authorToken(author) && !preview) {
-        const key = workKey({ title, authors: [author] });
-        const says = wordsByBook.get(key) ?? new Map<string, ThreadMention['sentiment']>();
-        // A comment listed under both praises the book with a warning, so it counts as a recommendation.
-        for (const id of named) says.set(id, says.get(id) === 'recommend' ? 'recommend' : sentiment);
-        wordsByBook.set(key, says);
-      }
-      return [
-        {
-          threadId: thread.id,
-          title: title.trim(),
-          author,
-          sentiment,
-          ...(preview ? { preview } : {}),
-          score: Math.max(...named.map((id) => scores.get(id) ?? 0)),
-        },
-      ];
-    });
-    const { id, title, subreddit, score } = thread;
-    const named = new Map(
-      [...wordsByBook].map(([key, says]) => [
-        key,
-        comments.flatMap((comment): NamedComment[] => {
-          const said = says.get(comment.id);
-          return said ? [{ ...comment, thread: { id, title, subreddit, score }, says: said }] : [];
-        }),
-      ]),
-    );
+    const { mentionsFound, named } = readThreadRows(rows, shown, preview);
     if (named.size) this.savingWords = this.savingWords.then(() => this.saveWords(thread.id, named));
     return mentionsFound;
   }
@@ -573,17 +509,6 @@ export class RedditThreadsService {
       system,
       user: `<thread>\n${promptJson(input)}\n</thread>`,
     });
-    const rows = ((response.json ?? {}) as { books?: unknown }).books;
-    return Array.isArray(rows) ? rows.slice(0, 40).flatMap<Record<string, unknown>>((row) => asRecord(row) ?? []) : null;
+    return bookRows(response.json);
   }
-}
-
-function mentions(text: string, title: string): boolean {
-  const normal = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ');
-  const target = normal(title).trim();
-  return !!target && normal(text).includes(target);
-}
-
-function promptJson(value: unknown): string {
-  return JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e');
 }

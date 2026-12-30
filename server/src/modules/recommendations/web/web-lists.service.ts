@@ -87,7 +87,7 @@ export interface WebPageReport {
 }
 
 export interface WebListsStatus {
-  reddit: RedditReadStatus;
+  reddit: Omit<RedditReadStatus, 'reviewReads' | 'reviewCap'>;
   running: boolean;
   nextRunAt: string | null;
   last: WebRunReport | null;
@@ -159,7 +159,7 @@ export class WebListsService {
     @Inject(WebListReader) private readonly reader: Pick<WebListReader, 'read' | 'hasCloud'>,
     @Inject(AwardMatcherService) private readonly matcher: Pick<AwardMatcherService, 'matchTitle' | 'firstInSeries'>,
     @Inject(appConfig.KEY) private readonly app: Pick<ConfigType<typeof appConfig>, 'nodeEnv'>,
-    @Inject(RedditClient) private readonly reddit: Pick<RedditClient, 'status'>,
+    @Inject(RedditClient) private readonly reddit: { status(): Promise<WebListsStatus['reddit']> },
     @Optional() @Inject(FeelService) private readonly feel?: Pick<FeelService, 'profiles'>,
   ) {}
 
@@ -194,7 +194,7 @@ export class WebListsService {
   }
 
   async status(): Promise<WebListsStatus> {
-    const [state, last, reddit] = await Promise.all([
+    const [state, last, { enabled, month, reads, cap, stopped }] = await Promise.all([
       this.state(),
       this.cache.get<WebRunReport>(KIND, ...REPORT).catch(() => undefined),
       this.reddit.status(),
@@ -204,7 +204,7 @@ export class WebListsService {
       nextRunAt: state.nextRunAt,
       // Reports written before query kinds were stored can expose titles from reading history.
       last: last?.queries.every(({ kind }) => kind) ? last : null,
-      reddit,
+      reddit: { enabled, month, reads, cap, stopped },
     };
   }
 

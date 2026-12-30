@@ -228,6 +228,17 @@ describe('AI summary', () => {
     expect(page.find('[role="status"]').exists()).toBe(false)
   })
 
+  it('shows the empty state and explains that there is no saved Goodreads match', async () => {
+    const page = await show({ ...none, goodreads: 'unavailable' })
+    expect(page.findAll('p').map((line) => line.text())).toEqual(['No reviews found', 'No saved Goodreads page matches this book.'])
+  })
+
+  it('shows the Goodreads note alongside reviews from other sources', async () => {
+    const page = await show({ ...none, reviews: [audibleReview(1)], goodreads: 'unavailable' })
+    expect(page.text()).toContain('No saved Goodreads page matches this book.')
+    expect(page.text()).not.toContain('No reviews found')
+  })
+
   it('says when the monthly limit is reached, and what it found when there is nothing', async () => {
     expect((await show({ ...none, summaryState: 'limit' })).text()).toContain('Summary limit reached this month')
     wrapper!.unmount()
@@ -399,6 +410,20 @@ describe('Reddit', () => {
     expect(card.text()).toContain('Comment old')
     await button(card, 'Less').trigger('click')
     expect(card.find('[data-reddit-thread]').exists()).toBe(false)
+  })
+
+  it.each([false, true])('uses a mention heading for a neutral thread with recommendation present=%s', async (withRecommendation) => {
+    const neutral = thread('neutral', { lean: 'neutral', comments: [comment('mixed', 'The dialogue worked. The ending felt rushed.')] })
+    const threads = withRecommendation ? [thread('positive'), neutral] : [neutral]
+    const page = await show({ ...none, reddit: { ...reddit, summary: null, threads } })
+    const card = page.get('[data-reddit]')
+    await button(card, 'More').trigger('click')
+    expect(card.text()).toContain('Where it’s mentioned')
+    expect(card.text()).not.toContain('Where it’s recommended')
+    const row = card.findAll('[data-reddit-thread]').at(-1)!
+    expect(row.find('[data-warn]').exists()).toBe(false)
+    await row.get('button').trigger('click')
+    expect(row.get('[data-reddit-comment]').text()).toContain('The dialogue worked. The ending felt rushed.')
   })
 
   it('opens a book its readers also liked', async () => {

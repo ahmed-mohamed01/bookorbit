@@ -7,7 +7,8 @@ import { GOODREADS_ORIGIN } from '../lists/list.config';
 import { asRecord } from './discover-source';
 
 export const GOODREADS_HOST = new URL(GOODREADS_ORIGIN).hostname;
-const PAGES = 'goodreads-page';
+export const GOODREADS_PAGES = 'goodreads-page';
+export const GOODREADS_REVIEW_MARKER_PREFIX = 'reviews:';
 const MAX_REVIEWS = 30;
 const MAX_GENRES = 15;
 const MAX_GENRE_CHARACTERS = 60;
@@ -94,7 +95,7 @@ export function goodreadsWorkKey(bookId: string): string {
  * Saves the work ID where the similar-books job looks for it, and the genres and reviews by book ID. Saved ones are
  * replaced only by newer ones, never by none; a page with a problem saves its work ID alone.
  */
-export async function saveBookPage(cache: Pick<DiscoverCache, 'get' | 'set'>, bookId: string, page: GoodreadsBookPage): Promise<void> {
+export async function saveBookPage(cache: Pick<DiscoverCache, 'get' | 'set' | 'setMany'>, bookId: string, page: GoodreadsBookPage): Promise<void> {
   const { workId, problem } = page;
   if (workId) await cache.set('goodreads-work', GOODREADS_HOST, goodreadsWorkKey(bookId), workId);
   if (problem) return;
@@ -104,18 +105,25 @@ export async function saveBookPage(cache: Pick<DiscoverCache, 'get' | 'set'>, bo
     if (!genres.length) genres = saved?.genres ?? [];
     if (!reviews.length) reviews = saved?.reviews ?? [];
   }
-  await cache.set('feel', PAGES, bookId, { savedAt: Date.now(), genres, reviews } satisfies SavedBookPage);
+  await cache.setMany(
+    'feel',
+    GOODREADS_PAGES,
+    new Map<string, unknown>([
+      [bookId, { savedAt: Date.now(), genres, reviews } satisfies SavedBookPage],
+      [GOODREADS_REVIEW_MARKER_PREFIX + bookId, reviews.length > 0],
+    ]),
+  );
 }
 
 export function savedBookPage(cache: Pick<DiscoverCache, 'get'>, bookId: string): Promise<SavedBookPage | undefined> {
-  return cache.get<SavedBookPage>('feel', PAGES, bookId);
+  return cache.get<SavedBookPage>('feel', GOODREADS_PAGES, bookId);
 }
 
 export function savedBookPages(cache: Pick<DiscoverCache, 'getMany'>, bookIds: string[]): Promise<Map<string, SavedBookPage>> {
-  return cache.getMany<SavedBookPage>('feel', PAGES, bookIds);
+  return cache.getMany<SavedBookPage>('feel', GOODREADS_PAGES, bookIds);
 }
 
 /** Which of these books have a saved page, without reading the reviews. */
 export async function bookPagesPresent(cache: Pick<DiscoverStoreRepository, 'getManyEmptied'>, bookIds: string[]): Promise<Set<string>> {
-  return new Set((await cache.getManyEmptied('feel', PAGES, bookIds, [['reviews']])).keys());
+  return new Set((await cache.getManyEmptied('feel', GOODREADS_PAGES, bookIds, [['reviews']])).keys());
 }

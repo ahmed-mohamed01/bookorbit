@@ -28,11 +28,16 @@ export function redditThreads(words: ThreadWords[]): Pick<DiscoverReddit, 'threa
       subreddit,
       url: `https://www.reddit.com/r/${subreddit}/comments/${id}/`,
       score,
-      lean: said.every(({ says }) => says === 'warn') ? 'warn' : 'recommend',
+      lean: threadLean(said),
       comments: said.map(comment),
     }))
     .sort((a, b) => b.score - a.score);
   return { threads, otherComments };
+}
+
+function threadLean(words: ThreadWords[]): DiscoverRedditThread['lean'] {
+  if (words.some(({ says }) => says === 'recommend' || says === undefined)) return 'recommend';
+  return words.every(({ says }) => says === 'warn') ? 'warn' : 'neutral';
 }
 
 function comment({ id, text, score }: ThreadWords): DiscoverRedditComment {

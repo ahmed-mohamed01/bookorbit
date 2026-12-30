@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Fork: Settings › Fork settings › Discovery. Admin only. One save bar covers both parts.
+// Fork: Settings › Fork settings › Discovery. Admin only. One save bar covers the page.
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
@@ -9,8 +9,10 @@ import { usePermissions } from '@/features/auth/composables/usePermissions'
 import SettingsForm from '@/features/settings/fork/SettingsForm.vue'
 import SettingsLoadState from '@/features/settings/fork/SettingsLoadState.vue'
 import DiscoverCriticSettings from '../components/DiscoverCriticSettings.vue'
+import DiscoverReviewFetchingSettings from '../components/DiscoverReviewFetchingSettings.vue'
 import DiscoverTasteRankingSettings from '../components/DiscoverTasteRankingSettings.vue'
 import { useCriticSitesSettings } from '../composables/useCriticSitesSettings'
+import { useReviewFetchingSettings } from '../composables/useReviewFetchingSettings'
 import { useTasteRankingSettings } from '../composables/useTasteRankingSettings'
 
 const { t } = useI18n()
@@ -20,7 +22,7 @@ const {
   draft: taste,
   loadFailed: tasteFailed,
   unsaved: tasteUnsaved,
-  invalid,
+  invalid: tasteInvalid,
   discard: discardTaste,
   load: loadTaste,
   save: saveTaste,
@@ -35,9 +37,24 @@ const {
   save: saveCritics,
 } = useCriticSitesSettings()
 
+const {
+  saved: reviews,
+  draft: reviewDraft,
+  loadFailed: reviewsFailed,
+  saveFailed: reviewSaveFailed,
+  unsaved: reviewsUnsaved,
+  invalid: reviewsInvalid,
+  discard: discardReviews,
+  load: loadReviews,
+  save: saveReviews,
+  restart: restartGoodreads,
+  restarting: restartingGoodreads,
+} = useReviewFetchingSettings()
+
 const loading = ref(true)
 const saving = ref(false)
-const unsaved = computed(() => tasteUnsaved.value + criticsUnsaved.value)
+const unsaved = computed(() => tasteUnsaved.value + criticsUnsaved.value + reviewsUnsaved.value)
+const invalid = computed(() => tasteInvalid.value || reviewsInvalid.value)
 
 async function attempt(save: () => Promise<void>, failure: string): Promise<boolean> {
   try {
@@ -50,11 +67,12 @@ async function attempt(save: () => Promise<void>, failure: string): Promise<bool
 }
 
 async function save(): Promise<void> {
-  if (!unsaved.value || saving.value || invalid.value) return
+  if (!unsaved.value || saving.value || restartingGoodreads.value || invalid.value) return
   saving.value = true
   const results = await Promise.all([
     tasteUnsaved.value ? attempt(saveTaste, 'discoverAi.toast.saveFailed') : true,
     criticsUnsaved.value ? attempt(saveCritics, 'discoverCritics.saveFailed') : true,
+    reviewsUnsaved.value ? saveReviews() : true,
   ])
   saving.value = false
   if (results.every(Boolean)) toast.success(t('forkSettings.saved'))
@@ -63,10 +81,12 @@ async function save(): Promise<void> {
 function discard(): void {
   discardTaste()
   discardCritics()
+  discardReviews()
 }
 
 onMounted(async () => {
   if (!allowed.value) return
+  void loadReviews()
   await Promise.all([loadTaste(), loadCritics()])
   loading.value = false
 })
@@ -79,13 +99,22 @@ onMounted(async () => {
       v-else
       :unsaved="unsaved"
       :name="t('forkSettings.discovery.title')"
-      :saving="saving"
+      :saving="saving || restartingGoodreads"
       :invalid="invalid"
       @save="save"
       @discard="discard"
     >
       <DiscoverTasteRankingSettings v-model="taste" :load-failed="tasteFailed" :saving="saving" @retry="loadTaste" />
       <DiscoverCriticSettings v-model="criticSites" :stored="critics" :load-failed="criticsFailed" @retry="loadCritics" />
+      <DiscoverReviewFetchingSettings
+        v-model="reviewDraft"
+        :stored="reviews"
+        :load-failed="reviewsFailed"
+        :save-failed="reviewSaveFailed"
+        :busy="saving || restartingGoodreads"
+        @retry="loadReviews"
+        @restart="restartGoodreads"
+      />
     </SettingsForm>
   </template>
 </template>

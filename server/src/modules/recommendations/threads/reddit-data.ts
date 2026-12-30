@@ -58,7 +58,7 @@ export function readRedditPost(value: unknown, options?: { allowSticky?: boolean
   };
 }
 
-export function readRedditComments(children: unknown, limit: number): RedditComment[] {
+export function readRedditComments(children: unknown, limit: number, accept?: (data: Record<string, unknown>) => boolean): RedditComment[] {
   if (limit <= 0) return [];
   const comments = new Map<string, RedditComment>();
   let visited = 0;
@@ -77,7 +77,8 @@ export function readRedditComments(children: unknown, limit: number): RedditComm
         typeof body === 'string' &&
         !stickied &&
         distinguished !== 'moderator' &&
-        distinguished !== 'admin'
+        distinguished !== 'admin' &&
+        (!accept || accept(data))
       ) {
         const text = body.slice(0, 500).trim();
         if (text && text !== '[deleted]' && text !== '[removed]' && !comments.has(id)) {

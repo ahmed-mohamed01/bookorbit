@@ -17,6 +17,7 @@ describe('GoodreadsProvider', () => {
     itunes: { enabled: true, coverResolution: 'high' },
     audible: { enabled: false, domain: 'com' },
     audnexus: { enabled: false },
+    librofm: { enabled: false },
     comicvine: { enabled: false, apiKey: '' },
     ranobedb: { enabled: false },
     kobo: { enabled: false, country: 'us', language: 'en' },
@@ -46,6 +47,57 @@ describe('GoodreadsProvider', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  describe('book page listener', () => {
+    it('receives the lookup HTML once and leaves the metadata result identical', async () => {
+      const html = goodreadsBookHtml('123', 'The Copper Observatory');
+      const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(new Response(html)));
+      const withoutListener = await provider.lookupById('123');
+      const listener = vi.fn();
+      provider.onBookPage = listener;
+
+      await expect(provider.lookupById('123')).resolves.toEqual(withoutListener);
+      expect(withoutListener).toMatchObject({ providerId: '123', title: 'The Copper Observatory' });
+      expect(listener.mock.calls).toEqual([['123', html]]);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('receives each search detail page once and skips the search results page', async () => {
+      vi.useFakeTimers();
+      const first = goodreadsBookHtml('123', 'The Copper Observatory');
+      const second = goodreadsBookHtml('456', 'The Glass Observatory');
+      const searchHtml = '<a href="/book/show/123?from_srp=true">First</a><a href="/book/show/456?from_srp=true">Second</a>';
+      const fetch = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(Response.json([]))
+        .mockResolvedValueOnce(new Response(searchHtml))
+        .mockResolvedValueOnce(new Response(first))
+        .mockResolvedValueOnce(new Response(second));
+      const listener = vi.fn();
+      provider.onBookPage = listener;
+
+      const search = provider.search({ title: 'Observatory' });
+      await vi.runAllTimersAsync();
+      expect((await search).map(({ providerId }) => providerId)).toEqual(['123', '456']);
+      expect(listener.mock.calls).toEqual([
+        ['123', first],
+        ['456', second],
+      ]);
+      expect(fetch).toHaveBeenCalledTimes(4);
+    });
+
+    it('skips unavailable and challenged detail pages', async () => {
+      vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response('Missing', { status: 404 }))
+        .mockResolvedValueOnce(new Response('<div id="challenge-container"></div>'));
+      const listener = vi.fn();
+      provider.onBookPage = listener;
+
+      await expect(provider.lookupById('123')).resolves.toBeNull();
+      await expect(provider.lookupById('456')).rejects.toBeInstanceOf(ProviderThrottleError);
+      expect(listener).not.toHaveBeenCalled();
+    });
   });
 
   describe('search', () => {

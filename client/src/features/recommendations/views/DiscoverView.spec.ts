@@ -28,6 +28,7 @@ vi.mock('@/features/auth/composables/useAuth', () => ({ useAuth: () => ({ user }
 vi.mock('@/lib/api', async (original) => ({ ...(await original<object>()), api: mocks.api }))
 vi.mock('vue-sonner', () => ({ toast: Object.assign(mocks.toast, { error: mocks.error, success: mocks.success, dismiss: mocks.dismiss }) }))
 
+import DiscoverBrowseBar from '../components/DiscoverBrowseBar.vue'
 import DiscoverView from './DiscoverView.vue'
 
 const nova = pick('nova', {
@@ -1374,5 +1375,10 @@ describe('Discover reader state', () => {
     expect(releases.text()).toContain('New and recent audiobooks from authors you love')
     expect(releases.text()).toContain('Released Jan 2, 2000')
     expect(releases.text()).toContain('Out Mar 4, 2099')
+  })
+  it('hands the toolbar the page scroller so the title row can fold', async () => {
+    const page = render()
+    await flushPromises()
+    expect(page.findComponent(DiscoverBrowseBar).props('scrollContainer')).toBe(page.get('[data-discover-scroll]').element)
   })
 })
