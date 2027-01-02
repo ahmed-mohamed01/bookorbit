@@ -5712,6 +5712,13 @@ over unchanged once the `@storyteller-platform/` import scope in the context lin
 `@storyteller/`), or dropped if Storyteller fixed all of it. Run `split-continuity.test.mjs` against the
 new version without the patch first, and update the Dockerfile check's path and message with it.
 
+## Security version bumps
+
+`pnpm-workspace.yaml` raises upstream's `ws` override from `^8.23.3` to `^8.23.4` (2 January 2027), and
+`pnpm-lock.yaml` was regenerated for it. 8.23.3 has CVE-2026-162250 and CVE-2026-162251, both high, and
+the image scan refuses to publish with them. No code changed. Drop this once upstream's override is at
+8.23.4 or later.
+
 ## Investigated and rejected - do not re-chase
 
 Each of these was analysed and deliberately left alone. Re-attempting them wastes time.
