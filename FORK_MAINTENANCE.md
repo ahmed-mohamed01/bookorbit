@@ -4038,10 +4038,16 @@ Discovery. All of it is fork-owned, under `server/src/modules/recommendations/we
   whose headline counts out 4 to 60 books. Articles go through the same page fetcher, model and matching as any web page.
   Only titles, authors, order and the link are kept. The general search never reads collider.com.
   It runs after the searches and on its own, so its trouble never delays them. An article that fails is tried up to three
-  runs. Its date is when it came out, not when it was last edited. With the switch off, collider.com is not read at all.
-  Three runs in a row that Collider refuses (robots.txt, 401/402/403/407/429/451) leave it alone, shown as
-  `colliderBlocked` in the status, until an admin turns it off and on. An outage or a 503 does not count.
-  Its lists stay in `discover_lists` as source `web`, told apart by their URL (`isColliderUrl`), so they need no new
+  runs; a temporary failure does not use up a try, and a 429 holds Collider for its Retry-After, else 23 hours. Its date is when it came out, not when it was last edited. With the switch off, collider.com is not read at all.
+  Three runs in a row that Collider refuses (robots.txt, a challenge, 401/402/403/407/451) leave it alone, shown as
+  `colliderBlocked` in the status, until an admin turns it off and on. An outage, a 429 or a 503 does not count.
+- **Web articles that wait.** A site that answers 429, or 503 with a Retry-After, is not asked for any page until then, a day
+  without a time (`web-lists` / `wait` / `hosts`, Collider included). A page that could not be read for a temporary reason is kept
+  in `web-lists` / `retry` / `00` to `ff` by the hash of its address, with no limit on how many wait. Each run reads three due
+  ones before its searches, longest waiting first, and more in the turns new results leave. From the third failure it is asked
+  weekly. It ends when read, refused, gone (404, 410), after three other 4xx answers, or after 90 days of failures alone
+  (`discover.web_lists_gave_up`). Waiting logs as `discover.web_lists_later`.
+- Collider's lists stay in `discover_lists` as source `web`, told apart by their URL (`isColliderUrl`), so they need no new
   column. Unlike other web lists they are also in Lists and awards, as browse source `collider` that readers can turn
   off, in the Critics group: the newest 40 of the last 120 days there, the newest 12 in Latest and the reader's picks.
   `GET /recommendations/browse` adds them only for `collider=1` (server feature `discover-collider`), as older apps drop

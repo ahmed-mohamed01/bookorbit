@@ -14,6 +14,7 @@ import {
   WEB_MAX_REDIRECTS,
   WEB_PAGE_MAX_BYTES,
   WEB_PAGE_TIMEOUT_MS,
+  WEB_REFUSED_MS,
   WEB_ROBOTS_MAX_BYTES,
   WEB_USER_AGENT,
 } from './web-lists.config';
@@ -102,7 +103,9 @@ export class WebPageFetcher {
       const { response, url: finalUrl } = await this.get(url, 'text/html,application/xhtml+xml', refusal, critic);
       if (REFUSING_STATUSES.has(response.status) || response.status === 503) {
         await cancel(response);
-        return { kind: 'refused', reason: 'status', status: response.status, ...retryAfter(response, critic) };
+        // A critic challenge is caught on every hop in get().
+        const challenge = !critic && [429, 503].includes(response.status) && isChallenge(response);
+        return { kind: 'refused', reason: 'status', status: response.status, ...(challenge ? { challenge } : retryAfter(response, critic, true)) };
       }
       if (!response.ok) {
         await cancel(response);
@@ -125,7 +128,10 @@ export class WebPageFetcher {
   private async robotsRefusal(url: URL, critic: boolean, crawlDelay: (delay: number) => void): Promise<Refused | null> {
     const key = critic ? `critic:${url.origin}` : url.origin;
     const cached = this.robots.get(key);
-    const { rules, ...detail } = cached && cached.until > Date.now() ? cached : await this.readRobots(url, key, critic);
+    const held = cached && cached.until > Date.now() ? cached : undefined;
+    const { rules, ...detail } = held ?? (await this.readRobots(url, key, critic));
+    // A kept answer asks for what is left of its wait, not for all of it again.
+    if (held?.retryAfterSeconds) detail.retryAfterSeconds = (held.until - Date.now()) / 1000;
     if (rules !== null && robotsAllows(rules, url.pathname + url.search)) {
       if (critic) crawlDelay(robotsCrawlDelay(rules));
       return null;
@@ -149,7 +155,12 @@ export class WebPageFetcher {
       else {
         await cancel(response);
         // RFC 9309: a missing file allows everything, a server error allows nothing. A refusal is read as one too.
-        if (response.status >= 500) robots = { rules: null, unread: true, status: response.status, ...retryAfter(response, critic) };
+        // For a web article a 429 only means later, so the file counts as unread. A challenge is a refusal.
+        const challenge = !critic && isChallenge(response);
+        const later = !critic && response.status === 429 && !challenge;
+        if (challenge && response.status >= 500) robots = { rules: null };
+        else if (response.status >= 500 || later)
+          robots = { rules: null, unread: true, status: response.status, ...retryAfter(response, critic, later) };
         else if (critic && REFUSING_STATUSES.has(response.status)) robots = { rules: null, status: response.status, ...retryAfter(response, critic) };
         else robots = { rules: REFUSING_STATUSES.has(response.status) ? null : '' };
       }
@@ -163,7 +174,8 @@ export class WebPageFetcher {
       }
     }
     if (!critic || (!robots.unread && robots.status !== 429)) {
-      this.robots.set(key, { ...robots, until: Date.now() + (robots.unread ? WEB_HOUR_MS : WEB_DAY_MS) });
+      const unreadFor = Math.max(WEB_HOUR_MS, (robots.retryAfterSeconds ?? 0) * 1000);
+      this.robots.set(key, { ...robots, until: Date.now() + (robots.unread ? unreadFor : WEB_DAY_MS) });
     }
     return robots;
   }
@@ -220,7 +232,7 @@ function retryAfter(response: Response, critic: boolean, article = false): { ret
   if (!value) return {};
   const date = /[a-z]{3}.*[a-z]{3}/i.test(value) ? Date.parse(value) : NaN;
   const seconds = /^\d+$/.test(value) ? Number(value) : (date - Date.now()) / 1000;
-  return seconds > 0 ? { retryAfterSeconds: Math.min(86_400, seconds) } : {};
+  return seconds > 0 ? { retryAfterSeconds: Math.min(critic ? 86_400 : WEB_REFUSED_MS / 1000, seconds) } : {};
 }
 
 async function cancel(response: Response): Promise<void> {

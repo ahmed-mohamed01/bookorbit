@@ -63,8 +63,25 @@ const KIND = 'web-lists';
 const STATE = ['run', 'state'] as const;
 const REPORT = ['run', 'last'] as const;
 const COLLIDER = ['collider', 'state'] as const;
+/** Sites that said later, each with the time it may be asked again. Passed times are dropped at the next write. */
+const HOST_WAIT = ['wait', 'hosts'] as const;
+/** After a 429 that named no time: the next daily run may ask, nothing sooner. */
+const COLLIDER_UNTIMED_WAIT_MS = 23 * WEB_HOUR_MS;
 const LEASE = ['lease', 'run'] as const;
 const PAGES = 'page';
+/**
+ * Searched pages that answered 429 or 503, kept so they are read again though no search returns them. Spread over
+ * rows by hash, so adding one rewrites a small part however many wait.
+ */
+const LATER = 'retry';
+const LATER_BUCKETS = Array.from({ length: 256 }, (_, index) => index.toString(16).padStart(2, '0'));
+/** Waiting pages read before the new ones. After those, they may take the turns the new ones left. */
+const LATER_FIRST = WEB_PAGES_PER_QUERY;
+/** From this many failures in a row a page is asked about once a week. */
+const SLOW_AFTER = 3;
+const SLOW_WAIT_MS = 7 * WEB_DAY_MS;
+/** A page that only failed for this long is given up. */
+const GIVE_UP_MS = 90 * WEB_DAY_MS;
 /** Readers whose taste the queries are drawn from: those who opened Discover lately. */
 const TASTE_READERS = 10;
 const TASTE_SINCE_MS = 30 * WEB_DAY_MS;
@@ -82,8 +99,11 @@ interface ColliderState {
   older: number;
   /** Runs in a row that ended with Collider refusing. */
   refusals: number;
-  /** Articles that could not be read, by address, to try again before their page is out of reach. */
-  failed: Record<string, { title: string; tries: number }>;
+  /**
+   * Articles that could not be read, by address, to try again. `tries` counts reads that got the page but made no
+   * list of it; those end it. Failures of the site only slow it down, until `next`.
+   */
+  failed: Record<string, Streak & { title: string; tries: number; next?: string }>;
 }
 
 /** What one page came to. Only titles, links and counts: never the page's text. */
@@ -92,7 +112,26 @@ interface PageMemory {
   status: 'listed' | 'not_list' | 'refused' | 'skipped' | 'failed';
   listId?: string;
   reason?: 'unreadable page';
+  /** When a page that said "later" may be asked again. */
+  retryAt?: string;
 }
+
+/** Temporary failures in a row, and when the first of them was. */
+interface Streak {
+  down?: number;
+  since?: string;
+}
+
+interface LaterPage extends Streak {
+  /** Answers such as 400, which three of end the page. */
+  tries?: number;
+  title: string;
+  query?: WebQuery;
+  dueAt: string;
+}
+
+/** By address. */
+type LaterBucket = Record<string, LaterPage>;
 
 export interface WebPageReport {
   url: string;
@@ -342,6 +381,9 @@ export class WebListsService {
     try {
       await this.retryBooks(now, spaced, overBudget, report);
       if (!overBudget()) await this.rereadLists(now, spaced, overBudget, report, recordModelOutcome);
+      let waited = 0;
+      let fresh = 0;
+      if (!overBudget()) waited = await this.readLater(LATER_FIRST, now, spaced, overBudget, report);
       for (const query of queries) {
         if (overBudget()) {
           report.stopped = 'time';
@@ -380,13 +422,21 @@ export class WebListsService {
           // Asked page by page, as the page before may have led here through a redirect.
           const memory = await this.cache.get<PageMemory>(KIND, PAGES, hash(url));
           if (!isDue(memory, now)) continue;
+          const held = await this.heldUntil(url, now);
+          if (held) {
+            await this.setAside(url, titles.get(url) ?? '', query, held, now, memory);
+            continue;
+          }
           read++;
+          fresh++;
           await spaced();
           const page = await this.readPage(query, url, titles.get(url) ?? '', now, report, overBudget, undefined, memory?.listId);
           report.pages.push(page);
           recordModelOutcome(page);
         }
       }
+      const free = settings.queriesPerRun * WEB_PAGES_PER_QUERY - fresh - waited;
+      if (!overBudget()) await this.readLater(free, now, spaced, overBudget, report);
       if (overBudget()) report.stopped = 'time';
     } catch (error) {
       report.stopped = error instanceof StopRun ? error.why : 'error';
@@ -419,10 +469,34 @@ export class WebListsService {
     return report;
   }
 
+  /** Until when the page's site may not be asked, or null. A wait that cannot be read counts as one of a day. */
+  private async heldUntil(url: string, now: Date): Promise<string | null> {
+    const started = Date.now();
+    try {
+      const until = (await this.cache.get<Record<string, string>>(KIND, ...HOST_WAIT))?.[siteOf(url)];
+      return until && Date.parse(until) > now.getTime() ? until : null;
+    } catch (error) {
+      this.logger.warn(
+        `[discover.web_lists_wait] [fail] durationMs=${Date.now() - started} ${logError(error)} - could not read a site's wait, leaving it alone this run`,
+      );
+      return new Date(now.getTime() + WEB_DAY_MS).toISOString();
+    }
+  }
+
+  private async holdHost(url: string, now: Date, retryAfterSeconds: number | undefined): Promise<void> {
+    const untimed = isColliderUrl(url) ? COLLIDER_UNTIMED_WAIT_MS : WEB_DAY_MS;
+    const until = new Date(answeredAt(now) + (retryAfterSeconds ? retryAfterSeconds * 1000 : untimed)).toISOString();
+    const saved = (await this.cache.get<Record<string, string>>(KIND, ...HOST_WAIT)) ?? {};
+    const waiting = Object.entries(saved).filter(([, time]) => Date.parse(time) > now.getTime());
+    const site = siteOf(url);
+    const longer = saved[site] > until ? saved[site] : until;
+    await this.cache.set(KIND, ...HOST_WAIT, { ...Object.fromEntries(waiting), [site]: longer });
+  }
+
   /** Articles that failed before, then Collider's newest book lists and one older page of them, up to the run's share. */
   private async readCollider(now: Date, spaced: () => Promise<void>, overBudget: () => boolean, report: WebRunReport): Promise<void> {
     const state = await this.colliderState();
-    if (state.refusals >= COLLIDER_REFUSALS_BEFORE_STOP) return;
+    if (state.refusals >= COLLIDER_REFUSALS_BEFORE_STOP || (await this.heldUntil(colliderPage(1), now))) return;
     const started = Date.now();
     this.logger.log(`[discover.collider] [start] older=${state.older} retries=${Object.keys(state.failed).length} - reading Collider's book lists`);
     const recordModelOutcome = modelBreaker();
@@ -432,23 +506,41 @@ export class WebListsService {
     let listed = 0;
     let answered = false;
     let refusal: string | undefined;
+    let limited = false;
     let problem: string | undefined;
     /** Reads what is due. False when it had to leave some for the next run. */
     const readArticles = async (articles: ColliderArticle[]): Promise<boolean> => {
       for (const { url, title } of articles) {
         const memory = await this.cache.get<PageMemory>(KIND, PAGES, hash(url));
-        if (!isDue(memory, now)) continue;
-        if (read >= COLLIDER_ARTICLES_PER_RUN || overBudget()) return false;
+        const before = failed[url];
+        if (!isDue(memory, now) || (before?.next && Date.parse(before.next) > now.getTime())) continue;
+        if (read >= COLLIDER_ARTICLES_PER_RUN || overBudget() || (await this.heldUntil(url, now))) return false;
         read++;
         await spaced();
         const page = await this.readPage(undefined, url, title, now, report, overBudget, undefined, memory?.listId);
         report.pages.push(page);
-        const tries = (failed[url]?.tries ?? 0) + 1;
+        const tries = before?.tries ?? 0;
         delete failed[url];
-        if (page.outcome === 'failed' && tries < COLLIDER_ARTICLE_TRIES) failed[url] = { title, tries };
+        // A challenge comes as 'refused' and is not a failure of the site.
+        const down = page.outcome === 'failed' && siteDown(page.reason);
+        const later = down && saidTooMany(page.reason);
+        if (down) {
+          const streak = this.anotherFailure(before, page.reason, now);
+          if (streak) {
+            const next = streak.down! >= SLOW_AFTER ? new Date(now.getTime() + SLOW_WAIT_MS).toISOString() : undefined;
+            failed[url] = { title, tries, ...streak, ...(next ? { next } : {}) };
+          }
+        } else if (page.outcome === 'failed' && !isGone(page.reason) && tries + 1 < COLLIDER_ARTICLE_TRIES) {
+          failed[url] = { title, tries: tries + 1 };
+        }
         if (page.outcome === 'listed') listed++;
         if (page.outcome === 'refused') {
           refusal = page.reason;
+          return false;
+        }
+        if (later) {
+          limited = true;
+          problem = page.reason;
           return false;
         }
         recordModelOutcome(page);
@@ -456,15 +548,20 @@ export class WebListsService {
       return true;
     };
     try {
-      await readArticles(Object.entries(failed).map(([url, { title }]) => ({ url, title })));
       for (const number of older <= COLLIDER_LAST_PAGE ? [1, older] : [1]) {
-        if (refusal || read >= COLLIDER_ARTICLES_PER_RUN || overBudget()) break;
+        if (refusal || limited || read >= COLLIDER_ARTICLES_PER_RUN || overBudget()) break;
+        if (await this.heldUntil(colliderPage(number), now)) break;
         await spaced();
         const outcome = await this.pages.page(colliderPage(number));
         if (outcome.kind !== 'page') {
           const reason = `${outcome.reason}${outcome.kind === 'refused' && outcome.status ? ` ${outcome.status}` : ''}`;
-          // A robots.txt that could not be read and a 503 are outages, not Collider saying no.
-          if (outcome.kind === 'refused' && !outcome.unread && outcome.status !== 503) refusal = reason;
+          // A robots.txt that could not be read and a 503 are outages, not Collider saying no. A 429 means later.
+          const later = asksForLater(outcome);
+          if (outcome.kind === 'refused' && outcome.status === 429 && (later || outcome.unread)) {
+            limited = true;
+            await this.holdHost(colliderPage(number), now, outcome.retryAfterSeconds);
+          } else if (later && outcome.retryAfterSeconds) await this.holdHost(colliderPage(number), now, outcome.retryAfterSeconds);
+          if (outcome.kind === 'refused' && !outcome.unread && !later && (outcome.status !== 503 || outcome.challenge)) refusal = reason;
           else problem = reason;
           break;
         }
@@ -474,8 +571,10 @@ export class WebListsService {
           break;
         }
         answered = true;
-        if ((await readArticles(articles)) && number === older) older++;
+        // New ones first: an article that keeps failing must not stand in their way.
+        if ((await readArticles(articles.filter(({ url }) => !failed[url]))) && number === older) older++;
       }
+      if (!refusal && !limited) await readArticles(Object.entries(failed).map(([url, { title }]) => ({ url, title })));
     } catch (error) {
       problem = error instanceof StopRun ? 'no AI could read the articles' : error instanceof Error ? error.message : 'operation failed';
     }
@@ -514,7 +613,8 @@ export class WebListsService {
         if (overBudget()) break;
         const url = canonical(saved.url) ?? saved.url;
         const memory = await this.cache.get<PageMemory>(KIND, PAGES, hash(url));
-        const wait = legacyRetryAt(memory, now);
+        const held = await this.heldUntil(url, now);
+        const wait = Math.max(legacyRetryAt(memory, now) ?? 0, held ? Date.parse(held) : 0) || null;
         const source = covered.get(url);
         if (source || wait) {
           counts.skipped++;
@@ -549,14 +649,16 @@ export class WebListsService {
         if (page.outcome !== 'listed') {
           const tries = saved.webArticle?.unfinished;
           const covered = page.reason?.startsWith('covered by ');
-          const tried = tries !== undefined && page.outcome !== 'skipped';
+          const tried = tries !== undefined && page.outcome !== 'skipped' && !(page.outcome === 'failed' && answeredLater(page.reason));
           const daily =
             (page.outcome === 'failed' && page.reason !== 'unreadable page') ||
             (page.outcome === 'skipped' && !covered) ||
             page.reason === 'retry pending';
           const spent = tried && tries + 1 >= WEB_UNFINISHED_TRIES;
           const delay = page.outcome === 'refused' ? WEB_REFUSED_MS : daily && !spent ? WEB_DAY_MS : WEB_RECHECK_MS;
-          const next = new Date(now.getTime() + delay);
+          // A page that said "later" named its own time, until the unfinished tries are used up.
+          const retryAt = answeredLater(page.reason) ? await this.retryAt(saved.url) : 0;
+          const next = new Date(retryAt > now.getTime() ? Math.max(retryAt, spent ? now.getTime() + delay : 0) : now.getTime() + delay);
           if (tried) await this.lists.deferLegacyWebList(saved.listId, now, next, true);
           else await this.lists.deferLegacyWebList(saved.listId, now, next);
         }
@@ -571,6 +673,137 @@ export class WebListsService {
     }
   }
 
+  /** Up to `limit` of the waiting pages that are due, the longest waiting first. Returns how many it asked for. */
+  private async readLater(limit: number, now: Date, spaced: () => Promise<void>, overBudget: () => boolean, report: WebRunReport): Promise<number> {
+    if (limit <= 0) return 0;
+    const started = Date.now();
+    const buckets = await this.cache.getMany<LaterBucket>(KIND, LATER, LATER_BUCKETS);
+    const due = [...buckets.values()]
+      .flatMap((bucket) => Object.entries(bucket))
+      .filter(([, page]) => Date.parse(page.dueAt) <= now.getTime())
+      .sort(([first, a], [second, b]) => a.dueAt.localeCompare(b.dueAt) || first.localeCompare(second));
+    if (!due.length) return 0;
+    // Pages no model can read end this pass only: the searches still run.
+    const failing = modelBreaker();
+    this.logger.log(`[discover.web_lists_later] [start] due=${due.length} limit=${limit} - reading pages that said later`);
+    let read = 0;
+    try {
+      for (const [url, waiting] of due) {
+        const { title, query } = waiting;
+        if (read >= limit || overBudget()) break;
+        const memory = await this.cache.get<PageMemory>(KIND, PAGES, hash(url));
+        // A search may have read it since, or another reader covers it now.
+        if ((memory && memory.status !== 'failed') || (await coveredSourceUrls([url], this.cache, this.lists)).has(url)) {
+          await this.dropLater(url);
+          continue;
+        }
+        if (!isDue(memory, now)) continue;
+        const held = await this.heldUntil(url, now);
+        if (held) {
+          await this.keepForLater(url, { ...waiting, dueAt: held });
+          continue;
+        }
+        // To the back first, so a page whose read throws does not stay ahead of the rest.
+        await this.keepForLater(url, { ...waiting, dueAt: new Date(now.getTime() + WEB_DAY_MS).toISOString() });
+        await spaced();
+        read++;
+        const page = await this.readPage(query, url, title, now, report, overBudget, undefined, memory?.listId);
+        report.pages.push(page);
+        const after = await this.cache.get<PageMemory>(KIND, PAGES, hash(url));
+        const gone = after?.status !== 'failed' || after.reason === 'unreadable page';
+        if (gone || page.outcome === 'too_few' || isGone(page.reason)) await this.dropLater(url);
+        try {
+          failing(page);
+        } catch {
+          break;
+        }
+      }
+      this.logger.log(`[discover.web_lists_later] [end] durationMs=${Date.now() - started} read=${read} - finished reading pages that said later`);
+    } catch (error) {
+      this.logger.warn(
+        `[discover.web_lists_later] [fail] durationMs=${Date.now() - started} read=${read} ${logError(error)} - reading pages that said later stopped`,
+      );
+      throw error;
+    }
+    return read;
+  }
+
+  /** The streak with this failure added, or null when it has lasted long enough to give the page up. */
+  private anotherFailure(before: Streak | undefined, reason: string | undefined, now: Date): Streak | null {
+    // A 429 says when to come back, so it does not slow a page down further.
+    const down = (before?.down ?? 0) + (saidTooMany(reason) ? 0 : 1);
+    const since = before?.since ?? now.toISOString();
+    const lasted = now.getTime() - Date.parse(since);
+    if (lasted < GIVE_UP_MS) return { down, since };
+    this.logger.warn(
+      `[discover.web_lists_gave_up] [fail] failures=${down} durationMs=${lasted} errorClass=SiteUnread error="only failures for 90 days" - gave up a page`,
+    );
+    return null;
+  }
+
+  /** Puts a searched page on the waiting list and says when it is to be asked again. */
+  private async waitAgain(url: string, page: LaterPage, reason: string | undefined, now: Date): Promise<string> {
+    const bucket = await this.cache.get<LaterBucket>(KIND, LATER, hash(url).slice(0, 2));
+    // A page read since its last failure has no streak to go on.
+    const memory = await this.cache.get<PageMemory>(KIND, PAGES, hash(url));
+    const streak = this.anotherFailure(memory?.status === 'failed' ? bucket?.[url] : undefined, reason, now);
+    if (!streak) {
+      await this.dropLater(url);
+      return page.dueAt;
+    }
+    const slow = new Date(now.getTime() + SLOW_WAIT_MS).toISOString();
+    const dueAt = streak.down! >= SLOW_AFTER && slow > page.dueAt ? slow : page.dueAt;
+    await this.keepForLater(url, { ...page, tries: bucket?.[url]?.tries, ...streak, dueAt });
+    return dueAt;
+  }
+
+  /** Keeps a searched page that was not asked because its site is waiting. */
+  private async setAside(url: string, title: string, query: WebQuery, until: string, now: Date, memory?: PageMemory): Promise<void> {
+    if (isColliderUrl(url)) return;
+    const entry = (await this.cache.get<LaterBucket>(KIND, LATER, hash(url).slice(0, 2)))?.[url];
+    await this.keepForLater(url, { ...entry, title, query, dueAt: until });
+    const listId = memory?.listId;
+    await this.cache.set(KIND, PAGES, hash(url), {
+      at: now.toISOString(),
+      status: 'failed',
+      retryAt: until,
+      ...(listId ? { listId } : {}),
+    } satisfies PageMemory);
+  }
+
+  /** A waiting page that keeps being answered with something like a 400 is let go after three. */
+  private async countAnswer(url: string): Promise<void> {
+    const entry = (await this.cache.get<LaterBucket>(KIND, LATER, hash(url).slice(0, 2)))?.[url];
+    if (!entry) return;
+    const tries = (entry.tries ?? 0) + 1;
+    if (tries < COLLIDER_ARTICLE_TRIES) await this.keepForLater(url, { ...entry, tries });
+    else await this.dropLater(url);
+  }
+
+  /** A page that answered, though no model could read it, is not down. */
+  private async endStreak(url: string): Promise<void> {
+    const page = (await this.cache.get<LaterBucket>(KIND, LATER, hash(url).slice(0, 2)))?.[url];
+    if (page) await this.keepForLater(url, { title: page.title, query: page.query, tries: page.tries, dueAt: page.dueAt });
+  }
+
+  private async keepForLater(url: string, page: LaterPage): Promise<void> {
+    const key = hash(url).slice(0, 2);
+    const bucket = await this.cache.get<LaterBucket>(KIND, LATER, key);
+    await this.cache.set(KIND, LATER, key, { ...bucket, [url]: page });
+  }
+
+  private async dropLater(url: string): Promise<void> {
+    const key = hash(url).slice(0, 2);
+    const bucket = await this.cache.get<LaterBucket>(KIND, LATER, key);
+    if (!bucket?.[url]) return;
+    await this.cache.set(KIND, LATER, key, Object.fromEntries(Object.entries(bucket).filter(([address]) => address !== url)));
+  }
+
+  private async retryAt(url: string): Promise<number> {
+    const memory = await this.cache.get<PageMemory>(KIND, PAGES, hash(url));
+    return memory?.retryAt ? Date.parse(memory.retryAt) : 0;
+  }
+
   private async readPage(
     query: WebQuery | undefined,
     url: string,
@@ -583,32 +816,50 @@ export class WebListsService {
   ): Promise<WebPageReport> {
     const page = { url, ...(query && query.kind !== 'book' ? { query: query.text } : {}) };
     let seenAs = [url];
-    const remember = async (status: PageMemory['status'], listId?: string, reason?: PageMemory['reason']) => {
+    const remember = async (status: PageMemory['status'], listId?: string, reason?: PageMemory['reason'], retryAt?: string) => {
       const rememberedId = listId ?? legacy?.listId ?? savedId;
       const memory = {
         at: now.toISOString(),
         status,
         ...(rememberedId ? { listId: rememberedId } : {}),
         ...(reason ? { reason } : {}),
+        ...(retryAt ? { retryAt } : {}),
       } satisfies PageMemory;
       // A short link and the page it leads to are one page.
       await this.cache.setMany(KIND, PAGES, new Map(seenAs.map((seen) => [hash(seen), memory])));
+    };
+    // A saved list and a Collider article have their own way back.
+    const searched = !legacy && !isColliderUrl(url);
+    const putOff = async (reason: string, status?: number, retryAfterSeconds?: number) => {
+      if (status === 429 || (status === 503 && retryAfterSeconds)) await this.holdHost(url, now, retryAfterSeconds);
+      const delay = Math.max(WEB_DAY_MS, (retryAfterSeconds ?? 0) * 1000);
+      let retryAt = new Date(answeredAt(now) + delay).toISOString();
+      if (searched) retryAt = await this.waitAgain(url, { title: resultTitle, query, dueAt: retryAt }, reason, now);
+      await remember('failed', undefined, undefined, retryAt);
     };
     const outcome = await this.pages.page(url);
     if (outcome.kind !== 'page') {
       if (outcome.kind === 'skipped' && outcome.reason === 'goodreads_budget') return { ...page, outcome: 'skipped', reason: outcome.detail };
       // An unread robots.txt is an outage, not the site saying no.
       if (outcome.kind === 'refused' && outcome.unread) {
-        await remember('failed');
-        return { ...page, outcome: 'failed', reason: `robots unread${outcome.status ? ` ${outcome.status}` : ''}` };
+        const unread = `robots unread${outcome.status ? ` ${outcome.status}` : ''}`;
+        if (searched || outcome.status === 429) await putOff(unread, outcome.status, outcome.retryAfterSeconds);
+        else await remember('failed');
+        return { ...page, outcome: 'failed', reason: unread };
       }
       const reason = outcome.kind === 'refused' ? `${outcome.reason}${outcome.status ? ` ${outcome.status}` : ''}` : outcome.reason;
+      if (asksForLater(outcome)) {
+        await putOff(reason, outcome.status, outcome.retryAfterSeconds);
+        return { ...page, outcome: 'failed', reason };
+      }
       if (outcome.kind === 'refused' && isColliderUrl(url)) {
         // Collider refusing is kept for the whole site, so its articles are not put away for months as well.
         await remember('failed');
-        return { ...page, outcome: outcome.status === 503 ? 'failed' : 'refused', reason };
+        return { ...page, outcome: outcome.status === 503 && !outcome.challenge ? 'failed' : 'refused', reason };
       }
-      await remember(outcome.kind);
+      if (searched && outcome.kind === 'failed' && siteDown(reason)) await putOff(reason);
+      else await remember(outcome.kind);
+      if (searched && outcome.kind === 'failed' && !siteDown(reason)) await this.countAnswer(url);
       return { ...page, outcome: outcome.kind, reason };
     }
 
@@ -645,6 +896,7 @@ export class WebListsService {
       );
       if (name === 'TimeoutError' || name === 'AbortError' || error instanceof WebModelError) {
         await remember('failed');
+        await this.endStreak(url);
         return { ...page, outcome: 'failed', reason: error instanceof WebModelError ? 'model answer' : 'model timeout', modelMs };
       }
       throw new StopRun('model');
@@ -1019,8 +1271,43 @@ function canonical(url: string): string | null {
   }
 }
 
+/** A 429 means later and a 503 is an outage, neither is the site saying no. A challenge is. */
+function asksForLater(outcome: PageOutcome): outcome is Extract<PageOutcome, { kind: 'refused' }> & { status: 429 | 503 } {
+  return outcome.kind === 'refused' && outcome.reason === 'status' && !outcome.challenge && (outcome.status === 429 || outcome.status === 503);
+}
+
+/** A page's report of a 429, its own or its robots.txt's. */
+function saidTooMany(reason: string | undefined): boolean {
+  return reason === 'status 429' || reason === 'robots unread 429';
+}
+
+/** A 429, or a 503 and its like from robots.txt: the page is fine to ask again. */
+function answeredLater(reason: string | undefined): boolean {
+  return saidTooMany(reason) || reason === 'status 503' || /^robots unread 5\d\d$/.test(reason ?? '');
+}
+
+/** The site or the way to it failed, as opposed to a page that answered and could not be used. */
+function siteDown(reason: string | undefined): boolean {
+  return saidTooMany(reason) || !/^(unreadable page|model timeout|model answer|status [1-4]\d\d)$/.test(reason ?? '');
+}
+
+function isGone(reason: string | undefined): boolean {
+  return reason === 'status 404' || reason === 'status 410';
+}
+
+/** The host a wait is kept for. */
+function siteOf(url: string): string {
+  return URL.canParse(url) ? new URL(url).host.replace(/^www\./, '') : url;
+}
+
+/** A run can be an hour old when a page answers, and the wait it asks for starts then. */
+function answeredAt(now: Date): number {
+  return Math.max(now.getTime(), Date.now());
+}
+
 function isDue(memory: PageMemory | undefined, now: Date): boolean {
   if (!memory) return true;
+  if (memory.retryAt) return now.getTime() >= Date.parse(memory.retryAt);
   const age = now.getTime() - new Date(memory.at).getTime();
   if (age > WEB_REFUSED_MS) return true;
   if (memory.status === 'refused') return false;
@@ -1030,6 +1317,7 @@ function isDue(memory: PageMemory | undefined, now: Date): boolean {
 
 function legacyRetryAt(memory: PageMemory | undefined, now: Date): number | null {
   if (!memory || isDue(memory, now)) return null;
+  if (memory.retryAt) return Date.parse(memory.retryAt);
   if (memory.status === 'refused') return Date.parse(memory.at) + WEB_REFUSED_MS;
   if (memory.status === 'failed' && memory.reason !== 'unreadable page') return Date.parse(memory.at) + WEB_DAY_MS;
   return null;

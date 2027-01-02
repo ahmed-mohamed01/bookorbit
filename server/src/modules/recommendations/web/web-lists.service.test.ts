@@ -100,9 +100,10 @@ function setup(
     search?: () => Promise<WebSearchAnswer>;
     extract?: (text: string) => Promise<Extraction>;
     candidateSearch?: (input: { title: string }) => MetadataSearchEvent[];
+    cache?: Cache;
   } = {},
 ) {
-  const cache = new Cache();
+  const cache = options.cache ?? new Cache();
   const saved: StoredList[] = [];
   const lists = {
     coveredGuardianLists: vi.fn(() => Promise.resolve(new Set<string>())),
@@ -1548,6 +1549,421 @@ describe('WebListsService rereads, refusals and named volumes', () => {
     expect(lists.deferLegacyWebList).toHaveBeenCalledExactlyOnceWith(list.listId, NOW, after(30), true);
   });
 
+  describe('a page that says later', () => {
+    const only = () => Promise.resolve({ results: [{ url, title: 'Books' }], failedEngines: 0, engines: 2 });
+    const later = (status: number, retryAfterSeconds?: number): PageOutcome => ({
+      kind: 'refused',
+      reason: 'status',
+      status,
+      ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+    });
+    const minute = 60_000;
+
+    async function readAgain(service: WebListsService, pages: ReturnType<typeof setup>['pages'], at: number) {
+      pages.page.mockClear();
+      vi.setSystemTime(at);
+      await service.runNow(new Date(at));
+      return pages.page.mock.calls.some(([asked]) => asked === url);
+    }
+
+    it.each([
+      ['a 429 without Retry-After', later(429), 1],
+      ['a 503', later(503), 1],
+      ['a 429 asking for less than a day', later(429, 60), 1],
+      ['a 429 asking for three days', later(429, 3 * 86_400), 3],
+      ['a 503 asking for three days', later(503, 3 * 86_400), 3],
+    ])('tries an article again after %s once the wait is over', async (_case, outcome, days) => {
+      const { service, pages } = setup({ search: only, pages: { [url]: outcome } });
+      await service.saveSettings(SETTINGS);
+      const report = await service.runNow(NOW);
+      expect(report?.pages).toMatchObject([{ outcome: 'failed', reason: `status ${(outcome as { status: number }).status}` }]);
+      expect(await readAgain(service, pages, after(days).getTime() - minute)).toBe(false);
+      expect(await readAgain(service, pages, after(days).getTime() + minute)).toBe(true);
+    });
+
+    it('keeps the wait over a restart', async () => {
+      const first = setup({ search: only, pages: { [url]: later(429, 3 * 86_400) } });
+      await first.service.saveSettings(SETTINGS);
+      await first.service.runNow(NOW);
+      const second = setup({ search: only, cache: first.cache });
+      expect(await readAgain(second.service, second.pages, after(2).getTime())).toBe(false);
+      expect(await readAgain(second.service, second.pages, after(4).getTime())).toBe(true);
+    });
+
+    it.each([
+      ['a 401', { kind: 'refused', reason: 'status', status: 401 }],
+      ['a 403', { kind: 'refused', reason: 'status', status: 403 }],
+      ['a challenge', { kind: 'refused', reason: 'status', status: 429, challenge: true }],
+      ['robots.txt', { kind: 'refused', reason: 'robots' }],
+    ] as const)('still leaves a page alone for 90 days after %s', async (_case, outcome) => {
+      const { service, pages } = setup({ search: only, pages: { [url]: outcome } });
+      await service.saveSettings(SETTINGS);
+      const report = await service.runNow(NOW);
+      expect(report?.pages).toMatchObject([{ outcome: 'refused' }]);
+      expect(await readAgain(service, pages, after(89).getTime())).toBe(false);
+      expect(await readAgain(service, pages, after(91).getTime())).toBe(true);
+    });
+
+    it.each([
+      [undefined, 0, 1],
+      [3 * 86_400, 0, 3],
+      [3 * 86_400, 2, 3],
+    ])('defers a reread list after a 429 asking %s with %s tries made', async (seconds, unfinished, days) => {
+      const list = savedList(oldTitles, unfinished ? { webArticle: { count: null, entries: [], unfinished } } : {});
+      const { service, lists, pages, search } = setup();
+      search.search.mockResolvedValue({ results: [], failedEngines: 0, engines: 2 });
+      pages.page.mockResolvedValue(later(429, seconds));
+      lists.legacyWebLists.mockResolvedValueOnce([list]);
+      await service.saveSettings(SETTINGS);
+      const report = await service.runNow(NOW);
+      expect(report?.pages).toMatchObject([{ outcome: 'failed', reason: 'status 429' }]);
+      expect(lists.saveWebList).not.toHaveBeenCalled();
+      expect(lists.deferLegacyWebList).toHaveBeenCalledExactlyOnceWith(list.listId, NOW, after(days));
+    });
+  });
+
+  it('waits as long as a robots.txt 429 asked', async () => {
+    const limited: PageOutcome = { kind: 'refused', reason: 'robots', unread: true, status: 429, retryAfterSeconds: 3 * 86_400 };
+    const { service, lists, cache, pages, search } = setup();
+    search.search.mockResolvedValue({ results: [{ url, title: 'Books' }], failedEngines: 0, engines: 2 });
+    pages.page.mockResolvedValue(limited);
+    lists.legacyWebLists.mockResolvedValueOnce([savedList(oldTitles, { url: 'https://older.example/list' })]);
+    await service.saveSettings(SETTINGS);
+    await service.runNow(NOW);
+    expect(lists.deferLegacyWebList).toHaveBeenCalledExactlyOnceWith('web:legacy', NOW, after(3));
+    expect(await cache.get('web-lists', 'page', keyOf(url))).toMatchObject({ retryAt: after(3).toISOString() });
+  });
+
+  it('defers a saved list to the time its page asked for', async () => {
+    const { service, lists, cache, search, pages } = setup();
+    search.search.mockResolvedValue({ results: [], failedEngines: 0, engines: 2 });
+    await cache.set('web-lists', 'page', keyOf(url), { at: NOW.toISOString(), status: 'failed', retryAt: after(3).toISOString() });
+    lists.legacyWebLists.mockResolvedValueOnce([savedList(oldTitles)]);
+    await service.saveSettings(SETTINGS);
+    await service.runNow(NOW);
+    expect(pages.page).not.toHaveBeenCalled();
+    expect(lists.deferLegacyWebList).toHaveBeenCalledExactlyOnceWith('web:legacy', NOW, after(3));
+  });
+
+  it('counts the asked wait from when the page answered', async () => {
+    const { service, cache, pages, search } = setup();
+    search.search.mockResolvedValue({ results: [{ url, title: 'Books' }], failedEngines: 0, engines: 2 });
+    pages.page.mockImplementation(() => {
+      vi.setSystemTime(NOW.getTime() + 3_600_000);
+      return Promise.resolve({ kind: 'refused', reason: 'status', status: 429, retryAfterSeconds: 3 * 86_400 });
+    });
+    await service.saveSettings(SETTINGS);
+    await service.runNow(NOW);
+    expect(await cache.get('web-lists', 'page', keyOf(url))).toMatchObject({ retryAt: new Date(after(3).getTime() + 3_600_000).toISOString() });
+  });
+
+  it.each([
+    ['a 503', { kind: 'refused', reason: 'status', status: 503 }],
+    ['an unread robots.txt from a 502', { kind: 'refused', reason: 'robots', unread: true, status: 502 }],
+  ] as const)('uses no try when a reread answers %s', async (_case, outcome) => {
+    const list = savedList(oldTitles, { webArticle: { count: null, entries: [], unfinished: 2 } });
+    const { service, lists, pages, search } = setup();
+    search.search.mockResolvedValue({ results: [], failedEngines: 0, engines: 2 });
+    pages.page.mockResolvedValue(outcome);
+    lists.legacyWebLists.mockResolvedValueOnce([list]);
+    await service.saveSettings(SETTINGS);
+    await service.runNow(NOW);
+    expect(lists.deferLegacyWebList).toHaveBeenCalledExactlyOnceWith(list.listId, NOW, after(1));
+  });
+
+  describe('pages kept to read later', () => {
+    const limited: PageOutcome = { kind: 'refused', reason: 'status', status: 429 };
+    const unavailable: PageOutcome = { kind: 'refused', reason: 'status', status: 503 };
+    const found = (urls: string[]) => () =>
+      Promise.resolve({ results: urls.map((address) => ({ url: address, title: 'Books' })), failedEngines: 0, engines: 2 });
+    type Bucket = Record<string, { title: string; dueAt: string }>;
+    const bucketKeys = Array.from({ length: 256 }, (_, index) => index.toString(16).padStart(2, '0'));
+    const kept = async (cache: Cache) => [...(await cache.getMany<Bucket>('web-lists', 'retry', bucketKeys)).values()].flatMap(Object.keys);
+    /** Puts pages on the waiting list, each due a minute after the one before. */
+    async function waiting(cache: Cache, urls: string[], from = after(-1)) {
+      for (const [index, address] of urls.entries()) {
+        const key = keyOf(address).slice(0, 2);
+        const bucket = (await cache.get<Bucket>('web-lists', 'retry', key)) ?? {};
+        const dueAt = new Date(from.getTime() + index * 60_000).toISOString();
+        await cache.set('web-lists', 'retry', key, { ...bucket, [address]: { title: 'Books', dueAt } });
+      }
+    }
+
+    /** A first run that finds the pages, and a search that finds nothing afterwards. */
+    async function firstRun(outcome: PageOutcome, urls = [url]) {
+      const all = setup({ search: found(urls), pages: Object.fromEntries(urls.map((address) => [address, outcome])) });
+      await all.service.saveSettings(SETTINGS);
+      await all.service.runNow(NOW);
+      all.search.search.mockImplementation(found([]));
+      return all;
+    }
+    async function runOn(all: ReturnType<typeof setup>, days: number) {
+      all.pages.page.mockClear();
+      vi.setSystemTime(after(days));
+      await all.service.runNow(after(days));
+      return all.pages.page.mock.calls.map(([address]) => address);
+    }
+
+    it.each([
+      ['a 429', limited],
+      ['a 503', unavailable],
+      ['a robots.txt 429', { kind: 'refused', reason: 'robots', unread: true, status: 429 } as PageOutcome],
+      ['a robots.txt 500', { kind: 'refused', reason: 'robots', unread: true, status: 500 } as PageOutcome],
+    ])('reads a new article again after %s though no search returns it, and forgets it once read', async (_case, outcome) => {
+      const all = await firstRun(outcome);
+      expect(await runOn(all, 0.5)).toEqual([]);
+      all.pages.page.mockImplementation((address) => Promise.resolve({ kind: 'page', url: address, html: LIST_PAGE }));
+      expect(await runOn(all, 2)).toEqual([url]);
+      expect(all.saved).toHaveLength(1);
+      expect(await kept(all.cache)).toEqual([]);
+    });
+
+    it.each([
+      ['another 429', limited, [url]],
+      ['a timeout', { kind: 'failed', reason: 'timeout' } as PageOutcome, [url]],
+      ['a 404', { kind: 'failed', reason: 'status 404' } as PageOutcome, []],
+      ['a 403', { kind: 'refused', reason: 'status', status: 403 } as PageOutcome, []],
+    ])('after %s on the next read keeps %s', async (_case, outcome, expected) => {
+      const all = await firstRun(limited);
+      all.pages.page.mockResolvedValue(outcome);
+      await runOn(all, 2);
+      expect(await kept(all.cache)).toEqual(expected);
+    });
+
+    it('reads three a run, the longest waiting first, and still reads what the search finds', async () => {
+      const urls = [1, 2, 3, 4].map((index) => `https://reviews.example/${index}`);
+      const all = setup({ search: found(['https://news.example/new']) });
+      await all.service.saveSettings(SETTINGS);
+      await waiting(all.cache, urls);
+      all.pages.page.mockImplementation((address) => Promise.resolve(address.includes('news') ? { kind: 'page', url: address, html: '' } : limited));
+      all.pages.page.mockImplementation((address) =>
+        Promise.resolve({ kind: 'failed', reason: address.includes('news') ? 'status 404' : 'timeout' }),
+      );
+      expect(await runOn(all, 0)).toEqual([...urls.slice(0, 3), 'https://news.example/new']);
+      all.search.search.mockImplementation(found([]));
+      expect(await runOn(all, 2)).toEqual([urls[3], urls[0], urls[1]]);
+    });
+
+    it('lets waiting pages use the turns new pages leave free', async () => {
+      const urls = Array.from({ length: 12 }, (_, index) => `https://news.example/${index}`);
+      const all = setup({ search: found([]) });
+      await all.service.saveSettings({ ...SETTINGS, queriesPerRun: 3 });
+      await waiting(all.cache, urls);
+      all.search.search.mockImplementationOnce(found(['https://reviews.example/new']));
+      expect(await runOn(all, 0)).toEqual([...urls.slice(0, 3), 'https://reviews.example/new', ...urls.slice(3, 8)]);
+      expect(await runOn(all, 2)).toEqual(urls.slice(8));
+    });
+
+    it('keeps every waiting page, however many, and reads all of them over a restart while one keeps failing', async () => {
+      const urls = Array.from({ length: 201 }, (_, index) => `https://news.example/${index}`);
+      const bad = urls[0];
+      const asked = new Set<string>();
+      const first = setup({ search: found([bad.replace('/0', '/new')]), pages: { 'https://news.example/new': limited } });
+      await first.service.saveSettings(SETTINGS);
+      await waiting(first.cache, urls);
+      let all = first;
+      let runs = 0;
+      while (asked.size < urls.length && runs < 80) {
+        if (runs === 30) all = setup({ search: found([]), cache: first.cache });
+        if (runs === 0 || runs === 30) {
+          const answer = all.pages.page.getMockImplementation()!;
+          all.pages.page.mockImplementation((address) =>
+            address === bad ? Promise.resolve({ kind: 'failed', reason: 'timeout' }) : answer(address),
+          );
+        }
+        for (const address of await runOn(all, runs)) if (urls.includes(address)) asked.add(address);
+        all.search.search.mockImplementation(found([]));
+        runs++;
+      }
+      expect(asked.size).toBe(201);
+      expect(runs).toBe(67);
+      expect(await kept(first.cache)).toContain(bad);
+    }, 30_000);
+
+    it.each([
+      ['a timeout', { kind: 'failed', reason: 'timeout' }],
+      ['a network error', { kind: 'failed', reason: 'TypeError' }],
+      ['a 500', { kind: 'failed', reason: 'status 500' }],
+      ['an unread robots.txt', { kind: 'refused', reason: 'robots', unread: true }],
+    ] as [string, PageOutcome][])('keeps a new page after %s, weekly from the third failure', async (_case, outcome) => {
+      const all = await firstRun(outcome);
+      const days = [];
+      for (const day of [2, 4, 6, 8, 10, 12, 20]) if ((await runOn(all, day)).includes(url)) days.push(day);
+      expect(days).toEqual([2, 4, 12, 20]);
+      expect(await kept(all.cache)).toEqual([url]);
+    });
+
+    it('gives up after 90 days of nothing but failures, and says so without the title', async () => {
+      const all = await firstRun({ kind: 'failed', reason: 'timeout' });
+      const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      for (const day of [2, 4, 89]) await runOn(all, day);
+      expect(await kept(all.cache)).toEqual([url]);
+      await runOn(all, 97);
+      expect(await kept(all.cache)).toEqual([]);
+      const lines = warn.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('[discover.web_lists_gave_up] [fail]'));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('failures=5');
+      expect(lines[0]).not.toContain('Books');
+    });
+
+    it('starts counting the 90 days again after a read no model could do', async () => {
+      const all = await firstRun({ kind: 'failed', reason: 'timeout' });
+      all.pages.page.mockResolvedValue({ kind: 'page', url, html: LIST_PAGE });
+      vi.spyOn(all.reader, 'read').mockRejectedValueOnce(new WebModelError('bad answer'));
+      await runOn(all, 2);
+      all.pages.page.mockResolvedValue({ kind: 'failed', reason: 'timeout' });
+      await runOn(all, 100);
+      expect(await kept(all.cache)).toEqual([url]);
+    });
+
+    it('does not carry old failures over a page that was read since', async () => {
+      const all = setup({ search: found([url]), pages: { [url]: { kind: 'failed', reason: 'timeout' } } });
+      await all.service.saveSettings(SETTINGS);
+      const old = { title: 'Books', dueAt: after(200).toISOString(), down: 2, since: after(-200).toISOString() };
+      await all.cache.set('web-lists', 'retry', keyOf(url).slice(0, 2), { [url]: old });
+      await all.cache.set('web-lists', 'page', keyOf(url), { at: after(-40).toISOString(), status: 'listed' });
+      await runOn(all, 0);
+      expect(await kept(all.cache)).toEqual([url]);
+    });
+
+    const site = [1, 2, 3].map((index) => `https://news.example/${index}`);
+    const other = 'https://other.example/1';
+    const limitedFor = (status: number, days: number): PageOutcome => ({
+      kind: 'refused',
+      reason: 'status',
+      status,
+      retryAfterSeconds: days * 86_400,
+    });
+
+    it.each([
+      ['a 429', limited, 1],
+      ['a 429 asking for five days', limitedFor(429, 5), 5],
+      ['a 503 asking for five days', limitedFor(503, 5), 5],
+      ['a robots.txt 429', { kind: 'refused', reason: 'robots', unread: true, status: 429 } as PageOutcome, 1],
+    ])('asks a site nothing more after %s until its time, and keeps what it met', async (_case, outcome, days) => {
+      const all = setup({ search: found([...site, other]) });
+      all.pages.page.mockImplementation((address) => Promise.resolve(address === site[0] ? outcome : { kind: 'failed', reason: 'status 404' }));
+      await all.service.saveSettings(SETTINGS);
+      await all.service.runNow(NOW);
+      expect(all.pages.page.mock.calls.map(([address]) => address)).toEqual([site[0], other]);
+      expect((await kept(all.cache)).sort()).toEqual(site);
+      all.search.search.mockImplementation(found([]));
+      all.pages.page.mockResolvedValue({ kind: 'failed', reason: 'status 404' });
+      expect(await runOn(all, days - 0.5)).toEqual([]);
+      expect((await runOn(all, days + 0.5)).sort()).toEqual(site);
+    });
+
+    it('does not hold a site for a 503 that named no time', async () => {
+      const all = setup({ search: found(site) });
+      all.pages.page.mockResolvedValue(unavailable);
+      await all.service.saveSettings(SETTINGS);
+      await all.service.runNow(NOW);
+      expect(all.pages.page).toHaveBeenCalledTimes(3);
+    });
+
+    it('asks for a page it had listed once the site may be asked again', async () => {
+      const all = setup({ search: found([site[0], site[1]]) });
+      all.pages.page.mockResolvedValue(limited);
+      await all.service.saveSettings(SETTINGS);
+      await all.cache.set('web-lists', 'page', keyOf(site[1]), { at: after(-40).toISOString(), status: 'listed' });
+      await all.service.runNow(NOW);
+      all.search.search.mockImplementation(found([]));
+      all.pages.page.mockResolvedValue({ kind: 'failed', reason: 'status 404' });
+      expect((await runOn(all, 2)).sort()).toEqual([site[0], site[1]]);
+    });
+
+    it('defers a saved list whose site is waiting', async () => {
+      const all = setup({ search: found([]) });
+      await all.service.saveSettings(SETTINGS);
+      await all.cache.set('web-lists', 'wait', 'hosts', { 'reviews.example': after(3).toISOString() });
+      all.lists.legacyWebLists.mockResolvedValueOnce([savedList(oldTitles)]);
+      await all.service.runNow(NOW);
+      expect(all.pages.page).not.toHaveBeenCalled();
+      expect(all.lists.deferLegacyWebList).toHaveBeenCalledExactlyOnceWith('web:legacy', NOW, after(3));
+    });
+
+    it('lets host rows end once their time has passed', async () => {
+      const all = setup({ search: found([url]) });
+      all.pages.page.mockResolvedValue(limited);
+      await all.service.saveSettings(SETTINGS);
+      await all.cache.set('web-lists', 'wait', 'hosts', { 'old.example': after(-1).toISOString(), 'long.example': after(9).toISOString() });
+      await all.service.runNow(NOW);
+      expect(Object.keys((await all.cache.get<object>('web-lists', 'wait', 'hosts'))!).sort()).toEqual(['long.example', 'reviews.example']);
+    });
+
+    it.each(['status 400', 'status 406'])('ends a waiting page after three answers of %s', async (reason) => {
+      const all = await firstRun(limited);
+      all.pages.page.mockResolvedValue({ kind: 'failed', reason });
+      for (const day of [2, 4]) await runOn(all, day);
+      expect(await kept(all.cache)).toEqual([url]);
+      await runOn(all, 6);
+      expect(await kept(all.cache)).toEqual([]);
+    });
+
+    it('keeps that count over a temporary failure in between', async () => {
+      const all = await firstRun(limited);
+      for (const [day, reason] of [
+        [2, 'status 400'],
+        [4, 'status 400'],
+        [6, 'timeout'],
+        [20, 'status 400'],
+      ] as const) {
+        all.pages.page.mockResolvedValue({ kind: 'failed', reason });
+        await runOn(all, day);
+      }
+      expect(await kept(all.cache)).toEqual([]);
+    });
+
+    it('searches although no model can read the waiting pages', async () => {
+      const urls = ['https://reviews.example/a', 'https://reviews.example/b', 'https://reviews.example/c'];
+      const all = setup({ search: found([]), extract: () => Promise.reject(new WebModelError('bad answer')) });
+      all.pages.page.mockImplementation((address) => Promise.resolve({ kind: 'page', url: address, html: LIST_PAGE }));
+      await all.service.saveSettings(SETTINGS);
+      await waiting(all.cache, urls);
+      const report = await all.service.runNow(NOW);
+      expect(report?.stopped).toBeUndefined();
+      expect(all.search.search).toHaveBeenCalled();
+      // Two before the searches, then the third on the turns they left.
+      expect(all.pages.page).toHaveBeenCalledTimes(3);
+    });
+
+    it('asks a site that said later for no other waiting page in that run', async () => {
+      const urls = ['https://news.example/1', 'https://news.example/2', 'https://other.example/3'];
+      const all = setup({ search: found([]) });
+      await all.service.saveSettings(SETTINGS);
+      await waiting(all.cache, urls);
+      all.pages.page.mockResolvedValue(limited);
+      expect(await runOn(all, 0)).toEqual([urls[0], urls[2]]);
+    });
+
+    it('forgets a page another read has answered since, without asking for it', async () => {
+      const all = await firstRun(limited);
+      await all.cache.set('web-lists', 'page', keyOf(url), { at: NOW.toISOString(), status: 'not_list' });
+      expect(await runOn(all, 40)).toEqual([]);
+      expect(await kept(all.cache)).toEqual([]);
+    });
+
+    it('keeps neither a Collider article nor a saved list that is reread', async () => {
+      const all = setup({ search: found([]) });
+      const tag = '<h5 class="display-card-title"><a href="/a/" title="7 Best Books">x</a></h5>';
+      all.pages.page.mockImplementation((address) =>
+        Promise.resolve(address.endsWith('/books/') ? { kind: 'page', url: address, html: tag } : limited),
+      );
+      all.lists.legacyWebLists.mockResolvedValueOnce([savedList(oldTitles)]);
+      await all.service.saveSettings({ ...SETTINGS, collider: true });
+      await all.service.runNow(NOW);
+      expect(all.pages.page).toHaveBeenCalledWith('https://collider.com/a/');
+      expect(await kept(all.cache)).toEqual([]);
+    });
+
+    it('forgets a kept page that another reader covers now, without asking for it', async () => {
+      const all = await firstRun(limited);
+      await waiting(all.cache, ['https://collider.com/a/']);
+      expect(await runOn(all, 0.5)).toEqual([]);
+      expect(await kept(all.cache)).toEqual([url]);
+    });
+  });
+
   it.each([
     ['a server error', { kind: 'refused', reason: 'robots', unread: true, status: 503 }],
     ['a timeout', { kind: 'refused', reason: 'robots', unread: true }],
@@ -1758,6 +2174,216 @@ describe('Collider', () => {
     const { service, saved } = await start({ [TAG]: tagPage('before'), [`${TAG}2/`]: tagPage(), 'https://collider.com/before/': article('after') });
     await service.runNow(today);
     expect(saved.map(({ url }) => url)).toEqual(['https://collider.com/after/']);
+  });
+
+  it.each([undefined, 3 * 86_400])('does not count a 429 on an article, which asked for %s, and ends the reading', async (retryAfterSeconds) => {
+    const limited: PageOutcome = { kind: 'refused', reason: 'status', status: 429, retryAfterSeconds };
+    const { service, cache, pages } = await start({ [TAG]: tagPage('a', 'b'), 'https://collider.com/a/': limited });
+    const report = await service.runNow(today);
+    expect(report?.pages).toMatchObject([{ outcome: 'failed', reason: 'status 429' }]);
+    expect(asked(pages)).toEqual([TAG, 'https://collider.com/a/']);
+    expect(await cache.get('web-lists', 'collider', 'state')).toMatchObject({ refusals: 0 });
+    if (!retryAfterSeconds) return;
+    pages.page.mockClear();
+    await service.runNow(later(2));
+    expect(asked(pages)).toEqual([]);
+    await service.runNow(later(4));
+    expect(asked(pages)).toEqual([TAG, 'https://collider.com/b/', `${TAG}2/`, 'https://collider.com/a/']);
+  });
+
+  it('keeps an article that answers 429 on the retry list without using up its tries', async () => {
+    const url = 'https://collider.com/old/';
+    const limited: PageOutcome = { kind: 'refused', reason: 'status', status: 429 };
+    const answers: Record<string, PageOutcome> = { [TAG]: news, [`${TAG}2/`]: tagPage('old'), [url]: { kind: 'failed', reason: 'timeout' } };
+    const { service, cache, pages } = await start(answers);
+    const entry = async () => (await cache.get<{ failed: Record<string, { tries: number }> }>('web-lists', 'collider', 'state'))?.failed[url];
+    await service.runNow(later(0));
+    expect(await entry()).toMatchObject({ tries: 0, down: 1 });
+    answers[url] = limited;
+    for (const day of [2, 4, 6, 8]) await service.runNow(later(day));
+    expect(asked(pages).filter((asked) => asked === url)).toHaveLength(5);
+    expect(await entry()).toMatchObject({ tries: 0, down: 1 });
+  });
+
+  const hours = (count: number) => new Date(today.getTime() + count * 3_600_000);
+  const limitedPage: PageOutcome = { kind: 'refused', reason: 'status', status: 429 };
+  const limitedRobots: PageOutcome = { kind: 'refused', reason: 'robots', unread: true, status: 429 };
+
+  it.each([
+    ['a list page', { [TAG]: limitedPage }],
+    ['robots.txt of the list page', { [TAG]: limitedRobots }],
+    ['an article', { [TAG]: tagPage('a'), 'https://collider.com/a/': limitedPage }],
+    ['robots.txt of an article', { [TAG]: tagPage('a'), 'https://collider.com/a/': limitedRobots }],
+  ])('waits 23 hours after a 429 without Retry-After on %s', async (_case, answers) => {
+    const { service, cache, pages } = await start(answers);
+    await service.runNow(today);
+    expect(await cache.get('web-lists', 'collider', 'state')).toMatchObject({ refusals: 0 });
+    pages.page.mockClear();
+    await service.runNow(hours(22));
+    expect(asked(pages)).toEqual([]);
+    await service.runNow(hours(24));
+    expect(asked(pages)).not.toEqual([]);
+  });
+
+  it('keeps an article behind a robots.txt 429 on the retry list without using up its tries', async () => {
+    const url = 'https://collider.com/old/';
+    const answers: Record<string, PageOutcome> = { [TAG]: news, [`${TAG}2/`]: tagPage('old'), [url]: { kind: 'failed', reason: 'timeout' } };
+    const { service, cache } = await start(answers);
+    await service.runNow(later(0));
+    answers[url] = limitedRobots;
+    for (const day of [2, 4, 6]) await service.runNow(later(day));
+    expect(await cache.get('web-lists', 'collider', 'state')).toMatchObject({ failed: { [url]: { tries: 0, down: 1 } } });
+  });
+
+  it('drops an article that answers 429 with a challenge', async () => {
+    const url = 'https://collider.com/a/';
+    const { service, cache } = await start({ [TAG]: tagPage('a'), [url]: { ...limitedPage, challenge: true } as PageOutcome });
+    await service.runNow(today);
+    const state = await cache.get<{ refusals: number; failed: object }>('web-lists', 'collider', 'state');
+    expect(state?.refusals).toBe(1);
+    expect(state?.failed).toEqual({});
+  });
+
+  it.each([
+    ['a list page', { [TAG]: { kind: 'refused', reason: 'status', status: 503, challenge: true } }],
+    ['an article', { [TAG]: tagPage('a'), 'https://collider.com/a/': { kind: 'refused', reason: 'status', status: 503, challenge: true } }],
+  ] as [string, Record<string, PageOutcome>][])('counts a 503 challenge on %s as a refusal', async (_case, answers) => {
+    const { service, cache } = await start(answers);
+    await service.runNow(today);
+    expect(await cache.get('web-lists', 'collider', 'state')).toMatchObject({ refusals: 1 });
+  });
+
+  it('asks Collider for nothing when the wait cannot be read', async () => {
+    const { service, cache, pages } = await start({ [TAG]: tagPage('a') });
+    const get = cache.get.bind(cache);
+    vi.spyOn(cache, 'get').mockImplementation((kind: string, domain: string, key: string) =>
+      domain === 'wait' && key === 'hosts' ? Promise.reject(new Error('down')) : get(kind, domain, key),
+    );
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    await service.runNow(today);
+    expect(asked(pages)).toEqual([]);
+    expect(warn.mock.calls.filter(([message]) => String(message).startsWith('[discover.web_lists_wait] [fail] durationMs='))).toHaveLength(1);
+    warn.mockRestore();
+  });
+
+  it.each([
+    ['503', { kind: 'refused', reason: 'status', status: 503 } as PageOutcome],
+    ['an unread robots.txt from a 500', { kind: 'refused', reason: 'robots', unread: true, status: 500 } as PageOutcome],
+  ])('keeps an article answering %s on the retry list without using up its tries', async (_case, outcome) => {
+    const url = 'https://collider.com/old/';
+    const answers = { [TAG]: news, [`${TAG}2/`]: tagPage('old'), [url]: outcome };
+    const { service, cache, pages } = await start(answers);
+    for (const day of [0, 2, 4, 12, 20]) await service.runNow(later(day));
+    expect(asked(pages).filter((asked) => asked === url)).toHaveLength(5);
+    expect(await cache.get('web-lists', 'collider', 'state')).toMatchObject({ failed: { [url]: { tries: 0 } } });
+  });
+
+  it.each([
+    ['the newest page', { [TAG]: tagPage('bad', 'good') }],
+    ['an older page', { [TAG]: tagPage('bad'), [`${TAG}2/`]: tagPage('good') }],
+  ])('reads new lists on %s although one article always answers 429', async (_case, listPages) => {
+    const answers: Record<string, PageOutcome> = {
+      ...listPages,
+      'https://collider.com/bad/': limitedPage,
+      'https://collider.com/good/': article('good'),
+    };
+    const { service, saved } = await start(answers);
+    for (const day of [0, 2]) await service.runNow(later(day));
+    expect(saved.map(({ url }) => url)).toEqual(['https://collider.com/good/']);
+  });
+
+  it('puts an article that answered 429 behind the other retries', async () => {
+    const down: PageOutcome = { kind: 'failed', reason: 'timeout' };
+    const answers: Record<string, PageOutcome> = {
+      [TAG]: tagPage('a', 'b'),
+      'https://collider.com/a/': down,
+      'https://collider.com/b/': down,
+    };
+    const { service, pages } = await start(answers);
+    await service.runNow(later(0));
+    answers['https://collider.com/a/'] = limitedPage;
+    await service.runNow(later(2));
+    pages.page.mockClear();
+    await service.runNow(later(4));
+    expect(asked(pages).filter((url) => !url.startsWith(TAG))).toEqual(['https://collider.com/b/', 'https://collider.com/a/']);
+  });
+
+  it('asks for no retry after a list page answered 429', async () => {
+    const answers: Record<string, PageOutcome> = { [TAG]: tagPage('a'), 'https://collider.com/a/': { kind: 'failed', reason: 'timeout' } };
+    const { service, pages } = await start(answers);
+    await service.runNow(later(0));
+    answers[TAG] = limitedPage;
+    pages.page.mockClear();
+    await service.runNow(later(2));
+    expect(asked(pages)).toEqual([TAG]);
+  });
+
+  it.each([
+    ['a timeout', { kind: 'failed', reason: 'timeout' }],
+    ['a network error', { kind: 'failed', reason: 'TypeError' }],
+    ['a 500', { kind: 'failed', reason: 'status 500' }],
+    ['an unread robots.txt', { kind: 'refused', reason: 'robots', unread: true }],
+  ] as [string, PageOutcome][])('never ends an article for %s, and asks weekly from the third', async (_case, outcome) => {
+    const address = 'https://collider.com/old/';
+    const { service, cache, pages } = await start({ [TAG]: news, [`${TAG}2/`]: tagPage('old'), [address]: outcome });
+    const days = [];
+    for (const day of [0, 2, 4, 6, 8, 10, 12, 20]) {
+      pages.page.mockClear();
+      await service.runNow(later(day));
+      if (asked(pages).includes(address)) days.push(day);
+    }
+    expect(days).toEqual([0, 2, 4, 12, 20]);
+    expect(await cache.get('web-lists', 'collider', 'state')).toMatchObject({ failed: { [address]: { tries: 0 } } });
+  });
+
+  it.each([404, 410])('ends an article that answers %s', async (status) => {
+    const address = 'https://collider.com/a/';
+    const { service, cache } = await start({ [TAG]: tagPage('a'), [address]: { kind: 'failed', reason: `status ${status}` } });
+    await service.runNow(today);
+    const state = await cache.get<{ failed: object }>('web-lists', 'collider', 'state');
+    expect(state?.failed).toEqual({});
+  });
+
+  it('gives up an article after 90 days of nothing but failures, and says so without the title', async () => {
+    const address = 'https://collider.com/a/';
+    const { service, cache } = await start({ [TAG]: tagPage('a'), [address]: { kind: 'failed', reason: 'timeout' } });
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    for (const day of [0, 2, 4, 91]) await service.runNow(later(day));
+    const state = await cache.get<{ failed: object }>('web-lists', 'collider', 'state');
+    expect(state?.failed).toEqual({});
+    const lines = warn.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('[discover.web_lists_gave_up] [fail]'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('failures=4');
+    expect(lines[0]).not.toContain('Best Books');
+    warn.mockRestore();
+  });
+
+  it('asks Collider for nothing more after a 503 that named a time', async () => {
+    const answers: Record<string, PageOutcome> = {
+      [TAG]: tagPage('a', 'b'),
+      'https://collider.com/a/': { kind: 'refused', reason: 'status', status: 503, retryAfterSeconds: 3 * 86_400 },
+    };
+    const { service, pages } = await start(answers);
+    for (const day of [0, 2]) await service.runNow(later(day));
+    expect(asked(pages)).toEqual([TAG, 'https://collider.com/a/']);
+  });
+
+  it('still ends after three tries an article no model could read', async () => {
+    const address = 'https://collider.com/a/';
+    const { service, cache, reader } = await start({ [TAG]: tagPage('a'), [address]: article('a') });
+    vi.spyOn(reader, 'read').mockRejectedValue(new WebModelError('bad answer'));
+    for (const day of [0, 2, 4]) await service.runNow(later(day));
+    const state = await cache.get<{ failed: object }>('web-lists', 'collider', 'state');
+    expect(state?.failed).toEqual({});
+  });
+
+  it('does not count a 429 on a list page and asks for nothing before the time it gave', async () => {
+    const { service, cache, pages } = await start({ [TAG]: { kind: 'refused', reason: 'status', status: 429, retryAfterSeconds: 3 * 86_400 } });
+    for (const day of [0, 2]) await service.runNow(later(day));
+    expect(asked(pages)).toEqual([TAG]);
+    expect(await cache.get('web-lists', 'collider', 'state')).toMatchObject({ refusals: 0 });
+    await service.runNow(later(4));
+    expect(asked(pages)).toEqual([TAG, TAG]);
   });
 
   it('is never read through the general search', async () => {
