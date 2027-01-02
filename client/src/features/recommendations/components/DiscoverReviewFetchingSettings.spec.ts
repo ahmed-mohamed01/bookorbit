@@ -73,6 +73,18 @@ describe('Reader review settings', () => {
     }))
   })
 
+  it('shows recent Reddit lookup failures, in the warning style only above 50', async () => {
+    const line = async (count?: number) => {
+      const failures = count === undefined ? undefined : { count, reason: 'timeout' as const, at: '2026-12-30T10:00:00.000Z' }
+      mocks.load.mockResolvedValue({ ...SAVED, reddit: { ...SAVED.reddit, failures } })
+      return (await open()).wrapper.find('[data-reddit-failures]')
+    }
+    expect((await line()).exists()).toBe(false)
+    expect((await line(1)).text()).toBe('1 lookup failed in the last 24 hours. Latest: Reddit did not answer in time.')
+    expect((await line(50)).classes()).not.toContain('text-destructive')
+    expect((await line(51)).classes()).toContain('text-destructive')
+  })
+
   it('loads the current settings and saves only the changed switch', async () => {
     const { wrapper, input, save } = await open()
     expect(wrapper.text()).toContain('Reader reviews')

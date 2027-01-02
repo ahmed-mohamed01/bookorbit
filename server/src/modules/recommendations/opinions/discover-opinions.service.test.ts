@@ -1104,17 +1104,25 @@ it('contains no legacy feature source, locale keys or environment configuration'
     path.startsWith('server/src/modules/recommendations/') ||
     path.startsWith('client/src/features/recommendations/') ||
     path === 'server/test/recommendations-review-order.e2e-spec.ts' ||
+    path === `server/test/recommendations-${token}-threads.e2e-spec.ts` ||
     path === 'client/src/locales/en.json' ||
     path === 'packages/types/src/recommendations.ts' ||
     path === 'server/src/scripts/replay-discover-feel.ts' ||
-    path === `server/src/scripts/seed-${token}-reads.ts`;
+    path === `server/src/scripts/seed-${token}-reads.ts` ||
+    // The alert for failing lookups: its notification type and the client's words for it.
+    path === `client/src/features/notifications/lib/${token}-lookup-notification-copy.ts` ||
+    path === 'client/src/features/notifications/composables/useNotificationPresentation.test.ts' ||
+    path === 'client/src/features/notifications/lib/system-notification-copy.ts' ||
+    path === 'client/src/features/notifications/lib/system-notification-copy.test.ts' ||
+    path === 'packages/types/src/notification.ts';
   const currentEnv = new RegExp(`^${token.toUpperCase()}APIS_(?:KEY|MONTHLY_READS)=.*$`, 'gmu');
   const matches = [...new Set(files)].filter((path) => {
     if (threadsSource(path)) return false;
     const absolute = resolve(root, path);
     if (!existsSync(absolute)) return false;
     const contents = readFileSync(absolute, 'utf8');
-    const legacy = /(?:^|\/)\.env(?:\.|$)/u.test(path) ? contents.replace(currentEnv, '') : contents;
+    let legacy = /(?:^|\/)\.env(?:\.|$)/u.test(path) ? contents.replace(currentEnv, '') : contents;
+    if (path === 'scripts/e2e/fork-suites.mjs') legacy = legacy.replace(`"server/test/recommendations-${token}-threads.e2e-spec.ts",`, '');
     return path.toLowerCase().includes(token) || legacy.toLowerCase().includes(token);
   });
   expect(matches).toEqual([]);

@@ -17545,6 +17545,16 @@
       "restoredTitle": "{count, plural, one {Book restored} other {Books restored}}",
       "restoredMessage": "{count, plural, one {# book was restored on disk.} other {# books were restored on disk.}}"
     },
+    "redditLookups": {
+      "title": "Reddit lookups are failing",
+      "message": "{count, plural, one {# Reddit lookup failed in the last 24 hours. Latest: {reason} {reads} of {cap} paid Reddit reads used this month.} other {# Reddit lookups failed in the last 24 hours. Latest: {reason} {reads} of {cap} paid Reddit reads used this month.}}",
+      "outage": {
+        "title": "Reddit reads have failed for 24 hours",
+        "searches": "Searches are failing, so no new discussions are read. Latest: {reason} {reads} of {cap} paid Reddit reads used this month.",
+        "discussions": "Reading discussions is failing. Latest: {reason} {reads} of {cap} paid Reddit reads used this month.",
+        "both": "Searches and reading discussions are failing. Latest: {reason} {reads} of {cap} paid Reddit reads used this month."
+      }
+    },
     "metadata": {
       "completedTitle": "Metadata fetch completed",
       "withErrorsTitle": "Metadata fetch completed with errors",
@@ -24216,8 +24226,16 @@
     "redditReadsUsed": "{used} of {cap} used this month",
     "redditReadsKept": "{count} are kept for recommendations.",
     "redditCredit": "Stopped: the Reddit account is out of credit.",
+    "redditFailures": "{count, plural, one {# lookup failed in the last 24 hours. Latest: {reason}} other {# lookups failed in the last 24 hours. Latest: {reason}}}",
+    "lookupFailureReasons": {
+      "timeout": "Reddit did not answer in time.",
+      "server_error": "Reddit had a server error.",
+      "rate_limit": "Reddit limited the rate of requests.",
+      "ai": "The AI model could not read the threads.",
+      "other": "The cause is not known."
+    },
     "redditBooks": "Books looked up on Reddit a day",
-    "redditBooksHelp": "This covers books looked up automatically (being read, rated or reviewed, recently added, or recently read) and books someone opens. 5 are kept for books someone opens. Enter 0 to turn lookups off.",
+    "redditBooksHelp": "This covers books looked up automatically and books someone opens. Every library book gets its turn: first those being read, rated or reviewed, recently added, or recently read, then all others, newest first. When few reads are left this month, the others wait for the next month. 5 are kept for books someone opens. Enter 0 to turn lookups off.",
     "redditReadsKeptForOpens": "{count, plural, one {# monthly Reddit read is kept} other {# of the monthly Reddit reads are kept}} for books someone opens.",
     "redditBooksUsed": "{count, plural, one {# book} other {# books}} looked up today",
     "redditOff": "Reddit is not set up on this server.",

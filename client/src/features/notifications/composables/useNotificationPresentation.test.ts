@@ -60,6 +60,7 @@ const STORED: Record<ClientWorded, Record<string, unknown>> = {
   bulk_run_completed_with_errors: { kind: 'x', total: 2, failed: 1 },
   bulk_run_failed: { kind: 'x' },
   bulk_run_interrupted: { kind: 'x' },
+  reddit_lookups_failing: { count: 51, reason: 'timeout', reads: 265, cap: 1000 },
 }
 
 describe('notificationCopy', () => {

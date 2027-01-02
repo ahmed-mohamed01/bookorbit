@@ -94,6 +94,8 @@ import { CandidateTitles } from './candidates/candidate-titles.service';
 import { TasteNamesService } from './tastes/taste-names.service';
 import { TasteStoreRepository } from './tastes/taste-store.repository';
 import { ReviewFetchSettingsService } from './reviews/review-fetch-settings.service';
+import { RedditLookupFailuresService } from './reviews/reddit-lookup-failures.service';
+import { NotificationModule } from '../notification/notification.module';
 import { ReviewFetchStatusService } from './reviews/review-fetch-status.service';
 import { ReviewWantedRepository } from './reviews/review-wanted.repository';
 import { TasteModelsService } from './tastes/taste-models.service';
@@ -122,6 +124,7 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     UserModule,
     MetadataFetchModule,
     MetadataPreferencesModule,
+    NotificationModule,
   ],
   controllers: [RecommendationsController, TierAdminController],
   providers: [
@@ -176,6 +179,7 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     TasteModelsService,
     ReviewFetchSettingsService,
     ReviewFetchStatusService,
+    RedditLookupFailuresService,
     ReviewWantedRepository,
     AiHttpService,
     MatchModelClient,

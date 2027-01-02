@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
-import { Permission } from '@bookorbit/types'
+import { DISCOVER_LOOKUP_FAILURE_ALERT, Permission } from '@bookorbit/types'
 
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { Button } from '@/components/ui/button'
@@ -31,6 +31,16 @@ const goodreadsStop = computed(() => {
   const reason = t(`discoverReviewFetching.goodreadsStopReasons.${stop.reason}`)
   const status = stop.status === null ? '' : ` (${stop.status})`
   return t('discoverReviewFetching.goodreadsLastStop', { date, reason, status })
+})
+
+const redditFailures = computed(() => {
+  const failures = props.stored?.reddit.failures
+  if (!failures?.count) return null
+  const reason = t(`discoverReviewFetching.lookupFailureReasons.${failures.reason}`)
+  return {
+    text: t('discoverReviewFetching.redditFailures', { count: failures.count, reason }),
+    alert: failures.count > DISCOVER_LOOKUP_FAILURE_ALERT,
+  }
 })
 
 function retry(): void {
@@ -96,6 +106,7 @@ function restart(): void {
             <p>{{ t('discoverReviewFetching.redditReadsUsed', { used: n(stored.reddit.reads), cap: n(stored.reddit.cap) }) }}</p>
             <p>{{ t('discoverReviewFetching.redditReadsKept', { count: n(stored.reddit.cap - stored.reddit.reviewCap) }) }}</p>
             <p v-if="stored.reddit.stopped === 'credit'" class="text-destructive">{{ t('discoverReviewFetching.redditCredit') }}</p>
+            <p v-if="redditFailures" data-reddit-failures :class="{ 'text-destructive': redditFailures.alert }">{{ redditFailures.text }}</p>
           </div>
         </div>
         <div class="flex min-w-0 flex-col items-start gap-1">

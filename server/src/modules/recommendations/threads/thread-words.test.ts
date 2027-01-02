@@ -96,3 +96,33 @@ describe('thread words', () => {
     expect(await savedThreadWordsOf(cache, [key])).toEqual(new Map());
   });
 });
+
+it('takes turns across both writers and keeps up to six comments from one thread and fifteen overall', async () => {
+  const group = (id: string, count: number, score: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      ...comment(`${id}${index}`, score - index),
+      ...(id === 'legacy' ? {} : { thread: { id, title: 'The Brass Quay', subreddit: 'fantasy', score } }),
+    }));
+  const saved = await savedAfter(
+    [...group('busy', 12, 100), ...group('legacy', 8, 50)],
+    [...group('small', 2, 20), ...group('third', 5, 10), ...group('fourth', 1, 4)],
+  );
+  expect(saved.map(({ id }) => id)).toEqual([
+    'busy0',
+    'legacy0',
+    'small0',
+    'third0',
+    'fourth0',
+    'busy1',
+    'legacy1',
+    'small1',
+    'third1',
+    'busy2',
+    'legacy2',
+    'third2',
+    'busy3',
+    'legacy3',
+    'third3',
+  ]);
+  expect((await savedAfter(group('busy', 12, 100))).map(({ id }) => id)).toEqual(['busy0', 'busy1', 'busy2', 'busy3', 'busy4', 'busy5']);
+});

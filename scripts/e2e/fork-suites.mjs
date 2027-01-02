@@ -51,6 +51,7 @@ export const FORK_E2E_SUITES = Object.freeze({
       "server/test/recommendations-lists.e2e-spec.ts",
       "server/test/recommendations-review-order.e2e-spec.ts",
       "server/test/recommendations-hardcover-open.e2e-spec.ts",
+      "server/test/recommendations-reddit-threads.e2e-spec.ts",
       "server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json",
       "server/test/e2e/app-harness.ts",
       "packages/types/src/**",

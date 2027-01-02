@@ -29,6 +29,19 @@ describe('Reddit read reservations', () => {
 });
 
 describe('Reddit review read reservations', () => {
+  it('finds the books read since a time in one query and asks nothing for an empty list', async () => {
+    const query = vi.fn<(config: { text: string }, params: unknown[]) => Promise<{ rows: unknown[] }>>();
+    query.mockResolvedValueOnce({ rows: [['review-book:second']] });
+    const reads = new RedditReadsRepository(drizzle({ client: { query } as never }));
+    const since = new Date('2026-12-30T00:00:00Z');
+    expect(await reads.booksReadSince([], since)).toEqual(new Set());
+    expect(await reads.booksReadSince(['first', 'second'], since)).toEqual(new Set(['second']));
+    expect(query).toHaveBeenCalledOnce();
+    const [[{ text }, params]] = query.mock.calls;
+    expect(text).toMatch(/"month" in \(\$1, \$2\) and .*"updated_at" >= \$3/);
+    expect(params).toEqual(['review-book:first', 'review-book:second', since.toISOString()]);
+  });
+
   it('rolls back the total read when the atomic review increment reaches the background ceiling', async () => {
     const query = vi.fn<(config: { text: string }, params: unknown[]) => Promise<{ rows: unknown[] }>>();
     for (const rows of [[], [[900]], [], []]) query.mockResolvedValueOnce({ rows });

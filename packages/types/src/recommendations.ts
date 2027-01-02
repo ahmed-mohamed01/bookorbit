@@ -703,6 +703,11 @@ export interface DiscoverWebListsRun {
   stopped?: "search" | "model" | "error" | "time";
 }
 
+/** More Reddit lookup failures than this in 24 hours alerts the admins. */
+export const DISCOVER_LOOKUP_FAILURE_ALERT = 50;
+
+export type DiscoverLookupFailure = "timeout" | "server_error" | "rate_limit" | "ai" | "other";
+
 export interface DiscoverReviewFetching {
   settings: {
     /** Enables unattended Goodreads review lookups across the library. Defaults to false. */
@@ -729,6 +734,8 @@ export interface DiscoverReviewFetching {
     reviewCap: number;
     readsKeptForOpens: number;
     booksToday: number;
+    /** Lookups that failed in the last 24 hours; absent when none did. */
+    failures?: { count: number; reason: DiscoverLookupFailure; at: string };
     background: "off" | "waiting" | "resting" | "monthly_reserve" | "stopped";
     stopped: "credit" | "cap" | null;
   };

@@ -20,6 +20,8 @@ import { HardcoverClient } from '../metadata-fetch/providers/hardcover/hardcover
 import { AudibleDiscoveryService } from '../metadata-fetch/audible-discovery.service';
 import { MonitoredModule } from '../monitored/monitored.module';
 import { MonitoredService } from '../monitored/monitored.service';
+import { NotificationModule } from '../notification/notification.module';
+import { NotificationService } from '../notification/notification.service';
 import { MetadataFetchModule } from '../metadata-fetch/metadata-fetch.module';
 import { MetadataFetchService } from '../metadata-fetch/metadata-fetch.service';
 import { MetadataHttpProviderService } from '../metadata-http-provider/metadata-http-provider.service';
@@ -37,6 +39,7 @@ import { RecommendationsModule } from './discover.module';
 import { TasteSettingsService } from './tastes/taste-settings.service';
 import { CriticPagesService } from './critics/critic-pages.service';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
+import { RedditBookReviewsService } from './threads/reddit-book-reviews.service';
 import { HardcoverOpenService } from './reviews/hardcover-open.service';
 import { SavedReviewsService } from './reviews/saved-reviews.service';
 import { CandidateFillService } from './candidates/candidate-fill.service';
@@ -72,6 +75,9 @@ class StubLibraryModule {}
 })
 class StubMetadataFetchModule {}
 
+@Module({ providers: [{ provide: NotificationService, useValue: {} }], exports: [NotificationService] })
+class StubNotificationModule {}
+
 @Module({ providers: [{ provide: MonitoredService, useValue: {} }], exports: [MonitoredService] })
 class StubMonitoredModule {}
 
@@ -94,6 +100,8 @@ describe('RecommendationsModule', () => {
       .useModule(StubMetadataFetchModule)
       .overrideModule(MonitoredModule)
       .useModule(StubMonitoredModule)
+      .overrideModule(NotificationModule)
+      .useModule(StubNotificationModule)
       .overrideProvider(DB)
       .useValue({ execute, transaction })
       .compile();
@@ -104,6 +112,7 @@ describe('RecommendationsModule', () => {
       vi.spyOn(module.get(AiConnectionService), 'onApplicationBootstrap').mockResolvedValue(undefined);
       await module.init();
       expect(module.get(GoodreadsProvider)).toHaveProperty('onBookPage', expect.any(Function));
+      expect(module.get(RedditBookReviewsService)).toHaveProperty('onLookupFailed', expect.any(Function));
       expect(module.get(ComingSoonService)).toBeInstanceOf(ComingSoonService);
       expect(module.get(DiscoverOpinionsService)).toBeInstanceOf(DiscoverOpinionsService);
       expect(module.get(SavedReviewsService)).toBeInstanceOf(SavedReviewsService);

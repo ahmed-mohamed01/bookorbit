@@ -1,6 +1,7 @@
 import { NotificationType } from '@bookorbit/types'
 
 import { formatConjunctionList } from '@/i18n/formatters'
+import { redditLookupNotificationCopy } from './reddit-lookup-notification-copy'
 
 const KEY = 'notifications'
 
@@ -100,6 +101,8 @@ export function systemNotificationCopy(
     case NotificationType.BookDockFinalized:
     case NotificationType.BookDockFinalizedWithErrors:
       return dockFinalized(meta, t)
+    case NotificationType.RedditLookupsFailing:
+      return redditLookupNotificationCopy(meta, t, te)
     default:
       return null
   }

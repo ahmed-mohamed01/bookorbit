@@ -1382,7 +1382,7 @@ Before counts are from the previous entries.
 | `server/src/modules/recommendations/schema/`                                         | Fork-owned | Fork-owned | Installs the taste and review tables; a foreign key and a note-change trigger rest on `user_book_notes`.                       |
 | `server/src/modules/monitored/`                                                      | Fork-owned | Fork-owned | Exposes a batched Watchlist check for audiobook releases.                                                                      |
 | `server/src/modules/recommendations/tiers/` and `schema/`                            | Fork-owned | Fork-owned | Validates and replaces tier ratings and excludes owned series.                                                                 |
-| `server/src/modules/recommendations/threads/` and `schema/`                          | Fork-owned | Fork-owned | Builds Reddit rows and fills reviews with shared limits, per-book retries and a monthly reserve for opened books.              |
+| `server/src/modules/recommendations/threads/` and `schema/`                          | Fork-owned | Fork-owned | Builds Reddit rows and reviews with shared limits, resumable lookups, open top-ups with ordered retries and a monthly reserve. |
 | `server/.env.example`                                                                |       22/0 |       24/0 | Documents the tier CSV directory and Reddit quota.                                                                             |
 | `server/src/modules/recommendations/web/`                                            | Fork-owned | Fork-owned | Reads and counts article entries, verifies series for authorless matches, and retries failed lookups.                          |
 | `server/src/modules/recommendations/latest/`                                         | Fork-owned | Fork-owned | Ranks cards, serves full article order and batches article visibility checks across the feed.                                  |
@@ -1392,7 +1392,7 @@ Before counts are from the previous entries.
 | `server/src/common/library-scope/library-scope-guard.test.ts`                        |        1/0 |        4/0 | Allows two direct grant reads: the daily web list search and the offline replay script.                                        |
 | `packages/types/src/recommendations.ts`                                              | Fork-owned | Fork-owned | Defines recommendation responses, including neutral Reddit threads, article entries and optional visible article totals.       |
 | `server/src/modules/recommendations/dto/discover-latest.dto.ts`                      | Fork-owned | Fork-owned | Validates card IDs for opening, saving and unsaving.                                                                           |
-| `scripts/e2e/fork-suites.mjs`                                                        | Fork-owned | Fork-owned | Registers the recommendations suites.                                                                                          |
+| `scripts/e2e/fork-suites.mjs`                                                        | Fork-owned | Fork-owned | Registers the recommendations suites, including the Reddit top-up and quota test.                                              |
 | `scripts/e2e/suite-registry.mjs`                                                     |     28/112 |       30/0 | Loads fork suites through the registry.                                                                                        |
 | `server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json`    | Fork-owned | Fork-owned | Records the fork recommendation routes.                                                                                        |
 | `client/src/router/fork-routes.ts`                                                   | Fork-owned | Fork-owned | Registers the Discover feed, archive, full list and fork settings routes.                                                      |
@@ -2059,6 +2059,7 @@ are excluded.
 | `notification/notification.repository.ts`                                                                | 20                | web serials   | `updateLatestByGroupKey`, type taken from `excluded` on the group upsert                                                                                                                                                  |
 | client `notifications/components/NotificationItem.vue`                                                   | 139               | monitored     | release-available icon and the request action on Watchlist release notifications                                                                                                                                          |
 | `packages/types/src/notification.ts`                                                                     | 10                | mixed         | four enum members, two categories and their meta entries (monitored, web serials)                                                                                                                                         |
+| `packages/types/src/notification.ts`, `system-notification-copy.ts` (Reddit alert)                       | 2 / 3             | mixed         | one type and its meta entry; one import and one case; its test grows by 22 lines                                                                                                                                          |
 | `scripts/migrate.ts`                                                                                     | 2                 | ABS           | pre-migrate row parking call (generic name, no ABS identifiers)                                                                                                                                                           |
 | `scanner/scanner.controller.ts` / `scanner.repository.ts`                                                | 7 / 2             | ABS           | re-extract endpoint                                                                                                                                                                                                       |
 | `achievement-events.service.ts` / `koreader.service.ts`                                                  | 6 / 3             | ABS+alignment | `occurredAt` widening - **propose upstream**                                                                                                                                                                              |
@@ -3095,7 +3096,8 @@ same book, and the Latest feed drops owned and read books from Reddit rows, hide
 than five, and groups them under readers.
 
 Each saved comment keeps its thread (id, title, subreddit, score) and whether it recommends or warns, per
-book. Comments saved before that have neither and are shown without a thread.
+book. The shared store keeps up to 15 comments per book, taking turns across threads with at most
+six per thread. Comments saved without a thread share one group.
 
 The Discover bootstrap owns `discover_reddit_reads`, one row per UTC month, with an atomic reservation
 capped by `REDDITAPIS_MONTHLY_READS` (default 1000). HTTP 402 stops paid reads for the month, and HTTP 429
@@ -3105,17 +3107,31 @@ Reddit quota usage. `src/scripts/seed-reddit-reads.ts <count>` sets the count on
 E2E database names. The only upstream-owned edit for this transport is the environment example.
 
 Opening a book's opinions queues a Reddit review lookup by work key. The feel timer resumes saved
-work. The lookup uses up to three paid reads, including retries, and one Fast-model attempt. Review
-reads use a separate UTC-month counter that leaves 300 reads for recommendations and clubs. A UTC-day
-counter leaves five book lookups for reader opens. An administrator's saved monthly cap takes effect
-on the next reservation, and a missing override uses the configured cap. A finished lookup waits
-30 days, failed ones back off, and a quota or outage stop leaves the work queued. Comments go through
+work. Opens get up to five threads and six paid reads. Background lookups get up to two threads
+and three reads, and can stop at the first thread with 15 long comments. Retries count as reads.
+Both modes use one Fast-model attempt. The per-book UTC-day counter is shared, with a cap of six
+on open and three in the background. Review reads leave 300 monthly reads for recommendations and
+clubs. A UTC-day counter leaves five book lookups for reader opens. An administrator's saved monthly cap takes effect
+on the next reservation, and a missing override uses the configured cap. A finished, good
+answer is refreshed after 30 days; nothing else waits that long. A lookup that failed or was left unfinished is tried again
+every hour (an opened book first after 10 minutes), without growing steps, and never leaves the queue for failing. Comments go through
 the shared thread store so a later open can show them with their sources.
 
-The one-book Reddit lookup saves up to two sampled threads before asking the model. A retry reuses
-them for seven days, or up to 38 days if the monthly reserve stops the book. A finished answer
-clears the payload. The queue prunes expired checkpoints in hourly batches even when the daily
-book limit is zero or spent. The queue saves its outage and rate-limit pauses across restarts.
+The first open of a fresh background answer can top it up once. It reuses saved unread targets
+when available, reads only new threads, labels only new comments, and keeps the original refresh
+date. Only threads that are kept count toward the five; the read cap limits the tries. A failed
+top-up is retried hourly and saves up to five targets: threads read but not labelled, then
+unread ones, then failed reads. A background lookup saves its failed reads the same way, so the next
+open can try them. Gone or unusable threads are dropped.
+From the third attempt onward, fallback, announcement and spoiler threads are skipped. An opened
+lookup continues past individual thread errors within its read and thread limits.
+
+The lookup saves sampled threads, its mode and its remaining reads before asking the model. A retry
+reuses them for up to 38 days. A stop before any
+thread is kept leaves the target queued without counting it as a thread attempt. Older checkpoints
+keep their three-read allowance and can be topped up on a later open. A finished answer clears the
+payload. The queue prunes expired checkpoints in hourly batches even when the daily book limit is
+zero or spent. The queue saves its outage and rate-limit pauses across restarts.
 Monthly, review and first-read daily reservations commit together.
 Review matching checks title words, volumes and author evidence, and compatible subtitle forms
 share a lookup while retaining the title keys used by the reviews page.
@@ -3123,9 +3139,33 @@ share a lookup while retaining the title keys used by the reviews page.
 Reddit review matching keeps named subtitles separate and uses the book's own title when a
 number belongs to a distinct series. A numbered title still needs its volume or its own named
 subtitle. Numeric titles need author evidence. The queue retries an empty checkpoint once its
-lease expires, with at most three paid reads per work per UTC day, and removes expired samples
-in batches. A second AI outage defers the work when another book is ready, and timeouts back
-off only the affected book. These changes live in the fork's `threads/` directory.
+lease expires and removes expired samples in batches. When the AI fails, only the labelling of the saved comments is
+repeated, hourly; no thread is bought again. These changes live in the fork's `threads/` directory.
+
+An opened lookup that kept a thread while another read failed is unfinished too. A thread that answers 403 three times while
+other threads answer counts as read (`reddit-book-reviews-refused`). A refresh needs a walk that reached the end of the list.
+
+An unfinished answer carries `interrupted` and its `retryTargets`, and its book is kept in the saved list
+`reddit-book-reviews-unfinished` (`WaitingBooks`, written before the first paid read, so a crash loses nothing). A turn
+takes opened books, then saved threads that only need labels, then due retries in turn with books never looked up
+(in the reader order), and 30-day refreshes only when no such book is left. After the ranked groups the fill walks every
+present book added more than 90 days ago, newest first (`redditLibraryPage`, which goes on from a date and ID, not an offset).
+Those books and the refreshes stop when the background reads left this month are down to the size of the reserve for opened
+books; ranked books may use those. The fill remembers the ranked page where it last found
+an untried book until the UTC day ends, and still reads page one each turn for new arrivals: at most 10 pages of 200 a turn.
+A book already counted today may be retried after the daily book limit is reached.
+
+When Reddit itself is in trouble the source rests and one lookup an hour tests it (`source` and `reads` in the pause
+domain, kept across restarts). Failures in a row are counted apart for searches and for thread reads, over three different books,
+and only an answer of the same kind lifts that rest. With searches down, books whose threads are known go on. A 429
+or a Retry-After above an hour rests everything, for at most a day; a shorter one pauses all review reads until it has passed. An outage costs about 24 to 30 paid reads a day.
+
+`reviews/reddit-lookup-failures.service.ts` listens on `RedditBookReviewsService.onLookupFailed`, keeps the failures of the
+last 24 hours (at most 500) in the discover store and sends `reddit_lookups_failing` to those with `ManageAppSettings` when
+there are more than 50: once, and again only after the count has been back at 50 or fewer. The settings page shows the
+count and the latest reason. It also alerts once when every search, or every thread read, has failed for 24 hours, counted from
+the first failure and started anew only by a good read or a gap of more than 25 hours, over three different books or threads (`onRead` hook, `outage` record); one alert per outage, whichever rule it meets first, and a limit, an
+empty account, AI trouble or a refused key never counts. Neither holds titles or raw errors. Someone who muted the metadata notifications gets none.
 
 The one-book lookup parses candidate names and their volume numbers without choosing one side
 of a colon. Series metadata refines matching, while the lookup key uses the title and author
@@ -3155,10 +3195,11 @@ book's names, and the submitter filter recognizes longer first-person release wo
 to this book, novel or one can make a nearby volume mention a comparison. A question mark or
 exclamation mark that belongs to the title stays inside the comment's sentence.
 
-One-book Reddit lookups give the model short IDs for up to 40 comments. A known ID with a valid
-kind counts toward the required half. Saved opinions also need a valid subject and sentiment,
-with up to three series opinions as a fallback for an unnumbered or first book named in the thread
-title. Reddit spoiler markup is stripped from saved text. Ranking still puts spoiler threads last
+One-book Reddit lookups give the model short IDs for up to 40 comments, taking turns across threads.
+For three or more threads, the post bodies share 3,000 characters of the 12,000-character text budget.
+A known ID with a valid kind counts toward the required half. Saved opinions also need a valid
+subject and sentiment. Up to three series opinions can be kept as a fallback for an unnumbered or
+first book named in the thread title. Reddit spoiler markup is stripped from saved text. Ranking still puts spoiler threads last
 and exempts "coming of age" and ambiguous update wording in review titles. Threads with mixed
 opinions and no recommendation or legacy unlabelled comment are neutral in the fork's opinions
 response. The panel uses its mention heading when a neutral thread is present. Failed labeling
@@ -3608,8 +3649,8 @@ saved threads, retries and database quotas, leaving five of the daily lookups fo
 settings page reports when the fill is off, waiting, resting
 or stopped, using the same limits and cooldowns as the worker.
 
-Reddit lookups that exhaust a book's three daily reads with no saved thread record a failed try and
-use the existing retry waits. A held lookup lease stays silent. The opened-book queue checks its
+Reddit lookups that exhaust the book's daily allowance without usable threads record a failed try and
+go on after the next UTC midnight. A held lookup lease stays silent. The opened-book queue checks its
 own limits and shared pauses even while the background fill rests. A full ranking scan with nothing
 due waits one hour before scanning again. Shared AI pauses can end when the AI settings change.
 
@@ -3618,16 +3659,18 @@ leaves one seventh of the review allowance, rounded down and capped at 100 reads
 The shared reservation transaction applies this cutoff to every background read and rolls back a
 denied charge. Background waits recheck saved limits and end at UTC month rollover or when a higher cap
 makes room. An interrupted lookup keeps paid search results and thread excerpts through rollover. An
-open can continue that checkpoint using the full review allowance. The settings page displays the reserve
-and its background status from the server.
+open can continue a background checkpoint with the opened limits, counting reads already spent.
+A background turn uses its own limits and leaves open top-ups queued. With no reads left, it keeps unread
+targets from an opened checkpoint through the first failure. A second background failure clears the checkpoint.
+The settings page displays the reserve and its background status from the server.
 
-| Source                | How it is read                                                                            | Limits                                                                                                                        |
-| --------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Hardcover             | One more query in the feel fill: up to 15 liked and 15 disliked reviews                   | 1 request a second with the metadata fetch; one rest shared with opens; an hour's rest of the review query alone when refused |
-| Goodreads             | The book page the similar-books job also reads: one download gives work ID, genres, text  | 25 seconds between pages, an hour after a stop, admin restart after two                                                       |
-| NPR                   | The write-ups already saved                                                               | No request                                                                                                                    |
-| Reddit                | Saved thread comments, plus opened books and automatic lookups for priority library books | Up to 3 reads and 1 AI call per lookup                                                                                        |
-| Kirkus and Book Marks | A search on the admin's search server, then the one review page whose title is the book's | Each off by default; 30 pages and 20 searches a UTC day per site                                                              |
+| Source                | How it is read                                                                                              | Limits                                                                                                                        |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Hardcover             | One more query in the feel fill: up to 15 liked and 15 disliked reviews                                     | 1 request a second with the metadata fetch; one rest shared with opens; an hour's rest of the review query alone when refused |
+| Goodreads             | The book page the similar-books job also reads: one download gives work ID, genres, text                    | 25 seconds between pages, an hour after a stop, admin restart after two                                                       |
+| NPR                   | The write-ups already saved                                                                                 | No request                                                                                                                    |
+| Reddit                | Saved thread comments, plus opened books and automatic lookups for every library book, priority books first | Up to 6 reads on open or 3 in the background, and 1 AI call                                                                   |
+| Kirkus and Book Marks | A search on the admin's search server, then the one review page whose title is the book's                   | Each off by default; 30 pages and 20 searches a UTC day per site                                                              |
 
 - **Text.** `usableReview` turns a review into plain text, drops marked and written spoilers, and keeps 4,000
   characters. Reviews flagged as spoilers are skipped. `withMoreReviews` takes readers in turn (Audible,

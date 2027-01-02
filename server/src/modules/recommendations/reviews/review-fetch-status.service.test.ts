@@ -8,6 +8,7 @@ import { GoodreadsReviewsService } from '../providers/goodreads-reviews.service'
 import { RedditBookReviewsService } from '../threads/reddit-book-reviews.service';
 import { RedditReadsRepository } from '../threads/reddit-reads.repository';
 import { RedditClient } from '../threads/reddit.client';
+import { RedditLookupFailuresService } from './reddit-lookup-failures.service';
 import { REVIEW_FETCH_DEFAULTS, ReviewFetchSettingsService } from './review-fetch-settings.service';
 import { ReviewFetchStatusService } from './review-fetch-status.service';
 import { ReviewWantedRepository } from './review-wanted.repository';
@@ -16,6 +17,7 @@ const stop = { at: '2026-12-30T01:30:00.000Z', status: 403, reason: 'refused' };
 const settings = { read: vi.fn(), set: vi.fn() };
 const goodreads = { stopStatus: vi.fn(), restart: vi.fn().mockResolvedValue(undefined), backgroundChanged: vi.fn() };
 const count = vi.fn().mockResolvedValue(120);
+const recent = vi.fn();
 const getReads = vi.fn().mockResolvedValue({ reads: 7, stopped: null });
 
 describe('ReviewFetchStatusService', () => {
@@ -37,6 +39,7 @@ describe('ReviewFetchStatusService', () => {
         { provide: ProviderConfigService, useValue: { getConfig: () => Promise.resolve({ goodreads: { enabled: false } }) } },
         { provide: DiscoverStoreRepository, useValue: store ?? {} },
         store ? ReviewFetchSettingsService : { provide: ReviewFetchSettingsService, useValue: settings },
+        { provide: RedditLookupFailuresService, useValue: { recent } },
         { provide: GoodreadsReviewsService, useValue: goodreads },
         { provide: ReviewWantedRepository, useValue: { booksWithReviews: count } },
         { provide: RedditBookReviewsService, useValue: { backgroundStatus: () => Promise.resolve('stopped') } },
@@ -63,6 +66,15 @@ describe('ReviewFetchStatusService', () => {
     }).compile();
     return module.get(ReviewFetchStatusService);
   }
+
+  it('adds the Reddit lookup failures only when there are some', async () => {
+    const failures = { count: 12, reason: 'timeout', at: '2026-12-29T20:00:00.000Z' };
+    const status = await service();
+    recent.mockResolvedValueOnce(undefined);
+    expect((await status.get()).reddit).not.toHaveProperty('failures');
+    recent.mockResolvedValueOnce(failures);
+    expect((await status.get()).reddit.failures).toEqual(failures);
+  });
 
   it('returns the switch, provider, count and persisted stop separately', async () => {
     const result = await (await service()).get();

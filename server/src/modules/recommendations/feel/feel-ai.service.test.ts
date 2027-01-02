@@ -471,6 +471,16 @@ describe('FeelAiService profile', () => {
     expect(system).toContain("threads holds comments from readers' discussions that name this book and maybe others.");
     expect(read.record).toMatchObject({ from: ['audible', 'reddit'], reviewsRead: 5 });
   });
+  it('sends only the first six of fifteen saved comments to the book record', async () => {
+    const { ai, complete } = reader({ axes, themes: [], comparisons: [], ...recordJson });
+    const saved = Array.from({ length: 15 }, (_, i) => String(i).padEnd(1_000, 'x'));
+    for (const threads of [saved, [...saved].reverse()]) {
+      await ai.profile(book, { ...text, threads }, [], {}, choice);
+      const prompt = complete.mock.calls.at(-1)![0].user;
+      expect(prompt).toContain(`"threads":${JSON.stringify(threads.slice(0, 6))}`);
+      expect(prompt).not.toContain(threads[6]);
+    }
+  });
   it('leaves threads out of the call when there are none', async () => {
     const { ai, complete } = reader({ axes, themes: [], comparisons: [], ...recordJson });
     await ai.profile(book, text, [], {}, choice);
