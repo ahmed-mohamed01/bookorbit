@@ -9,7 +9,7 @@ import { normalizeAudibleDomain } from '../../../common/utils/metadata-provider-
 import { isAiError, type AiSlotChoice } from '../../ai/ai-client.types';
 import type { AiSettingsSnapshot } from '../../ai/ai-settings.service';
 import { ProviderConfigService } from '../../metadata-preferences/provider-config.service';
-import { CriticPagesService } from '../critics/critic-pages.service';
+import { CriticPagesService, type CriticOpenStatus } from '../critics/critic-pages.service';
 import { withoutRepeatedQuotes } from '../critics/critic-site';
 import type { DiscoverCacheKind } from '../discover-cache';
 import { DiscoverStoreRepository } from '../discover-store.repository';
@@ -261,10 +261,58 @@ export class DiscoverOpinionsService {
    * `reader` the answer leaves out what depends on the libraries they can open.
    */
   async get(book: OpinionBook, userId: number, skipSummary = false, reader: RequestUser | null = null): Promise<DiscoverOpinionsResponse> {
+    const pending = this.criticPages?.openStatus(book);
     this.criticPages?.open(book);
     this.redditReviews?.open(book);
     const opened = this.hardcoverOpen?.open(book);
-    return (await this.answer(book, { userId }, skipSummary, false, reader, opened)).response;
+    const fields = this.criticStatus(await pending);
+    return { ...(await this.answer(book, { userId }, skipSummary, false, reader, opened)).response, ...fields };
+  }
+
+  /** What came late for an open book: critic pages, Hardcover and Goodreads reviews, never a summary. */
+  async recheckCritics(book: OpinionBook, reader: RequestUser | null): Promise<DiscoverOpinionsResponse> {
+    const fields = this.criticStatus(await this.criticPages?.openStatus(book, false));
+    const [sites, saved, npr, siteFound] = await Promise.all([
+      this.criticPages?.forBook(book),
+      this.savedSources(book),
+      this.npr.forBook(book),
+      this.recheckSites(book, reader),
+    ]);
+    const other = [...(saved?.critics ?? []), ...npr];
+    const critics = withoutRepeatedQuotes([...other, ...(sites ?? [])])
+      .slice(other.length)
+      .map(({ review }) => review);
+    return { audible: null, critics, ...noSummary('nothing'), ...siteFound, ...fields };
+  }
+
+  private async recheckSites(
+    book: OpinionBook,
+    reader: RequestUser | null,
+  ): Promise<Pick<DiscoverOpinionsResponse, 'siteReviews' | 'hardcover' | 'goodreads' | 'goodreadsLater'>> {
+    if (!this.savedReviews) return {};
+    // Asks for nothing new while the book waits, and remembers it again after a restart.
+    const status = await this.hardcoverOpen?.open(book);
+    const saved = await this.savedReviews.forBook(book, reader, (await this.scope()).region);
+    return {
+      siteReviews: siteFields(saved, undefined).siteReviews,
+      ...(status === 'queued' && !saved.hardcover.length ? { hardcover: 'queued' as const } : {}),
+      ...(saved.goodreads.length ? {} : await this.goodreadsStatus(book, saved.ownGoodreadsIds, 'queued')),
+    };
+  }
+
+  /** A failed read says nothing of the reviews: an open answers "later", a check "queued", so that the page asks again. */
+  private async goodreadsStatus(
+    book: OpinionBook,
+    ownIds: string[] = [],
+    unread: 'later' | 'queued' = 'later',
+  ): Promise<Pick<DiscoverOpinionsResponse, 'goodreads' | 'goodreadsLater'>> {
+    const status = await this.goodreadsReviews?.openStatus(book, ownIds).catch(() => unread);
+    return status === 'later' ? { goodreadsLater: true } : status ? { goodreads: status } : {};
+  }
+
+  private criticStatus(status: CriticOpenStatus | undefined): Pick<DiscoverOpinionsResponse, 'criticReviews' | 'criticReviewsComplete'> {
+    if (status === 'queued') return { criticReviews: 'queued' };
+    return status === undefined ? {} : { criticReviewsComplete: status === 'complete' };
   }
 
   /**
@@ -405,11 +453,11 @@ export class DiscoverOpinionsService {
     const site: SiteText = saved
       ? { hardcover: aiReviews(saved.hardcover), goodreads: saved.goodreads, reddit: saved.comments.map(({ text }) => text) }
       : NO_SITE_TEXT;
-    let goodreads: DiscoverOpinionsResponse['goodreads'];
+    let goodreads: Pick<DiscoverOpinionsResponse, 'goodreads' | 'goodreadsLater'> = {};
     if (!waitForRefresh && this.goodreadsReviews && !site.goodreads.length) {
       const ownGoodreadsIds = saved?.ownGoodreadsIds ?? [];
       this.goodreadsReviews.open(book, ownGoodreadsIds);
-      goodreads = await this.goodreadsReviews.openStatus(book, ownGoodreadsIds).catch(() => undefined);
+      goodreads = await this.goodreadsStatus(book, ownGoodreadsIds);
     }
     const material: SummaryMaterial = {
       book,
@@ -465,7 +513,7 @@ export class DiscoverOpinionsService {
         criticTone,
         ...(saved ? siteFields(saved, outcome.saved) : {}),
         ...(hardcoverQueued ? { hardcover: 'queued' as const } : {}),
-        ...(goodreads ? { goodreads } : {}),
+        ...goodreads,
         ...outcome.result,
       },
       guardianAsked: loaded.guardianAsked,

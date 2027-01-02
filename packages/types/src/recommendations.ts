@@ -342,8 +342,8 @@ export interface DiscoverTastesResponse {
   builtAt: string | null;
 }
 
-/** The site refused BookOrbit, or gave it no readable page for days. */
-export type DiscoverCriticOffReason = "blocked" | "failing";
+/** The site refused BookOrbit. */
+export type DiscoverCriticOffReason = "blocked";
 
 /** GET and PUT /recommendations/critic-sites/settings answer this: the critic sites an admin can turn on. */
 export interface DiscoverCriticSettings {
@@ -354,6 +354,8 @@ export interface DiscoverCriticSettings {
     kirkus?: DiscoverCriticOffReason;
     bookmarks?: DiscoverCriticOffReason;
   };
+  /** Since when a site has given no readable page, once that has lasted for days. Absent from older servers. */
+  failingSince?: { kirkus?: string; bookmarks?: string };
   /** Whether Discover's search server is set; no review can be found without one. */
   searchReady: boolean;
 }
@@ -452,8 +454,13 @@ export interface DiscoverOpinionsResponse {
   /** Hardcover's and Goodreads' reviews. Absent from older servers. */
   siteReviews?: DiscoverSiteReview[];
   goodreads?: "queued" | "unavailable";
+  /** Goodreads' page for this book is not read yet, and will not be for now: Goodreads is off or paused. Absent from older servers. */
+  goodreadsLater?: true;
   /** Hardcover's reviews are being fetched for this open; absent from older servers. */
   hardcover?: "queued";
+  criticReviews?: "queued";
+  /** Whether every enabled critic site has answered for this work, when the server supplies critic lookup status. */
+  criticReviewsComplete?: boolean;
   /** A site's own overall rating, when one is saved. Absent from older servers. */
   siteRatings?: { source: "hardcover" | "goodreads" | "amazon"; rating: number; count: number | null }[];
   /** Null when no Reddit comment and no also-liked book is saved. Absent from older servers. */

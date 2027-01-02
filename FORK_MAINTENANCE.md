@@ -3670,7 +3670,7 @@ The settings page displays the reserve and its background status from the server
 | Goodreads             | The book page the similar-books job also reads: one download gives work ID, genres, text                    | 25 seconds between pages, an hour after a stop, admin restart after two                                                       |
 | NPR                   | The write-ups already saved                                                                                 | No request                                                                                                                    |
 | Reddit                | Saved thread comments, plus opened books and automatic lookups for every library book, priority books first | Up to 6 reads on open or 3 in the background, and 1 AI call                                                                   |
-| Kirkus and Book Marks | A search on the admin's search server, then the one review page whose title is the book's                   | Each off by default; 30 pages and 20 searches a UTC day per site                                                              |
+| Kirkus and Book Marks | A search on the admin's search server, then the one review page whose title is the book's                   | Each off by default; paced per site, no daily cap                                                                             |
 
 - **Text.** `usableReview` turns a review into plain text, drops marked and written spoilers, and keeps 4,000
   characters. Reviews flagged as spoilers are skipped. `withMoreReviews` takes readers in turn (Audible,
@@ -3693,26 +3693,42 @@ The settings page displays the reserve and its background status from the server
   Audible only (`awaitsIdCheck`), and that fetch counts against the same daily caps. It also makes an own book
   with a record due (`idCheckDue`); the AI is called only when the fetch brought reviews (`newReviews`).
   `isOwnBook` refuses a match that may be another volume, a companion or a dramatization: when unsure, no match.
-- **Critic pages.** A site is asked for one page a minute and a found page is never asked for again.
+- **Critic pages.** Each site reads the whole library: opened books first, then the books being read, rated, recently read and
+  recently added, then the rest. Pages are 2 to 5 seconds apart, or the site's Crawl-delay, and searches 10 seconds. There is no
+  daily cap. A found page is never asked for again.
   Each book's likely addresses go first, at most two a site (`critic-addresses.ts`), and need no search; a page there
-  passes the same title and author check, and for a later volume must state that volume (`sameGuessedBook`). A guess that finds nothing is saved, never repeated and never means "not
-  reviewed"; one that fails waits a day and is dropped after the second failure. Guesses count in the 30 pages a day.
-  Then a search: 5 minutes apart over both sites, 20 a day a site; searching never holds up guesses. A result that
+  passes the same title and author check, and for a later volume must state that volume (`sameGuessedBook`). A guess that finds
+  nothing is saved, never repeated and never means "not reviewed". Then a search; searching never holds up guesses. A result that
   matches the book is used however many engines failed. "Not reviewed" lasts 90 days and needs proof that the
-  site was searched: another address on its host, or no failed engine and no results at all. Nothing on the host while
-  most engines failed is an outage: it says nothing about the book or the site, rests critic searches 5 minutes,
-  doubling to an hour, and the next try takes another book. Anything else is unsure and tried again after 7 days. A refusal pauses the site for a day and
-  the third in a row turns its switch off (`offReason`); a robots.txt that cannot be read or a 503 pauses it without counting. A page nobody answers for is asked again after a day, and the site rests an hour, or until the next UTC day the second time. Three days in a row on which the site answered but gave no readable page also turn the switch off (`offReason` `failing`); days without network do not count. A
+  site was searched: another address on its host, or no failed engine and no results at all.
+  Trouble is a cooldown (`cooldownUntil` in `critic-state`), not a lost book: a 429, a 503, an unread robots.txt or three failing new books in a row rest the site
+  2, 5, 10, 30, then 60 minutes, or its Retry-After. A failed book is tried again after 2, 5 and 10 minutes (`critic-attempt`) and later once
+  a day, and does not count against the site again. A 429 or 503 never counts as a try of the book, and an opened book keeps its place in front
+  through an outage. An outage of the search server says nothing about a book or a site; every fourth try goes to a book nobody opened. An
+  address is given up after a second bad read only if the site answered normally in between. At the hourly step a book put off rests
+  the site too, so one page an hour holds with any number of opened books; with only failing books left a new one can wait up to two hours.
+  The library is walked in pages of ids not yet seen, with a look at its front every 5 minutes so new, rated or started books take their
+  place; after a walk ends the next starts an hour later at the earliest and takes all due retries together.
+  A 401, a 403, a challenge or a robots.txt refusal pauses the site for a day and the third in a row turns its switch off (`offReason`).
+  A site that only fails is never turned off: after three bad days (several different books failed, nothing answered) it is asked
+  for one page an hour, every fourth one for a book nobody opened, until it answers normally, and the settings show since when
+  (`failingSince`). A state saved as off for `failing` reads as on. A
   refusal is never worked around. Only the title, authors, ISBNs, verdict, star, date, short quotes and at
   most 35% of a Kirkus review, its closing line included, are kept, never the HTML. Kirkus's terms do not allow robots though its robots.txt allows single
   review pages: the owner chose minimal use and removal if it blocks us.
+- **Late critic reviews.** `criticReviews: 'queued'` in the opinions answer says a site is still to be asked for this book;
+  `recheck=critics` returns only the critics, without a new AI call. `criticReviewsComplete` says whether every site that is on has answered. The same check carries late Hardcover reviews and the saved Goodreads
+  reviews, without asking either site. `goodreadsLater` says that the Goodreads page was not read and nothing is being asked now, so
+  the page says that its reviews are not in yet. The page asks again
+  for up to 30 minutes and adds late reviews below what is shown. Answers are ordered by when they were asked, so neither source
+  undoes the other. A late Hardcover rating waits for the next open. Older apps ignore all of these.
 - **Matching.** The exact title first, then one that differs by a subtitle only when no other volume is among
   the results; a subtitle the library has must appear in the result. A label such as "A Novel" is no
   subtitle. This loses some reviews; a wrong one would stay for good.
 - **Book page.** Kirkus and Book Marks join `critics` after the AI summary is chosen, so they never change it
   or cost a call. Their own verdict is the `tone`. `SavedSentiment.fromSites` marks a card's lean that came
   from them alone. Book Marks quotes from a critic already in the list are left out. An admin's "off" hides
-  a site's saved pages; a block keeps them. Opening a book's details puts that book first in line at each site that is on: the one way a signed-in reader without admin rights causes a request, under the same limits.
+  a site's saved pages; a block keeps them. Opening a book's details puts that book first in line at each site that is on: the one way a signed-in reader without admin rights causes a request, at the same pace.
 - **Settings.** `GET` and `PUT /recommendations/critic-sites/settings`, `Permission.ManageAppSettings`, on
   Settings > Fork settings > Discovery, saved with the page's save bar. They need the search server set in Book
   lists from the web, below.

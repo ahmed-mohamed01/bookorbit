@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => {
   let current: unknown = null
   return {
     fetch: vi.fn<(...args: unknown[]) => Promise<DiscoverOpinionsResponse | null>>(),
+    /** The light check for late reviews, apart from the full asks. An older server answers null. */
+    check: vi.fn<(...args: unknown[]) => Promise<DiscoverOpinionsResponse | null>>(),
     session: {
       __v_isRef: true,
       get value() {
@@ -18,7 +20,9 @@ const mocks = vi.hoisted(() => {
   }
 })
 
-vi.mock('../api/discover', () => ({ fetchDiscoverOpinions: mocks.fetch }))
+vi.mock('../api/discover', () => ({
+  fetchDiscoverOpinions: (...args: [unknown, { recheck?: string }?]) => (args[1]?.recheck ? mocks.check(...args) : mocks.fetch(...args)),
+}))
 vi.mock('./discover-session', () => ({
   useDiscoverSession: () => mocks.session,
   isCurrentSession: (current: unknown) => current === mocks.session.value,
@@ -72,6 +76,7 @@ function open(current: Ref<Session> = session(), read: () => DiscoverItem = () =
 beforeEach(() => {
   vi.useFakeTimers()
   mocks.fetch.mockReset()
+  mocks.check.mockReset().mockResolvedValue(null)
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -489,5 +494,305 @@ describe('useDiscoverOpinions queued re-ask', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.fetch).toHaveBeenCalledTimes(2)
     scope.stop()
+  })
+})
+
+describe('useDiscoverOpinions late answers', () => {
+  type Ask = { kind: 'full' | 'critics' | 'summary'; book: DiscoverItem; answer: (value: DiscoverOpinionsResponse | null) => void; fail: () => void }
+  const critic = (source: 'kirkus' | 'bookmarks') => ({
+    source,
+    title: 'The Glass Orchard',
+    url: `https://${source}.test/glass-orchard`,
+    stars: null,
+    publishedAt: '',
+    tone: 'positive' as const,
+  })
+  const review = (source: 'hardcover' | 'goodreads') => ({ source, id: source, body: 'Lovely book', rating: 4, likes: 0 })
+  const reddit = { summary: null, threads: [], otherComments: [{ id: 'c', text: 'Great', score: 1 }], alsoLiked: [] }
+  const words = (...points: string[]) => ({ points, audibleReviews: 0, criticReviews: 0 })
+  const both: DiscoverOpinionsResponse = { ...queued, summaryState: 'nothing', criticReviews: 'queued' }
+  const withHardcover: DiscoverOpinionsResponse = { ...both, hardcover: undefined, siteReviews: [review('hardcover')] }
+  const checked: DiscoverOpinionsResponse = { ...both, hardcover: undefined, critics: [critic('kirkus')] }
+
+  /** Every ask waits until the test answers it. */
+  function asks() {
+    const sent: Ask[] = []
+    const pending = (...args: unknown[]) =>
+      new Promise<DiscoverOpinionsResponse | null>((resolve, reject) => {
+        const options = args[1] as { recheck?: string } | undefined
+        const kind = !options ? 'summary' : options.recheck ? 'critics' : 'full'
+        sent.push({ kind, book: args[0] as DiscoverItem, answer: resolve, fail: () => reject(new Error('down')) })
+      })
+    mocks.fetch.mockImplementation(pending)
+    mocks.check.mockImplementation(pending)
+    const answer = async (ask: Ask | undefined, value: DiscoverOpinionsResponse | null) => {
+      ask!.answer(value)
+      await flush()
+    }
+    return { sent, answer, last: (kind: Ask['kind']) => sent.filter((ask) => ask.kind === kind).at(-1) }
+  }
+  const shown = (current: Ref<Session>, key = 'w1') => current.value.opinions.get(key) as DiscoverOpinionsResponse
+  const sources = (answer: DiscoverOpinionsResponse) => [...answer.critics, ...(answer.siteReviews ?? [])].map(({ source }) => source)
+
+  it.each(['critics', 'full'] as const)('keeps both the critics and Hardcover when the %s answer comes first', async (first) => {
+    const { answer, last } = asks()
+    const { current, scope } = open()
+    await answer(last('full'), both)
+    await vi.advanceTimersByTimeAsync(5_000)
+    const values = { critics: checked, full: withHardcover }
+    const second = first === 'critics' ? 'full' : 'critics'
+    await answer(last(first), values[first])
+    await answer(last(second), values[second])
+    // The re-ask was sent before the check or after it: either way its own critics must not hide the later ones.
+    expect(shown(current).siteReviews).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    for (const ask of ['critics', 'full'] as const) await answer(last(ask), values[ask])
+    expect(sources(shown(current))).toEqual(['kirkus', 'hardcover'])
+    scope.stop()
+  })
+
+  it('takes the critics of whichever ask was sent later', async () => {
+    const { answer, last } = asks()
+    const { current, scope } = open()
+    await answer(last('full'), both)
+    await vi.advanceTimersByTimeAsync(5_000)
+    await answer(last('critics'), both)
+    const slow = last('full')
+    await vi.advanceTimersByTimeAsync(5_000)
+    await answer(last('critics'), checked)
+    await answer(slow, withHardcover)
+    expect(sources(shown(current))).toEqual(['kirkus', 'hardcover'])
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    const old = last('critics')
+    scope.stop()
+    const again = open(current)
+    await answer(last('full'), { ...withHardcover, critics: [critic('kirkus'), critic('bookmarks')] })
+    await answer(old, checked)
+    expect(sources(shown(current))).toEqual(['kirkus', 'bookmarks', 'hardcover'])
+    again.scope.stop()
+  })
+
+  it('does not let a critic check undo critics a later re-ask brought', async () => {
+    const { answer, last, sent } = asks()
+    const { current, scope } = open()
+    await vi.advanceTimersByTimeAsync(4_000)
+    await answer(last('full'), both)
+    await vi.advanceTimersByTimeAsync(1_000)
+    const check = last('critics')
+    expect(sent.map(({ kind }) => kind)).toEqual(['full', 'critics'])
+    await vi.advanceTimersByTimeAsync(4_000)
+    await answer(last('full'), { ...withHardcover, critics: [critic('kirkus')] })
+    await answer(check, { ...both, hardcover: undefined })
+    expect(sources(shown(current))).toEqual(['kirkus', 'hardcover'])
+    scope.stop()
+  })
+
+  it('asks for Hardcover again when a re-ask fails after a critic check was taken', async () => {
+    const { answer, last, sent } = asks()
+    const { current, scope } = open()
+    await answer(last('full'), both)
+    await vi.advanceTimersByTimeAsync(5_000)
+    const reask = last('full')
+    await answer(last('critics'), checked)
+    reask!.fail()
+    await flush()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(sent.filter(({ kind }) => kind === 'full')).toHaveLength(3)
+    await answer(last('full'), { ...withHardcover, critics: [critic('kirkus')] })
+    expect(sources(shown(current))).toEqual(['kirkus', 'hardcover'])
+    scope.stop()
+  })
+
+  it('takes the whole new answer on a reopen', async () => {
+    const { answer, last } = asks()
+    const current = session()
+    current.value.opinions.set('w1', { ...both, hardcover: undefined, siteReviews: [], reddit: null })
+    const { scope } = open(current)
+    await answer(last('full'), {
+      ...ready,
+      critics: [critic('kirkus')],
+      criticReviewsComplete: true,
+      siteReviews: [review('hardcover'), review('goodreads')],
+      reddit,
+    })
+    expect(sources(shown(current))).toEqual(['kirkus', 'hardcover', 'goodreads'])
+    expect(shown(current)).toMatchObject({ reddit, criticReviewsComplete: true })
+    expect(shown(current).criticReviews).toBeUndefined()
+    scope.stop()
+  })
+
+  it.each(['limit', 'failed', 'ai_off'] as const)('keeps a shown %s summary on a reopen', async (summaryState) => {
+    const { answer, last } = asks()
+    const current = session()
+    current.value.opinions.set('w1', { ...both, hardcover: undefined, summary: words('Old words.'), summaryState })
+    const { scope } = open(current)
+    await answer(last('full'), { ...withHardcover, summary: null, summaryState: 'deferred' })
+    expect(shown(current)).toMatchObject({ summaryState, summary: words('Old words.'), siteReviews: [review('hardcover')] })
+    scope.stop()
+  })
+
+  it('takes a reopen’s answer over that of a re-ask left from before, whichever comes last', async () => {
+    for (const oldLast of [false, true]) {
+      const { answer, last } = asks()
+      const first = open()
+      await answer(last('full'), both)
+      await vi.advanceTimersByTimeAsync(5_000)
+      const old = last('full')
+      first.scope.stop()
+      const again = open(first.current)
+      const fresh = { ...withHardcover, siteReviews: [review('hardcover'), review('goodreads')] }
+      const replies = [() => answer(old, withHardcover), () => answer(last('full'), fresh)]
+      for (const reply of oldLast ? replies.reverse() : replies) await reply()
+      expect(shown(first.current).siteReviews).toHaveLength(2)
+      again.scope.stop()
+    }
+  })
+
+  it('asks for Hardcover again when the book was closed and opened again before its first answer', async () => {
+    const { answer, last, sent } = asks()
+    const first = open()
+    first.scope.stop()
+    const again = open(first.current)
+    expect(sent).toHaveLength(1)
+    await answer(last('full'), queued)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(sent.map(({ kind }) => kind)).toEqual(['full', 'full'])
+    await answer(last('full'), { ...withHardcover, criticReviews: undefined })
+    expect(sources(shown(first.current))).toEqual(['hardcover'])
+    again.scope.stop()
+  })
+
+  it('keeps looking for the critics while the newest of two reopens is under way, with another book between them', async () => {
+    const { answer, sent } = asks()
+    const current = session()
+    current.value.opinions.set('w1', { ...both, hardcover: undefined })
+    current.value.opinions.set('w2', ready)
+    const read = ref(book)
+    mocks.session = shallowRef(current.value) as unknown as typeof mocks.session
+    const { scope, opinions } = open(current, () => read.value)
+    read.value = other
+    await flush()
+    read.value = book
+    await flush()
+    expect(sent.map(({ book: { workKey } }) => workKey)).toEqual(['w1', 'w1'])
+    const done = { ...ready, critics: [critic('kirkus')], criticReviewsComplete: true }
+    sent[0]!.fail()
+    await flush()
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(sent).toHaveLength(2)
+    await answer(sent[1], done)
+    expect(opinions.criticsPending.value).toBe(false)
+    expect(sources(shown(current))).toEqual(['kirkus'])
+    scope.stop()
+  })
+
+  it('stores a late answer under its own book when another was opened meanwhile', async () => {
+    const { answer, last } = asks()
+    const read = ref(book)
+    const current = session()
+    current.value.opinions.set('w2', ready)
+    mocks.session = shallowRef(current.value) as unknown as typeof mocks.session
+    const { scope } = open(current, () => read.value)
+    await answer(last('full'), both)
+    await vi.advanceTimersByTimeAsync(5_000)
+    const reask = last('full')
+    read.value = other
+    await flush()
+    await answer(reask, withHardcover)
+    expect(sources(shown(current))).toEqual(['hardcover'])
+    expect(shown(current, 'w2')).toEqual(ready)
+    scope.stop()
+  })
+
+  it('keeps what a reopen brought when the summary asked for meanwhile fails', async () => {
+    const { answer, last } = asks()
+    const current = session()
+    current.value.opinions.set('w1', { ...both, hardcover: undefined, summaryState: 'deferred' })
+    const { scope, opinions } = open(current)
+    opinions.loadSummary()
+    await answer(last('full'), { ...withHardcover, summaryState: 'deferred' })
+    last('summary')!.fail()
+    await flush()
+    expect(sources(shown(current))).toEqual(['hardcover'])
+    scope.stop()
+  })
+
+  describe('Hardcover in the checks', () => {
+    const waiting: DiscoverOpinionsResponse = { ...queued, summaryState: 'nothing', siteReviews: [review('goodreads')] }
+    const kinds = (sent: Ask[]) => sent.map(({ kind }) => kind)
+    /** Answers the first ask and both early re-asks with "queued". */
+    async function pastEarlyAsks(value = waiting) {
+      const helpers = asks()
+      const opened = open()
+      for (const wait of [5_000, 15_000, 0]) {
+        await helpers.answer(helpers.last('full'), value)
+        await vi.advanceTimersByTimeAsync(wait)
+      }
+      expect(kinds(helpers.sent)).toEqual(['full', 'full', 'full'])
+      return { ...helpers, ...opened }
+    }
+
+    it('go on each minute until its reviews arrive, and keep the other reviews', async () => {
+      const { sent, answer, last, current, scope } = await pastEarlyAsks()
+      await vi.advanceTimersByTimeAsync(10_000)
+      for (let minute = 1; minute <= 3; minute++) {
+        expect(kinds(sent).filter((kind) => kind === 'critics')).toHaveLength(minute)
+        await answer(last('critics'), { ...waiting, siteReviews: [] })
+        await vi.advanceTimersByTimeAsync(60_000)
+      }
+      await answer(last('critics'), { ...ready, summaryState: 'nothing', siteReviews: [review('hardcover')] })
+      expect(sources(shown(current))).toEqual(['hardcover', 'goodreads'])
+      expect(shown(current).hardcover).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(sent).toHaveLength(7)
+      scope.stop()
+    })
+
+    it('end when Hardcover has no reviews, and after half an hour', async () => {
+      const first = await pastEarlyAsks()
+      await vi.advanceTimersByTimeAsync(10_000)
+      await first.answer(first.last('critics'), { ...ready, siteReviews: [] })
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(first.sent).toHaveLength(4)
+      expect(sources(shown(first.current))).toEqual(['goodreads'])
+      first.scope.stop()
+
+      const { sent, answer, last, scope } = await pastEarlyAsks()
+      await vi.advanceTimersByTimeAsync(10_000)
+      for (let minute = 0; minute < 40; minute++) {
+        if (last('critics')) await answer(last('critics'), { ...waiting, siteReviews: [] })
+        await vi.advanceTimersByTimeAsync(60_000)
+      }
+      expect(kinds(sent).filter((kind) => kind === 'critics')).toHaveLength(30)
+      scope.stop()
+    })
+
+    it('stop at once with an older server, whose checks say nothing of Hardcover', async () => {
+      const { sent, answer, last, current, scope } = await pastEarlyAsks()
+      await vi.advanceTimersByTimeAsync(10_000)
+      await answer(last('critics'), ready)
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(sent).toHaveLength(4)
+      expect(sources(shown(current))).toEqual(['goodreads'])
+      scope.stop()
+    })
+
+    it('serve both with one request, and do not show the critics as looked for when only Hardcover is', async () => {
+      const { sent, answer, last, current, scope, opinions } = await pastEarlyAsks()
+      expect(opinions.criticsPending.value).toBe(false)
+      scope.stop()
+      current.value.opinions.set('w1', { ...both, hardcover: 'queued' })
+      const again = open(current)
+      await answer(last('full'), { ...both, siteReviews: [] })
+      await vi.advanceTimersByTimeAsync(5_000)
+      const count = sent.length
+      await answer(last('critics'), { ...both, hardcover: undefined, critics: [critic('kirkus')], siteReviews: [review('hardcover')] })
+      expect(sources(shown(current))).toEqual(['kirkus', 'hardcover'])
+      await answer(last('full'), { ...both, siteReviews: [review('goodreads')] })
+      expect(sources(shown(current))).toEqual(['kirkus', 'hardcover', 'goodreads'])
+      expect(sent).toHaveLength(count)
+      again.scope.stop()
+    })
   })
 })

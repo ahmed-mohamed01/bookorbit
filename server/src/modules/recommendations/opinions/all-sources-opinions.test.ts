@@ -54,7 +54,7 @@ function setup({ audible = audibleAnswer as AudibleOpinions | null, saved = noth
   const set = vi.spyOn(cache, 'set');
   const redditOpen = vi.fn();
   const goodreadsOpen = vi.fn();
-  const openStatus = vi.fn<() => Promise<'queued' | 'unavailable' | undefined>>().mockResolvedValue(undefined);
+  const openStatus = vi.fn<() => Promise<'queued' | 'unavailable' | 'later' | undefined>>().mockResolvedValue(undefined);
   const service = new DiscoverOpinionsService(
     { get: audibleGet } as never,
     guardian as never,
@@ -132,6 +132,38 @@ describe('the reviews of every source', () => {
     expect(await service.get(book, 1, true, reader)).not.toHaveProperty('goodreads');
     forBook.mockResolvedValue({ ...nothing, goodreads: [review('g1')] });
     expect(await service.get(book, 1, true, reader)).not.toHaveProperty('goodreads');
+  });
+
+  it('carries saved Goodreads reviews and their state in a recheck, and asks for nothing', async () => {
+    const { service, forBook, goodreadsOpen, openStatus, redditOpen, complete } = setup({ saved: { ...nothing, ownGoodreadsIds: ['55'] } });
+    openStatus.mockResolvedValueOnce('queued').mockResolvedValueOnce('later').mockResolvedValue(undefined);
+    expect(await service.recheckCritics(book, reader)).toMatchObject({ siteReviews: [], goodreads: 'queued' });
+    expect(openStatus).toHaveBeenCalledExactlyOnceWith(book, ['55']);
+    const later = await service.recheckCritics(book, reader);
+    expect(later).toMatchObject({ goodreadsLater: true });
+    expect(later).not.toHaveProperty('goodreads');
+    expect(await service.recheckCritics(book, reader)).not.toHaveProperty('goodreadsLater');
+    forBook.mockResolvedValue({ ...nothing, goodreads: [review('g1')] });
+    expect((await service.recheckCritics(book, reader)).siteReviews).toMatchObject([{ source: 'goodreads', id: 'g1' }]);
+    expect(forBook).toHaveBeenLastCalledWith(book, reader, expect.any(String));
+    for (const call of [goodreadsOpen, redditOpen, complete]) expect(call).not.toHaveBeenCalled();
+  });
+
+  it('never takes a failed read of the Goodreads state for no reviews', async () => {
+    const { service, openStatus } = setup();
+    openStatus.mockRejectedValue(new Error('down'));
+    expect(await service.get(book, 1, true, reader)).toMatchObject({ goodreadsLater: true });
+    const checked = await service.recheckCritics(book, reader);
+    expect(checked).toMatchObject({ goodreads: 'queued' });
+    expect(checked).not.toHaveProperty('goodreadsLater');
+  });
+
+  it('says on an open that Goodreads is not in yet', async () => {
+    const { service, openStatus } = setup();
+    openStatus.mockResolvedValue('later');
+    const answer = await service.get(book, 1, true, reader);
+    expect(answer).toMatchObject({ goodreadsLater: true });
+    expect(answer).not.toHaveProperty('goodreads');
   });
 
   it('starts the Reddit lookup on a reader’s open and keeps the warm path quiet', async () => {

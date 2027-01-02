@@ -224,7 +224,7 @@ describe('both sites through the page service', () => {
     });
   });
 
-  it('takes pages too complex to read as unreadable: three end the day, and each is due again after a day', async () => {
+  it('cools down after three overly complex pages, and retries failed books after a day', async () => {
     const address = (n: number) => `https://bookmarks.reviews/reviews/story-${n}/`;
     const books = [1, 2, 3, 4].map((n) => ({
       title: `Story ${n}`,
@@ -252,12 +252,15 @@ describe('both sites through the page service', () => {
     await vi.advanceTimersByTimeAsync(HOUR);
     const read = () => pages.page.mock.calls.map(([url]) => url);
     expect(read()).toEqual([1, 2, 3].map(address));
-    expect(Logger.prototype.warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('errorClass=UnreadablePages'));
+    expect(Logger.prototype.warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('[discover.critic_cooldown]'));
     expect(await service.switches()).toMatchObject({ bookmarks: true });
 
+    service.resume(onSaved);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read().slice(3)).toEqual([4].map(address));
     await vi.advanceTimersByTimeAsync(25 * HOUR);
     service.resume(onSaved);
     await vi.advanceTimersByTimeAsync(HOUR);
-    expect(read().slice(3)).toEqual([4, 1, 2].map(address));
+    expect(read().slice(4)).toEqual([1].map(address));
   });
 });

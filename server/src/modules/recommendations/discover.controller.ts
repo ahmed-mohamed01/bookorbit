@@ -80,7 +80,8 @@ export class RecommendationsController {
   ) {}
 
   @Get('opinions')
-  opinions(@Query() { summary, ...book }: DiscoverOpinionsQueryDto, @CurrentUser() user: RequestUser): Promise<DiscoverOpinionsResponse> {
+  opinions(@Query() { summary, recheck, ...book }: DiscoverOpinionsQueryDto, @CurrentUser() user: RequestUser): Promise<DiscoverOpinionsResponse> {
+    if (recheck === 'critics') return this.opinionsService.recheckCritics(book, user);
     return this.opinionsService.get(book, user.id, summary === 'skip', user);
   }
 

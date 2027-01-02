@@ -34,7 +34,7 @@ describe('RecommendationsController', () => {
       return normalized;
     }),
   };
-  const opinions = { get: vi.fn() };
+  const opinions = { get: vi.fn(), recheckCritics: vi.fn() };
   const libraryAwards = { get: vi.fn() };
   const latest = { latest: vi.fn(), card: vi.fn(), markOpened: vi.fn() };
   const webLists = {
@@ -52,6 +52,7 @@ describe('RecommendationsController', () => {
   };
   const criticPages = {
     switches: vi.fn(() => Promise.resolve({ kirkus: true, bookmarks: false, offReason: {} })),
+    failingSince: vi.fn(() => Promise.resolve({})),
     setSwitch: vi.fn(() => Promise.resolve()),
   };
   const mine = '0b7f3c52-6c1e-4d0f-9b63-0a4d5a9f1c11';
@@ -439,10 +440,28 @@ describe('RecommendationsController', () => {
     '?title=Title&author=Author&audibleId=invalid',
     '?title=Title&author=Author&audibleId=B08G9PRS1K&audibleId=B08G9PRS1K',
     '?title=Title&author=Author&summary=later',
+    '?title=Title&author=Author&recheck=all',
   ])('rejects an invalid opinions query %s', async (query) => {
     opinions.get.mockClear();
     const response = await app.inject({ method: 'GET', url: `/recommendations/opinions${query}` });
     expect(response.statusCode).toBe(400);
+    expect(opinions.get).not.toHaveBeenCalled();
+  });
+
+  it('routes a critic recheck without opening any source', async () => {
+    const result = { audible: null, critics: [], summary: null, summaryState: 'nothing' };
+    opinions.recheckCritics.mockResolvedValue(result);
+    opinions.get.mockClear();
+    const response = await app.inject({
+      method: 'GET',
+      url: '/recommendations/opinions?title=Fixture%20Spindles&author=A.%20Fixture&recheck=critics',
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(result);
+    expect(opinions.recheckCritics).toHaveBeenCalledWith(
+      { title: 'Fixture Spindles', author: 'A. Fixture' },
+      expect.objectContaining({ id: expect.any(Number) }),
+    );
     expect(opinions.get).not.toHaveBeenCalled();
   });
 
@@ -596,7 +615,7 @@ describe('RecommendationsController', () => {
   it('gives the critic sites, saves one switch and validates it', async () => {
     webLists.settings.mockResolvedValue({ searchUrl: null });
     const url = '/recommendations/critic-sites/settings';
-    const state = { kirkus: true, bookmarks: false, offReason: {}, searchReady: false };
+    const state = { kirkus: true, bookmarks: false, offReason: {}, failingSince: {}, searchReady: false };
     expect((await app.inject({ method: 'GET', url })).json()).toEqual(state);
     const saved = await app.inject({ method: 'PUT', url, payload: { site: 'kirkus', enabled: true } });
     expect(saved.statusCode).toBe(200);

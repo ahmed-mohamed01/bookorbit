@@ -1,5 +1,6 @@
-import type { DiscoverCriticOffReason } from '@bookorbit/types';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { isDeepStrictEqual } from 'node:util';
+
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { DAY_MS } from '../discover.constants';
@@ -7,89 +8,95 @@ import { DiscoverStoreRepository } from '../discover-store.repository';
 import { utcDay } from '../feel/feel-ai.service';
 import type { QueuedFeelBook } from '../feel/feel.service';
 import { WaitingBooks } from '../feel/waiting-books';
-import { SYSTEM_CLOCK } from '../lists/request-spacer';
 import type { GuardianOpinion, OpinionBook } from '../opinions/opinion-sources';
 import { workKey, type WorkRef } from '../pipeline/work-identity';
+import { ReviewWantedRepository } from '../reviews/review-wanted.repository';
 import { normalizeWebSettings, WEB_SETTINGS_KEY } from '../web/web-lists.settings';
 import { WebPageFetcher, type PageOutcome } from '../web/web-page.fetcher';
 import { searchFailing, SearxngSearchClient, WebSearchError, type WebSearchAnswer } from '../web/web-search.client';
-import { guessedReviewUrl, isOnSite, reviewResultFor, sameCriticBook, sameGuessedBook, siteReviewUrl } from './critic-match';
+import { guessedReviewUrl, isOnSite, reviewResultFor, sameCriticBook, sameGuessedBook, siteReviewUrl, type ReviewResult } from './critic-match';
 import { CRITIC_SITES, criticOpinion, type CriticPage, type CriticSite, type CriticSiteConfig, type CriticSwitches } from './critic-site';
-import { nextStep, type ReadyBook, type Step } from './critic-step';
+import { cooldown, countFailure, failedToday, isFailing, isHourly, normalPage, recordDay, type SiteState } from './critic-site-state';
+import { nextStep, type ReadyBook } from './critic-step';
 
-/** Each of these is per site. */
-export const CRITIC_PAGES_PER_DAY = 30;
-export const CRITIC_SEARCHES_PER_DAY = 20;
-export const CRITIC_SPACING_MS = 60_000;
-/** Both sites share the search server, whose engines suspend it after a few quick searches. */
-export const CRITIC_SEARCH_SPACING_MS = 5 * 60_000;
+export type CriticOpenStatus = 'queued' | 'complete' | 'stopped';
+
+export const CRITIC_SEARCH_SPACING_MS = 10_000;
 export const CRITIC_NOT_REVIEWED_MS = 90 * DAY_MS;
 export const CRITIC_PAUSE_MS = DAY_MS;
 export const CRITIC_PAUSES_BEFORE_OFF = 3;
-/** Days in a row on which the site answered, but never with a page to read. */
-export const CRITIC_BAD_DAYS_BEFORE_OFF = 3;
-/** Books one call may add to a site's waiting list, counting only those that need a page. */
-export const CRITIC_BOOKS_PER_WARM = 200;
 
 const SETTINGS = 'critic-settings';
 const SETTINGS_KEY = 'switches';
 const STATE = 'critic-state';
-const DAYS = 'critic-days';
 const PAGES = 'critic-page';
 const GUESSES = 'critic-guess';
+const ATTEMPTS = 'critic-attempt';
+const OWN = 'critic-own';
 const FAILED_RETRY_MS = DAY_MS;
 const UNSURE_RETRY_MS = 7 * DAY_MS;
-const HOUR_MS = 60 * 60 * 1000;
-/** Doubles with each outage in a row, up to an hour. SearXNG leaves a rate-limited engine out for about 3 minutes. */
-const SEARCH_REST_MS = 5 * 60 * 1000;
-/** How long the site that searched last leaves the next search to the other one. */
-const SEARCH_TURN_MS = 2 * 60 * 1000;
-/** This many in a row say the site or its layout changed, not that a page is odd. */
-const FAILURES_IN_A_ROW = 3;
-/** After this many failing fills in a UTC day the site waits for the next. */
-const FAILING_FILLS_PER_DAY = 2;
+const HOUR_MS = 60 * 60_000;
+/** The wait of a book whose trouble may be the site's or the search server's, and not its own. */
+const PUT_OFF_MS = HOUR_MS;
+const STORE_REST_MS = 5 * 60_000;
+/** In an outage every fourth try goes to a book nobody opened, so one that always fails cannot hold up the rest. */
+const OPENED_TRIES = 4;
+/** As much as the AI record reads of it. */
+const OWN_DESCRIPTION_CHARACTERS = 3_000;
+/** A walk of a large library is hundreds of ranked queries. */
+const IDLE_WALK_MS = 6 * HOUR_MS;
+const BATCH_SIZE = 200;
+/** How often a running walk looks for books that were added, rated, started or finished meanwhile. */
+const LIBRARY_LOOK_MS = 5 * 60_000;
+const BOOK_RETRY_MS = [2, 5, 10].map((minutes) => minutes * 60_000);
+const SEARCH_REST_MS = 5 * 60_000;
+const SEARCH_TURN_MS = 1_000;
+const OPEN_WINDOW_MS = 30 * 60_000;
+const FAILURE_LIMIT = 3;
 const GONE = /^status (?:404|410)$/;
 
 type OnSaved = (book: QueuedFeelBook) => Promise<void>;
+type SavedPage = { savedAt: number } & (
+  { status: 'found'; url: string; page: CriticPage } | { status: 'not reviewed' | 'unsure' } | { status: 'failed'; waitMs?: number }
+);
+/** Missed, or when it gave a page that could not be read. */
+type SavedGuesses = Record<string, 'missed' | number>;
 
-/** 'unsure': the search gave only other sites' pages, so nothing shows that an engine looked at this one. */
-type SavedPage = { savedAt: number } & ({ status: 'found'; url: string; page: CriticPage } | { status: 'not reviewed' | 'unsure' | 'failed' });
-
-/** What came of a book's likely addresses. One that failed is tried once more; one that is 'missed' never again. */
-type SavedGuesses = Record<string, 'missed' | 'failed'>;
-
-interface SiteState {
-  pausedUntil: number;
-  /** Pauses since a page was last read. */
-  pauses: number;
-  /** Days since a page was last read on which a fill read none because of what the site answered. */
-  badDays?: number;
-  /** The UTC day counted last. */
-  lastBadDay?: string;
+interface Attempt {
+  trouble?: number;
+  /** When its page last could not be read. */
+  troubleAt?: number;
+  retryAt?: number;
+  /** Likely addresses that could not be read: not missed, but the next address and the search go first. */
+  skip?: string[];
+  /** When the site asked for time, or the search failed, on its turn. */
+  outageAt?: number;
+  /** How often that happened again though others were answered in between. */
+  outages?: number;
+  refused?: boolean;
+  result?: ReviewResult;
 }
 
-interface SiteDay {
-  pages: number;
-  searches: number;
-  failingFills?: number;
+interface Candidate extends ReadyBook {
+  opened: boolean;
+  guesses: SavedGuesses;
+  attempt: Attempt;
+  /** It failed on an earlier day while others were answered. */
+  failedBefore: boolean;
+  putOff: boolean;
+}
+
+interface Batch {
+  ready: Candidate[];
+  due: number;
 }
 
 interface Stop {
-  reason: 'empty' | 'off' | 'cap' | 'paused' | 'refused' | 'search' | 'unreadable' | 'failing';
-  /** When the site has something to do again. */
+  reason: 'empty' | 'off' | 'paused' | 'refused' | 'cooldown' | 'turn';
   until: number;
 }
 
-interface Turn {
-  step: Exclude<Step, { kind: 'closed' }>;
-  searchUrl: string;
-  state: SiteState;
-  /** What was read of the day and what is charged to it go by one time, or midnight could fall between them. */
-  now: number;
-}
-
 interface Fill {
-  /** Books searched for. */
   asked: number;
   guessed: number;
   guessHits: number;
@@ -98,60 +105,71 @@ interface Fill {
   unsure: number;
   failed: number;
   notQueued: number;
-  /** In a row, in this fill only. */
-  unreadable: number;
-  failures: number;
-  /** Those of the failures in a row that were not the site's answer. */
-  unanswered: number;
-  readPage: boolean;
 }
 
-/** One site's fill and what it remembers between fills. All of it starts empty, so a restart goes on from the saved list. */
 class SiteRun {
   readonly waiting: WaitingBooks;
-  /** Books are added one call after another, as each looks at the list before it adds. */
+  readonly opened: WaitingBooks;
   adding: Promise<void> = Promise.resolve();
+  opening = 0;
   filling = false;
-  /** Set when books join the list, so a running fill reads it again before it ends. */
   added = false;
-  /** No fill before this, whoever asks. */
   restUntil = 0;
-  /** When the list has something to do. */
   waitUntil = 0;
-  /** When the next page may be asked for. */
   pageAt = 0;
-  /** Has a book to search for, so the other site leaves it the next search. */
   wantsSearch = false;
-  /** Books that met a refusal or an outage, the oldest first. The others go before them, so one book cannot hold up the list. */
-  readonly aside = new Set<string>();
-  private wake: (() => void) | undefined;
+  wantsOpened = false;
+  openedBatch?: Batch;
+  offeredBatch?: Batch;
+  offers?: Map<string, QueuedFeelBook>;
+  offerRevision = 0;
+  offerOffset = 0;
+  offerDue = Infinity;
+  libraryBatch?: Batch;
+  /** What this walk is done with. Only ids: a book that moves in the order is neither skipped nor met twice. */
+  readonly librarySeen = new Set<number>();
+  /** Books passed over while searches rest. */
+  readonly librarySearches = new Set<number>();
+  libraryLookAt = 0;
+  libraryDue = Infinity;
+  libraryAt = 0;
+  /** When the next whole walk starts; until then only books not seen yet are looked for. */
+  libraryWalkAt = Infinity;
+  libraryFound = false;
+  /** How often in a row the site was rested. */
+  siteOutages = 0;
+  private wake?: () => void;
 
   constructor(
     readonly config: CriticSiteConfig,
     cache: DiscoverStoreRepository,
   ) {
     this.waiting = new WaitingBooks(cache, `critic-waiting-${config.site}`, workKey);
+    this.opened = new WaitingBooks(cache, `critic-opened-${config.site}`, workKey);
   }
 
   get site(): CriticSite {
     return this.config.site;
   }
 
-  setAside(key: string): void {
-    this.aside.delete(key);
-    this.aside.add(key);
-  }
-
-  joined(): void {
+  joined(opened: boolean): void {
+    if (opened) {
+      this.openedBatch = undefined;
+    } else {
+      this.offerRevision++;
+      this.offers = this.offeredBatch = undefined;
+      this.offerOffset = 0;
+      this.offerDue = Infinity;
+    }
     this.added = true;
+    this.waitUntil = 0;
     this.wake?.();
   }
 
-  /** Ends early when books join the list. */
   async sleepUntil(time: number): Promise<void> {
     if (this.added) return;
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, time - Date.now());
+      const timer = setTimeout(resolve, Math.max(1, time - Date.now()));
       timer.unref();
       this.wake = () => {
         clearTimeout(timer);
@@ -162,34 +180,48 @@ class SiteRun {
   }
 }
 
-/** Critics' review pages, found at a likely address or through the admin's search server and read once per book, in the background. */
 @Injectable()
 export class CriticPagesService {
   private readonly logger = new Logger(CriticPagesService.name);
   private readonly runs: SiteRun[];
   private nextSearchAt = 0;
-  private lastSearched: SiteRun | undefined;
+  private searching = false;
+  private lastSearched?: SiteRun;
   private searchRestUntil = 0;
-  /** In a row, over both sites. */
   private searchOutages = 0;
+  private searchedAt = 0;
+  private ownWrites: Promise<void> = Promise.resolve();
   private lastSettingsChange: Promise<void> = Promise.resolve();
-  private onSaved: OnSaved | undefined;
+  private onSaved?: OnSaved;
 
   constructor(
     private readonly search: SearxngSearchClient,
     private readonly pages: WebPageFetcher,
     private readonly cache: DiscoverStoreRepository,
     @Inject(CRITIC_SITES) sites: CriticSiteConfig[],
+    @Optional() @Inject(ReviewWantedRepository) private readonly library?: Pick<ReviewWantedRepository, 'criticPage'>,
   ) {
     this.runs = sites.map((config) => new SiteRun(config, cache));
   }
 
   async switches(): Promise<CriticSwitches> {
     const saved = await this.cache.get<Partial<CriticSwitches>>('feel', SETTINGS, SETTINGS_KEY);
-    return { kirkus: saved?.kirkus === true, bookmarks: saved?.bookmarks === true, offReason: saved?.offReason ?? {} };
+    const offReason: Partial<Record<CriticSite, string>> = { ...saved?.offReason };
+    const on = (site: CriticSite) => saved?.[site] === true || offReason[site] === 'failing';
+    const switches = { kirkus: on('kirkus'), bookmarks: on('bookmarks') };
+    // Earlier versions turned off a site that only failed: that one is on again.
+    for (const site of ['kirkus', 'bookmarks'] as const) if (switches[site]) delete offReason[site];
+    return { ...switches, offReason: offReason as CriticSwitches['offReason'] };
   }
 
-  /** An admin's choice. Turning a site on forgets its refusals; saving "on" again does not. */
+  /** Since when a site has given nothing readable, once that has lasted for days. */
+  async failingSince(): Promise<Partial<Record<CriticSite, string>>> {
+    const states = await Promise.all(this.runs.map(async ({ site }) => [site, await this.savedState(site)] as const));
+    return Object.fromEntries(
+      states.flatMap(([site, state]) => (isFailing(state) ? [[site, new Date(state.failingSince ?? state.lastBadDay!).toISOString()]] : [])),
+    );
+  }
+
   async setSwitch(site: CriticSite, on: boolean): Promise<void> {
     let turnedOn = false;
     await this.changeSettings(async (switches) => {
@@ -199,14 +231,57 @@ export class CriticPagesService {
       delete offReason[site];
       return { ...switches, [site]: on, offReason };
     });
-    // Only now: a check made before the switch was saved still found the site off.
-    if (turnedOn) for (const run of this.runs) if (run.site === site) run.restUntil = 0;
+    for (const run of this.runs) {
+      if (run.site !== site) continue;
+      if (turnedOn) run.restUntil = 0;
+      run.joined(true);
+    }
   }
 
-  /** The book's saved critic pages. Saved data only; never throws. */
   async forBook({ title, author }: OpinionBook): Promise<GuardianOpinion[]> {
     const key = workKey({ title, authors: [author] });
     return (await this.savedOpinions([key])).get(key) ?? [];
+  }
+
+  async openStatus(book: OpinionBook, opening = true): Promise<CriticOpenStatus | undefined> {
+    if (!book.title.trim() || !book.author.trim()) return;
+    try {
+      const now = Date.now();
+      const key = workKey({ title: book.title, authors: [book.author] });
+      const [switches, searchUrl] = await Promise.all([this.switches(), this.searchUrl()]);
+      const enabled = this.runs.filter(({ site }) => switches[site]);
+      if (!enabled.length) return;
+      const statuses = await Promise.all(
+        enabled.map(async (run) => {
+          const { site, config } = run;
+          const saved = await this.cache.get<SavedPage>('feel', PAGES, `${site}:${key}`);
+          if (answered(saved, now)) return 'complete';
+          if (!searchUrl) return;
+          const [state, guesses, attempt] = await Promise.all([
+            this.savedState(site),
+            this.cache.get<SavedGuesses>('feel', GUESSES, `${site}:${key}`),
+            this.cache.get<Attempt>('feel', ATTEMPTS, `${site}:${key}`),
+          ]);
+          const guess = !!nextGuess(config, { title: book.title, authors: [book.author] }, guesses ?? {}, attempt?.skip);
+          if (state.pausedUntil > now || retryAt(saved, guess) > now) return;
+          if (!opening && attempt?.refused && ((this.library && run.libraryAt <= now) || run.offeredBatch?.ready.length)) return;
+          const eligible = Math.max(
+            run.restUntil,
+            state.cooldownUntil ?? 0,
+            state.pageAt ?? 0,
+            run.pageAt,
+            attempt?.retryAt ?? 0,
+            !guess && !attempt?.result ? this.searchAt(run) : 0,
+          );
+          if (eligible <= now + OPEN_WINDOW_MS) return 'queued';
+        }),
+      );
+      if (statuses.includes('queued')) return 'queued';
+      if (statuses.every((status) => status === 'complete') && !Object.keys(switches.offReason).length) return 'complete';
+      return 'stopped';
+    } catch {
+      return undefined;
+    }
   }
 
   /** The sites whose saved page has text for a book's record, by work key. Never throws. */
@@ -220,25 +295,53 @@ export class CriticPagesService {
     return found;
   }
 
-  /**
-   * Adds the books without an answer to each site's waiting list, in the order given, and starts a background fill per
-   * site; a running fill takes them too. `onSaved` runs for own books whose page has text. Never throws.
-   */
   warm(books: QueuedFeelBook[], onSaved: OnSaved): void {
     this.onSaved = onSaved;
-    if (books.length) for (const run of this.runs) this.add(run, books);
+    if (!books.length) return;
+    const own = new Map(books.filter((book) => book.own).map((book) => [workKey(book), book]));
+    const saved = (this.ownWrites = this.ownWrites.then(() => this.rememberOwn(own)));
+    for (const run of this.runs) this.add(run, this.library ? books.filter((book) => !book.own) : books, false, saved);
   }
 
-  /** Puts a book a reader opened first in line at each site that is on. Never throws. */
-  open(book: OpinionBook): void {
-    const { title, author, audibleId = null } = book;
-    for (const run of this.runs) this.add(run, [{ title, authors: [author], description: null, genres: [], audibleId }], true);
+  open({ title, author, audibleId }: OpinionBook): void {
+    const book = { title, authors: [author], description: null, genres: [], audibleId: audibleId ?? null };
+    for (const run of this.runs) this.add(run, [book], true);
   }
 
-  /** Goes on with each site's waiting list when a fill is due. Cheap when none is; never throws. */
   resume(onSaved: OnSaved): void {
     this.onSaved = onSaved;
     for (const run of this.runs) this.start(run);
+  }
+
+  /** Kept until every site that is on has answered: a page found later has the book's record written again. */
+  private async rememberOwn(own: Map<string, QueuedFeelBook>): Promise<void> {
+    if (!own.size) return;
+    const startedAt = Date.now();
+    try {
+      const entries = [...own];
+      const now = Date.now();
+      const switches = await this.switches();
+      const sites = this.runs.filter(({ site }) => switches[site]);
+      for (let offset = 0; offset < entries.length; offset += BATCH_SIZE) {
+        const batch = entries.slice(offset, offset + BATCH_SIZE);
+        const keys = batch.map(([key]) => key);
+        const [saved, ...pages] = await Promise.all([
+          this.cache.getMany<QueuedFeelBook | null>('feel', OWN, keys),
+          ...sites.map(({ site }) => this.savedByKey<SavedPage>(PAGES, site, keys)),
+        ]);
+        const changed = batch.flatMap(([key, book]): [string, QueuedFeelBook | null][] => {
+          const next = pages.every((page) => answered(page.get(key), now))
+            ? null
+            : { ...book, description: book.description?.slice(0, OWN_DESCRIPTION_CHARACTERS) ?? null };
+          return isDeepStrictEqual(saved.get(key) ?? null, next) ? [] : [[key, next]];
+        });
+        if (changed.length) await this.cache.setMany('feel', OWN, new Map(changed));
+      }
+    } catch (error) {
+      this.logger.warn(
+        `[discover.critic_waiting] [fail] books=${own.size} durationMs=${Date.now() - startedAt} errorClass=${errorClass(error)} error="store failed" - could not remember own books`,
+      );
+    }
   }
 
   private start(run: SiteRun): void {
@@ -247,267 +350,321 @@ export class CriticPagesService {
     void this.fill(run);
   }
 
-  private add(run: SiteRun, books: QueuedFeelBook[], onlyWhenOn = false): void {
+  private add(run: SiteRun, books: QueuedFeelBook[], opened: boolean, saved?: Promise<void>): void {
+    if (opened) run.opening++;
     run.adding = run.adding.then(async () => {
       const startedAt = Date.now();
       try {
-        if (onlyWhenOn && !(await this.switches())[run.site]) return;
-        if (!(await this.addWaiting(run, books))) return;
+        await saved;
+        if (opened && !(await this.switches())[run.site]) return;
+        const unique = new Map<string, QueuedFeelBook>();
+        for (const book of books) {
+          const key = workKey(book);
+          if (book.title.trim() && book.authors[0]?.trim() && !unique.has(key)) unique.set(key, book);
+        }
+        const now = Date.now();
+        const lacking: QueuedFeelBook[] = [];
+        const entries = [...unique];
+        for (let offset = 0; offset < entries.length; offset += BATCH_SIZE) {
+          const batch = entries.slice(offset, offset + BATCH_SIZE);
+          const pages = await this.savedByKey<SavedPage>(
+            PAGES,
+            run.site,
+            batch.map(([key]) => key),
+          );
+          for (const [key, book] of batch) if (!answered(pages.get(key), now)) lacking.push(book);
+        }
+        if (opened && lacking.length) {
+          const key = `${run.site}:${workKey(lacking[0])}`;
+          const attempt = await this.cache.get<Attempt>('feel', ATTEMPTS, key);
+          if (attempt?.refused || attempt?.outages) await this.cache.set('feel', ATTEMPTS, key, { ...attempt, refused: false, outages: 0 });
+        }
+        if (opened && lacking.length) await run.opened.add(lacking);
+        else if (lacking.length) await run.waiting.add(lacking);
+        if (lacking.length || !opened) {
+          run.joined(opened);
+          this.start(run);
+        }
       } catch (error) {
         this.logger.warn(
           `[discover.critic_waiting] [fail] site=${run.site} books=${books.length} durationMs=${Date.now() - startedAt} errorClass=${errorClass(error)} error="store failed" - could not add books to the critic waiting list`,
         );
-        return;
+        if (opened) setTimeout(() => this.add(run, books, true), STORE_REST_MS).unref();
+      } finally {
+        if (opened) run.opening--;
       }
-      run.joined();
-      run.waitUntil = 0;
-      this.start(run);
     });
-  }
-
-  private async addWaiting(run: SiteRun, books: QueuedFeelBook[]): Promise<boolean> {
-    const byKey = new Map<string, QueuedFeelBook>();
-    for (const book of books) {
-      const key = workKey(book);
-      if (book.title.trim() && book.authors[0]?.trim() && !byKey.has(key)) byKey.set(key, book);
-    }
-    const saved = await this.savedPages(run.site, [...byKey.keys()]);
-    const now = Date.now();
-    const lacking = [...byKey].filter(([key]) => !answered(saved.get(key), now)).slice(0, CRITIC_BOOKS_PER_WARM);
-    if (!lacking.length) return false;
-    // A book waiting as a reader's own stays one when somebody opens it or is offered it.
-    const own = new Map((await run.waiting.list()).flatMap((book) => (book.own ? [[workKey(book), book] as const] : [])));
-    await run.waiting.add(lacking.map(([key, book]) => (book.own ? book : (own.get(key) ?? book))));
-    return true;
   }
 
   private async fill(run: SiteRun): Promise<void> {
     const startedAt = Date.now();
-    const fill: Fill = {
-      asked: 0,
-      guessed: 0,
-      guessHits: 0,
-      found: 0,
-      notReviewed: 0,
-      unsure: 0,
-      failed: 0,
-      notQueued: 0,
-      unreadable: 0,
-      failures: 0,
-      unanswered: 0,
-      readPage: false,
-    };
-    let stop: Stop | undefined;
-    let failure: { error: unknown } | undefined;
+    const deadline = startedAt + HOUR_MS;
+    const fill: Fill = { asked: 0, guessed: 0, guessHits: 0, found: 0, notReviewed: 0, unsure: 0, failed: 0, notQueued: 0 };
+    let stop: Stop = { reason: 'turn', until: deadline };
+    let failed = false;
     try {
-      do stop = await this.fillWaiting(run, fill);
-      while (waitsForBooks(stop) && run.added);
-    } catch (error) {
-      failure = { error };
-    }
-
-    // From here to the end nothing waits, so no book can join the list unseen.
-    if (failure || !stop) run.restUntil = Date.now() + HOUR_MS;
-    else if (waitsForBooks(stop)) run.waitUntil = stop.until;
-    else run.restUntil = stop.until;
-    if (stop?.reason !== 'search') run.wantsSearch = false;
-    run.filling = false;
-    this.logEnd(run, fill, startedAt, stop, failure);
-  }
-
-  private async fillWaiting(run: SiteRun, fill: Fill): Promise<Stop> {
-    for (;;) {
-      run.added = false;
-      const turn = await this.turn(run);
-      if ('reason' in turn) return turn;
-      const { step } = turn;
-      if (step.kind === 'wait') {
-        await run.sleepUntil(step.until);
-        continue;
+      while (Date.now() < deadline) {
+        run.added = false;
+        const result = await this.turn(run, fill, deadline);
+        if (!result) continue;
+        if (result.reason === 'empty' && run.added) continue;
+        stop = result;
+        break;
       }
-      if (!fill.asked && !fill.guessed) this.logger.debug(`[discover.critic_pages] [start] site=${run.site} - critic pages fill started`);
-      const stop = step.kind === 'guess' ? await this.guess(run, fill, turn, step) : await this.ask(run, fill, turn, step.ready);
-      if (stop) return stop;
+    } catch (error) {
+      failed = true;
+      run.restUntil = Math.max(run.restUntil, Date.now() + STORE_REST_MS);
+      this.logger.warn(
+        `[discover.critic_pages] [fail] site=${run.site} durationMs=${Date.now() - startedAt} errorClass=${errorClass(error)} error="fill failed" - critic pages fill failed`,
+      );
+    }
+    if (!failed) {
+      if (stop.reason === 'empty' || stop.reason === 'off') run.waitUntil = stop.until;
+      else run.restUntil = stop.until;
+    }
+    run.wantsOpened = run.wantsSearch = false;
+    run.filling = false;
+    if (fill.asked || fill.guessed) {
+      this.logger.debug(
+        `[discover.critic_pages] [end] site=${run.site} durationMs=${Date.now() - startedAt} asked=${fill.asked} guessed=${fill.guessed} guessHits=${fill.guessHits} found=${fill.found} notReviewed=${fill.notReviewed} unsure=${fill.unsure} failed=${fill.failed} notQueued=${fill.notQueued} stopped=${failed ? 'failed' : stop.reason} - critic pages fill ended`,
+      );
     }
   }
 
-  /** The next thing to do, or why there is nothing now. */
-  private async turn(run: SiteRun): Promise<Turn | Stop> {
-    const { site } = run;
+  private async turn(run: SiteRun, fill: Fill, deadline: number): Promise<Stop | undefined> {
     const now = Date.now();
-    if (!(await this.switches())[site]) return { reason: 'off', until: now + HOUR_MS };
-    const { searchUrl } = normalizeWebSettings(await this.cache.get<Record<string, unknown>>(...WEB_SETTINGS_KEY));
+    if (!(await this.switches())[run.site]) return { reason: 'off', until: now + HOUR_MS };
+    const searchUrl = await this.searchUrl();
     if (!searchUrl) return { reason: 'off', until: now + HOUR_MS };
-    const state = await this.savedState(site);
+    const state = await this.savedState(run.site);
+    if (recordDay(state, utcDay(now))) await this.saveState(run.site, state);
+    run.pageAt = Math.max(run.pageAt, state.pageAt ?? 0);
     if (state.pausedUntil > now) return { reason: 'paused', until: state.pausedUntil };
-    const { ready, due } = await this.readyBooks(run, now);
-    if (!ready.length) return { reason: 'empty', until: due };
-    const { pages, searches } = await this.day(site, now);
-    if (pages >= CRITIC_PAGES_PER_DAY) return { reason: 'cap', until: nextUtcDay(now) };
-
-    // From here on nothing waits, so the two sites cannot both take the next search.
-    const spent = searches >= CRITIC_SEARCHES_PER_DAY;
-    run.wantsSearch = !spent && ready.some(({ guess }) => !guess);
-    const step = nextStep(ready, {
-      now,
-      pageAt: run.pageAt,
-      searchAt: this.searchAt(run),
-      searchesClosedUntil: Math.max(this.searchRestUntil, spent ? nextUtcDay(now) : 0),
-      due,
-    });
-    if (step.kind === 'closed') return { reason: 'search', until: step.until };
-    if (step.kind === 'search') {
-      this.nextSearchAt = now + CRITIC_SEARCH_SPACING_MS;
-      this.lastSearched = run;
+    if ((state.cooldownUntil ?? 0) > now) return { reason: 'cooldown', until: state.cooldownUntil! };
+    if (run.openedBatch && run.openedBatch.due <= now) run.openedBatch = undefined;
+    if (run.opening) {
+      await run.adding;
+      return;
     }
-    return { step, searchUrl, state, now };
+    const opened = run.openedBatch ?? (await this.loadBatch(run, await run.opened.list(), 'opened'));
+    if (run.added) return;
+    run.openedBatch = opened;
+    const cooling = !!state.cooldownLevel;
+    const askable = this.askable(opened.ready, cooling);
+    const priority = askable.filter(({ attempt }) => !attempt.refused);
+    const othersSearch = othersTurn(this.searchOutages);
+    run.wantsOpened = priority.length > 0 && !othersSearch;
+    let ready = othersTurn(run.siteOutages) ? [] : priority.filter(({ guess }) => guess || (this.searchRestUntil <= now && !othersSearch));
+    const first = ready.length > 0;
+    if (!first) {
+      const excluded = new Set(opened.ready.map(({ key }) => key));
+      const library = await this.libraryBatch(run, excluded, cooling, deadline);
+      if (run.added || Date.now() >= deadline) return;
+      const stuck = this.searchOutages > 0 && library?.every(({ guess, attempt }) => !guess && attempt.outageAt);
+      ready = library?.length && !stuck ? library : [...(await this.offeredBatch(run, excluded, cooling)), ...(library ?? [])];
+      if (othersSearch && ready.every(({ guess }) => guess)) ready = [...priority, ...ready];
+      if (!ready.length) ready = askable;
+    }
+    const retry = Math.min(...[opened, run.libraryBatch].map((batch) => nextRetry(batch?.ready, now)));
+    const due = Math.min(opened.due, retry, run.libraryAt || Infinity, run.offerDue, run.offeredBatch?.due ?? Infinity);
+    if (!ready.length) return { reason: 'empty', until: Math.min(due, now + HOUR_MS) };
+
+    run.wantsSearch = ready.some(({ guess }) => !guess);
+    const step = nextStep(ready, {
+      now: Date.now(),
+      pageAt: run.pageAt,
+      searchAt: this.searchAt(run, first),
+      searchesClosedUntil: this.searchRestUntil,
+      due: Math.min(opened.due, retry, first ? Infinity : run.libraryAt || (run.libraryBatch ? run.libraryLookAt : Infinity)),
+    });
+    if (step.kind === 'wait' || step.kind === 'closed') {
+      await run.sleepUntil(Math.min(step.until, deadline));
+      return;
+    }
+    if (run.added) return;
+    if (!fill.asked && !fill.guessed) this.logger.debug(`[discover.critic_pages] [start] site=${run.site} - critic pages fill started`);
+    const candidate = step.ready;
+    if (step.kind === 'guess') return this.read(run, fill, candidate, step.url);
+    this.searching = true;
+    this.lastSearched = run;
+    await this.ask(run, fill, searchUrl, candidate);
   }
 
-  /** When this site may send a search. The one that searched last lets the other go first. */
-  private searchAt(run: SiteRun): number {
-    const givesWay = this.lastSearched === run && this.runs.some((other) => other !== run && other.wantsSearch);
-    return Math.max(this.nextSearchAt, this.searchRestUntil) + (givesWay ? SEARCH_TURN_MS : 0);
+  private searchAt(run: SiteRun, opened = true): number {
+    const now = Date.now();
+    const at = Math.max(this.nextSearchAt, this.searchRestUntil, this.searching ? now + SEARCH_TURN_MS : 0);
+    const others = this.runs.filter((other) => other !== run);
+    const yieldsToOpen = !opened && others.some((other) => other.opening || other.wantsOpened);
+    const yieldsTurn = this.lastSearched === run && others.some((other) => other.wantsSearch && (!opened || other.wantsOpened));
+    if (yieldsToOpen) return Math.max(at, now + SEARCH_TURN_MS);
+    return at + (yieldsTurn ? SEARCH_TURN_MS : 0);
   }
 
-  /**
-   * Drops the books that have an answer by now, and passes over those that failed within the day or were unsure within
-   * the week with no likely address left. Books tried before come after those never tried, the oldest try first, or a
-   * few that always fail would end each day's fill.
-   */
-  private async readyBooks(run: SiteRun, now: number): Promise<{ ready: ReadyBook[]; due: number }> {
-    const { site, config, aside } = run;
-    const books = (await run.waiting.list()).map((book) => ({ book, key: workKey(book) }));
-    const keys = books.map(({ key }) => key);
-    const saved = await this.savedPages(site, keys);
-    const guesses = await this.savedByKey<SavedGuesses>(GUESSES, site, keys);
+  private async libraryBatch(run: SiteRun, excluded: Set<string>, cooling: boolean, deadline: number): Promise<Candidate[] | undefined> {
+    if (!this.library || run.libraryAt > Date.now()) return;
+    run.libraryAt = 0;
+    if (run.libraryWalkAt <= Date.now()) {
+      run.librarySeen.clear();
+      run.libraryDue = run.libraryWalkAt = Infinity;
+      run.libraryFound = false;
+    }
+    while (!run.added && Date.now() < deadline) {
+      const resting = this.searchRestUntil > Date.now();
+      if (!resting && run.librarySearches.size) {
+        run.librarySearches.clear();
+        run.libraryLookAt = 0;
+      }
+      const askable = (books: Candidate[]) => this.askable(books, cooling, excluded).filter(({ guess }) => guess || !resting);
+      if (Date.now() < run.libraryLookAt) {
+        const available = askable(run.libraryBatch?.ready ?? []);
+        if (available.length) {
+          run.libraryFound = true;
+          return available;
+        }
+      }
+      const rows = await this.library.criticPage(BATCH_SIZE, new Set([...run.librarySeen, ...run.librarySearches]), new Date());
+      const now = Date.now();
+      if (!rows.length) {
+        run.libraryBatch = undefined;
+        run.libraryAt = now + LIBRARY_LOOK_MS;
+        if (run.librarySearches.size) {
+          run.libraryAt = Math.min(run.libraryAt, this.searchRestUntil);
+          return;
+        }
+        // Retries come due one by one: an hour's worth goes into one walk.
+        if (run.libraryWalkAt === Infinity)
+          run.libraryWalkAt = now + (run.libraryFound ? HOUR_MS : Math.min(IDLE_WALK_MS, Math.max(HOUR_MS, run.libraryDue - now)));
+        run.libraryAt = Math.min(run.libraryAt, run.libraryWalkAt);
+        return;
+      }
+      const batch = await this.loadBatch(
+        run,
+        rows.map(({ title, authors }) => ({ title, authors, description: null, genres: [], audibleId: null })),
+      );
+      run.libraryBatch = batch;
+      run.libraryLookAt = now + LIBRARY_LOOK_MS;
+      run.libraryDue = Math.min(run.libraryDue, batch.due);
+      const left = new Set(batch.ready.flatMap(({ key }) => (excluded.has(key) ? [] : [key])));
+      const needSearch = new Set(resting ? batch.ready.flatMap(({ key, guess }) => (guess ? [] : [key])) : []);
+      const before = run.librarySeen.size + run.librarySearches.size;
+      for (const row of rows) {
+        const key = workKey(row);
+        if (!left.has(key)) run.librarySeen.add(row.bookId);
+        else if (needSearch.has(key)) run.librarySearches.add(row.bookId);
+      }
+      if (run.librarySeen.size + run.librarySearches.size === before && !askable(batch.ready).length) {
+        run.libraryAt = Math.min(run.libraryLookAt, nextRetry(batch.ready, now));
+        return;
+      }
+    }
+  }
+
+  private async offers(run: SiteRun): Promise<Map<string, QueuedFeelBook>> {
+    if (run.offers) return run.offers;
+    const revision = run.offerRevision;
+    const offers = new Map((await run.waiting.list()).map((book) => [workKey(book), book]));
+    if (run.offerRevision === revision) run.offers = offers;
+    return offers;
+  }
+
+  private async offeredBatch(run: SiteRun, excluded: Set<string>, cooling: boolean): Promise<Candidate[]> {
+    const available = this.askable(run.offeredBatch?.ready ?? [], cooling, excluded);
+    if (available.length) return available;
+    const revision = run.offerRevision;
+    const offers = await this.offers(run);
+    const books = [...offers.values()];
+    while (revision === run.offerRevision) {
+      const next = books.slice(run.offerOffset, run.offerOffset + BATCH_SIZE);
+      if (!next.length) {
+        if (run.offerDue <= Date.now()) {
+          run.offerDue = Infinity;
+          run.offerOffset = 0;
+          continue;
+        }
+        return [];
+      }
+      run.offerOffset += next.length;
+      const batch = await this.loadBatch(run, next, 'offered');
+      if (revision !== run.offerRevision) break;
+      run.offeredBatch = batch;
+      run.offerDue = Math.min(run.offerDue, batch.due);
+      const ready = this.askable(batch.ready, cooling, excluded);
+      if (ready.length) return ready;
+    }
+    return [];
+  }
+
+  private async loadBatch(run: SiteRun, books: QueuedFeelBook[], list?: 'opened' | 'offered'): Promise<Batch> {
+    const opened = list === 'opened';
+    const { site, config } = run;
+    const byKey = new Map(books.map((book) => [workKey(book), book]));
+    const keys = [...byKey.keys()];
+    const [saved, guesses, attempts] = await Promise.all([
+      this.savedByKey<SavedPage>(PAGES, site, keys),
+      this.savedByKey<SavedGuesses>(GUESSES, site, keys),
+      this.savedByKey<Attempt | null>(ATTEMPTS, site, keys),
+    ]);
+    const now = Date.now();
     const done = new Set<string>();
-    const untried: ReadyBook[] = [];
-    const tried: (ReadyBook & { savedAt: number })[] = [];
+    const ready: Candidate[] = [];
     let due = Infinity;
-    for (const { book, key } of books) {
+    for (const [key, book] of byKey) {
       const page = saved.get(key);
       if (answered(page, now)) {
         done.add(key);
         continue;
       }
-      const guess = config.guesses(book.title, book.authors[0]).find((url) => guesses.get(key)?.[url] !== 'missed');
-      const retryAt =
-        page?.status === 'failed' ? page.savedAt + FAILED_RETRY_MS : page?.status === 'unsure' && !guess ? page.savedAt + UNSURE_RETRY_MS : null;
-      if (!page || retryAt === null) untried.push({ book, key, guess });
-      else if (retryAt > now) due = Math.min(due, retryAt);
-      else tried.push({ book, key, guess, savedAt: page.savedAt });
+      const savedGuesses = guesses.get(key) ?? {};
+      const attempt = { ...attempts.get(key) };
+      const guess = attempt.result?.url ?? nextGuess(config, book, savedGuesses, attempt.skip);
+      // Offers are read again when one is due; the other lists keep a waiting book in the batch.
+      const retry = Math.max(retryAt(page, !!guess), list === 'offered' ? (attempt.retryAt ?? 0) : 0);
+      if (retry > now) due = Math.min(due, retry);
+      else {
+        const putOff = page?.status === 'failed' && !!page.waitMs;
+        // One more try is enough to tell whether it is the book.
+        if (putOff)
+          Object.assign(attempt, { trouble: FAILURE_LIMIT, troubleAt: page.savedAt, outages: FAILURE_LIMIT, outageAt: page.savedAt }, { ...attempt });
+        ready.push({ book, key, guess, guesses: savedGuesses, opened, attempt, failedBefore: page?.status === 'failed' && !putOff, putOff });
+      }
     }
-    await run.waiting.remove(done);
-    const ready = [...untried, ...tried.sort((a, b) => a.savedAt - b.savedAt)];
-    const order = [...aside];
-    return { ready: ready.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key)), due };
+    if (opened) {
+      await run.opened.remove(done);
+      ready.sort((a, b) => priorityOf(a) - priorityOf(b));
+    } else if (list) {
+      await run.waiting.remove(done);
+      ready.sort((a, b) => priorityOf(a) - priorityOf(b) || triedAt(saved.get(a.key)) - triedAt(saved.get(b.key)));
+    }
+    return { ready, due };
   }
 
-  /** Reads a likely address. One that is not the book's page says nothing about the book or the site. */
-  private async guess(run: SiteRun, fill: Fill, { state, now }: Turn, { ready, url }: Step & { kind: 'guess' }): Promise<Stop | undefined> {
-    const { site, config } = run;
-    const { book, key } = ready;
-    fill.guessed++;
-    await this.charge(site, 'pages', now);
-    const startedAt = Date.now();
-    const outcome = await this.read(run, url);
-    if (outcome.kind === 'refused') {
-      run.setAside(key);
-      return this.pause(site, fill, outcome, startedAt);
-    }
-    if (outcome.kind === 'failed' ? !GONE.test(outcome.reason) : !siteAnswered(outcome)) {
-      await this.saveGuess(site, key, url, 'failed');
-      return this.failed(run, fill, key, outcome, startedAt);
-    }
-    fill.failures = fill.unanswered = 0;
-    const finalUrl = outcome.kind === 'page' ? guessedReviewUrl(outcome.url, url, config) : null;
-    const page = outcome.kind === 'page' && finalUrl ? parsed(config, outcome.html) : null;
-    if (page) await this.readable(site, fill, state);
-    if (!page || !finalUrl || !sameGuessedBook(page, book)) {
-      await this.saveGuess(site, key, url, 'missed');
-      return undefined;
-    }
-    fill.guessHits++;
-    await this.found(run, fill, ready, finalUrl.href, page);
-    return undefined;
-  }
-
-  private async ask(run: SiteRun, fill: Fill, turn: Turn, ready: ReadyBook): Promise<Stop | undefined> {
-    const { site, config } = run;
-    const { state, now } = turn;
-    const { book, key } = ready;
+  private async ask(run: SiteRun, fill: Fill, searchUrl: string, ready: Candidate): Promise<void> {
     fill.asked++;
-
-    const answer = await this.find(run, turn, book);
+    // It failed before, and others were answered since: that says more about the query than about the search server.
+    const oddQuery = !!ready.attempt.outageAt && this.searchedAt > ready.attempt.outageAt;
+    const answer = await this.find(run, searchUrl, ready.book, oddQuery);
     if (!answer) {
-      run.setAside(key);
-      return undefined;
+      if (oddQuery) ready.attempt.retryAt = Date.now() + BOOK_RETRY_MS[2];
+      await this.outage(run, fill, ready, this.searchedAt);
+      return;
     }
-    run.aside.delete(key);
-    const result = reviewResultFor(answer.results, config, book);
+    this.searchedAt = Date.now();
+    const result = reviewResultFor(answer.results, run.config, ready.book);
+    ready.attempt.outages = ready.attempt.outageAt = 0;
+    if (!result && ready.attempt.skip?.length) return this.retryLater(run, ready);
     if (!result) {
-      const searched = !answer.results.length || answer.results.some(({ url }) => isOnSite(url, config));
-      await (searched ? this.saveNotReviewed(run, fill, key) : this.saveUnsure(run, fill, key));
-      return undefined;
+      // An address that gave something unreadable gets its second try before the book counts as not reviewed.
+      if (Object.values(ready.guesses).some((guess) => guess !== 'missed')) return this.finish(run, fill, ready, 'failed');
+      const searched = !answer.results.length || answer.results.some(({ url }) => isOnSite(url, run.config));
+      await this.finish(run, fill, ready, searched ? 'not reviewed' : 'unsure');
+      return;
     }
-    const wait = run.pageAt - Date.now();
-    if (wait > 0) await SYSTEM_CLOCK.sleep(wait);
-    // The search and the wait take time.
-    if (!(await this.switches())[site]) return { reason: 'off', until: Date.now() + HOUR_MS };
-    await this.charge(site, 'pages', now);
-    const startedAt = Date.now();
-    const outcome = await this.read(run, result.url);
-    if (outcome.kind === 'refused') {
-      run.setAside(key);
-      return this.pause(site, fill, outcome, startedAt);
-    }
-    if (outcome.kind === 'failed' && GONE.test(outcome.reason)) {
-      fill.failures = fill.unanswered = 0;
-      await this.saveNotReviewed(run, fill, key);
-      return undefined;
-    }
-    const finalUrl = outcome.kind === 'page' ? siteReviewUrl(outcome.url, config) : null;
-    if (outcome.kind !== 'page' || !finalUrl) return this.failed(run, fill, key, outcome, startedAt);
-    fill.failures = fill.unanswered = 0;
-    const page = parsed(config, outcome.html);
-    if (!page) {
-      await this.saveFailed(run, fill, key);
-      fill.unreadable++;
-      if (fill.unreadable < FAILURES_IN_A_ROW) return undefined;
-      await this.countBadDay(site, fill, startedAt);
-      return { reason: 'unreadable', until: nextUtcDay(Date.now()) };
-    }
-    await this.readable(site, fill, state);
-    if (sameCriticBook(page, book, result)) await this.found(run, fill, ready, finalUrl.href, page);
-    else await this.saveNotReviewed(run, fill, key);
-    return undefined;
+    ready.guess = result.url;
+    ready.attempt.result = result;
+    await this.saveAttempt(run, ready);
   }
 
-  private async readable(site: CriticSite, fill: Fill, state: SiteState): Promise<void> {
-    fill.unreadable = 0;
-    fill.readPage = true;
-    if (state.pauses || state.badDays) await this.saveState(site, { pausedUntil: 0, pauses: 0 });
-  }
-
-  private async found({ site }: SiteRun, fill: Fill, { book, key }: ReadyBook, url: string, page: CriticPage): Promise<void> {
-    await this.savePage(site, key, { savedAt: Date.now(), status: 'found', url, page });
-    fill.found++;
-    if (book.own && criticOpinion(site, url, page).excerpt) await this.tell(fill, book);
-  }
-
-  private async failed(run: SiteRun, fill: Fill, key: string, outcome: PageOutcome, startedAt: number): Promise<Stop | undefined> {
-    await this.saveFailed(run, fill, key);
-    fill.failures++;
-    if (!siteAnswered(outcome)) fill.unanswered++;
-    return fill.failures < FAILURES_IN_A_ROW ? undefined : this.failing(run.site, fill, startedAt);
-  }
-
-  /**
-   * Null when the search server or most engines failed, which says nothing about the book. A page of the site among the
-   * results shows that some engine did search it, however many others failed.
-   */
-  private async find(run: SiteRun, { searchUrl, now }: Turn, book: QueuedFeelBook): Promise<WebSearchAnswer | null> {
-    await this.charge(run.site, 'searches', now);
+  private async find(run: SiteRun, searchUrl: string, book: QueuedFeelBook, oddQuery: boolean): Promise<WebSearchAnswer | null> {
     const startedAt = Date.now();
     let failure: unknown;
     try {
@@ -521,11 +678,12 @@ export class CriticPagesService {
       failure = error;
     } finally {
       this.nextSearchAt = Date.now() + CRITIC_SEARCH_SPACING_MS;
+      this.searching = false;
     }
-    const restMs = Math.min(SEARCH_REST_MS * 2 ** this.searchOutages, HOUR_MS);
+    if (oddQuery) return null;
+    const restMs = Math.min(SEARCH_REST_MS * 2 ** Math.min(this.searchOutages, 5), HOUR_MS);
     this.searchOutages++;
     this.searchRestUntil = Date.now() + restMs;
-    // Another error's message can repeat the search words.
     const detail = failure instanceof WebSearchError ? sanitizeLogValue(failure.message) : 'search failed';
     this.logger.warn(
       `[discover.critic_search] [fail] site=${run.site} durationMs=${Date.now() - startedAt} errorClass=${errorClass(failure)} error="${detail}" - critic searches rest for ${restMs / 60_000} minutes`,
@@ -533,108 +691,249 @@ export class CriticPagesService {
     return null;
   }
 
-  private async read(run: SiteRun, url: string): Promise<PageOutcome> {
-    try {
-      return await this.pages.page(url);
-    } catch (error) {
-      return { kind: 'failed', reason: errorClass(error) };
-    } finally {
-      run.pageAt = Date.now() + CRITIC_SPACING_MS;
+  private async read(run: SiteRun, fill: Fill, ready: Candidate, url: string): Promise<Stop | undefined> {
+    const { site, config } = run;
+    const startedAt = Date.now();
+    const result = ready.attempt.result;
+    if (!result) fill.guessed++;
+    const outcome = await this.page(run, url);
+    // Read after the page: an admin may have turned the site off and on while it was asked for.
+    const state = await this.savedState(site);
+    recordDay(state, utcDay(Date.now()));
+    state.pageAt = run.pageAt;
+    if (outcome.kind === 'refused') {
+      if (!outcome.challenge && (outcome.status === 429 || outcome.status === 503 || outcome.unread)) {
+        if (outcome.status && outcome.status >= 500) failedToday(state, ready.key, ready.failedBefore || ready.putOff, Date.now());
+        return this.trouble(run, fill, ready, state, startedAt, outcome.retryAfterSeconds);
+      }
+      return this.pause(run, ready, state, outcome, startedAt);
+    }
+    const finalUrl = outcome.kind === 'page' ? (result ? siteReviewUrl(outcome.url, config) : guessedReviewUrl(outcome.url, url, config)) : null;
+    // A likely address that leads elsewhere is how some sites say there is no such page.
+    const gone = outcome.kind === 'failed' ? GONE.test(outcome.reason) : outcome.kind === 'page' && !result && !finalUrl;
+    const page = outcome.kind === 'page' && finalUrl ? parsed(config, outcome.html) : null;
+    const odd = siteAnswered(outcome) && !(outcome.kind === 'failed' && /^status 5\d\d$/.test(outcome.reason));
+    if (page || gone) {
+      normalPage(state, !!page, Date.now());
+      run.siteOutages = 0;
+      await this.saveState(site, state);
+      const { attempt } = ready;
+      if (attempt.trouble || attempt.outageAt) {
+        attempt.trouble = attempt.troubleAt = attempt.retryAt = attempt.outages = attempt.outageAt = 0;
+        if (!result) await this.saveAttempt(run, ready);
+      }
+      if (page && finalUrl && (result ? sameCriticBook(page, ready.book, result) : sameGuessedBook(page, ready.book))) {
+        if (!result) fill.guessHits++;
+        await this.finish(run, fill, ready, 'found', { url: finalUrl.href, page });
+      } else if (result) {
+        await this.finish(run, fill, ready, 'not reviewed');
+      } else {
+        await this.recordGuess(run, ready, url, 'missed');
+      }
+    } else {
+      if (siteAnswered(outcome)) failedToday(state, ready.key, ready.failedBefore || ready.putOff, Date.now());
+      const cools =
+        (isHourly(state) || !ready.putOff) &&
+        countFailure(state, ready.key, outcome.kind === 'page' && !!finalUrl, this.othersReady(run, ready.key), ready.failedBefore);
+      const stop = cools ? this.cool(run, state, startedAt) : undefined;
+      await this.saveState(site, state);
+      if (!odd || result) await this.stepAside(run, fill, ready, state, url);
+      else await this.recordGuess(run, ready, url, (state.answeredAt ?? 0) > Number(ready.guesses[url]) ? 'missed' : 'failed');
+      return stop;
     }
   }
 
-  /** A site that could not be reached or was down is paused too, but only a refusal counts towards a block. */
-  private async pause(site: CriticSite, fill: Fill, outcome: PageOutcome & { kind: 'refused' }, startedAt: number): Promise<Stop> {
-    const { reason, status, unread } = outcome;
-    const refused = !unread && status !== 503;
-    // Read again: an admin may have turned the site off and on while the page was asked for.
-    const state = await this.savedState(site);
-    const pauses = state.pauses + (refused ? 1 : 0);
-    const pausedUntil = Date.now() + CRITIC_PAUSE_MS;
-    await this.saveState(site, { ...state, pausedUntil, pauses });
-    const off = refused && pauses >= CRITIC_PAUSES_BEFORE_OFF;
-    if (off) await this.turnOff(site, 'blocked');
-    const detail = status ? `${reason} ${status}` : unread ? 'robots.txt not read' : reason;
-    this.logger.warn(
-      `[discover.critic_block] [fail] site=${site} durationMs=${Date.now() - startedAt} pauses=${pauses} off=${off} errorClass=${refused ? 'SiteRefused' : 'SiteUnavailable'} error="${detail}" - ${refused ? 'the site refused BookOrbit' : 'the site could not be read'}, so it is ${off ? 'turned off' : 'paused for a day'}`,
+  private othersReady(run: SiteRun, key: string): boolean {
+    const now = Date.now();
+    return [run.openedBatch, run.libraryBatch, run.offeredBatch].some((batch) =>
+      batch?.ready.some((other) => other.key !== key && (other.attempt.retryAt ?? 0) <= now && (other.guess || this.searchRestUntil <= now)),
     );
-    if (!off && (!unread || status)) await this.countBadDay(site, fill, startedAt);
+  }
+
+  /** A page that could not be read makes way for the next book, and is tried again at growing waits. */
+  private async stepAside(run: SiteRun, fill: Fill, ready: Candidate, state: SiteState, url: string): Promise<void> {
+    const { attempt } = ready;
+    const othersAnswered = (state.answeredAt ?? 0) > (attempt.troubleAt ?? Infinity) || (ready.failedBefore && !state.cooldownLevel);
+    attempt.trouble = (attempt.trouble ?? 0) + 1;
+    attempt.troubleAt = Date.now();
+    if (attempt.trouble > FAILURE_LIMIT) return this.finish(run, fill, ready, 'failed', undefined, othersAnswered ? undefined : PUT_OFF_MS);
+    await this.retryLater(run, ready, url);
+  }
+
+  /** Without an address, the search found nothing: every address that failed gets another turn. */
+  private async retryLater(run: SiteRun, ready: Candidate, url?: string): Promise<void> {
+    const { attempt } = ready;
+    attempt.retryAt = Date.now() + BOOK_RETRY_MS[Math.min(Math.max(attempt.trouble ?? 0, 1), FAILURE_LIMIT) - 1];
+    if (!attempt.result) {
+      attempt.skip = url ? [...(attempt.skip ?? []), url] : undefined;
+      ready.guess = nextGuess(run.config, ready.book, ready.guesses, attempt.skip);
+    }
+    if (run.offeredBatch?.ready.includes(ready)) run.offerDue = Math.min(run.offerDue, attempt.retryAt);
+    await this.saveAttempt(run, ready);
+  }
+
+  /** While the site or the search is in doubt, books that have not failed go first: they tell more. */
+  private askable(books: Candidate[], cooling: boolean, excluded?: Set<string>): Candidate[] {
+    const now = Date.now();
+    const failures = ({ attempt }: Candidate) =>
+      Math.max(cooling ? (attempt.troubleAt ?? 0) : 0, cooling || this.searchOutages ? (attempt.outageAt ?? 0) : 0);
+    return books.filter(({ key, attempt }) => (attempt.retryAt ?? 0) <= now && !excluded?.has(key)).sort((a, b) => failures(a) - failures(b));
+  }
+
+  private async page(run: SiteRun, url: string): Promise<PageOutcome> {
+    let outcome: PageOutcome;
+    try {
+      outcome = await this.pages.page(url, { critic: true });
+    } catch (error) {
+      outcome = { kind: 'failed', reason: errorClass(error) };
+    }
+    run.pageAt = Date.now() + Math.max(2_000 + Math.random() * 3_000, outcome.crawlDelayMs ?? 0);
+    return outcome;
+  }
+
+  private async trouble(run: SiteRun, fill: Fill, ready: Candidate, state: SiteState, startedAt: number, retryAfter?: number): Promise<Stop> {
+    const stop = this.cool(run, state, startedAt, retryAfter);
+    await this.saveState(run.site, state);
+    await this.outage(run, fill, ready, state.answeredAt ?? 0);
+    return stop;
+  }
+
+  /** An outage is no try of the book. Only one that meets it again and again while others are answered is put off. */
+  private async outage(run: SiteRun, fill: Fill, ready: Candidate, workedAt: number): Promise<void> {
+    const { attempt } = ready;
+    const again = !!attempt.outageAt && workedAt > attempt.outageAt;
+    if (again) attempt.outages = (attempt.outages ?? 0) + 1;
+    attempt.outageAt = Date.now();
+    if ((attempt.outages ?? 0) >= FAILURE_LIMIT) await this.finish(run, fill, ready, 'failed', undefined, PUT_OFF_MS);
+    else await this.saveAttempt(run, ready);
+  }
+
+  private cool(run: SiteRun, state: SiteState, startedAt: number, retryAfter?: number): Stop {
+    run.siteOutages++;
+    const until = (run.restUntil = cooldown(state, Date.now(), retryAfter));
+    this.logger.warn(
+      `[discover.critic_cooldown] [fail] site=${run.site} durationMs=${Date.now() - startedAt} cooldownUntil=${until} errorClass=SiteUnavailable error="page unavailable" - critic site cooling down`,
+    );
+    return { reason: 'cooldown', until };
+  }
+
+  private async pause(
+    run: SiteRun,
+    ready: Candidate,
+    state: SiteState,
+    outcome: PageOutcome & { kind: 'refused' },
+    startedAt: number,
+  ): Promise<Stop> {
+    const { site } = run;
+    const pausedUntil = Date.now() + CRITIC_PAUSE_MS;
+    state.pausedUntil = run.restUntil = pausedUntil;
+    const pauses = ++state.pauses;
+    await this.saveState(site, state);
+    this.rotate(run, ready);
+    await this.saveAttempt(run, ready);
+    // The next library walk would meet the book at its old place; the opened list asks for refused books last of all.
+    if (!ready.opened) {
+      await run.opened.add([ready.book]);
+      run.joined(true);
+    }
+    const off = pauses >= CRITIC_PAUSES_BEFORE_OFF;
+    if (off) await this.turnOff(site);
+    const detail = outcome.challenge ? 'challenge' : outcome.status ? `${outcome.reason} ${outcome.status}` : outcome.reason;
+    this.logger.warn(
+      `[discover.critic_block] [fail] site=${site} durationMs=${Date.now() - startedAt} pauses=${pauses} off=${off} errorClass=SiteRefused error="${detail}" - the site refused BookOrbit, so it is ${off ? 'turned off' : 'paused for a day'}`,
+    );
     return { reason: 'refused', until: pausedUntil };
   }
 
-  private async failing(site: CriticSite, fill: Fill, startedAt: number): Promise<Stop> {
-    if (!fill.unanswered) await this.countBadDay(site, fill, startedAt);
-    const now = Date.now();
-    const day = await this.day(site, now);
-    const failingFills = (day.failingFills ?? 0) + 1;
-    await this.cache.set('feel', DAYS, `${site}:${utcDay(now)}`, { ...day, failingFills });
-    return { reason: 'failing', until: failingFills < FAILING_FILLS_PER_DAY ? now + HOUR_MS : nextUtcDay(now) };
-  }
-
-  /** Once a UTC day, for a fill that ends on the site's own answers and read no page. */
-  private async countBadDay(site: CriticSite, fill: Fill, startedAt: number): Promise<void> {
-    if (fill.readPage) return;
-    const state = await this.savedState(site);
-    const today = utcDay(Date.now());
-    if (state.lastBadDay === today) return;
-    const badDays = (state.badDays ?? 0) + 1;
-    await this.saveState(site, { ...state, badDays, lastBadDay: today });
-    if (badDays < CRITIC_BAD_DAYS_BEFORE_OFF) return;
-    await this.turnOff(site, 'failing');
-    this.logger.warn(
-      `[discover.critic_block] [fail] site=${site} durationMs=${Date.now() - startedAt} badDays=${badDays} off=true errorClass=SiteFailing error="no readable page" - the site gave no readable page for days, so it is turned off`,
-    );
-  }
-
-  private turnOff(site: CriticSite, reason: DiscoverCriticOffReason): Promise<void> {
-    return this.changeSettings((switches) =>
-      // An admin who turned it off meanwhile keeps their choice.
-      Promise.resolve(switches[site] ? { ...switches, [site]: false, offReason: { ...switches.offReason, [site]: reason } } : switches),
-    );
-  }
-
-  private async tell(fill: Fill, book: QueuedFeelBook): Promise<void> {
-    try {
-      await this.onSaved?.(book);
-    } catch {
-      fill.notQueued++;
+  private rotate(run: SiteRun, ready: Candidate): void {
+    ready.attempt.refused = true;
+    ready.attempt.result = undefined;
+    ready.guess = nextGuess(run.config, ready.book, ready.guesses, ready.attempt.skip);
+    for (const batch of [run.openedBatch, run.libraryBatch, run.offeredBatch]) {
+      if (!batch?.ready.includes(ready)) continue;
+      batch.ready = [...batch.ready.filter((candidate) => candidate !== ready), ready];
+      if (ready.opened) batch.ready.sort((a, b) => priorityOf(a) - priorityOf(b));
     }
   }
 
-  private async saveNotReviewed(run: SiteRun, fill: Fill, key: string): Promise<void> {
-    await this.savePage(run.site, key, { savedAt: Date.now(), status: 'not reviewed' });
-    fill.notReviewed++;
+  private async recordGuess(run: SiteRun, ready: Candidate, url: string, result: 'missed' | 'failed'): Promise<void> {
+    ready.guesses[url] = result === 'missed' ? 'missed' : Date.now();
+    ready.guess = nextGuess(run.config, ready.book, ready.guesses, ready.attempt.skip);
+    await this.cache.set('feel', GUESSES, `${run.site}:${ready.key}`, ready.guesses);
   }
 
-  private async saveUnsure(run: SiteRun, fill: Fill, key: string): Promise<void> {
-    await this.savePage(run.site, key, { savedAt: Date.now(), status: 'unsure' });
-    fill.unsure++;
+  private saveAttempt(run: SiteRun, { key, attempt }: Candidate): Promise<void> {
+    const active = attempt.trouble || attempt.outageAt || attempt.refused || attempt.result || attempt.skip?.length;
+    return this.cache.set('feel', ATTEMPTS, `${run.site}:${key}`, active ? { ...attempt } : null);
   }
 
-  private async saveFailed(run: SiteRun, fill: Fill, key: string): Promise<void> {
-    await this.savePage(run.site, key, { savedAt: Date.now(), status: 'failed' });
-    fill.failed++;
+  private async finish(
+    run: SiteRun,
+    fill: Fill,
+    ready: Candidate,
+    status: SavedPage['status'],
+    found?: { url: string; page: CriticPage },
+    waitMs?: number,
+  ): Promise<void> {
+    const { site } = run;
+    const { key, book } = ready;
+    const savedAt = Date.now();
+    await this.cache.set('feel', PAGES, `${site}:${key}`, { savedAt, status, ...found, ...(waitMs ? { waitMs } : {}) });
+    // Looked for afresh once the answer has run out.
+    if (status === 'not reviewed' && Object.keys(ready.guesses).length) await this.cache.set('feel', GUESSES, `${site}:${key}`, null);
+    if (Object.keys(ready.attempt).length) {
+      await this.cache.set('feel', ATTEMPTS, `${site}:${key}`, null);
+    }
+
+    const offers = await this.offers(run);
+    const offered = offers.get(key);
+    const keys = new Set([key]);
+    if (status === 'found' || status === 'not reviewed') {
+      if (offered) await run.waiting.remove(keys);
+      if (ready.opened || run.openedBatch?.ready.some((candidate) => candidate.key === key)) await run.opened.remove(keys);
+    }
+    for (const batch of [run.openedBatch, run.libraryBatch, run.offeredBatch]) {
+      if (batch) batch.ready = batch.ready.filter((candidate) => candidate.key !== key);
+    }
+    if (status === 'failed' || status === 'unsure') {
+      const due = savedAt + (status === 'failed' ? (waitMs ?? FAILED_RETRY_MS) : UNSURE_RETRY_MS);
+      if (offered) run.offerDue = Math.min(run.offerDue, due);
+      if (ready.opened) {
+        if (run.openedBatch) run.openedBatch.due = Math.min(run.openedBatch.due, due);
+      } else if (!offered) run.libraryDue = Math.min(run.libraryDue, due);
+    }
+    if (status === 'not reviewed') fill.notReviewed++;
+    else fill[status]++;
+    if (found && criticOpinion(site, found.url, found.page).excerpt) {
+      await this.ownWrites;
+      const own = (await this.cache.get<QueuedFeelBook>('feel', OWN, key)) ?? (offered?.own ? offered : book.own ? book : undefined);
+      if (own) {
+        try {
+          await this.onSaved?.(own);
+        } catch {
+          fill.notQueued++;
+        }
+      }
+    }
   }
 
-  private async saveGuess(site: CriticSite, key: string, url: string, result: 'missed' | 'failed'): Promise<void> {
-    const saved = (await this.cache.get<SavedGuesses>('feel', GUESSES, `${site}:${key}`)) ?? {};
-    await this.cache.set('feel', GUESSES, `${site}:${key}`, { ...saved, [url]: saved[url] ? 'missed' : result });
+  private turnOff(site: CriticSite): Promise<void> {
+    return this.changeSettings((switches) =>
+      Promise.resolve(switches[site] ? { ...switches, [site]: false, offReason: { ...switches.offReason, [site]: 'blocked' } } : switches),
+    );
   }
 
-  private savePage(site: CriticSite, key: string, page: SavedPage): Promise<void> {
-    return this.cache.set('feel', PAGES, `${site}:${key}`, page);
+  private async searchUrl(): Promise<string | null> {
+    return normalizeWebSettings(await this.cache.get<Record<string, unknown>>(...WEB_SETTINGS_KEY)).searchUrl;
   }
 
   private async savedState(site: CriticSite): Promise<SiteState> {
-    return (await this.cache.get<SiteState>('feel', STATE, site)) ?? { pausedUntil: 0, pauses: 0 };
+    const state = await this.cache.get<SiteState>('feel', STATE, site);
+    return state ? { ...state } : { pausedUntil: 0, pauses: 0 };
   }
 
   private saveState(site: CriticSite, state: SiteState): Promise<void> {
     return this.cache.set('feel', STATE, site, state);
-  }
-
-  private savedPages(site: CriticSite, keys: string[]): Promise<Map<string, SavedPage>> {
-    return this.savedByKey<SavedPage>(PAGES, site, keys);
   }
 
   private async savedByKey<T>(domain: string, site: CriticSite, keys: string[]): Promise<Map<string, T>> {
@@ -683,42 +982,39 @@ export class CriticPagesService {
     this.lastSettingsChange = change.catch(() => undefined);
     return change;
   }
-
-  private async day(site: CriticSite, now: number): Promise<SiteDay> {
-    return (await this.cache.get<SiteDay>('feel', DAYS, `${site}:${utcDay(now)}`)) ?? { pages: 0, searches: 0 };
-  }
-
-  /** Counted before the request, so one that fails counts too. */
-  private async charge(site: CriticSite, kind: 'pages' | 'searches', now: number): Promise<void> {
-    const day = await this.day(site, now);
-    await this.cache.set('feel', DAYS, `${site}:${utcDay(now)}`, { ...day, [kind]: day[kind] + 1 });
-  }
-
-  private logEnd({ site }: SiteRun, fill: Fill, startedAt: number, stop: Stop | undefined, failure: { error: unknown } | undefined): void {
-    if (!failure && !fill.asked && !fill.guessed) return;
-    const outcome = `site=${site} durationMs=${Date.now() - startedAt} asked=${fill.asked} guessed=${fill.guessed} guessHits=${fill.guessHits} found=${fill.found} notReviewed=${fill.notReviewed} unsure=${fill.unsure} failed=${fill.failed} notQueued=${fill.notQueued}`;
-    if (!failure && stop?.reason !== 'unreadable' && stop?.reason !== 'failing') {
-      this.logger.debug(`[discover.critic_pages] [end] ${outcome} stopped=${stop?.reason} - critic pages fill ended`);
-      return;
-    }
-    // A database error's message can repeat what was being saved.
-    const [name, detail] = failure
-      ? [errorClass(failure.error), 'fill failed']
-      : stop?.reason === 'unreadable'
-        ? ['UnreadablePages', 'three unreadable pages in a row']
-        : ['FailedPages', 'three failed pages in a row'];
-    this.logger.warn(`[discover.critic_pages] [fail] ${outcome} errorClass=${name} error="${detail}" - critic pages fill stopped early`);
-  }
 }
 
-/** A stop that books joining the list can end. */
-function waitsForBooks({ reason }: Stop): boolean {
-  return reason === 'empty' || reason === 'search';
-}
-
-/** Found for good, or not reviewed when last looked for within 90 days. */
 function answered(page: SavedPage | undefined, now: number): boolean {
   return page?.status === 'found' || (page?.status === 'not reviewed' && page.savedAt + CRITIC_NOT_REVIEWED_MS > now);
+}
+
+function triedAt(page?: SavedPage): number {
+  return page?.status === 'failed' || page?.status === 'unsure' ? page.savedAt : 0;
+}
+
+function retryAt(page: SavedPage | undefined, guess: boolean): number {
+  if (page?.status === 'failed') return page.savedAt + (page.waitMs ?? FAILED_RETRY_MS);
+  if (page?.status === 'unsure' && !guess) return page.savedAt + UNSURE_RETRY_MS;
+  return 0;
+}
+
+function nextGuess(config: CriticSiteConfig, book: WorkRef, guesses: SavedGuesses, skip: string[] = []): string | undefined {
+  const now = Date.now();
+  return config
+    .guesses(book.title, book.authors[0])
+    .find((url) => guesses[url] !== 'missed' && !(Number(guesses[url]) + FAILED_RETRY_MS > now) && !skip.includes(url));
+}
+
+function nextRetry(books: Candidate[] = [], now: number): number {
+  return Math.min(Infinity, ...books.flatMap(({ attempt }) => (attempt.retryAt && attempt.retryAt > now ? [attempt.retryAt] : [])));
+}
+
+function priorityOf({ attempt }: Candidate): number {
+  return attempt.refused ? 1 : 0;
+}
+
+function othersTurn(outages: number): boolean {
+  return outages > 0 && outages % OPENED_TRIES === 0;
 }
 
 function parsed(config: CriticSiteConfig, html: string): CriticPage | null {
@@ -729,14 +1025,12 @@ function parsed(config: CriticSiteConfig, html: string): CriticPage | null {
   }
 }
 
-/** False for a timeout, a failed lookup or a lost connection, which can be our own network. */
 function siteAnswered(outcome: PageOutcome): boolean {
-  if (outcome.kind === 'failed') return outcome.reason.startsWith('status ');
-  return outcome.kind !== 'skipped' || (outcome.reason !== 'address' && outcome.reason !== 'goodreads_budget');
-}
-
-function nextUtcDay(now: number): number {
-  return (Math.floor(now / DAY_MS) + 1) * DAY_MS;
+  return (
+    outcome.kind === 'page' ||
+    (outcome.kind === 'failed' && outcome.reason.startsWith('status ')) ||
+    (outcome.kind === 'skipped' && (outcome.reason === 'type' || outcome.reason === 'size' || outcome.reason === 'redirects'))
+  );
 }
 
 function errorClass(error: unknown): string {

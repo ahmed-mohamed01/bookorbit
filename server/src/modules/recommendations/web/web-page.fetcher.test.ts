@@ -32,6 +32,67 @@ describe('WebPageFetcher', () => {
     lists.goodreadsEnabled.mockReset().mockResolvedValue(true);
   });
 
+  it('reports critic robots cooldowns and rereads the file on the next attempt', async () => {
+    const origin = 'https://93.184.216.34';
+    const url = `${origin}/review`;
+    routes.set(`${origin}/robots.txt`, () => new Response(null, { status: 429, headers: { 'retry-after': '120' } }));
+    const fetcher = new WebPageFetcher(new GoodreadsBudget(), lists);
+    expect(await fetcher.page(url, { critic: true })).toMatchObject({ kind: 'refused', status: 429, retryAfterSeconds: 120 });
+    routes.set(`${origin}/robots.txt`, () => new Response('User-agent: *\nCrawl-delay: 7\nUser-agent: BookOrbit\nCrawl-delay: 900'));
+    routes.set(url, () => html('Fictional fixture'));
+    expect(await fetcher.page(url, { critic: true })).toMatchObject({ kind: 'page', crawlDelayMs: 600_000 });
+  });
+
+  it.each([
+    ['Thu, 01 Jan 2099 00:00:00 GMT', 86_400],
+    ['1.5', undefined],
+    ['unexpected', undefined],
+    ['0', undefined],
+    ['Thu, 01 Jan 2015 00:00:00 GMT', undefined],
+    ['12', 12],
+  ])('interprets a critic Retry-After of %s', async (header, seconds) => {
+    const url = 'https://93.184.216.34/review';
+    routes.set(url, () => new Response(null, { status: 429, headers: { 'retry-after': header } }));
+    const fetcher = new WebPageFetcher(new GoodreadsBudget(), lists);
+    expect(await fetcher.page(url, { critic: true })).toEqual({
+      kind: 'refused',
+      reason: 'status',
+      status: 429,
+      ...(seconds === undefined ? {} : { retryAfterSeconds: seconds }),
+    });
+    expect(await fetcher.page(url)).toEqual({ kind: 'refused', reason: 'status', status: 429 });
+  });
+
+  it('reads the wait of a critic page that answers 503', async () => {
+    const url = 'https://93.184.216.34/review';
+    routes.set(url, () => new Response(null, { status: 503, headers: { 'retry-after': '12' } }));
+    expect(await new WebPageFetcher(new GoodreadsBudget(), lists).page(url, { critic: true })).toEqual({
+      kind: 'refused',
+      reason: 'status',
+      status: 503,
+      retryAfterSeconds: 12,
+    });
+  });
+
+  it('reads a critic robots.txt that answers 400 as no rules, like a list', async () => {
+    const url = 'https://93.184.216.34/review';
+    routes.set('https://93.184.216.34/robots.txt', () => new Response(null, { status: 400 }));
+    routes.set(url, () => html('Fictional fixture'));
+    expect(await new WebPageFetcher(new GoodreadsBudget(), lists).page(url, { critic: true })).toMatchObject({ kind: 'page' });
+  });
+
+  it('refuses a challenge before following its redirect, while list reads keep their behavior', async () => {
+    const origin = 'https://93.184.216.34';
+    const url = `${origin}/review`;
+    const next = `${origin}/other`;
+    routes.set(url, () => new Response(null, { status: 302, headers: { 'cf-mitigated': 'challenge', location: next } }));
+    routes.set(next, () => html('Fictional fixture'));
+    const fetcher = new WebPageFetcher(new GoodreadsBudget(), lists);
+    expect(await fetcher.page(url, { critic: true })).toMatchObject({ kind: 'refused', reason: 'status', status: 302 });
+    expect(asked).not.toContain(next);
+    expect(await fetcher.page(url)).toMatchObject({ kind: 'page', url: next });
+  });
+
   it('reads a page robots.txt allows', async () => {
     routes.set('https://93.184.216.34/robots.txt', () => new Response('User-agent: *\nDisallow: /private', { status: 200 }));
     routes.set('https://93.184.216.34/list', () => html('<p>Books</p>'));

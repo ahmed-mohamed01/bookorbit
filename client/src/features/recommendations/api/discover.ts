@@ -120,13 +120,18 @@ export async function fetchDiscoverAwardYears(id: DiscoverAwardId, from: number,
 }
 
 // skipSummary asks for the sources only: the server sends a saved summary or "deferred", never writes one.
-export async function fetchDiscoverOpinions(book: DiscoverItem, { skipSummary = false } = {}): Promise<DiscoverOpinionsResponse | null> {
+export async function fetchDiscoverOpinions(
+  book: DiscoverItem,
+  { skipSummary = false, recheck }: { skipSummary?: boolean; recheck?: 'critics' } = {},
+): Promise<DiscoverOpinionsResponse | null> {
   const { title, authors, audibleId } = book
   const query = new URLSearchParams({ title, author: authors[0] ?? '' })
   if (audibleId) query.set('audibleId', audibleId)
   if (skipSummary) query.set('summary', 'skip')
+  if (recheck) query.set('recheck', recheck)
   const response = await api(`${endpoint}/opinions?${query}`)
   // An earlier server refuses the unknown flag: ask once more the old way.
+  if (recheck && response.status === 400) return null
   if (skipSummary && response.status === 400) return fetchDiscoverOpinions(book)
   // Only a missing route (an older server) is a lasting "nothing"; any other failure may pass.
   if (response.status === 404) return null

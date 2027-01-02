@@ -24195,9 +24195,9 @@
     "loadFailed": "Could not load the critic review settings.",
     "saveFailed": "Could not save the critic review settings",
     "searchNeeded": "These need a search server. Set the search server below.",
-    "help": "BookOrbit finds the review through your search server and reads at most 30 pages a day from the site, once per book.",
+    "help": "BookOrbit checks likely review pages and uses your search server to look for other matches. Open books go first.",
     "blocked": "Turned off: the site refused BookOrbit",
-    "failing": "Turned off: the site gave no page BookOrbit could read, three days in a row",
+    "failing": "No page BookOrbit could read since {date}. It is asked once an hour until it works again.",
     "sites": {
       "kirkus": "Kirkus Reviews",
       "bookmarks": "Book Marks"
@@ -25612,7 +25612,15 @@
     },
     "panelBackTo": "Back to {title}",
     "opinions": {
+      "criticsLooking": "Looking for Kirkus and Book Marks reviews…",
+      "criticsFound": "{count, plural, one {Show # new critic review} other {Show # new critic reviews}}",
+      "criticsNone": "No Kirkus or Book Marks review was found.",
+      "criticsNoneYet": "No Kirkus or Book Marks review was found yet.",
+      "criticsNoOther": "No other critic reviews found.",
+      "criticsNoOtherYet": "No other critic reviews found yet.",
+      "criticsShown": "New critic reviews shown.",
       "goodreadsUnavailable": "No saved Goodreads page matches this book.",
+      "goodreadsLater": "Goodreads reviews are not in yet.",
       "title": "What readers say",
       "summaryHeading": "AI summary",
       "summarizing": "Summarizing reviews…",

@@ -109,6 +109,16 @@ describe('review order', () => {
     expect(query(1).params).toEqual(expect.arrayContaining(['2026-01-01 00:00:00.123456+00', 6, 200]));
   });
 
+  it('pages the whole library for critics in its own order, 200 at most', async () => {
+    const { wanted, query } = setup();
+    await wanted.criticPage(500, new Set([7, 9]), now);
+    expect(query().sql).toMatch(/-"books"\."library_id", 5, false/);
+    expect(query().sql).toMatch(/"user_book_status"\."user_id", 4, false/);
+    expect(query().sql).toMatch(/union all select "books"\."id", 0, 6, false, "books"\."added_at" from "books"/);
+    expect(query().sql).toMatch(/unnest\(\$\d+::int\[\]\) as seen/);
+    expect(query().params.slice(-3)).toEqual(['{7,9}', 200, 0]);
+  });
+
   it('puts books with lapsed marks last', async () => {
     const lapsed = { bookId: 1, group: 2, lapsed: true };
     const clean = { bookId: 2, group: 6, lapsed: false };

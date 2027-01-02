@@ -53,7 +53,7 @@ import DiscoveryEngineSettings from '../settings/DiscoveryEngineSettings.vue'
 
 const SAVED: Settings = { kirkus: false, bookmarks: true, offReason: {}, searchReady: true }
 const BLOCKED = 'Turned off: the site refused BookOrbit'
-const FAILING = 'Turned off: the site gave no page BookOrbit could read, three days in a row'
+const FAILING = 'No page BookOrbit could read since Dec 28, 2026. It is asked once an hour until it works again.'
 
 async function open(settings: Partial<Settings> = {}) {
   mocks.load.mockResolvedValue({ ...SAVED, ...settings })
@@ -78,7 +78,7 @@ describe('DiscoverCriticSettings', () => {
     const { wrapper, on } = await open()
     expect(wrapper.text()).toContain('Kirkus Reviews')
     expect(wrapper.text()).toContain('Book Marks')
-    expect(wrapper.text()).toContain('at most 30 pages a day')
+    expect(wrapper.text()).toContain('checks likely review pages')
     expect([on('kirkus'), on('bookmarks')]).toEqual([false, true])
     expect(wrapper.text()).not.toContain(BLOCKED)
     expect(wrapper.find('[data-testid="discover-critic-search"]').exists()).toBe(false)
@@ -92,7 +92,7 @@ describe('DiscoverCriticSettings', () => {
     expect(on('kirkus')).toBe(true)
     expect(mocks.save).not.toHaveBeenCalled()
 
-    mocks.save.mockResolvedValue({ ...SAVED, kirkus: false, offReason: { kirkus: 'failing' } })
+    mocks.save.mockResolvedValue({ ...SAVED, kirkus: false, offReason: { kirkus: 'blocked' } })
     await save()
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith('kirkus', true)
     expect(on('kirkus')).toBe(true)
@@ -130,18 +130,23 @@ describe('DiscoverCriticSettings', () => {
   })
 
   it.each([
-    ['blocked', BLOCKED],
-    ['failing', FAILING],
-  ] as const)('describes a switch turned off as %s by the reason first, then the help', async (reason, text) => {
-    const { wrapper } = await open({ offReason: { kirkus: reason } })
+    ['a site turned off because it refused', { offReason: { kirkus: 'blocked' } }, BLOCKED],
+    ['a site that is on and fails', { kirkus: true, failingSince: { kirkus: '2026-12-28T12:00:00.000Z' } }, FAILING],
+  ] as const)('describes the switch of %s by that first, then the help', async (_, settings, text) => {
+    const { wrapper } = await open(settings)
     const described = (site: string) =>
       wrapper
         .get(`#discover-critic-${site}`)
         .attributes('aria-describedby')!
         .split(' ')
         .map((id) => wrapper.get(`#${id}`).text())
-    expect(described('kirkus')).toEqual([text, expect.stringContaining('at most 30 pages a day')])
-    expect(described('bookmarks')).toEqual([expect.stringContaining('at most 30 pages a day')])
+    expect(described('kirkus')).toEqual([text, expect.stringContaining('checks likely review pages')])
+    expect(described('bookmarks')).toEqual([expect.stringContaining('checks likely review pages')])
+  })
+
+  it('says nothing of a failing site that is off', async () => {
+    const { wrapper } = await open({ kirkus: false, failingSince: { kirkus: '2026-12-28T12:00:00.000Z' } })
+    expect(wrapper.text()).not.toContain('since Dec')
   })
 
   it('says the search server is below, without a link to the old page', async () => {

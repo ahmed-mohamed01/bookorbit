@@ -55,7 +55,7 @@ describe('DiscoverOpinionsService', () => {
   const guardian = { enabled: false, reviews: vi.fn<() => Promise<unknown[]>>() };
   const npr = { detail: vi.fn<NprClient['detail']>() };
   let writeups: NprWriteupsService;
-  const criticPages = { open: vi.fn(), forBook: vi.fn<CriticPagesService['forBook']>() };
+  const criticPages = { open: vi.fn(), openStatus: vi.fn(), forBook: vi.fn<CriticPagesService['forBook']>() };
   const enableAi = (feature: object = {}) =>
     settings.snapshot.mockResolvedValue({
       slots: { fast: { connectionId: 1, model: 'fast' } },
@@ -94,6 +94,33 @@ describe('DiscoverOpinionsService', () => {
     const listeners = module.get(AudibleOpinionsService);
     loadAudible = listeners.get.bind(listeners);
     audible = { get: vi.spyOn(listeners, 'get').mockResolvedValue(audibleAnswer) };
+  });
+
+  it('rechecks only saved critic reviews', async () => {
+    const open = vi.fn();
+    Object.assign(service, { redditReviews: { open } });
+    const result = await service.recheckCritics({ title: 'Spindles in Fog', author: 'A. Fixture' }, null);
+    expect(criticPages.open).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(audible.get).not.toHaveBeenCalled();
+    expect(guardian.reviews).not.toHaveBeenCalled();
+    expect(ai.complete).not.toHaveBeenCalled();
+    expect(result.critics).toEqual([]);
+  });
+
+  it('says in a recheck whether Hardcover has answered, with the saved site reviews', async () => {
+    const review = (id: string) => ({ id, text: `Review ${id}`, rating: 4, likes: 0 });
+    const saved = { hardcover: [] as unknown[], goodreads: [review('g')], siteRatings: [], comments: [], alsoLiked: [] };
+    const open = vi.fn().mockResolvedValueOnce('queued').mockResolvedValue(undefined);
+    Object.assign(service, { hardcoverOpen: { open }, savedReviews: { forBook: vi.fn(() => Promise.resolve(saved)) } });
+    expect(await service.recheckCritics(book, null)).toMatchObject({ siteReviews: [{ id: 'g' }], hardcover: 'queued' });
+    expect(await service.recheckCritics(book, null)).not.toHaveProperty('hardcover');
+    saved.hardcover = [review('h')];
+    expect((await service.recheckCritics(book, null)).siteReviews).toMatchObject([
+      { source: 'hardcover', id: 'h' },
+      { source: 'goodreads', id: 'g' },
+    ]);
+    expect(ai.complete).not.toHaveBeenCalled();
   });
 
   it("puts a book a reader opens first in line for its critic pages, and never the warm-up's", async () => {

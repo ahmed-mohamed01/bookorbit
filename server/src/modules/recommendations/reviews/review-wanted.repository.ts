@@ -166,6 +166,11 @@ export class ReviewWantedRepository {
     };
   }
 
+  /** The first books in line that are not in `seen`: a place by offset would shift as books are added, rated or removed. */
+  criticPage(limit: number, seen: ReadonlySet<number>, now: Date): Promise<CriticWantedBook[]> {
+    return this.ranked(Math.min(200, limit), 0, now, 'critics', seen);
+  }
+
   async goodreadsNext(limit: number, now: Date): Promise<WantedBook[]> {
     const ranked = await this.ranked(limit, 0, now, 'goodreads');
     const untried = ranked.filter(({ lapsed }) => !lapsed);

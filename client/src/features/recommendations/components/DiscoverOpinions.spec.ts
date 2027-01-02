@@ -9,6 +9,7 @@ const user = shallowRef<{ id: number } | null>(null)
 vi.mock('@/features/auth/composables/useAuth', () => ({ useAuth: () => ({ user }) }))
 vi.mock('@/lib/api', async (original) => ({ ...(await original<object>()), api: mocks.api }))
 
+import { DropdownMenuRadioGroup } from '@/components/ui/dropdown-menu'
 import DiscoverOpinions from './DiscoverOpinions.vue'
 import { criticLean } from '../composables/useDiscoverOpinions'
 
@@ -116,11 +117,11 @@ let wrapper: VueWrapper | undefined
 /** jsdom lays nothing out, so a text counts as cut when it is long and clamped. */
 let heights: { mockRestore: () => void } | undefined
 
-async function show(reply: DiscoverOpinionsResponse | ((path: string) => Promise<Response>), active = true) {
+async function show(reply: DiscoverOpinionsResponse | ((path: string) => Promise<Response>), active = true, book?: ReturnType<typeof pick>) {
   mocks.api.mockImplementation(typeof reply === 'function' ? reply : async () => Response.json(reply))
   wrapper = mount(DiscoverOpinions, {
     attachTo: document.body,
-    props: { book: pick('nova', { title: 'Nova', authors: ['Samuel Delany'] }), active },
+    props: { book: book ?? pick('nova', { title: 'Nova', authors: ['Samuel Delany'] }), active },
     global: { stubs: { BookCoverPlaceholder: true } },
   })
   await flushPromises()
@@ -148,6 +149,7 @@ afterEach(() => {
   wrapper = undefined
   heights?.mockRestore()
   vi.clearAllMocks()
+  vi.useRealTimers()
 })
 
 describe('AI summary', () => {
@@ -474,5 +476,257 @@ describe('criticLean', () => {
     [{ positive: 0, mixed: 0, negative: 0 }, null],
   ])('reads %o as %s', (tone, lean) => {
     expect(criticLean(tone)).toBe(lean)
+  })
+})
+
+describe('critic rechecks', () => {
+  const book = pick('spindles-fixture', { title: 'Spindles in Fog', authors: ['A. Fixture'] })
+  const showBook = (reply: DiscoverOpinionsResponse | ((path: string) => Promise<Response>)) => show(reply, true, book)
+  const incoming: DiscoverCriticReview = {
+    source: 'kirkus',
+    title: 'Spindles in Fog',
+    url: 'https://www.kirkusreviews.com/book-reviews/fixture/spindles-in-fog/',
+    stars: null,
+    publishedAt: '',
+    tone: 'positive',
+  }
+  it.each([false, true])('only reveals a visible arrival on request (below viewport %s)', async (below) => {
+    vi.useFakeTimers()
+    const initial = { ...none, criticReviews: 'queued' }
+    const page = await showBook(async (path) => Response.json(path.includes('recheck=critics') ? { ...none, critics: [incoming] } : initial))
+    const row = page.get('[data-critic-status]')
+    vi.spyOn(row.element, 'getBoundingClientRect').mockReturnValue({ top: below ? window.innerHeight + 1 : 1 } as DOMRect)
+    await vi.advanceTimersByTimeAsync(5_000)
+    await flushPromises()
+    expect(page.find('[data-critic="kirkus"]').exists()).toBe(below)
+    if (!below) await page.get('[data-critic-status] button').trigger('click')
+    expect(page.find('[data-critic="kirkus"]').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(mocks.api).toHaveBeenCalledTimes(2)
+  })
+
+  const bookmarksReview: DiscoverCriticReview = { ...incoming, source: 'bookmarks', url: 'https://bookmarks.reviews/reviews/spindles-in-fog/' }
+  const queued = (critics: DiscoverCriticReview[] = []): DiscoverOpinionsResponse => ({ ...none, critics, criticReviews: 'queued' })
+  const done = (critics: DiscoverCriticReview[] = []): DiscoverOpinionsResponse => ({ ...none, critics, criticReviewsComplete: true })
+  const rechecks = () => mocks.api.mock.calls.filter(([path]) => String(path).includes('recheck=critics')).length
+  const tick = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms)
+    await flushPromises()
+  }
+  const replies =
+    (...answers: DiscoverOpinionsResponse[]) =>
+    async () =>
+      Response.json(answers.length > 1 ? answers.shift() : answers[0])
+
+  it('keeps the row in place when the last site ends with nothing beside a shown review', async () => {
+    vi.useFakeTimers()
+    const page = await showBook(replies(queued([incoming]), done([incoming])))
+    expect(page.get('[data-critic-status]').text()).toContain('Looking')
+    await tick(5_000)
+    expect(page.get('[data-critic-status]').text()).toBe('No other critic reviews found.')
+  })
+
+  it('keeps the row after a press while another site is looked for, and drops it on the press that ends the search', async () => {
+    vi.useFakeTimers()
+    const page = await showBook(replies(queued(), queued([incoming]), done([incoming, bookmarksReview])))
+    await tick(5_000)
+    await page.get('[data-critic-status] button').trigger('click')
+    expect(page.get('[data-critic-status]').text()).toContain('Looking')
+    await tick(5_000)
+    expect(page.find('[data-critic="bookmarks"]').exists()).toBe(false)
+    expect(page.get('[data-critic-status] button').text()).toBe('Show 1 new critic review')
+    await page.get('[data-critic-status] button').trigger('click')
+    expect(page.find('[data-critic="bookmarks"]').exists()).toBe(true)
+    expect(page.find('[data-critic-status]').exists()).toBe(false)
+  })
+
+  it('asks once after the panel was hidden for twenty minutes', async () => {
+    vi.useFakeTimers()
+    const page = await showBook(queued())
+    await page.setProps({ active: false })
+    await tick(20 * 60_000)
+    expect(rechecks()).toBe(0)
+    await page.setProps({ active: true })
+    await tick(100)
+    expect(rechecks()).toBe(1)
+    await tick(60_000)
+    expect(rechecks()).toBe(2)
+  })
+
+  it('does not ask again on a reopen while the critic sites are off', async () => {
+    const page = await showBook(none)
+    page.unmount()
+    await showBook(none)
+    expect(mocks.api).not.toHaveBeenCalledWith(expect.stringContaining('recheck'))
+    expect(mocks.api).toHaveBeenCalledTimes(1)
+  })
+
+  it('holds the row from the start of a reopen, so a review saved meanwhile moves nothing', async () => {
+    vi.useFakeTimers()
+    const page = await showBook(queued())
+    page.unmount()
+    let respond!: (response: Response) => void
+    const reopened = await showBook(() => new Promise<Response>((resolve) => (respond = resolve)))
+    expect(reopened.get('[data-critic-status]').text()).toContain('Looking')
+    respond(Response.json(done([incoming])))
+    await tick(0)
+    expect(reopened.find('[data-critic="kirkus"]').exists()).toBe(false)
+    await reopened.get('[data-critic-status] button').trigger('click')
+    expect(reopened.find('[data-critic="kirkus"]').exists()).toBe(true)
+    expect(reopened.find('[data-critic-status]').exists()).toBe(false)
+  })
+
+  it('shows a saved review without a row on a first open', async () => {
+    const page = await showBook(done([incoming]))
+    expect(page.find('[data-critic="kirkus"]').exists()).toBe(true)
+    expect(page.find('[data-critic-status]').exists()).toBe(false)
+  })
+
+  it.each([
+    ['not reviewed', 2, 'was found.', () => Response.json(done())],
+    ['paused', 2, 'found yet.', () => Response.json(none)],
+    ['timeout', 34, 'found yet.', () => Response.json(queued())],
+    ['older server', 2, 'found yet.', () => new Response(null, { status: 400 })],
+  ])('stops critic rechecks when %s', async (_, calls, text, recheck) => {
+    vi.useFakeTimers()
+    const page = await showBook(async (path) => (path.includes('recheck=critics') ? recheck() : Response.json(queued())))
+    expect(page.get('[data-critic-status]').text()).toContain('Looking')
+    await tick(30 * 60_000)
+    expect(mocks.api).toHaveBeenCalledTimes(calls)
+    await tick(2 * 60_000)
+    expect(mocks.api).toHaveBeenCalledTimes(calls)
+    expect(page.get('[data-critic-status]').text()).toContain(text)
+  })
+
+  it('stops critic rechecks when closed', async () => {
+    vi.useFakeTimers()
+    const page = await showBook(queued())
+    page.unmount()
+    await tick(32 * 60_000)
+    expect(mocks.api).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('late reader reviews', () => {
+  const book = pick('spindles-fixture', { title: 'Spindles in Fog', authors: ['A. Fixture'] })
+  const review = (source: 'hardcover' | 'goodreads', id: string, likes: number) => ({ source, id, body: `Words of ${id}`, rating: 4, likes })
+  const reddit = { summary: null, threads: [], otherComments: [{ id: 'c', text: 'Great', score: 1 }], alsoLiked: [] }
+  const waiting = { ...none, hardcover: 'queued', siteReviews: [review('goodreads', 'g1', 1), review('goodreads', 'g2', 0)] }
+  const order = (page: Awaited<ReturnType<typeof show>>) => page.findAll('[data-review]').map((card) => card.attributes('data-review'))
+
+  it('go below the ones on screen, add nothing above them, and take their place once the reader sorts', async () => {
+    vi.useFakeTimers()
+    const answers = [waiting, { ...none, reddit, siteReviews: [review('hardcover', 'h1', 9), ...waiting.siteReviews] }]
+    const page = await show(async () => Response.json(answers.length > 1 ? answers.shift() : answers[0]), true, book)
+    const list = () => page.get('[data-opinions="reviews"]')
+    const above = () => {
+      const html = list().html()
+      return html.slice(0, html.indexOf('data-review="goodreads"'))
+    }
+    const before = above()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await flushPromises()
+    expect(order(page)).toEqual(['goodreads', 'goodreads', 'hardcover'])
+    expect(above()).toBe(before)
+    expect(list().html().lastIndexOf('data-review')).toBeLessThan(list().html().indexOf('data-reddit'))
+    await list().get('[aria-haspopup="menu"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    page.findComponent(DropdownMenuRadioGroup).vm.$emit('update:modelValue', 'newest')
+    await flushPromises()
+    expect(order(page)[0]).toBe('hardcover')
+    expect(page.find('[data-source="hardcover"]').exists()).toBe(true)
+  })
+
+  it('go below a Reddit block that was alone on screen, with no filter row put above it', async () => {
+    vi.useFakeTimers()
+    const first = { ...none, reddit, hardcover: 'queued' }
+    const answers = [first, { ...first, hardcover: undefined, siteReviews: [review('hardcover', 'h1', 9)] }]
+    const page = await show(async () => Response.json(answers.length > 1 ? answers.shift() : answers[0]), true, book)
+    const above = () => {
+      const html = page.get('[data-opinions="reviews"]').html()
+      return html.slice(0, html.indexOf('data-reddit'))
+    }
+    const before = above()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await flushPromises()
+    expect(order(page)).toEqual(['hardcover'])
+    expect(above()).toBe(before)
+  })
+
+  it.each([
+    ['reviews arrive', { ...none, siteReviews: [review('hardcover', 'h1', 9)] }, 'Words of h1'],
+    ['Hardcover has none', { ...none, siteReviews: [] }, 'No reviews found'],
+  ])('says it is still looking while Hardcover is all that is waited for, until %s', async (_, last, text) => {
+    vi.useFakeTimers()
+    const first = { ...none, hardcover: 'queued' }
+    const page = await show(async (path) => Response.json(path.includes('recheck=critics') ? last : first), true, book)
+    expect(page.get('[role="status"]').text()).toContain('Looking')
+    expect(page.text()).not.toContain('No reviews found')
+    await vi.advanceTimersByTimeAsync(31_000)
+    await flushPromises()
+    expect(page.text()).not.toContain('Looking')
+    expect(page.text()).toContain(text)
+  })
+
+  const LATER = 'Goodreads reviews are not in yet.'
+  it.each([
+    ['its reviews arrive', { ...none, siteReviews: [review('goodreads', 'g1', 1)] }, 'Words of g1', false],
+    ['it is paused', { ...none, siteReviews: [], goodreadsLater: true }, LATER, false],
+    ['its page has no reviews', { ...none, siteReviews: [] }, 'No reviews found', true],
+  ])('looks for Goodreads with the same check until %s', async (_, last, text, foundNone) => {
+    vi.useFakeTimers()
+    const first = { ...none, siteReviews: [], goodreads: 'queued' }
+    const page = await show(async (path) => Response.json(path.includes('recheck=critics') ? last : first), true, book)
+    expect(page.get('[role="status"]').text()).toBe('Looking for reviews…')
+    await vi.advanceTimersByTimeAsync(31_000)
+    await flushPromises()
+    expect(page.text()).not.toContain('Looking')
+    expect(page.text()).toContain(text)
+    expect(page.text().includes('No reviews found')).toBe(foundNone)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(mocks.api).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks for Goodreads each minute, and says after half an hour that its reviews are not in yet', async () => {
+    vi.useFakeTimers()
+    const page = await show({ ...none, siteReviews: [], goodreads: 'queued' }, true, book)
+    await vi.advanceTimersByTimeAsync(29 * 60_000)
+    expect(mocks.api).toHaveBeenCalledTimes(30)
+    expect(page.text()).toContain('Looking')
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    await flushPromises()
+    expect(mocks.api).toHaveBeenCalledTimes(31)
+    expect(page.text()).toContain(LATER)
+    expect(page.text()).not.toContain('No reviews found')
+  })
+
+  it('does not wait for Goodreads while it is off or paused, and says so', async () => {
+    vi.useFakeTimers()
+    const page = await show({ ...none, siteReviews: [], goodreadsLater: true }, true, book)
+    expect(page.text()).toContain(LATER)
+    expect(page.text()).not.toContain('No reviews found')
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(mocks.api).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a late Hardcover rating for the next open, so no line comes above the reviews', async () => {
+    vi.useFakeTimers()
+    const rated = { ...none, siteReviews: waiting.siteReviews, siteRatings: [{ source: 'hardcover' as const, rating: 4.3, count: 10 }] }
+    const answers = [waiting, rated]
+    const page = await show(async () => Response.json(answers.length > 1 ? answers.shift() : answers[0]), true, book)
+    const before = page.get('[data-opinions="reviews"]').html()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await flushPromises()
+    expect(page.get('[data-opinions="reviews"]').html()).toBe(before)
+    page.unmount()
+    expect((await show(rated, true, book)).get('[data-rating-only]').text()).toContain('4.3')
+  })
+
+  it('stops saying so when it stops asking', async () => {
+    vi.useFakeTimers()
+    const page = await show({ ...none, hardcover: 'queued', siteReviews: [] }, true, book)
+    await vi.advanceTimersByTimeAsync(31 * 60_000)
+    await flushPromises()
+    expect(page.text()).toContain('No reviews found')
   })
 })

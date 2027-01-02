@@ -28,4 +28,8 @@ export class DiscoverOpinionsQueryDto {
   @IsOptional()
   @IsIn(['skip'])
   summary?: 'skip';
+
+  @IsOptional()
+  @IsIn(['critics'])
+  recheck?: 'critics';
 }
