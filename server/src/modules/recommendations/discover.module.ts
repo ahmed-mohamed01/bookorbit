@@ -59,6 +59,7 @@ import { DiscoverTitlesService } from './discover-titles.service';
 import { RecommendationsController } from './discover.controller';
 import { RecommendationsService } from './discover.service';
 import { AudibleSimilarClient } from './providers/audible-similar.client';
+import { AmazonSummarySaverService } from './providers/amazon-summary-saver.service';
 import { GoodreadsPageSaverService } from './providers/goodreads-page-saver.service';
 import { GoodreadsReaderListsService } from './providers/goodreads-reader-lists.service';
 import { GoodreadsReviewsService } from './providers/goodreads-reviews.service';
@@ -148,6 +149,7 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     CriticPagesService,
     DiscoverAiClient,
     GoodreadsPageSaverService,
+    AmazonSummarySaverService,
     SavedReviewsService,
     DiscoverOpinionsService,
     OpinionsSummaryService,

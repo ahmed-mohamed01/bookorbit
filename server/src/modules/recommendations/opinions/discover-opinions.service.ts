@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { normalizeTitleText } from '../../../common/text-match/title-match';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import type { RequestUser } from '../../../common/types/request-user';
-import { normalizeAudibleDomain } from '../../../common/utils/metadata-provider-hosts.utils';
+import { amazonOrigin, normalizeAudibleDomain } from '../../../common/utils/metadata-provider-hosts.utils';
 import { isAiError, type AiSlotChoice } from '../../ai/ai-client.types';
 import type { AiSettingsSnapshot } from '../../ai/ai-settings.service';
 import { ProviderConfigService } from '../../metadata-preferences/provider-config.service';
@@ -197,15 +197,27 @@ function hasUnreadSource({ read }: SavedOpinionsSummary, kinds: TextKind[]): boo
   return !read || kinds.some((kind) => !read.includes(kind));
 }
 
+function amazonSummaries(saved: SavedBookReviews['amazonSummary']): Pick<DiscoverOpinionsResponse, 'siteSummaries'> {
+  const text = saved && shownText(saved.text, MAX_SITE_REVIEW_CHARACTERS);
+  return text ? { siteSummaries: [{ source: 'amazon', text, url: amazonPage(saved.url) }] } : {};
+}
+
+function amazonPage(address: string): string | null {
+  const url = URL.parse(address);
+  // `amazonOrigin` gives amazon.com for a domain it does not know, so the origins then differ.
+  return url && amazonOrigin(url.hostname.replace(/^www\./, '')) === url.origin ? url.href : null;
+}
+
 function siteFields(
   saved: SavedBookReviews,
   summary: SavedOpinionsSummary | undefined,
-): Pick<DiscoverOpinionsResponse, 'siteReviews' | 'siteRatings' | 'reddit'> {
+): Pick<DiscoverOpinionsResponse, 'siteReviews' | 'siteRatings' | 'siteSummaries' | 'reddit'> {
   const reviews = (source: 'hardcover' | 'goodreads') =>
     saved[source].map(({ id, text, rating, likes }) => ({ source, id, body: shownText(text, MAX_SITE_REVIEW_CHARACTERS), rating, likes }));
   return {
     siteReviews: [...reviews('hardcover'), ...reviews('goodreads')],
     siteRatings: saved.siteRatings,
+    ...amazonSummaries(saved.amazonSummary),
     reddit:
       saved.comments.length || saved.alsoLiked.length
         ? { summary: (saved.comments.length && summary?.reddit) || null, ...redditThreads(saved.comments), alsoLiked: saved.alsoLiked }

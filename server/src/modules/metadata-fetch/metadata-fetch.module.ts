@@ -82,6 +82,7 @@ const PROVIDER_CLASSES = [
     ProviderIdStore,
     HardcoverClient,
     GoodreadsProvider,
+    AmazonProvider,
   ],
 })
 export class MetadataFetchModule {}

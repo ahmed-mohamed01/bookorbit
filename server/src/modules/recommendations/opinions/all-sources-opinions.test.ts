@@ -202,6 +202,36 @@ describe('the reviews of every source', () => {
     expect(full.siteRatings).toEqual([{ source: 'amazon', rating: 4.1, count: null }]);
   });
 
+  it("gives Amazon's summary apart from the reviews, with its address only on a known Amazon site", async () => {
+    const answer = (url: string) =>
+      setup({ saved: { ...nothing, amazonSummary: { text: 'Readers like it.', url } } }).service.get(book, 1, true, reader);
+    expect(await setup().service.get(book, 1, true, reader)).not.toHaveProperty('siteSummaries');
+    const known = await answer('https://www.amazon.co.uk/dp/B000000001');
+    expect(known.siteSummaries).toEqual([{ source: 'amazon', text: 'Readers like it.', url: 'https://www.amazon.co.uk/dp/B000000001' }]);
+    expect(known.siteReviews).toEqual([]);
+    for (const url of ['http://www.amazon.com/dp/B000000001', 'https://amazon.test/dp/B000000001', 'javascript:alert(1)', 'not an address']) {
+      expect((await answer(url)).siteSummaries).toEqual([{ source: 'amazon', text: 'Readers like it.', url: null }]);
+    }
+  });
+
+  it("shows Amazon's summary without control or direction characters", async () => {
+    const amazonSummary = { text: 'Readers\u0007 like \u202eit.', url: 'https://www.amazon.com/dp/B000000001' };
+    const answer = await setup({ saved: { ...nothing, amazonSummary } }).service.get(book, 1, true, reader);
+    expect(answer.siteSummaries?.[0].text).toBe('Readers like it.');
+  });
+
+  it("never sends Amazon's summary to the AI", async () => {
+    const { service, sent } = setup({
+      saved: {
+        ...nothing,
+        hardcover: [longReview('h')],
+        amazonSummary: { text: 'Invented Amazon words', url: 'https://www.amazon.com/dp/B000000001' },
+      },
+    });
+    await service.get(book, 1, false, reader);
+    expect(JSON.stringify(sent())).not.toContain('Invented Amazon words');
+  });
+
   it('writes one summary from all of them, narration last, with three sentences on Reddit', async () => {
     const alsoLiked = [{ book: { workKey: 'w' } as DiscoverItem, threads: 2 }];
     const { service, complete, forBook, sent } = setup({ saved: { ...nothing, hardcover: [longReview('h')], comments: [comment('c')], alsoLiked } });

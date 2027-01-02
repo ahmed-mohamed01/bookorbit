@@ -242,4 +242,55 @@ describe('AmazonProvider', () => {
       expect(result?.title).toBe('Test Book');
     });
   });
+
+  describe('review summary listener', () => {
+    const disclaimer = '<div data-testid="ai-disclaimer"><span>AI</span></div>';
+    const summary = '<div data-testid="overall-summary"><span>Readers like it.</span></div>';
+    const title = '<span id="productTitle">Invented Title</span>';
+    const page = (html: string) => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, text: () => Promise.resolve(html) });
+    };
+
+    it('is told once of the ASIN, the page address and the text', async () => {
+      const listener = vi.fn();
+      provider.onReviewSummary = listener;
+      page(title + summary + disclaimer);
+
+      await provider.lookupById('B012345678');
+
+      expect(listener).toHaveBeenCalledExactlyOnceWith('B012345678', 'https://www.amazon.com/dp/B012345678', 'Readers like it.');
+    });
+
+    it.each([
+      ['a page without a title', summary + disclaimer],
+      ['a page without a summary', title + disclaimer],
+      ['a blocked page', '<form action="/errors/validateCaptcha"></form>' + title + summary + disclaimer],
+    ])('is not told of %s', async (_, html) => {
+      const listener = vi.fn();
+      provider.onReviewSummary = listener;
+      page(html);
+
+      await provider.lookupById('B012345678').catch(() => undefined);
+
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'throws',
+        () => {
+          throw new Error('listener');
+        },
+      ],
+      ['rejects', (() => Promise.reject(new Error('listener'))) as () => void],
+      ['never finishes', () => new Promise<void>(() => undefined)],
+    ])('does not change the result when it %s', async (_, listener) => {
+      page(title + summary + disclaimer);
+      const expected = await provider.lookupById('B012345678');
+      provider.onReviewSummary = listener;
+
+      expect(await provider.lookupById('B012345678')).toEqual(expected);
+      expect(expected).toMatchObject({ title: 'Invented Title' });
+    });
+  });
 });

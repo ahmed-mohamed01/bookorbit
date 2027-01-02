@@ -15,6 +15,7 @@ import { MetadataSearchParams } from '../metadata-search-params';
 import { pickSearchInputs, providerCacheContext, requestedMax } from '../provider-cache';
 import { buildRequestSignal, normalizeMaxCandidates, rethrowWithPartialCandidates, sleep } from '../provider-utils';
 import { amazonLocaleCookies } from './amazon-locale-cookies';
+import { tellReviewSummary, type ReviewSummaryListener } from './amazon-review-summary';
 import { extractAsins, parseBookPage } from './amazon.scraper';
 
 @Injectable()
@@ -22,6 +23,7 @@ export class AmazonProvider implements IdentifiableProvider {
   readonly key = MetadataProviderKey.AMAZON;
   readonly label = 'Amazon';
   readonly identifiable = true as const;
+  onReviewSummary?: ReviewSummaryListener;
 
   private readonly logger = new Logger(AmazonProvider.name);
 
@@ -88,6 +90,7 @@ export class AmazonProvider implements IdentifiableProvider {
       markProviderDegraded('amazon.lookup: product page did not parse');
       return null;
     }
+    if (data.reviewSummary) tellReviewSummary(this.onReviewSummary, asin, url.toString(), data.reviewSummary);
     return {
       provider: MetadataProviderKey.AMAZON,
       providerId: asin,

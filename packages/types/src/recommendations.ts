@@ -463,6 +463,8 @@ export interface DiscoverOpinionsResponse {
   criticReviewsComplete?: boolean;
   /** A site's own overall rating, when one is saved. Absent from older servers. */
   siteRatings?: { source: "hardcover" | "goodreads" | "amazon"; rating: number; count: number | null }[];
+  /** A summary a site wrote from its own reviews. Never counts as a review; absent when there is none. */
+  siteSummaries?: { source: "amazon"; text: string; url: string | null }[];
   /** Null when no Reddit comment and no also-liked book is saved. Absent from older servers. */
   reddit?: DiscoverReddit | null;
   summary: {

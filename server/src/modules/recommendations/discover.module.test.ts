@@ -15,6 +15,7 @@ import { BookRequestService } from '../book-request/book-request.service';
 import { LibraryModule } from '../library/library.module';
 import { LibraryService } from '../library/library.service';
 import { ProviderThrottleTracker } from '../metadata-fetch/provider-throttle.tracker';
+import { AmazonProvider } from '../metadata-fetch/providers/amazon/amazon.provider';
 import { GoodreadsProvider } from '../metadata-fetch/providers/goodreads/goodreads.provider';
 import { HardcoverClient } from '../metadata-fetch/providers/hardcover/hardcover.client';
 import { AudibleDiscoveryService } from '../metadata-fetch/audible-discovery.service';
@@ -67,11 +68,12 @@ class StubLibraryModule {}
   providers: [
     { provide: MetadataFetchService, useValue: { search: vi.fn() } },
     { provide: GoodreadsProvider, useValue: {} },
+    { provide: AmazonProvider, useValue: {} },
     ProviderThrottleTracker,
     { provide: HardcoverClient, useValue: {} },
     { provide: AudibleDiscoveryService, useValue: {} },
   ],
-  exports: [MetadataFetchService, GoodreadsProvider, ProviderThrottleTracker, HardcoverClient, AudibleDiscoveryService],
+  exports: [MetadataFetchService, AmazonProvider, GoodreadsProvider, ProviderThrottleTracker, HardcoverClient, AudibleDiscoveryService],
 })
 class StubMetadataFetchModule {}
 
@@ -113,6 +115,7 @@ describe('RecommendationsModule', () => {
       await module.init();
       expect(module.get(GoodreadsProvider)).toHaveProperty('onBookPage', expect.any(Function));
       expect(module.get(RedditBookReviewsService)).toHaveProperty('onLookupFailed', expect.any(Function));
+      expect(module.get(AmazonProvider)).toHaveProperty('onReviewSummary', expect.any(Function));
       expect(module.get(ComingSoonService)).toBeInstanceOf(ComingSoonService);
       expect(module.get(DiscoverOpinionsService)).toBeInstanceOf(DiscoverOpinionsService);
       expect(module.get(SavedReviewsService)).toBeInstanceOf(SavedReviewsService);

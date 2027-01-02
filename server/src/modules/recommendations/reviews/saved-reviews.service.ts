@@ -16,6 +16,7 @@ import { likedFilter } from '../pipeline/liked-work';
 import { isStandIn } from '../pipeline/listed-year';
 import { toBuiltItem, type BuiltItem } from '../pipeline/pick-scoring';
 import { authorToken, sameWork, seriesToken, workHash, workKey, type WorkRef } from '../pipeline/work-identity';
+import { AMAZON_SUMMARIES, type SavedAmazonSummary } from '../providers/amazon-summary-saver.service';
 import { normalizeDiscoverAsin, type DiscoverTitle } from '../providers/audible-similar.client';
 import { savedBookPage, savedBookPages } from '../providers/goodreads-book-page';
 import type { GoodreadsOpen } from '../providers/goodreads-reviews.service';
@@ -36,6 +37,7 @@ export interface SavedBookReviews {
   hardcover: ReaderReview[];
   goodreads: ReaderReview[];
   ownGoodreadsIds?: string[];
+  amazonSummary?: Pick<SavedAmazonSummary, 'text' | 'url'>;
   siteRatings: SiteRatings;
   comments: ThreadWords[];
   alsoLiked: DiscoverReddit['alsoLiked'];
@@ -87,6 +89,7 @@ export class SavedReviewsService {
       hardcover: hardcover?.reviews ?? [],
       goodreads: ownGoodreads.length ? ownGoodreads : (publicGoodreads?.reviews ?? []),
       ...(forReader?.ownGoodreadsIds.length ? { ownGoodreadsIds: forReader.ownGoodreadsIds } : {}),
+      ...(forReader?.amazonSummary ? { amazonSummary: forReader.amazonSummary } : {}),
       siteRatings: siteRatings.filter(({ source }, index) => siteRatings.findIndex((rating) => rating.source === source) === index),
       comments: comments ?? [],
       alsoLiked: forReader?.alsoLiked ?? [],
@@ -125,7 +128,7 @@ export class SavedReviewsService {
     book: OpinionBook,
     reader: RequestUser,
     cards: Card[],
-  ): Promise<Pick<SavedBookReviews, 'goodreads' | 'alsoLiked'> & { ratings: SiteRatings; ownGoodreadsIds: string[] }> {
+  ): Promise<Pick<SavedBookReviews, 'goodreads' | 'alsoLiked' | 'amazonSummary'> & { ratings: SiteRatings; ownGoodreadsIds: string[] }> {
     const annotated = await this.ownership.annotate([thisBook(book), ...cards.map(({ item }) => item)], reader);
     const own = annotated.find((item) => item.workKey === THIS_BOOK);
     const bookIds = [...new Set([own?.ebook.ownedBookId, own?.audiobook.ownedBookId].filter((id) => typeof id === 'number'))];
@@ -143,7 +146,7 @@ export class SavedReviewsService {
   private async siteData(
     book: OpinionBook,
     bookIds: number[],
-  ): Promise<{ goodreads: ReaderReview[]; ratings: SiteRatings; ownGoodreadsIds: string[] }> {
+  ): Promise<Pick<SavedBookReviews, 'goodreads' | 'amazonSummary'> & { ratings: SiteRatings; ownGoodreadsIds: string[] }> {
     const rows = bookIds.length ? (await this.library.savedSiteData(bookIds)).filter((row) => isCopyOf(row, book)) : [];
     const pageIds = [...new Set(rows.flatMap(({ goodreadsId }) => goodreadsId ?? []))];
     const pages = pageIds.length ? await savedBookPages(this.cache, pageIds) : undefined;
@@ -154,7 +157,16 @@ export class SavedReviewsService {
         .sort((a, b) => (b.count ?? 0) - (a.count ?? 0));
       return best ? [best] : [];
     });
-    return { goodreads, ratings, ownGoodreadsIds: pageIds };
+    const asins = [...new Set(rows.flatMap(({ amazonId }) => normalizeDiscoverAsin(amazonId) ?? []))];
+    const key = workKey({ title: book.title, authors: [book.author] });
+    const amazonSummary = asins.length ? await this.saved(key, 'amazon_summary', () => this.amazonSummary(asins)) : undefined;
+    return { goodreads, ratings, ownGoodreadsIds: pageIds, amazonSummary };
+  }
+
+  private async amazonSummary(asins: string[]): Promise<SavedBookReviews['amazonSummary']> {
+    const saved = await this.cache.getMany<SavedAmazonSummary>('feel', AMAZON_SUMMARIES, asins);
+    const [latest] = [...saved.values()].sort((a, b) => b.savedAt - a.savedAt);
+    return latest && { text: latest.text, url: latest.url };
   }
 
   private async alsoLiked(items: OwnedDiscoverItem[], cards: Card[], reader: RequestUser): Promise<DiscoverReddit['alsoLiked']> {
