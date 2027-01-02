@@ -1371,7 +1371,7 @@ Before counts are from the previous entries.
 | `server/src/modules/recommendations/schema/discover-schema.ts`                     | Fork-owned | Fork-owned | Bootstraps Discover tables, the nullable web article column and note-triggered rebuilds.                                       |
 | `server/src/modules/recommendations/candidates/`                                   | Fork-owned | Fork-owned | Gets books ready to compare in the background and asks for early builds.                                                       |
 | `server/src/modules/recommendations/feel/` and `critics/`                          | Fork-owned | Fork-owned | Writes book records and reads their review sources.                                                                            |
-| `server/src/modules/recommendations/reviews/` and `providers/goodreads-*`          | Fork-owned | Fork-owned | Serves saved reviews and rotates recent Reddit additions by library.                                                           |
+| `server/src/modules/recommendations/reviews/` and `providers/goodreads-*`          | Fork-owned | Fork-owned | Serves saved reviews, fetches Hardcover reviews on an open, and rotates recent Reddit additions by library.                    |
 | `server/src/modules/metadata-fetch/providers/goodreads/goodreads.provider.test.ts` |        0/0 |       52/0 | Verifies that the optional book page listener gets detail pages and preserves metadata results.                                |
 | `server/src/modules/architecture/architecture-boundaries.test.ts`                  |       16/0 |       19/0 | Records the review-order repository's direct database injection.                                                               |
 | `server/src/modules/recommendations/tastes/`                                       | Fork-owned | Fork-owned | Groups, names and saves tastes; calls the matching model.                                                                      |
@@ -2898,6 +2898,44 @@ installed Lectern versions label everything in it as Audible. Goodreads reviews 
 or a public Goodreads list match. Site ratings still use the reader's copies. A summary that read Goodreads
 text has its own key and is served only when the reader can see a saved Goodreads page.
 
+A reader's open also asks Hardcover for its reader reviews itself (`reviews/hardcover-open.service.ts`), so
+the first open shows them without waiting for the background record job. One lookup per work is shared and
+waits at most three seconds before the answer says `hardcover: "queued"`; it keeps going and saves the result
+for the next open. Lookups run one at a time. A book with nothing saved stays in a list in memory (up to 5,000) and its opens say
+`queued` until Hardcover has answered for it, also while Hardcover rests; a timer resumes the list when the rest
+ends. Each such book is saved as waiting too (below), so after a restart the fill brings its reviews. Books with nothing saved go before refreshes of saved reviews, of which at most 20
+wait. A row saved with the current `SAVED_REVIEWS_VERSION` is fresh for 7 days, the metadata cache's default, with
+reviews or without; a row saved before short reviews were kept is asked for once more. A row with reviews is shown
+while it is replaced. Reviews that could not be read are never saved as none and never replace a saved row; a book
+Hardcover does not have keeps the saved reviews, written again with a new time, and one it has without reviews
+replaces the row with none. A book whose own lookup or save failed is tried again after 10 minutes,
+then every hour. Each lookup logs its start, end and failures as
+`discover.hardcover_open`; a lookup put off by a rest logs nothing. While the answer says `queued` and no Hardcover review is shown,
+`composables/useDiscoverOpinions.ts` asks again after 5 and 15 seconds while the book stays open, at most
+twice per open even when a summary ask falls between or the first re-ask fails; it never replaces a newer answer, a summary just
+written, or a `limit`, `failed` or `ai_off` summary with a `deferred` re-ask, nor anything with an older
+server's null answer. If a summary request fails, an answer that still says `queued` resumes re-asking within
+the same attempt limit. Hardcover reviews shorter than 80 characters are shown but left out of every AI input
+and count, as they are for the book record.
+
+The feel fill and the opens share one rest, held by `feel/hardcover-feel.client.ts` and saved in the provider cache
+(`feel/hardcover-rest/current`) with a short hash of the API key: another key is asked at once. `feel/hardcover-rest.ts` reads the failure: a 429 rests for its Retry-After (a day
+at most), else 2, 5, 10, 30 and 60 minutes, the metadata fetch's own steps, as does a 503; a 401 or 403 rests an
+hour; a timeout or another 5xx five minutes. A refusal, timeout or 5xx of the review query alone rests only review
+queries, so moods, ratings and tags go on. A 200 with GraphQL errors rests only for a permission or rate-limit
+error. Each rest logs as `discover.hardcover_rest`. In the fill, a book that met a rest goes behind the others in the
+queue and keeps its retry, also when only its review query was throttled; one that failed by itself is asked about
+once more, then set aside for a day.
+
+A book whose reviews could not be read is saved without them and waits in a row of its own
+(`feel/hardcover-reviews-due/<work key>`, its `fetched_at` the time it is due), written before its profile. An opened
+book with nothing saved gets the same row, due 10 minutes later. Only an answer deletes the row: saved reviews, none,
+or no such book. `FeelService.fillNextReviews` takes the row due longest, by Hardcover ID with one request, in every
+fifth turn of the fill and whenever no book is due for more. A refusal, throttle or outage puts the book behind the
+others; a failure of its own puts it off 1, 4, 16 and 64 hours, then a week each time, as does a fifth timeout or 5xx over the same
+book when other books were answered in between. The row's own key ends it, also after the title rules change. Each
+failure logs as `discover.reviews_fill`. A key that may never read reviews costs about one request an hour, not one a book.
+
 One AI call summarizes every source (`opinions/summary-sample.ts` shares the 24,000 characters; each
 text gets at least 500 or is left out, so `summary.sources` counts what was sent). Narration comes from
 Audible text only. Each saved summary lists the kinds of source read so far (`read`). A summary without
@@ -3542,13 +3580,13 @@ makes room. An interrupted lookup keeps paid search results and thread excerpts 
 open can continue that checkpoint using the full review allowance. The settings page displays the reserve
 and its background status from the server.
 
-| Source                | How it is read                                                                            | Limits                                                                  |
-| --------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Hardcover             | One more query in the feel fill: up to 15 liked and 15 disliked reviews                   | The fill's own pace; an hour's rest when Hardcover refuses the query    |
-| Goodreads             | The book page the similar-books job also reads: one download gives work ID, genres, text  | 25 seconds between pages, an hour after a stop, admin restart after two |
-| NPR                   | The write-ups already saved                                                               | No request                                                              |
-| Reddit                | Saved thread comments, plus opened books and automatic lookups for priority library books | Up to 3 reads and 1 AI call per lookup                                  |
-| Kirkus and Book Marks | A search on the admin's search server, then the one review page whose title is the book's | Each off by default; 30 pages and 20 searches a UTC day per site        |
+| Source                | How it is read                                                                            | Limits                                                                                                                        |
+| --------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Hardcover             | One more query in the feel fill: up to 15 liked and 15 disliked reviews                   | 1 request a second with the metadata fetch; one rest shared with opens; an hour's rest of the review query alone when refused |
+| Goodreads             | The book page the similar-books job also reads: one download gives work ID, genres, text  | 25 seconds between pages, an hour after a stop, admin restart after two                                                       |
+| NPR                   | The write-ups already saved                                                               | No request                                                                                                                    |
+| Reddit                | Saved thread comments, plus opened books and automatic lookups for priority library books | Up to 3 reads and 1 AI call per lookup                                                                                        |
+| Kirkus and Book Marks | A search on the admin's search server, then the one review page whose title is the book's | Each off by default; 30 pages and 20 searches a UTC day per site                                                              |
 
 - **Text.** `usableReview` turns a review into plain text, drops marked and written spoilers, and keeps 4,000
   characters. Reviews flagged as spoilers are skipped. `withMoreReviews` takes readers in turn (Audible,

@@ -13,7 +13,7 @@ import { DiscoverStoreRepository } from '../discover-store.repository';
 import { DiscoverTitlesService } from '../discover-titles.service';
 import { DAY_MS, DISCOVER_CACHE_TTL_MS, DISCOVER_IDLE_MS } from '../discover.constants';
 import type { QueuedFeelBook } from '../feel/feel.service';
-import { HARDCOVER_REVIEWS } from '../feel/reader-reviews';
+import { HARDCOVER_REVIEWS, MIN_REVIEW_CHARACTERS } from '../feel/reader-reviews';
 import type { LikedWork } from '../pipeline/liked-work';
 import { ownFeelBooks } from '../pipeline/own-feel-books';
 import { isOfferedTitle, opensItsSeries, primarySeries } from '../pipeline/pick-filter';
@@ -187,7 +187,8 @@ export class LibraryListsService {
 
   /**
    * The books most worth a record, best first: those beside the most liked books, one for each reader in turn, then those
-   * on several lists of any kind. In each group the ones whose reader reviews are saved go first, as they need no request to Hardcover.
+   * on several lists of any kind. In each group the ones whose saved reader reviews an AI may read go first, as they need no
+   * request to Hardcover.
    */
   async *worthARecord(wanted: readonly DueList[]): AsyncGenerator<{ work: { title: string; authors: string[] }; title: DiscoverTitle }[]> {
     const lists = new Map<string, number>();
@@ -216,11 +217,16 @@ export class LibraryListsService {
     }
   }
 
-  /** These keys with the books whose reader reviews are saved first, each part in its order. */
+  /** These keys with the books whose saved reader reviews an AI may read first, each part in its order. */
   async reviewedFirst(keys: string[]): Promise<string[]> {
     const saved = new Set<string>();
     for (const page of chunk(keys, READ_SIZE)) {
-      for (const key of (await this.cache.getManyEmptied('feel', HARDCOVER_REVIEWS, page, [['reviews']])).keys()) saved.add(key);
+      const reviewed = await this.cache.keysWithLongText('feel', HARDCOVER_REVIEWS, page, {
+        list: 'reviews',
+        field: 'text',
+        minLength: MIN_REVIEW_CHARACTERS,
+      });
+      for (const key of reviewed) saved.add(key);
     }
     return [...keys.filter((key) => saved.has(key)), ...keys.filter((key) => !saved.has(key))];
   }

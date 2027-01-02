@@ -92,13 +92,14 @@ async function server() {
       features: { 'discover-opinions': { enabled: true, limits: {}, monthlyBudget: null } },
     });
   const hardcover = {
+    restingUntil: () => Promise.resolve(0),
     apiKey: () => Promise.resolve('key'),
     feel: vi.fn(() =>
       Promise.resolve({
         feel: undefined,
         rating: { rating: 4.2, count: 90 },
         tags: ['cozy'],
-        reviews: [{ id: '1', text: 'Warm and funny.', rating: 5, likes: 2 }],
+        reviews: [{ id: '1', text: 'Warm and funny, with a slow middle that earns its ending and people worth following.', rating: 5, likes: 2 }],
       }),
     ),
   };

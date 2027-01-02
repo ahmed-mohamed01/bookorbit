@@ -24,6 +24,10 @@ const audibleAnswer: AudibleOpinions = {
 };
 const nothing: SavedBookReviews = { hardcover: [], goodreads: [], siteRatings: [], comments: [], alsoLiked: [] };
 const review = (id: string) => ({ id, text: `Written by ${id}`, rating: 4, likes: 2 });
+const longReview = (id: string) => ({
+  ...review(id),
+  text: `${review(id).text}, and a good many more words about how the whole of the book truly reads.`,
+});
 const comment = (id: string) => ({ id, text: `Said by ${id}`, score: 3 });
 const old = { points: ['Plot: Old.'], audibleReviews: 1, criticReviews: 0, criticTones: {} };
 const fresh = ['Plot: Brisk.', 'Narration: Warm.'];
@@ -168,10 +172,13 @@ describe('the reviews of every source', () => {
 
   it('writes one summary from all of them, narration last, with three sentences on Reddit', async () => {
     const alsoLiked = [{ book: { workKey: 'w' } as DiscoverItem, threads: 2 }];
-    const { service, complete, forBook, sent } = setup({ saved: { ...nothing, hardcover: [review('h')], comments: [comment('c')], alsoLiked } });
+    const { service, complete, forBook, sent } = setup({ saved: { ...nothing, hardcover: [longReview('h')], comments: [comment('c')], alsoLiked } });
     const answer = await service.get(book, 1, false, reader);
     expect(complete).toHaveBeenCalledOnce();
-    expect(sent().payload).toMatchObject({ hardcover: ['Rated 4 out of 5\nWritten by h'], reddit: ['Said by c'] });
+    expect(sent().payload).toMatchObject({
+      hardcover: ['Rated 4 out of 5\nWritten by h, and a good many more words about how the whole of the book truly reads.'],
+      reddit: ['Said by c'],
+    });
     expect(sent().system).toContain('Hardcover reader reviews (hardcover), Reddit comments (reddit). Mention no other source.');
     expect(sent().system).toContain('leave out, from everything you write, a comment that is not about this book');
     expect(sent().schema).toMatchObject({ required: ['points', 'critics', 'reddit'] });
@@ -363,7 +370,7 @@ describe('a summary saved before every source was read', () => {
 
 describe('a current summary when a source has its first text', () => {
   const site = {
-    hardcover: { ...nothing, hardcover: [review('h')] },
+    hardcover: { ...nothing, hardcover: [longReview('h')] },
     goodreads: { ...nothing, goodreads: [review('g')] },
     reddit: { ...nothing, comments: [comment('c')] },
   };
@@ -468,9 +475,9 @@ it('writes a new summary for the first text of a source, not for one more review
   }
   expect(complete).toHaveBeenCalledTimes(2);
   // The comments are gone when Hardcover joins, and are no new source when they are back.
-  forBook.mockResolvedValue({ ...nothing, hardcover: [review('h')] });
+  forBook.mockResolvedValue({ ...nothing, hardcover: [longReview('h')] });
   await service.get(book, 1, false, reader);
-  forBook.mockResolvedValue({ ...nothing, hardcover: [review('h')], comments: [comment('1')] });
+  forBook.mockResolvedValue({ ...nothing, hardcover: [longReview('h')], comments: [comment('1')] });
   await service.get(book, 1, false, reader);
   await service.get(book, 1, false, reader);
   expect(complete).toHaveBeenCalledTimes(3);

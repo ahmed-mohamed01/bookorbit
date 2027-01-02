@@ -2,13 +2,22 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 
 import { CriticPagesService } from '../critics/critic-pages.service';
 import { DiscoverStoreRepository } from '../discover-store.repository';
-import { opinionBook } from '../opinions/discover-opinions.service';
 import { NprWriteupsService } from '../opinions/npr-writeups.service';
+import { opinionBook } from '../opinions/opinion-sources';
 import { workKey, type WorkRef } from '../pipeline/work-identity';
 import { savedBookPage, savedBookPages } from '../providers/goodreads-book-page';
 import { savedThreadWords, savedThreadWordsOf } from '../threads/thread-words';
 import type { QueuedFeelBook } from './feel.service';
-import { HARDCOVER_REVIEWS, type MoreText, type ReaderReview, type RecordSource, type SavedReviews } from './reader-reviews';
+import {
+  aiReviews,
+  HARDCOVER_DUE,
+  HARDCOVER_REVIEWS,
+  SAVED_REVIEWS_VERSION,
+  type MoreText,
+  type ReaderReview,
+  type RecordSource,
+  type SavedReviews,
+} from './reader-reviews';
 
 export interface SavedText extends MoreText {
   /** Goodreads readers' genres, when the book's page is saved. */
@@ -39,7 +48,7 @@ export class RecordSourcesService {
     ]);
     return {
       critics: [...(npr ?? []), ...(critics ?? [])],
-      hardcover: hardcover?.reviews ?? [],
+      hardcover: aiReviews(hardcover?.reviews),
       goodreads: page?.reviews ?? [],
       threads: threads?.map(({ text }) => text) ?? [],
       ...(page ? { genres: page.genres } : {}),
@@ -68,7 +77,7 @@ export class RecordSourcesService {
     };
     for (const book of books) {
       const key = workKey(book);
-      add(key, 'hardcover', hardcover?.get(key)?.reviews);
+      add(key, 'hardcover', aiReviews(hardcover?.get(key)?.reviews));
       if (book.goodreadsId) add(key, 'goodreads', pages?.get(book.goodreadsId)?.reviews);
       add(key, 'reddit', threads?.get(key));
       for (const site of critics?.get(key) ?? []) add(key, site, [site]);
@@ -76,17 +85,20 @@ export class RecordSourcesService {
     return found;
   }
 
-  /** Replaces the book's saved reviews, also with none. Never throws. */
-  async saveHardcover(book: WorkRef, reviews: ReaderReview[]): Promise<void> {
+  /** Replaces the book's saved reviews, also with none, and ends its wait for them. Never throws; false when that could not be written. */
+  async saveHardcover(book: WorkRef, reviews: ReaderReview[]): Promise<boolean> {
     const key = workKey(book);
     const startedAt = Date.now();
     try {
-      const value: SavedReviews = { savedAt: startedAt, reviews };
+      const value: SavedReviews = { savedAt: startedAt, reviews, version: SAVED_REVIEWS_VERSION };
       await this.cache.set('feel', HARDCOVER_REVIEWS, key, value);
+      await this.cache.removeDue('feel', HARDCOVER_DUE, key);
+      return true;
     } catch (error) {
       this.logger.warn(
         `[discover.record_source_save] [fail] workKey=${key} source=hardcover reviews=${reviews.length} durationMs=${Date.now() - startedAt} errorClass=${errorClass(error)} error="write failed" - could not save reviews for the book record`,
       );
+      return false;
     }
   }
 

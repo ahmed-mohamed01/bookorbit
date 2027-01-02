@@ -13,17 +13,19 @@ import { CriticPagesService } from '../critics/critic-pages.service';
 import { withoutRepeatedQuotes } from '../critics/critic-site';
 import type { DiscoverCacheKind } from '../discover-cache';
 import { DiscoverStoreRepository } from '../discover-store.repository';
+import { aiReviews } from '../feel/reader-reviews';
 import { GuardianClient } from '../lists/guardian.client';
 import { redditThreads } from '../reviews/reddit-view';
 import { RedditBookReviewsService } from '../threads/reddit-book-reviews.service';
 import { GoodreadsReviewsService } from '../providers/goodreads-reviews.service';
+import { HardcoverOpenService } from '../reviews/hardcover-open.service';
 import { SavedReviewsService, type SavedBookReviews } from '../reviews/saved-reviews.service';
 import { shownText } from '../reviews/shown-text';
 import { AudibleOpinionsService } from './audible-opinions.service';
 import { guardianOpinions, withoutPassingMentions } from './guardian-opinions';
 import { guardianReviewQuery } from './guardian-query';
 import { NprWriteupsService } from './npr-writeups.service';
-import { awaitsIdCheck, type AudibleOpinions, type GuardianOpinion, type OpinionBook, type OpinionSources } from './opinion-sources';
+import { awaitsIdCheck, opinionBook, type AudibleOpinions, type GuardianOpinion, type OpinionBook, type OpinionSources } from './opinion-sources';
 import { criticLean, itemSentiment, readersWithCounts, toneCounts, type SavedSentiment } from './opinion-sentiment';
 import { OpinionsSummaryService, type OpinionsSummary, type SavedOpinionsSummary } from './opinions-summary.service';
 import { NO_SITE_TEXT, textKinds, type SiteText, type TextKind } from './summary-sample';
@@ -230,12 +232,6 @@ export function opinionKey(book: OpinionBook): string {
   return hash([normalizeTitleText(book.title), normalizeTitleText(book.author), book.audibleId ?? null]);
 }
 
-/** The book a card's item names, as the clients ask for its opinions: the first author, and the ASIN when known. */
-export function opinionBook(item: Pick<DiscoverItem, 'title' | 'authors' | 'audibleId'>): OpinionBook {
-  const audibleId = item.audibleId?.trim().toUpperCase();
-  return { title: item.title, author: item.authors[0] ?? '', ...(audibleId ? { audibleId } : {}) };
-}
-
 @Injectable()
 export class DiscoverOpinionsService {
   private readonly logger = new Logger(DiscoverOpinionsService.name);
@@ -256,6 +252,7 @@ export class DiscoverOpinionsService {
     @Optional() private readonly savedReviews?: SavedReviewsService,
     @Optional() private readonly redditReviews?: RedditBookReviewsService,
     @Optional() private readonly goodreadsReviews?: GoodreadsReviewsService,
+    @Optional() private readonly hardcoverOpen?: HardcoverOpenService,
   ) {}
 
   /**
@@ -266,7 +263,8 @@ export class DiscoverOpinionsService {
   async get(book: OpinionBook, userId: number, skipSummary = false, reader: RequestUser | null = null): Promise<DiscoverOpinionsResponse> {
     this.criticPages?.open(book);
     this.redditReviews?.open(book);
-    return (await this.answer(book, { userId }, skipSummary, false, reader)).response;
+    const opened = this.hardcoverOpen?.open(book);
+    return (await this.answer(book, { userId }, skipSummary, false, reader, opened)).response;
   }
 
   /**
@@ -383,6 +381,7 @@ export class DiscoverOpinionsService {
     skipSummary: boolean,
     waitForRefresh: boolean,
     reader: RequestUser | null,
+    opened?: Promise<'queued' | undefined>,
   ): Promise<{ response: DiscoverOpinionsResponse; summaryCalled: boolean } & Omit<LoadedSources, 'sources'>> {
     const identity = [normalizeTitleText(book.title), normalizeTitleText(book.author)];
     const key = opinionKey(book);
@@ -392,15 +391,19 @@ export class DiscoverOpinionsService {
       this.npr.forBook(book),
       this.readCache<SavedSentiment>('opinion-sentiment', scope.region, key),
       this.criticPages?.forBook(book),
-      this.savedReviews?.forBook(book, reader, scope.region),
+      // A reader's open fetches Hardcover first, so its saved reviews include what the lookup just found.
+      this.savedReviews && opened
+        ? opened.then(() => this.savedReviews!.forBook(book, reader, scope.region))
+        : this.savedReviews?.forBook(book, reader, scope.region),
     ]);
+    const hardcoverQueued = (await opened) === 'queued' && !saved?.hardcover.length;
     // NPR write-ups are read from what the background refresh saved, so they join the answer here, not its cache.
     const sources = { ...loaded.sources, critics: [...loaded.sources.critics, ...npr] };
     const reviews = [...(sources.audible?.helpful ?? []), ...(sources.audible?.critical ?? [])];
     const allCritics = withoutRepeatedQuotes([...sources.critics, ...sites]);
     const sitePages = allCritics.slice(sources.critics.length);
     const site: SiteText = saved
-      ? { hardcover: saved.hardcover, goodreads: saved.goodreads, reddit: saved.comments.map(({ text }) => text) }
+      ? { hardcover: aiReviews(saved.hardcover), goodreads: saved.goodreads, reddit: saved.comments.map(({ text }) => text) }
       : NO_SITE_TEXT;
     let goodreads: DiscoverOpinionsResponse['goodreads'];
     if (!waitForRefresh && this.goodreadsReviews && !site.goodreads.length) {
@@ -461,6 +464,7 @@ export class DiscoverOpinionsService {
         readers,
         criticTone,
         ...(saved ? siteFields(saved, outcome.saved) : {}),
+        ...(hardcoverQueued ? { hardcover: 'queued' as const } : {}),
         ...(goodreads ? { goodreads } : {}),
         ...outcome.result,
       },

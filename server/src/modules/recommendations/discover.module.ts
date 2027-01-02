@@ -70,6 +70,7 @@ import { NprWriteupsService } from './opinions/npr-writeups.service';
 import { OpinionWarmRepository } from './opinions/opinion-warm.repository';
 import { OpinionWarmService } from './opinions/opinion-warm.service';
 import { SavedReviewsService } from './reviews/saved-reviews.service';
+import { HardcoverOpenService } from './reviews/hardcover-open.service';
 import { DiscoverSchemaBootstrap } from './schema/discover-schema-bootstrap';
 import { DiscoverAiClient } from './discover-ai.client';
 import { FeelAiService } from './feel/feel-ai.service';
@@ -159,6 +160,7 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     HardcoverFeelClient,
     FeelAiService,
     RecordSourcesService,
+    HardcoverOpenService,
     FeelService,
     FeelWarmService,
     CandidateTitles,

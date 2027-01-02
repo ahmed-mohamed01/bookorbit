@@ -5,7 +5,7 @@ import { load } from 'cheerio';
 import { describe, expect, it } from 'vitest';
 
 import type { AudibleReview, GuardianOpinion, OpinionSources } from '../opinions/opinion-sources';
-import { NO_MORE_TEXT, usableReview, withMoreReviews, type ReaderReview } from './reader-reviews';
+import { aiReviews, NO_MORE_TEXT, usableHardcoverReview, usableReview, withMoreReviews, type ReaderReview } from './reader-reviews';
 
 const LONG = 'A long and thoughtful opinion about the people, the place and the pace of this book.';
 
@@ -108,6 +108,28 @@ describe('usableReview', () => {
   it('wants 80 characters of plain text', () => {
     expect(usableReview(`<b>${'x'.repeat(79)}</b>`)).toBeNull();
     expect(usableReview(`<b>${'x'.repeat(80)}</b>`)).toBe('x'.repeat(80));
+  });
+});
+
+describe('usableHardcoverReview', () => {
+  it('keeps a short review that says something', () => {
+    expect(usableHardcoverReview('<b>Loved it.</b>')).toBe('Loved it.');
+    expect(usableHardcoverReview('4 stars, and a keeper.')).toBe('4 stars, and a keeper.');
+  });
+  it.each(['', '   ', '<p></p>', '10/10', '5!', '4 stars', '4.5 out of 5', 'Rating: 4/5'])('drops %j, which is only a rating', (html) => {
+    expect(usableHardcoverReview(html)).toBeNull();
+  });
+  it.each(['★★★★☆', '❤️', '5 ⭐', '⭐⭐⭐⭐⭐'])('drops %j, which has no letters', (html) => {
+    expect(usableHardcoverReview(html)).toBeNull();
+  });
+  it('cleans and hides spoilers as the long reviews are', () => {
+    expect(usableHardcoverReview(' Nice. <spoiler>Kal dies</spoiler>Read it. ')).toBe('Nice. Read it.');
+    expect(usableHardcoverReview('x'.repeat(4_001))).toBe('x'.repeat(4_000));
+  });
+  it('leaves the 80-character rule to Goodreads and the AI', () => {
+    expect(usableReview('Loved it.')).toBeNull();
+    expect(aiReviews([{ id: '1', text: 'Loved it.', rating: 5, likes: 0 }])).toEqual([]);
+    expect(aiReviews([{ id: '2', text: 'x'.repeat(80), rating: 5, likes: 0 }])).toHaveLength(1);
   });
 });
 

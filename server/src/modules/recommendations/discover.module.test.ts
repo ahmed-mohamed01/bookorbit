@@ -37,6 +37,7 @@ import { RecommendationsModule } from './discover.module';
 import { TasteSettingsService } from './tastes/taste-settings.service';
 import { CriticPagesService } from './critics/critic-pages.service';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
+import { HardcoverOpenService } from './reviews/hardcover-open.service';
 import { SavedReviewsService } from './reviews/saved-reviews.service';
 import { CandidateFillService } from './candidates/candidate-fill.service';
 import { FeelWarmService } from './feel/feel-warm.service';
@@ -107,6 +108,7 @@ describe('RecommendationsModule', () => {
       expect(module.get(DiscoverOpinionsService)).toBeInstanceOf(DiscoverOpinionsService);
       expect(module.get(SavedReviewsService)).toBeInstanceOf(SavedReviewsService);
       expect((module.get(DiscoverOpinionsService) as unknown as { savedReviews?: unknown }).savedReviews).toBeInstanceOf(SavedReviewsService);
+      expect((module.get(DiscoverOpinionsService) as unknown as { hardcoverOpen?: unknown }).hardcoverOpen).toBeInstanceOf(HardcoverOpenService);
       expect(module.get(DiscoverBuilderService)).toBeInstanceOf(DiscoverBuilderService);
       expect((module.get(DiscoverBuilderService) as unknown as { tastes?: unknown }).tastes).toBeInstanceOf(ReaderTastesService);
       expect((module.get(DiscoverBuilderService) as unknown as { tastePicks?: unknown }).tastePicks).toBeInstanceOf(TastePicksService);

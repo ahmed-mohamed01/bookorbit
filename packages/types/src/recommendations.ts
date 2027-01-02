@@ -444,6 +444,8 @@ export interface DiscoverOpinionsResponse {
   /** Hardcover's and Goodreads' reviews. Absent from older servers. */
   siteReviews?: DiscoverSiteReview[];
   goodreads?: "queued" | "unavailable";
+  /** Hardcover's reviews are being fetched for this open; absent from older servers. */
+  hardcover?: "queued";
   /** A site's own overall rating, when one is saved. Absent from older servers. */
   siteRatings?: { source: "hardcover" | "goodreads" | "amazon"; rating: number; count: number | null }[];
   /** Null when no Reddit comment and no also-liked book is saved. Absent from older servers. */

@@ -17,7 +17,15 @@ import {
 } from '../../db/schema';
 import type { BookAnchorEvidence } from './web/web-book-anchors';
 import type { BuildResult } from './discover-builder.service';
-import { cacheTtlMs, KEPT_CACHE_KINDS, KEPT_FOUND_CACHE_KINDS, longestTtlMs, type DiscoverCache, type DiscoverCacheKind } from './discover-cache';
+import {
+  cacheTtlMs,
+  KEPT_CACHE_KINDS,
+  KEPT_FOUND_CACHE_KINDS,
+  longestTtlMs,
+  type DiscoverCache,
+  type DiscoverCacheKind,
+  type LongTextField,
+} from './discover-cache';
 import { DISCOVER_CLAIM_LEASE_MS, DISCOVER_MAX_BUILD_AGE_MS, DISCOVER_RETRY_MS, DISCOVER_SOURCE_FAILURE_RETRY_MS } from './discover.constants';
 import { isStandIn, knownYear } from './pipeline/listed-year';
 import type { BuiltSection } from './pipeline/pick-scoring';
@@ -107,6 +115,33 @@ export class DiscoverStoreRepository implements DiscoverCache {
     return new Set(rows.map(({ key }) => key));
   }
 
+  /** Returns keys with a string of the requested length in at least one list item. */
+  async keysWithLongText(kind: DiscoverCacheKind, domain: string, keys: string[], { list, field, minLength }: LongTextField): Promise<Set<string>> {
+    if (keys.length === 0) return new Set();
+    const cache = discoverProviderCache;
+    const items = sql`${cache.payload}::jsonb -> ${list}::text`;
+    const text = sql`item.value ->> ${field}::text`;
+    const length = sql`char_length(${text})`;
+    // PostgreSQL counts code points. A supplementary character counts twice in JavaScript's string length.
+    const supplementary = '[\u{10000}-\u{10ffff}]';
+    const hasLongText = sql`exists (
+      select 1
+      from jsonb_array_elements(case when jsonb_typeof(${items}) = 'array' then ${items} else '[]'::jsonb end) as item(value)
+      where jsonb_typeof(item.value -> ${field}::text) = 'string'
+        and case
+          when ${length} >= ${minLength} then true
+          when ${length} * 2 < ${minLength} then false
+          else ${length} + regexp_count((${text}) collate "C", ${supplementary}) >= ${minLength}
+        end
+    )`;
+    const cutoff = new Date(Date.now() - longestTtlMs(kind));
+    const rows = await this.db
+      .select({ key: cache.key })
+      .from(cache)
+      .where(and(eq(cache.kind, kind), eq(cache.domain, domain), inArray(cache.key, keys), gt(cache.fetchedAt, cutoff), hasLongText));
+    return new Set(rows.map(({ key }) => key));
+  }
+
   /** Saved keys in key order, a page at a time: `after` is the last key of the page before, or ''. */
   async keysAfter(kind: DiscoverCacheKind, domain: string, after: string, limit: number): Promise<string[]> {
     const cache = discoverProviderCache;
@@ -139,6 +174,41 @@ export class DiscoverStoreRepository implements DiscoverCache {
         target: [cache.kind, cache.domain, cache.key],
         set: { payload: sql`excluded.payload`, fetchedAt: sql`excluded.fetched_at` },
       });
+  }
+
+  /** Saves a waiting row whose time is when it is due. One that waits already stays as it is. */
+  async addDue(kind: DiscoverCacheKind, domain: string, key: string, value: unknown, at: Date): Promise<void> {
+    const cache = discoverProviderCache;
+    await this.db
+      .insert(cache)
+      .values({ kind, domain, key, payload: JSON.stringify(value), fetchedAt: at })
+      .onConflictDoNothing({ target: [cache.kind, cache.domain, cache.key] });
+  }
+
+  /** The waiting row due longest. The primary key bounds the read to this domain's rows, and one is returned. */
+  async nextDue<T>(kind: DiscoverCacheKind, domain: string, now: Date): Promise<{ key: string; value: T } | undefined> {
+    const cache = discoverProviderCache;
+    const [row] = await this.db
+      .select({ key: cache.key, payload: cache.payload })
+      .from(cache)
+      .where(and(eq(cache.kind, kind), eq(cache.domain, domain), lte(cache.fetchedAt, now)))
+      .orderBy(cache.fetchedAt, cache.key)
+      .limit(1);
+    return row && { key: row.key, value: JSON.parse(row.payload) as T };
+  }
+
+  /** Makes a waiting row due at another time. One removed meanwhile stays removed. */
+  async putOffDue(kind: DiscoverCacheKind, domain: string, key: string, value: unknown, at: Date): Promise<void> {
+    const cache = discoverProviderCache;
+    await this.db
+      .update(cache)
+      .set({ payload: JSON.stringify(value), fetchedAt: at })
+      .where(and(eq(cache.kind, kind), eq(cache.domain, domain), eq(cache.key, key)));
+  }
+
+  async removeDue(kind: DiscoverCacheKind, domain: string, key: string): Promise<void> {
+    const cache = discoverProviderCache;
+    await this.db.delete(cache).where(and(eq(cache.kind, kind), eq(cache.domain, domain), eq(cache.key, key)));
   }
 
   /**

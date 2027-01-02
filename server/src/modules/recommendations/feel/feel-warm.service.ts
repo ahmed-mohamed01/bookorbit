@@ -21,6 +21,8 @@ const TURN_GAP_MS = 50_000;
 const TURN_BUDGET_MS = 45_000;
 /** Candidates one look through them queues for the reader's answers: about an hour of calls. */
 export const ANSWERS_PER_LOOK = 300;
+/** While books are due for more, every fifth turn goes to Hardcover reviews that are still to be fetched. */
+const REVIEWS_TURN = 5;
 /** With no candidate left to ask about, they are looked through again this often. */
 const ANSWERS_LOOK_GAP_MS = 60 * MINUTE_MS;
 
@@ -30,6 +32,7 @@ export class FeelWarmService {
   private readonly logger = new Logger(FeelWarmService.name);
   private running = false;
   private nextLookAt = 0;
+  private turns = 0;
 
   constructor(
     private readonly feel: FeelService,
@@ -92,8 +95,14 @@ export class FeelWarmService {
   }
 
   async warmNext(): Promise<'hardcover' | 'ai' | 'none' | null> {
+    const reviewsFirst = ++this.turns % REVIEWS_TURN === 0;
+    let fetched = reviewsFirst ? await this.fetchDueReviews() : undefined;
+    if (fetched !== undefined) return fetched;
     const next = await this.feel.next();
-    if (!next) return this.answerNext();
+    if (!next) {
+      if (!reviewsFirst) fetched = await this.fetchDueReviews();
+      return fetched === undefined ? this.answerNext() : fetched;
+    }
     const { book, saved } = next;
     const key = workKey(book);
     const startedAt = Date.now();
@@ -105,6 +114,17 @@ export class FeelWarmService {
       return result.aiCalled ? 'ai' : 'hardcover';
     } catch (error) {
       this.logFailure(`workKey=${key} operation=fill`, startedAt, error, 'Could not fill a feel profile');
+      return null;
+    }
+  }
+
+  /** Asks for the reviews of one waiting book: undefined when none is due, null, which ends the turn, when they cannot be read. */
+  private async fetchDueReviews(): Promise<'hardcover' | null | undefined> {
+    const startedAt = Date.now();
+    try {
+      return (await this.feel.fillNextReviews()) ? 'hardcover' : undefined;
+    } catch (error) {
+      this.logFailure('operation=reviews', startedAt, error, 'Could not read the books that wait for Hardcover reviews');
       return null;
     }
   }

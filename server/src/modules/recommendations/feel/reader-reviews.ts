@@ -1,6 +1,7 @@
 import { load } from 'cheerio';
 
 import type { AudibleOpinions, AudibleReview, GuardianOpinion, OpinionSources } from '../opinions/opinion-sources';
+import type { WorkRef } from '../pipeline/work-identity';
 
 export const RECORD_SOURCES = ['audible', 'guardian', 'npr', 'kirkus', 'bookmarks', 'hardcover', 'goodreads', 'reddit'] as const;
 export type RecordSource = (typeof RECORD_SOURCES)[number];
@@ -14,10 +15,28 @@ export interface ReaderReview {
 
 /** Hardcover's saved reviews in the feel cache, by work key. */
 export const HARDCOVER_REVIEWS = 'hardcover-reviews';
+/** One row for each book whose reviews Hardcover still has to answer for, by work key and the time it is next due. */
+export const HARDCOVER_DUE = 'hardcover-reviews-due';
+
+export interface DueReviews {
+  book: WorkRef;
+  /** Hardcover's ID of the book, when a search has found it. */
+  id?: number;
+  /** Failures of the book alone: each puts it off for longer. */
+  failures?: number;
+  /** When Hardcover last timed out or broke down over this book (ms), and how often it did though it had answered for others since. */
+  downAt?: number;
+  downs?: number;
+}
+
+/** Bumped when short Hardcover reviews are kept: a row without it is asked for once more. */
+export const SAVED_REVIEWS_VERSION = 1;
 
 export interface SavedReviews {
   savedAt: number;
   reviews: ReaderReview[];
+  /** Absent on rows saved before short Hardcover reviews were kept. */
+  version?: number;
 }
 
 export interface MoreText {
@@ -32,7 +51,7 @@ export interface MoreText {
 export const NO_MORE_TEXT: MoreText = { critics: [], hardcover: [], goodreads: [], threads: [] };
 export const MAX_REVIEWS_PER_SIDE = 15;
 
-const MIN_REVIEW_CHARACTERS = 80;
+export const MIN_REVIEW_CHARACTERS = 80;
 /** A record reads 24,000 characters in all. */
 const MAX_REVIEW_CHARACTERS = 4_000;
 /** Finding the tags takes time that grows with the square of the length, and anyone can write a review. */
@@ -48,12 +67,36 @@ const BLOCKS = 'blockquote,div,h1,h2,h3,h4,h5,h6,hr,li,ol,p,pre,table,td,th,tr,u
 
 /** A review as plain text without its spoilers, or null when too little is left to learn from. */
 export function usableReview(html: string): string | null {
+  const text = reviewText(html);
+  return text.length >= MIN_REVIEW_CHARACTERS ? text : null;
+}
+
+/** Hardcover reviews are saved and shown however short, unless nothing but a rating is left. */
+export function usableHardcoverReview(html: string): string | null {
+  const text = reviewText(html);
+  return text && !onlyRating(text) ? text : null;
+}
+
+/** The reviews an AI may read: short ones are shown but not read. */
+export function aiReviews(reviews: readonly ReaderReview[] | undefined): ReaderReview[] {
+  return (reviews ?? []).filter(({ text }) => text.length >= MIN_REVIEW_CHARACTERS);
+}
+
+function reviewText(html: string): string {
   const $ = load(withoutSpoilers(storable(cut(html, MAX_HTML_CHARACTERS))), undefined, false);
   $('script,style,noscript,template').remove();
   $('br').replaceWith(' ');
   $(BLOCKS).before(' ').after(' ');
   const text = withoutWrittenSpoilers($.root().text().replace(/\s+/g, ' ')).replace(/\s+/g, ' ').trim();
-  return text.length >= MIN_REVIEW_CHARACTERS ? cut(text, MAX_REVIEW_CHARACTERS).trimEnd() : null;
+  return cut(text, MAX_REVIEW_CHARACTERS).trimEnd();
+}
+
+const RATING_WORDS = /\b(?:rating|rated|stars?|out|of)\b/gi;
+const RATING_MARKS = /[\d\s.,:;/\\%()\-+*!?]/g;
+
+/** "10/10", "5!", "4 stars", "4.5 out of 5", "Rating: 4/5", "★★★★☆": nothing a reader wrote about the book. */
+function onlyRating(text: string): boolean {
+  return !/\p{L}/u.test(text) || !text.replace(RATING_WORDS, '').replace(RATING_MARKS, '').length;
 }
 
 /** Without NUL characters and lone surrogates: a saved row that holds one cannot be read as jsonb. */

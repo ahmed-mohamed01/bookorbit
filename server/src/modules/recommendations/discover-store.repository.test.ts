@@ -73,6 +73,28 @@ describe('DiscoverStoreRepository', () => {
     expect(statement(2).params).toEqual([new Date(at.getTime() + 50_000).toISOString(), 'opinion-warm', 'lease', 'turn', until.toISOString()]);
   });
 
+  it('keeps one waiting row a key with the time it is due, and reads the oldest due one', async () => {
+    const { store, statement, query } = setup();
+    await store.addDue('feel', 'waiting', 'book', { n: 1 }, at);
+    expect(statement().sql).toMatch(/^insert into "discover_provider_cache" .* on conflict \("kind","domain","key"\) do nothing$/);
+    expect(statement().params).toEqual(['feel', 'waiting', 'book', '{"n":1}', at.toISOString()]);
+
+    await expect(store.nextDue('feel', 'waiting', at)).resolves.toBeUndefined();
+    expect(statement(1).sql).toMatch(
+      /where \("discover_provider_cache"\."kind" = \$1 and "discover_provider_cache"\."domain" = \$2 and "discover_provider_cache"\."fetched_at" <= \$3\) order by "discover_provider_cache"\."fetched_at", "discover_provider_cache"\."key" limit \$4$/,
+    );
+    expect(statement(1).params).toEqual(['feel', 'waiting', at.toISOString(), 1]);
+    query.mockResolvedValueOnce({ rows: [['book', '{"n":1}']] });
+    await expect(store.nextDue('feel', 'waiting', at)).resolves.toEqual({ key: 'book', value: { n: 1 } });
+
+    await store.putOffDue('feel', 'waiting', 'book', { n: 2 }, retryAt);
+    expect(statement(3).sql).toMatch(/^update "discover_provider_cache" set "payload" = \$1, "fetched_at" = \$2 where/);
+    expect(statement(3).params).toEqual(['{"n":2}', retryAt.toISOString(), 'feel', 'waiting', 'book']);
+    await store.removeDue('feel', 'waiting', 'book');
+    expect(statement(4).sql).toMatch(/^delete from "discover_provider_cache" where/);
+    expect(statement(4).params).toEqual(['feel', 'waiting', 'book']);
+  });
+
   it('pages and counts the saved keys of one kind and domain', async () => {
     const { store, statement, query } = setup();
     query.mockResolvedValueOnce({ rows: [['b'], ['c']] });
@@ -159,6 +181,41 @@ describe('DiscoverStoreRepository', () => {
     );
     expect(statement().params).toEqual(['opinion-sources', 'com:off', 'book', 'other', '{audible,helpful,0}', '{audible,critical,0}']);
     await expect(store.keysWithAny('opinion-sources', 'com:off', [], paths)).resolves.toEqual(new Set());
+    expect(query).toHaveBeenCalledOnce();
+  });
+
+  it('binds the list and text field names when looking up long text', async () => {
+    const { store, statement, query } = setup();
+    const fields = { list: "items' title", field: 'body text', minLength: 80 };
+    query.mockResolvedValueOnce({ rows: [['book']] });
+
+    await expect(store.keysWithLongText('feel', 'source', ['book', 'other'], fields)).resolves.toEqual(new Set(['book']));
+    const { sql, params } = statement();
+    expect(sql).toMatch(/^select "key" from /);
+    expect(sql).toContain('case when jsonb_typeof("discover_provider_cache"."payload"::jsonb -> $6::text) = \'array\'');
+    expect(sql).toContain("jsonb_typeof(item.value -> $8::text) = 'string'");
+    expect(sql).toContain('regexp_count((item.value ->> $14::text) collate "C", $15)');
+    expect(sql).not.toContain(fields.list);
+    expect(sql).not.toContain(fields.field);
+    expect(params).toEqual([
+      'feel',
+      'source',
+      'book',
+      'other',
+      expect.any(String),
+      fields.list,
+      fields.list,
+      fields.field,
+      fields.field,
+      80,
+      fields.field,
+      80,
+      fields.field,
+      fields.field,
+      '[\u{10000}-\u{10ffff}]',
+      80,
+    ]);
+    await expect(store.keysWithLongText('feel', 'source', [], fields)).resolves.toEqual(new Set());
     expect(query).toHaveBeenCalledOnce();
   });
 

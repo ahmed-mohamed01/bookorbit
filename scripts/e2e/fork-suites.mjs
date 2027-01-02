@@ -40,7 +40,7 @@ export const FORK_E2E_SUITES = Object.freeze({
     timeout: 60,
     lane: "full",
     description: "Personal picks, lists, awards, learning, rating skips, library ownership and scheduled refreshes",
-    // A Vitest file filter for recommendations, recommendations-lists and recommendations-review-order.
+    // A Vitest file filter for every recommendations suite.
     vitestTarget: "test/recommendations",
     junitOutput: "../test-results/server/recommendations-e2e-junit.xml",
     prepareDedicatedDatabase: true,
@@ -50,6 +50,7 @@ export const FORK_E2E_SUITES = Object.freeze({
       "server/test/recommendations.e2e-spec.ts",
       "server/test/recommendations-lists.e2e-spec.ts",
       "server/test/recommendations-review-order.e2e-spec.ts",
+      "server/test/recommendations-hardcover-open.e2e-spec.ts",
       "server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json",
       "server/test/e2e/app-harness.ts",
       "packages/types/src/**",
