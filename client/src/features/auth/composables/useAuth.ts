@@ -28,6 +28,7 @@ import { resetCollections } from '@/features/collection/composables/useCollectio
 import { resetBrowseCounts } from '@/composables/useBrowseCounts'
 import { resetBookRequestSummary } from '@/features/book-requests/composables/useBookRequestSummary'
 import { resetRequestPreferences } from '@/features/book-requests/composables/useRequestDestinationDefault'
+import { endAlertsBeforeSignOut, endAlertsOfNobody } from '@/features/notification-channels/lib/device-subscription'
 import { clearReleaseSearchCache } from '@/features/book-requests/composables/useReleasePicker'
 
 const SESSION_REFRESH_INTERVAL_MS = 5 * 60 * 1000
@@ -98,6 +99,7 @@ function clearAuth() {
 
 setOnAuthFailure(() => {
   clearAuth()
+  void endAlertsOfNobody()
   // Public pages are reached without a session, so a rejected request there is not a reason to
   // leave. Moving on would strand a reset or magic link, or drop the sign-in redirect.
   if (router.currentRoute.value.meta.public) return
@@ -159,6 +161,7 @@ export function useAuth() {
       startSessionRefresh()
     } catch (reason) {
       if (!user.value) outcome = reason instanceof NetworkError ? 'unreachable' : 'anonymous'
+      if (outcome === 'anonymous') void endAlertsOfNobody()
     } finally {
       // An unreachable server is asked again, so the syncs start once, with whichever answer comes back.
       if (outcome !== 'unreachable') {
@@ -248,6 +251,7 @@ export function useAuth() {
   }
 
   async function logout(): Promise<void> {
+    await endAlertsBeforeSignOut()
     try {
       await fetchWithAuthProxyRecovery('/api/v1/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => undefined)
     } finally {

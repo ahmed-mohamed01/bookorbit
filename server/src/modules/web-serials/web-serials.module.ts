@@ -12,6 +12,7 @@ import { BookMetadataLockModule } from '../book-metadata-lock/book-metadata-lock
 import { LibraryModule } from '../library/library.module';
 import { MetadataModule } from '../metadata/metadata.module';
 import { PathModule } from '../path/path.module';
+import { NameRulesModule } from '../name-rules/name-rules.module';
 import { NotificationModule } from '../notification/notification.module';
 import { LncrawlClient } from './engines/lncrawl.client';
 import { NovelSourcesClient } from './engines/novel-sources.client';
@@ -63,6 +64,7 @@ import { WebSerialsRepository } from './web-serials.repository';
     BookDockModule,
     NotificationModule,
     MetadataModule,
+    NameRulesModule,
     PathModule,
     BookMetadataLockModule,
   ],

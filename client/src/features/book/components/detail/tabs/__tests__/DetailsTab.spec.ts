@@ -7,6 +7,8 @@ import DetailsTab from '../DetailsTab.vue'
 import BookReadingActivityCard from '../../details/BookReadingActivityCard.vue'
 import BookCoverStack from '../../details/BookCoverStack.vue'
 import BookCoverLightbox from '@/features/book/components/BookCoverLightbox.vue'
+import SyncIssueMenu from '@/components/sync/SyncIssueMenu.vue'
+import EditionSyncCardHeader from '@/features/edition-sync/components/EditionSyncCardHeader.vue'
 import EditionSyncHeaderStatus from '@/features/edition-sync/components/EditionSyncHeaderStatus.vue'
 import AudiobookshelfSyncRow from '../../details/AudiobookshelfSyncRow.vue'
 import EditionsReadAloudRow from '../../details/EditionsReadAloudRow.vue'
@@ -1225,6 +1227,85 @@ describe('DetailsTab cover surface', () => {
       await flushPromises()
 
       expect(wrapper.findComponent(ReadAloudInviteChip).exists()).toBe(false)
+    })
+
+    describe('progress sync from saved timings', () => {
+      const plainEpub = { ...epub, id: 103, absolutePath: '/books/other.epub', filename: 'other.epub' }
+      const saved = (overrides: Partial<BookDetail['readAloudSync']> = {}): BookDetail['readAloudSync'] => ({
+        mode: 'auto',
+        state: 'enabled',
+        unavailableReason: null,
+        overlayFileId: null,
+        audioDurationSeconds: 3600,
+        overlayDurationSeconds: null,
+        durationDifferenceSeconds: null,
+        durationDifferenceRatio: null,
+        koreaderDownloadAvailable: false,
+        source: 'alignment',
+        ...overrides,
+      })
+      const mountSynced = async (readAloudSync: BookDetail['readAloudSync'], capability: Record<string, unknown>) => {
+        answerCapability(capability)
+        const wrapper = mountDetails(makeBook({ files: [epub, plainEpub, m4b], readAloudSync }), {
+          BookEditionsCard: false,
+          EditionSyncHeaderStatus: false,
+        })
+        await flushPromises()
+        return wrapper
+      }
+
+      const status = (wrapper: ReturnType<typeof mountDetails>) => wrapper.getComponent(EditionSyncHeaderStatus)
+      const issueProps = (wrapper: ReturnType<typeof mountDetails>) => wrapper.getComponent(SyncIssueMenu).props() as Record<string, unknown>
+
+      it('shows the book as synced, and can be turned off, without a read-aloud EPUB', async () => {
+        mocks.hasPermission.mockImplementation((perm) => perm !== Permission.EditionSync)
+        const wrapper = await mountSynced(saved(), { ...canCreate, alignedAt: '2026-11-20T12:00:00.000Z' })
+        expect(status(wrapper).text()).toBe('Synced')
+        expect(wrapper.getComponent(EditionSyncCardHeader).props()).toMatchObject({ modelValue: true, disabled: false })
+        expect(wrapper.getComponent(EditionsReadAloudRow).props('followAlong')).toBe(true)
+        expect(wrapper.findComponent(ReadAloudInviteChip).exists()).toBe(false)
+
+        const previous = mocks.api.getMockImplementation()!
+        const off = makeBook({ readAloudSync: saved({ mode: 'disabled', state: 'disabled' }) })
+        mocks.api.mockImplementation(async (input, init) => (init?.method === 'PATCH' ? response(off) : previous(input, init)))
+        wrapper.getComponent(EditionSyncCardHeader).vm.$emit('update:modelValue', false)
+        await flushPromises()
+        expect(mocks.api).toHaveBeenCalledWith(
+          '/api/v1/books/12/read-aloud-sync',
+          expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ mode: 'disabled' }) }),
+        )
+        expect(status(wrapper).text()).toBe('Off')
+      })
+
+      it('says a source changed and offers to set it up again, never claiming the EPUB copies are in sync', async () => {
+        const stale = saved({ state: 'unavailable', unavailableReason: 'source_changed' })
+        const wrapper = await mountSynced(stale, { ...canCreate, alignedAt: null })
+        expect(status(wrapper).text()).toBe('Files changed')
+        const issue = issueProps(wrapper)
+        expect(issue.detail).toContain('The ebook or the audiobook changed after they were matched')
+        expect(issue.detail).not.toContain('EPUB copies')
+        expect(issue.actions).toMatchObject([{ label: 'Set up again' }])
+
+        wrapper.getComponent(SyncIssueMenu).vm.$emit('action', 'setUpAgain')
+        expect(mocks.push).toHaveBeenLastCalledWith({ ...createRoute, query: { tab: 'files', readAloud: 'sync' } })
+        expect(wrapper.getComponent(EditionsReadAloudRow).props('followAlong')).toBe(false)
+        expect(wrapper.findComponent(ReadAloudInviteChip).exists()).toBe(false)
+      })
+
+      it('leaves the reason without a button for someone who cannot set it up again', async () => {
+        const offline = { ...canCreate, eligible: false, reason: 'worker_unavailable' }
+        const wrapper = await mountSynced(saved({ state: 'unavailable', unavailableReason: 'source_changed' }), offline)
+        const issue = issueProps(wrapper)
+        expect(issue.actions).toEqual([])
+        expect(issue.detail).toContain('changed after they were matched')
+      })
+
+      it('offers a read-aloud without a new file where the library takes none', async () => {
+        answerCapability({ ...canCreate, eligible: false, reason: 'library_read_only', syncOnly: { eligible: true, reason: null } })
+        const wrapper = mountDetails(makeBook({ files: [epub, m4b] }))
+        await flushPromises()
+        expect(wrapper.getComponent(ReadAloudInviteChip).props('syncOnly')).toBe(true)
+      })
     })
 
     it('does not ask, or offer, without the permission', async () => {

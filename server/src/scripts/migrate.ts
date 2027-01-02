@@ -9,6 +9,7 @@ import type { ClientBase } from 'pg';
 import { createPostgresClientConfig } from '../db/postgres-connection-config';
 import { parkRowsBlockingPendingCheckConstraints } from './check-constraint-row-parking';
 import { applyMigrationsHiddenByRenumberedForkRows } from './hidden-migration-recovery';
+import { waitForMigrationDatabase } from './migration-connection';
 import { dropUnreleasedMigrationRows, reconcileMigrationLedgerTimestamps } from './migration-ledger-compatibility';
 import { installPostgresExtensions } from './postgres-extensions';
 import { prepareLegacySeriesIndexColumns } from './series-index-migration-compatibility';
@@ -49,6 +50,7 @@ async function runMigrations() {
   );
 
   try {
+    await waitForMigrationDatabase(pool);
     await installPostgresExtensions(pool);
     const migrationsFolder = resolveMigrationsFolder();
     const migrationFiles = readMigrationFiles({ migrationsFolder });

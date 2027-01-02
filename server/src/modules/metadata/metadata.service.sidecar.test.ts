@@ -50,6 +50,7 @@ function build() {
     seriesMemberships as never,
     undefined,
     undefined,
+    undefined,
     [{ kind: 'sidecar', resolve: () => Promise.resolve(bytes) }],
   );
   return { service, extraction, locks, coverStore, seriesMemberships, set, updateWhere, execute, bytes };

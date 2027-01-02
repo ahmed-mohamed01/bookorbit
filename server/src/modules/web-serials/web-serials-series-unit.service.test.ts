@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SeriesMembershipRef } from '../../common/services/series-membership.service';
+import { NameRuleSet } from '../name-rules/name-rule-set';
 import { WebSerialsSeriesUnitService } from './web-serials-series-unit.service';
 
 vi.mock('./web-serials.repository', () => ({ WebSerialsRepository: class {} }));
@@ -20,7 +21,7 @@ function ref(overrides: Partial<SeriesMembershipRef>): SeriesMembershipRef {
   };
 }
 
-function setup() {
+function setup(rules = new NameRuleSet([], new Set())) {
   const tx = {};
   const repo = {
     transaction: vi.fn((run: (executor: typeof tx) => Promise<boolean>) => run(tx)),
@@ -42,6 +43,7 @@ function setup() {
     memberships as never,
     identity as never,
     { notify: vi.fn() } as never,
+    { current: vi.fn(() => Promise.resolve(rules)) } as never,
   );
   return { service, repo, bootstrap, memberships, tx };
 }
@@ -54,6 +56,13 @@ describe('WebSerialsSeriesUnitService', () => {
   });
 
   describe('markChapter', () => {
+    it('marks the series a remembered merge filed the chapter under', async () => {
+      const { service, memberships } = setup(new NameRuleSet([{ kind: 'series', fromKey: 'saga', toNames: ['The Saga'] }], new Set()));
+      memberships.findByBookId.mockResolvedValue([ref({ seriesId: 1, seriesName: 'The Saga', seriesIndex: '5' })]);
+
+      await expect(service.markChapter(40, 'Saga')).resolves.toBe(true);
+    });
+
     it('marks the matching series a chapter and re-sends every other membership unchanged', async () => {
       const { service, repo, memberships, tx } = setup();
       memberships.findByBookId.mockResolvedValue([

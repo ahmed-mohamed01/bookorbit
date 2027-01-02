@@ -6,9 +6,11 @@ import {
   NOTIFICATION_TYPE_META,
   NotificationSeverity,
   type NotificationItem,
-  type NotificationType,
+  NotificationType,
+  Permission,
   type NotificationTypeMeta,
 } from '@bookorbit/types'
+import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { dockDigestNotificationCopy } from '@/features/book-dock/lib/dock-digest-notification-copy'
 import { bulkRunNotificationCopy } from '@/features/jobs/lib/bulk-run-notification-copy'
 import { requestNotificationCopy } from '@/features/book-requests/requestNotificationCopy'
@@ -58,6 +60,7 @@ const ACTION_LABELS: Partial<Record<NotificationType, string>> = {
   read_aloud_failed: 'openBook',
   story_guide_failed: 'openBook',
   story_guides_imported_needs_review: 'review',
+  notification_channel_paused: 'channelSettings',
 }
 
 /** For types the server sends without a link but that have an obvious place to go. */
@@ -83,6 +86,7 @@ export function notificationCopy(
 
 export function useNotificationPresentation(notification: () => NotificationItem) {
   const router = useRouter()
+  const { hasPermission } = usePermissions()
   const { t, te } = useI18n()
   const { formatRelativeTime } = useNotifications()
 
@@ -98,7 +102,14 @@ export function useNotificationPresentation(notification: () => NotificationItem
   })
   const time = computed(() => formatRelativeTime(notification().updatedAt))
   const link = computed<RouteLocationRaw | null>(() => notification().actionUrl ?? FALLBACK_LINKS[notification().type] ?? null)
-  const actionLabel = computed(() => t(`notifications.actions.${ACTION_LABELS[notification().type] ?? 'view'}`))
+  const opensAuthorReport = computed(
+    () => notification().type === NotificationType.AuthorEnrichmentFailed && !link.value && hasPermission(Permission.ManageMetadataConfig),
+  )
+  const actionLabel = computed(() =>
+    opensAuthorReport.value
+      ? t('notifications.actions.viewFailedAuthors')
+      : t(`notifications.actions.${ACTION_LABELS[notification().type] ?? 'view'}`),
+  )
 
   /** Returns whether it went anywhere, so the panel knows to get out of the way. */
   function follow(): boolean {
@@ -112,5 +123,5 @@ export function useNotificationPresentation(notification: () => NotificationItem
     return true
   }
 
-  return { copy, icon, tone, time, link, actionLabel, follow }
+  return { copy, icon, tone, time, link, opensAuthorReport, actionLabel, follow }
 }

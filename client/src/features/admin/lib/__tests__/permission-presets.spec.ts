@@ -54,7 +54,7 @@ describe('permission-presets', () => {
   })
 
   it('separates requesting a book from moderating the queue', () => {
-    const bookRequests = PERMISSION_GROUPS.find((group) => group.id === 'bookRequests')
+    const bookRequests = PERMISSION_GROUPS.find((group) => group.id === 'bookRadar')
 
     expect(bookRequests?.use).toContain(Permission.BookRequestAccess)
     expect(bookRequests?.use).toContain(Permission.BookRequestAutoApprove)

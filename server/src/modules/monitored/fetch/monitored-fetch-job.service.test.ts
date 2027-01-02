@@ -88,6 +88,16 @@ describe('MonitoredFetchJobService', () => {
     expect(h.gateway.emitFetch.mock.invocationCallOrder[0]).toBeLessThan(h.catalog.fetchCatalog.mock.invocationCallOrder[0]);
     expect(h.gateway.emitFetch.mock.invocationCallOrder[1]).toBeGreaterThan(h.service.runFetchFollowUps.mock.invocationCallOrder[0]);
   });
+  it.each([
+    ['a new monitor', null, null, false],
+    ['a fetched monitor whose author was merged away', null, '2026-10-01T00:00:00.000Z', true],
+    ['a linked monitor', 7, '2026-10-01T00:00:00.000Z', false],
+  ])('tells the follow-ups whether %s lost its author link', async (_name, localAuthorId, lastRefreshedAt, lostAuthorLink) => {
+    const h = await harness();
+    h.store.getMonitorForFetch.mockResolvedValue({ id: 'a', ownerUserId: 1, fetchAttempts: 0, localAuthorId, lastRefreshedAt });
+    await h.job.run('a', 'sync', new AbortController().signal);
+    expect(h.service.runFetchFollowUps).toHaveBeenCalledWith('a', 'sync', { lostAuthorLink });
+  });
   it('skips an unclaimed row', async () => {
     const h = await harness();
     h.store.claimFetch.mockResolvedValue(false);

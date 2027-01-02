@@ -8,8 +8,8 @@ import { buildReadAloudRow, type ReadAloudCreateSlot, type ReadAloudRowActionId 
 import SyncIssueMenu from '@/components/sync/SyncIssueMenu.vue'
 import { SYNC_STATUS_TEXT_CLASS } from '@/lib/sync-issue'
 
-// Fork: `viaIndex` when the book has no read-along EPUB but its timing index reads along anyway.
-const props = defineProps<{ state: ReadAloudCreateSlot; viaIndex?: boolean }>()
+// Fork: `followAlong` when saved timings let Listen highlight the plain EPUB, with no read-along file.
+const props = defineProps<{ state: ReadAloudCreateSlot; followAlong?: boolean }>()
 /** `create` starts with the default settings; `options` opens the dialog to change them first. */
 const emit = defineEmits<{ create: []; options: []; cancel: []; retry: []; review: [] }>()
 
@@ -17,16 +17,18 @@ const { t } = useI18n()
 
 const row = computed(() => buildReadAloudRow(props.state, t))
 const locked = computed(() => row.value?.pending != null)
-// Fork: says the read-along works from the index, unless a job or an error has more to say.
-const indexStatus = computed(() => {
+// Fork: says Listen already highlights the text, unless a job or an error has more to say.
+const followAlongStatus = computed(() => {
   const current = row.value
-  if (!props.viaIndex) return false
+  if (!props.followAlong) return false
   if (!current) return true
   if (current.variant !== 'notCreated' && current.variant !== 'unavailable') return false
   return current.status.tone !== 'destructive' && current.status.issue?.tone !== 'destructive'
 })
 // The chip already says what is missing, so an untouched row shows only its Create link.
-const showStatus = computed(() => !indexStatus.value && row.value !== null && (row.value.variant !== 'notCreated' || row.value.status.issue !== null))
+const showStatus = computed(
+  () => !followAlongStatus.value && row.value !== null && (row.value.variant !== 'notCreated' || row.value.status.issue !== null),
+)
 
 function handleCreate() {
   emit('create')
@@ -49,14 +51,14 @@ function handleMenuAction(id: ReadAloudRowActionId) {
 
 <template>
   <li
-    v-if="row || indexStatus"
+    v-if="row || followAlongStatus"
     class="flex min-h-7 items-center gap-2.5"
-    :data-variant="indexStatus ? 'viaIndex' : row?.variant"
+    :data-variant="followAlongStatus ? 'followAlong' : row?.variant"
     data-testid="editions-read-aloud-row"
   >
     <span
       class="inline-flex h-5 min-w-13 shrink-0 items-center justify-center rounded-md border border-dashed border-primary px-1.5 text-[10px] leading-none font-bold tracking-wider text-primary uppercase"
-      :class="indexStatus ? 'bg-primary/15' : 'bg-transparent'"
+      :class="followAlongStatus ? 'bg-primary/15' : 'bg-transparent'"
       data-testid="editions-read-aloud-chip"
     >
       {{ t('book.detail.editionLink.readAloud.chip') }}
@@ -64,12 +66,12 @@ function handleMenuAction(id: ReadAloudRowActionId) {
 
     <span class="flex min-w-0 flex-1 items-center gap-1.5">
       <span
-        v-if="indexStatus"
+        v-if="followAlongStatus"
         class="min-w-0 truncate text-[11px] text-muted-foreground"
-        :title="t('book.detail.editionLink.readAloud.viaIndexHint')"
-        data-testid="editions-read-aloud-via-index"
+        :title="t('book.detail.editionLink.readAloud.followAlongHint')"
+        data-testid="editions-read-aloud-follow-along"
       >
-        {{ t('book.detail.editionLink.readAloud.viaIndex') }}
+        {{ t('book.detail.editionLink.readAloud.followAlong') }}
       </span>
       <template v-if="row && showStatus">
         <Loader2 v-if="row.status.spinner" class="size-3 shrink-0 animate-spin" :class="SYNC_STATUS_TEXT_CLASS[row.status.tone]" aria-hidden="true" />

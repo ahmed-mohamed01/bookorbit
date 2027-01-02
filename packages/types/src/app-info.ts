@@ -269,6 +269,11 @@ export const SERVER_FEATURES = [
    * first ask can answer `fetchState: "fetching"`; the same call then answers the list once it is collected.
    */
   "author-preview", // Fork
+  /**
+   * `GET /books/:id/narration-timings` and `/narration-timings/:sectionIndex` say which stretch of a
+   * plain EPUB is spoken when in the book's audiobook, for highlighting the text while it plays.
+   */
+  "narration-timings",
 ] as const;
 
 export type ServerFeature = (typeof SERVER_FEATURES)[number];

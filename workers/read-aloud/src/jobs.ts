@@ -280,6 +280,7 @@ export class JobRegistry {
       granularity: request.granularity,
       model: request.model,
       decisions: request.decisions,
+      omitAudio: request.omitAudio === true,
     };
     const plan = planStages(await markerStates(resolved.workDir, source), request.resumeFrom);
     const skipped = new Set<MarkerStage>(plan.filter((entry) => !entry.run).map((entry) => entry.stage));
@@ -287,6 +288,7 @@ export class JobRegistry {
       audioBytes: resolved.audio.reduce((sum, file) => sum + file.size, 0),
       epubBytes: resolved.epub.size,
       audioDurationSeconds: request.audioDurationSeconds,
+      omitAudio: request.omitAudio === true,
       skipped,
     });
     const checks = [{ path: resolved.workDir, required, folder: "the worker's data folder" }];
@@ -336,6 +338,7 @@ export class JobRegistry {
       decisions: request.decisions,
       resumeFrom: request.resumeFrom,
       rebuild: request.rebuild ?? null,
+      omitAudio: request.omitAudio === true,
       device: this.options.device,
       dtype: config.dtype,
       batchSize: config.batchSize,

@@ -257,6 +257,7 @@ async function moveEbookPositions(tx: AttemptTransaction, move: PositionMove, fi
       koboLocationValue: null,
       koboContentSourceProgressPercent: null,
       koreaderProgress: null,
+      savedFrom: null,
       textUpdatedAt: now,
       updatedAt: now,
       lastReadAt: unread.lastReadAt,

@@ -6,12 +6,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { useFoliate, type RelocateDetail } from './epub/composables/useFoliate'
 import { getSelectionAnchor, type SelectionDetail } from './epub/composables/useFoliateSelection'
-import { useReaderProgress, type NewerPosition } from './shared/composables/useReaderProgress'
-import { fetchEbookCrossFormatResume } from './shared/composables/useCrossFormatResume'
+import { useReaderProgress } from './shared/composables/useReaderProgress'
 import { useReadingSession } from './shared/composables/useReadingSession'
+import { useReaderPeekMode } from './shared/composables/useReaderPeekMode'
+import { usePeekVoices } from './shared/composables/usePeekVoices'
 import { useReaderPageTitle } from './shared/composables/useReaderPageTitle'
 import { useReaderState } from './epub/composables/useReaderState'
-import { useReaderDefaultSettings, useReaderSettings } from './shared/composables/useReaderSettings'
+import { useReaderSettings } from './shared/composables/useReaderSettings'
 import { useCustomFonts } from './epub/composables/useCustomFonts'
 import { useVisibility } from './shared/composables/useVisibility'
 import { useWakeLock } from './shared/composables/useWakeLock'
@@ -19,33 +20,21 @@ import { useFullscreen } from './shared/composables/useFullscreen'
 import { useBookmarks } from './epub/composables/useBookmarks'
 import { useAnnotations } from './epub/composables/useAnnotations'
 import { useReaderAnnotationActions } from './epub/composables/useReaderAnnotationActions'
+import { useNewerPosition } from './epub/composables/useNewerPosition'
 import { useReaderMarksRefresh } from './epub/composables/useReaderMarksRefresh'
 import { useToc } from './epub/composables/useToc'
 import { useSearch, type FoliateView } from './epub/composables/useSearch'
 import { useReaderSelection } from './epub/composables/useReaderSelection'
 import { useReaderSidebarPin } from './epub/composables/useReaderSidebarPin'
 import { useReaderKeyboardShortcuts } from './epub/composables/useReaderKeyboardShortcuts'
-import { useFoliateTts } from '@/features/tts/composables/useFoliateTts'
-import { useTtsPlayer } from '@/features/tts/composables/useTtsPlayer'
 import { useTtsMiniPlayerUi } from '@/features/tts/composables/useTtsMiniPlayerUi'
-import { useTtsPreferences } from '@/features/tts/composables/useTtsPreferences'
-import { useTtsPosition } from '@/features/tts/composables/useTtsPosition'
-import { useTtsKeyboard } from '@/features/tts/composables/useTtsKeyboard'
-import { getProviders, getVoices } from '@/features/tts/api/tts.api'
-import { useMediaOverlay } from './media-overlay/composables/useMediaOverlay'
-import { useReaderNarrationHandoff } from './media-overlay/composables/useReaderNarrationHandoff'
-import { useMediaOverlayPlaylist } from './media-overlay/composables/useMediaOverlayPlaylist'
-import { mediaOverlayFragmentSeconds, resolveMediaOverlayResume, type MediaOverlayResumePosition } from './media-overlay/lib/media-overlay-resume'
-import { injectMediaOverlayHighlightCss, MEDIA_OVERLAY_DEFAULT_ACTIVE_CLASS } from './media-overlay/lib/media-overlay-highlight'
-import { startMediaOverlayWithFallback } from './media-overlay/lib/media-overlay-start'
-import { mediaOverlayEntriesOverlapping } from './media-overlay/lib/media-overlay-range'
-import { narratedPieces } from './media-overlay/lib/index-narration'
-import { awaitIndexNarration } from './epub/foliate-loader'
-import { decideNarrationFollow, isNarrationInView } from './media-overlay/lib/media-overlay-follow'
-import { useMediaOverlayFollow } from './media-overlay/composables/useMediaOverlayFollow'
+import { useFollowAlong } from './follow-along/composables/useFollowAlong'
+import FollowAlongReturn from './follow-along/components/FollowAlongReturn.vue'
+import { useBackgroundNarration } from './media-overlay/composables/useBackgroundNarration'
 import MediaOverlayStartButton from './media-overlay/components/MediaOverlayStartButton.vue'
-import { registerNarrationReader } from './media-overlay/composables/useNarrationReaderLayer'
-import { registerNarrationChapters } from './media-overlay/composables/useNarrationChapters'
+import { useListenBook } from './listen/useListenBook'
+import { useListenSource } from './listen/useListenSource'
+import { useSynthesizedSpeech } from './listen/useSynthesizedSpeech'
 import TtsResumePrompt from '@/features/tts/components/TtsResumePrompt.vue'
 import ReaderHeader from './epub/components/ReaderHeader.vue'
 import ReaderFooter from './epub/components/ReaderFooter.vue'
@@ -66,12 +55,11 @@ import CbzReaderView from './cbz/CbzReaderView.vue'
 import AudiobookPlayerView from '@/features/audio-player/components/AudiobookPlayerView.vue'
 import type { ReaderState } from './epub/composables/useReaderState'
 import type { FoliateLocationContext, FoliateRenderer } from './epub/composables/useFoliate'
-import type { AudioReaderSettings, EpubReaderSettings } from '@bookorbit/types'
+import type { EpubReaderSettings } from '@bookorbit/types'
 import { findMatchingCfiRange } from './epub/utils'
 import { getFormatGroup } from '@bookorbit/types'
 import { resolveReaderResumeTarget } from '@/lib/reading-checkpoint'
 import { useAuth } from '@/features/auth/composables/useAuth'
-import { useCoverVersions } from '@/features/book/composables/useCoverVersions'
 
 const PdfV4ReaderView = defineAsyncComponent({
   loader: () => import('./pdf-v4/PdfV4ReaderView.vue'),
@@ -82,7 +70,6 @@ const PdfV4ReaderView = defineAsyncComponent({
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const { coverUrl } = useCoverVersions()
 const bookId = Number(route.params.bookId)
 const fileId = Number(route.params.fileId)
 const fileFormat = (route.query.format as string) || 'epub'
@@ -95,12 +82,10 @@ const isComicFormat = fileFormat === 'cbz' || fileFormat === 'cbr' || fileFormat
 // PDF, comic and audiobook files open in their own readers, which own their lifecycle and their keys.
 const isSpecializedReader = isAudioFormat || isPdfFormat || isComicFormat
 const pageImageSource = isDjvuFormat ? 'djvu' : 'cbz'
-const isPeekMode = computed(() => {
-  const mode = route.query.mode
-  return (Array.isArray(mode) ? mode[0] : mode) === 'peek'
-})
+const isPeekMode = useReaderPeekMode(bookId, fileId)
 const knowledgeHost = ref<InstanceType<typeof KnowledgeReaderHost> | null>(null)
 const trackingEnabled = computed(() => !isPeekMode.value && !knowledgeHost.value?.visitActive)
+usePeekVoices({ bookId, fileId, isPeek: isPeekMode, trackingEnabled })
 const isTtsAvailable = normalizedFileFormat === 'epub'
 
 const containerRef = ref<HTMLElement | null>(null)
@@ -155,7 +140,7 @@ const {
 
 const customFonts = useCustomFonts()
 
-const { onActivity, elapsedMinutes } = useReadingSession(
+const { onActivity, endSession, elapsedMinutes } = useReadingSession(
   fileId,
   () => ({
     percentage: progress.percentage.value,
@@ -167,8 +152,8 @@ const { onActivity, elapsedMinutes } = useReadingSession(
 
 const progress = useReaderProgress(bookId, fileId, elapsedMinutes, 0, {
   trackingEnabled,
-  narrationSeconds: narrationSecondsAt,
-  onNarrationMovedBack: handleNarrationMovedBack,
+  narrationSeconds: (fragment, section) => narration.secondsAt(fragment, section),
+  onNarrationMovedBack: (position) => newerPosition.askOverNarration(position),
 })
 const { cfi, chapterTitle, sectionIndex, totalSections, fraction, locationTotal, footerMode, cycleFooterMode, updateHeadsFeet } = progress
 
@@ -317,653 +302,32 @@ function handleTranslate() {
 
 const initialNavigationPending = ref(true)
 
-const {
-  foliateReady,
-  setFoliateSource,
-  clearFoliateSource,
-  getServerTextBlocks,
-  getVisibleRange,
-  getBlockIndexForRange,
-  highlightBlock,
-  showResumeHighlightFromCfi,
-  showResumeHighlightFromBlock,
-  clearHighlight,
-} = useFoliateTts()
-const { startPlayback, isActive, currentBook, currentBlockIndex, currentChapterIndex, playbackState, primeAudioContext } = useTtsPlayer()
-const { setExpanded: setMiniPlayerExpanded, setReaderFooterVisible } = useTtsMiniPlayerUi()
-registerNarrationReader()
-const { loadBookPreferences, loadUserPreferences, defaultProviderId, defaultVoiceId, defaultSpeed } = useTtsPreferences()
-const ttsPosition = useTtsPosition()
-const mediaOverlay = useMediaOverlay()
-const audiobookDefaults = useReaderDefaultSettings<AudioReaderSettings>('m4b')
-// Loaded once and shared with narration warm-up, so the first press of play does not wait on it.
-let audiobookDefaultsLoad: Promise<void> | null = null
-function loadAudiobookDefaults() {
-  audiobookDefaultsLoad ??= audiobookDefaults.load().catch(() => {})
-  return audiobookDefaultsLoad
-}
-const { allowsNarration, load: loadMediaOverlayPlaylist } = useMediaOverlayPlaylist(bookId, fileId)
-let mediaOverlayStartId = 0
-// Null until the first narration start of this reader session picks the book's speed.
-let narrationRate: number | null = null
-
-const isMediaOverlayAvailable = computed(() => isTtsAvailable && hasMediaOverlay.value && allowsNarration.value === true)
-const isTtsActive = computed(() => isActive.value && currentBook.value?.bookFileId === fileId)
-// Narration started in this reader. Another book can still be narrating in the background, and
-// that must not drive this reader's controls or progress.
-const isNarratingHere = computed(
-  () => mediaOverlay.isActive.value && !mediaOverlay.isBackground.value && mediaOverlay.currentBook.value?.bookFileId === fileId,
-)
-// Embedded narration keeps playing while the reader scrolls or turns pages, so
-// only synthesized TTS locks navigation.
-const isNavigationLocked = computed(() => initialNavigationPending.value || (isTtsActive.value && playbackState.value === 'playing'))
-
-useTtsKeyboard(() => isNarratingHere.value, {
-  togglePlayPause: mediaOverlay.toggle,
-  prevBlock: mediaOverlay.prevSentence,
-  nextBlock: mediaOverlay.nextSentence,
-  increaseSpeed: mediaOverlay.increaseRate,
-  decreaseSpeed: mediaOverlay.decreaseRate,
-})
+const { setReaderFooterVisible } = useTtsMiniPlayerUi()
+const isNavigationLocked = computed(() => initialNavigationPending.value || listen.pageLock.value !== null)
 const isOverlayFooterVisible = computed(() => footerVisible.value && !showTapZones.value)
-const showNarrationStart = computed(
-  () => isOverlayFooterVisible.value && isMediaOverlayAvailable.value && !isNarratingHere.value && !isTtsActive.value,
-)
-const showTtsResumePrompt = ref(false)
-const clearingSavedTtsPosition = ref(false)
-const pendingTtsChapterNavigation = ref<number | null>(null)
 const lastNavigationBlockedToastAt = ref(0)
-// A paused narration can still finish loading its page. Keep its relocations separate from
-// reading progress until the reader explicitly navigates, rather than relying on playback state.
-let relocationSource: 'text' | 'narration' = 'text'
 
-watch(mediaOverlay.isPlaying, (playing) => {
-  if (playing && isNarratingHere.value) relocationSource = 'narration'
-})
-
-// Fork: the playlist of a timing index that did not come in time to open with the book.
-let indexNarrationWait: Promise<void> | null = null
-let indexNarrationGaveUp = false
-
-/** Fork: waits for the index's playlist, then reopens the book where it is and listens; TTS if it never comes. */
-function listenOnceIndexNarrationLoads(): Promise<void> {
-  if (indexNarrationWait) return indexNarrationWait
-  toast.info(t('reader.narration.buffering'))
-  indexNarrationWait = (async () => {
-    try {
-      if (await awaitIndexNarration(bookId, fileId)) {
-        await open(bookId, fileId, fileFormat, {
-          cfi: cfi.value,
-          fallbackFraction: fraction.value > 0 ? fraction.value : undefined,
-          fixedLayoutSpread: state.value.fixedLayoutSpread,
-          keepIndexNarration: true,
-        })
-        setChapters(getChapters())
-        sectionFractions.value = getSectionFractions()
-      } else {
-        indexNarrationGaveUp = true
-      }
-      handleStartListen()
-    } finally {
-      indexNarrationWait = null
-    }
-  })()
-  return indexNarrationWait
+function clearPageForListening() {
+  showSettings.value = false
+  showTapZones.value = false
+  hideOverlays(true)
 }
 
-function ensureTtsAvailable(): boolean {
-  // Fork: a book read along from a timing index never falls back to TTS while its narration loads.
-  if (indexNarrationMissing.value && !indexNarrationGaveUp) {
-    void listenOnceIndexNarrationLoads()
-    return false
-  }
-  if (isTtsAvailable) return true
-  toast.error('TTS currently supports EPUB files only')
-  return false
-}
-
-function applySavedTtsResumeHighlight() {
-  if (!isTtsAvailable) return
-  if (!foliateReady.value || isTtsActive.value) return
-  const saved = ttsPosition.savedPosition.value
-  if (!saved?.cfi) return
-
-  // Clear any stale TTS marker before applying the current saved one.
-  clearHighlight()
-
-  if (showResumeHighlightFromCfi(saved.cfi)) return
-
-  const match = /^tts:(\d+):(\d+)$/.exec(saved.cfi)
-  if (!match) return
-  const savedChapterIdx = parseInt(match[1]!, 10)
-  const savedBlockIdx = parseInt(match[2]!, 10)
-  void showResumeHighlightFromBlock(savedChapterIdx, savedBlockIdx, sectionIndex.value)
-}
-
-// The most recently loaded chapter document, used to re-mark the resume sentence
-// after narration stops (foliate clears its own highlight on stop).
-let currentChapterDoc: Document | null = null
-
-// The sentence statically highlighted to show where narration will resume from.
-// Tracked so it can be cleared once foliate takes over highlighting on play.
-let resumeNarrationHighlight: { els: Element[]; cls: string } | null = null
-
-function clearResumeNarrationHighlight() {
-  if (resumeNarrationHighlight) {
-    for (const el of resumeNarrationHighlight.els) el.classList.remove(resumeNarrationHighlight.cls)
-    resumeNarrationHighlight = null
-  }
-}
-
-// On (re)load, mark the saved resume sentence in the freshly loaded chapter so the
-// user can see where playback will pick up. No-op while narration is active -
-// foliate owns the highlight then.
-function showResumeNarrationHighlight(doc: Document) {
-  clearResumeNarrationHighlight()
-  if (isNarratingHere.value) return
-  const saved = getCurrentNarrationPos()
-  const id = saved?.fragment.split('#')[1]
-  if (!id) return
-  // Fork: every piece of a sentence read along from a timing index.
-  const els = narratedPieces(doc, id)
-  if (!els.length) return
-  const cls = getMediaActiveClass() ?? MEDIA_OVERLAY_DEFAULT_ACTIVE_CLASS
-  for (const el of els) el.classList.add(cls)
-  resumeNarrationHighlight = { els, cls }
+function handleReadFromHere() {
+  const range = selection.selectionRange.value
+  selection.dismiss()
+  void listen.playFrom(range)
 }
 
 function onChapterLoadHandler(doc: Document, viewEl: HTMLElement) {
-  currentChapterDoc = doc
-  setFoliateSource(doc, viewEl)
-  if (getMediaOverlay()) {
-    injectMediaOverlayHighlightCss(doc, getMediaActiveClass())
-    showResumeNarrationHighlight(doc)
-    narrationFollow.bindRenderer(getRenderer())
-    narrationFollow.bindChapterDocument(doc)
-    scheduleNarrationPrepare()
-  }
-}
-
-// Warms the audio for where narration would start, so pressing play is
-// instant. Repeating it is cheap: a file already warm is only re-pointed.
-const NARRATION_PREPARE_DELAY_MS = 1000
-let narrationPrepareTimer: ReturnType<typeof setTimeout> | null = null
-// Not a sliding debounce: while a book loads, relocations keep arriving and
-// would postpone warming until after the reader pressed play.
-function scheduleNarrationPrepare() {
-  if (narrationPrepareTimer) return
-  narrationPrepareTimer = setTimeout(() => {
-    narrationPrepareTimer = null
-    void prepareNarration()
-  }, NARRATION_PREPARE_DELAY_MS)
-}
-
-async function prepareNarration() {
-  const mo = getMediaOverlay()
-  if (!mo?.prepare || !isTtsAvailable || isNarratingHere.value) return
-  await loadMediaOverlayPlaylist()
-  if (!isMediaOverlayAvailable.value || isNarratingHere.value) return
-  void loadAudiobookDefaults()
-  const saved = await resolveSavedNarrationPos()
-  if (isNarratingHere.value) return
-  if (saved) {
-    await mo.prepare(saved.section, (item) => item.text === saved.fragment)
-    return
-  }
-  const visible = getVisibleRange()
-  await mo.prepare(sectionIndex.value, visible ? mediaOverlayEntriesOverlapping(visible) : undefined)
-}
-
-function syncFoliateHighlightToCurrentBlock() {
-  if (currentChapterIndex.value !== sectionIndex.value) {
-    clearHighlight()
-    return
-  }
-  highlightBlock(currentBlockIndex.value)
-}
-
-// Re-run the highlight sync whenever TTS becomes active, the chapter document
-// reloads (foliateReady toggles), or the visible chapter changes. sectionIndex
-// only changes on chapter boundaries, so this also catches the moment a TTS
-// chapter navigation settles.
-watch([isTtsActive, foliateReady, sectionIndex], () => {
-  if (!isTtsActive.value || !foliateReady.value) {
-    pendingTtsChapterNavigation.value = null
-    return
-  }
-  syncFoliateHighlightToCurrentBlock()
-})
-
-watch([foliateReady, isTtsActive, sectionIndex, () => ttsPosition.savedPosition.value?.cfi], ([ready, active, , savedCfi], previous) => {
-  if (!ready || active || !savedCfi) return
-  // On explicit TTS stop/close, keep the current sentence highlight in place
-  // instead of immediately re-resolving from persisted state.
-  const wasActive = previous?.[1] ?? false
-  if (wasActive && !active) return
-  applySavedTtsResumeHighlight()
-})
-
-// Keep the Foliate overlay in lockstep with TTS block changes.
-watch([currentChapterIndex, currentBlockIndex], async ([chapterIdx]) => {
-  if (!isTtsActive.value || !foliateReady.value) return
-
-  // Keep the visual reader chapter aligned with the TTS chapter before
-  // highlighting; otherwise chapter rollover can jump backwards. The highlight
-  // for the new chapter is applied by the foliateReady/sectionIndex watcher
-  // once navigation settles and the new document's block ranges are ready.
-  if (sectionIndex.value !== chapterIdx) {
-    if (pendingTtsChapterNavigation.value !== chapterIdx) {
-      pendingTtsChapterNavigation.value = chapterIdx
-      await goToSection(chapterIdx)
-    }
-    return
-  }
-  pendingTtsChapterNavigation.value = null
-  syncFoliateHighlightToCurrentBlock()
-})
-
-/**
- * Nothing is narrated until a provider is configured, so an unset preference falls through to
- * whichever provider the server lists first rather than to a built-in default.
- */
-async function resolveProviderAndVoice() {
-  const effectivePrefs = await loadBookPreferences(bookId)
-  const speed = effectivePrefs.speed ?? defaultSpeed.value ?? 1.0
-  const resolvedProviderId = effectivePrefs.providerId ?? defaultProviderId.value ?? (await firstAvailableProviderId())
-  if (!resolvedProviderId) return { providerId: '', voiceId: '', speed }
-
-  let voiceId = effectivePrefs.voiceId ?? defaultVoiceId.value ?? ''
-  if (!voiceId.trim()) {
-    const voices = await getVoices(resolvedProviderId)
-    voiceId = voices[0]?.id ?? ''
-  }
-  return { providerId: resolvedProviderId, voiceId, speed }
-}
-
-async function firstAvailableProviderId(): Promise<string | null> {
-  const providers = await getProviders().catch(() => [])
-  return providers[0]?.id ?? null
-}
-
-async function buildTtsBook(): Promise<{
-  bookId: number
-  bookFileId: number
-  title: string
-  author: string | null
-  coverUrl: string | null
-  totalChapters: number
-} | null> {
-  if (!bookMeta.value) {
-    toast.error('Book metadata not loaded yet')
-    return null
-  }
-  return {
-    bookId,
-    bookFileId: fileId,
-    title: bookMeta.value.title ?? chapterTitle.value ?? 'Book',
-    author: bookMeta.value.authors?.[0]?.name ?? null,
-    coverUrl: bookMeta.value.coverSource ? coverUrl(bookId, 'cover', bookMeta.value.coverVersion, 'audio') : null,
-    totalChapters: totalSections.value,
-  }
-}
-
-async function handleStartTts() {
-  if (!ensureTtsAvailable()) return
-  primeAudioContext()
-
-  showSettings.value = false
-  showTapZones.value = false
-  hideOverlays(true)
-
-  if (isTtsActive.value) {
-    setMiniPlayerExpanded(true)
-    return
-  }
-
-  await ttsPosition.loadPosition(fileId)
-  if (ttsPosition.savedPosition.value?.cfi) {
-    showTtsResumePrompt.value = true
-    await nextTick()
-    applySavedTtsResumeHighlight()
-    return
-  }
-
-  await handlePlayFromCurrentPage()
-}
-
-// The headphones button drives embedded narration when the book has media
-// overlays, otherwise it falls back to synthesized TTS.
-async function handleStartListen() {
-  if (isTtsAvailable && hasMediaOverlay.value && allowsNarration.value === null) {
-    primeAudioContext()
-    await loadMediaOverlayPlaylist()
-  }
-  if (isMediaOverlayAvailable.value) {
-    void handleStartMediaOverlay()
-    return
-  }
-  void handleStartTts()
-}
-
-const narrationPosKey = `bo:mo-pos:${fileId}`
-
-function saveNarrationPos(section: number, fragment: string) {
-  try {
-    localStorage.setItem(narrationPosKey, JSON.stringify({ section, fragment, updatedAt: Date.now() }))
-  } catch {
-    // localStorage may be unavailable (private mode); resume is best-effort.
-  }
-}
-
-function loadSavedNarrationPos(): { section: number; fragment: string } | null {
-  try {
-    const raw = localStorage.getItem(narrationPosKey)
-    if (!raw) return null
-    const parsed = JSON.parse(raw)
-    if (typeof parsed?.section === 'number' && typeof parsed?.fragment === 'string') return parsed
-  } catch {
-    // Ignore malformed/blocked storage.
-  }
-  return null
-}
-
-function hasAnyServerProgress(): boolean {
-  return (
-    !!progress.cfi.value ||
-    progress.pageNumber.value != null ||
-    progress.percentage.value > 0 ||
-    (progress.positionSeconds.value != null && progress.positionSeconds.value > 0) ||
-    !!progress.mediaOverlayFragment.value ||
-    progress.mediaOverlaySectionIndex.value != null
-  )
-}
-
-function getCurrentNarrationPos(): MediaOverlayResumePosition | null {
-  if (progress.mediaOverlayFragment.value && progress.mediaOverlaySectionIndex.value !== null) {
-    return { section: progress.mediaOverlaySectionIndex.value, fragment: progress.mediaOverlayFragment.value }
-  }
-  return null
-}
-
-async function resolveSavedNarrationPos(): Promise<MediaOverlayResumePosition | null> {
-  const current = getCurrentNarrationPos()
-  if (current) return current
-
-  if (progress.mediaOverlayFragment.value || (progress.positionSeconds.value != null && progress.positionSeconds.value > 0)) {
-    const playlist = await loadMediaOverlayPlaylist()
-    if (playlist) {
-      const resolved = resolveMediaOverlayResume(playlist, {
-        fragment: progress.mediaOverlayFragment.value,
-        sectionIndex: progress.mediaOverlaySectionIndex.value,
-        positionSeconds: progress.positionSeconds.value,
-      })
-      if (resolved) {
-        progress.setMediaOverlayProgress(resolved.fragment, resolved.section, progress.positionSeconds.value)
-        saveNarrationPos(resolved.section, resolved.fragment)
-        return resolved
-      }
-    }
-  }
-
-  if (hasAnyServerProgress()) return null
-
-  const local = loadSavedNarrationPos()
-  if (local) {
-    progress.setMediaOverlayProgress(local.fragment, local.section)
-    return local
-  }
-  return null
-}
-
-// Persist the exact narrated sentence so playback can resume there after reload.
-// Narration can run ahead into another section while the reader stays put, so
-// the section comes from the narrated sentence rather than the visible section.
-watch(
-  () => mediaOverlay.currentFragment.value,
-  (fragment) => {
-    if (!isNarratingHere.value || !fragment) return
-    if (!mediaOverlay.isDetached.value) relocationSource = 'narration'
-    const section = mediaOverlay.currentSectionIndex.value ?? resolveSectionIndex(fragment) ?? sectionIndex.value
-    saveNarrationPos(section, fragment)
-    progress.setMediaOverlayProgress(fragment, section)
-  },
-)
-
-// Narration progress is saved on an interval, so a pause or stop saves where it ended.
-watch(
-  () => mediaOverlay.isPlaying.value,
-  (playing, wasPlaying) => {
-    if (wasPlaying && !playing) progress.flush()
-  },
-)
-
-// A speed the listener picks is remembered for this book only; the session's initial
-// speed is not written back, so books never listened to keep following the default.
-watch(
-  () => mediaOverlay.rate.value,
-  (rate) => {
-    if (narrationRate === null || rate === narrationRate) return
-    if (mediaOverlay.currentBook.value?.bookFileId !== fileId) return
-    narrationRate = rate
-    bookSettings.updateBookSettings({ narrationSpeed: rate })
-  },
-)
-
-// When narration is stopped (mini player closed), foliate clears its highlight.
-// Re-mark the last sentence so the resume point stays visible.
-watch(
-  () => mediaOverlay.isActive.value,
-  (active, wasActive) => {
-    if (wasActive && !active && currentChapterDoc) showResumeNarrationHighlight(currentChapterDoc)
-    if (wasActive && !active) scheduleNarrationPrepare()
-  },
-)
-
-// Starts media-overlay narration in `sectionIdx` at the first <par> that
-// `matches` accepts; if none plays, it falls back to the start of the section
-// instead of staying silent.
-async function beginNarration(sectionIdx: number, matches: ((item: { text: string }) => boolean) | null) {
-  const startId = ++mediaOverlayStartId
-  const mo = getMediaOverlay()
-  if (!mo) {
-    toast.error(t('reader.narration.noEmbedded'))
-    return
-  }
-  const book = await buildTtsBook()
-  if (!book || startId !== mediaOverlayStartId) return
-
-  clearResumeNarrationHighlight()
-
-  // Picked once per reader session so "Narrate from here" restarts keep the current speed.
-  if (narrationRate === null) {
-    await loadAudiobookDefaults()
-    const bookRate = (bookSettings.effective.value as EpubReaderSettings).narrationSpeed
-    const initialRate = bookRate ?? audiobookDefaults.effective.value.playbackSpeed
-    narrationRate = initialRate
-    mediaOverlay.setRate(initialRate)
-    if (startId !== mediaOverlayStartId) return
-  }
-  relocationSource = 'narration'
-
-  await mediaOverlay.start(
-    mo,
-    () => startMediaOverlayWithFallback(mo, sectionIdx, matches, () => startId === mediaOverlayStartId && mediaOverlay.isActive.value),
-    book,
-    { narrateFromHere: handleNarrateFromHere, returnToNarration: handleReturnToNarration },
-    { trackingEnabled: trackingEnabled.value },
-  )
-}
-
-// Restarts narration at the first narrated sentence in view after the reader
-// scrolled or paged away from the sentence being read.
-async function handleNarrateFromHere() {
-  const visible = getVisibleRange()
-  await beginNarration(sectionIndex.value, visible ? mediaOverlayEntriesOverlapping(visible) : null)
-}
-
-// Brings the view back to the narrated sentence and pins it there again.
-async function handleReturnToNarration() {
-  const fragment = mediaOverlay.currentFragment.value
-  mediaOverlay.attach()
-  narrationWasInView = true
-  if (fragment) await goTo(fragment)
-}
-
-// The element foliate is highlighting, when it lives in the loaded chapter.
-// Ids such as Kobo spans repeat across chapters, so the section is checked too.
-function narratedElementInChapter(): Element | null {
-  const fragment = mediaOverlay.currentFragment.value
-  const id = fragment?.split('#')[1]
-  if (!fragment || !id || !currentChapterDoc) return null
-  if (resolveSectionIndex(fragment) !== sectionIndex.value) return null
-  return currentChapterDoc.getElementById(id)
-}
-
-// Whether the narrated sentence was in view the last time the reader moved or
-// a new sentence was highlighted. Lets a highlight that scrolls off the bottom
-// of the reader's chosen view pull the view along, while one the reader left
-// behind on purpose stays where it is.
-let narrationWasInView = true
-
-function trackNarrationInView(visible: Range | null) {
-  if (!mediaOverlay.isDetached.value) return
-  narrationWasInView = isNarrationInView(narratedElementInChapter(), visible)
-}
-
-async function handleStartMediaOverlay() {
-  showSettings.value = false
-  showTapZones.value = false
-  hideOverlays(true)
-
-  if (isNarratingHere.value) {
-    mediaOverlay.toggle()
-    return
-  }
-
-  const saved = await resolveSavedNarrationPos()
-  if (saved) {
-    await beginNarration(saved.section, (item) => item.text === saved.fragment)
-    return
-  }
-
-  // No saved sentence: start from the first narrated sentence on the current page.
-  const visible = getVisibleRange()
-  await beginNarration(sectionIndex.value, visible ? mediaOverlayEntriesOverlapping(visible) : null)
-}
-
-async function handleReadFromHere() {
-  if (!ensureTtsAvailable()) return
-  const range = selection.selectionRange.value
-
-  if (hasMediaOverlay.value && allowsNarration.value === null) {
-    primeAudioContext()
-    await loadMediaOverlayPlaylist()
-  }
-  // Embedded narration takes precedence: play the pre-recorded audio from the
-  // selected sentence rather than synthesizing TTS.
-  if (isMediaOverlayAvailable.value) {
-    selection.dismiss()
-    showSettings.value = false
-    showTapZones.value = false
-    hideOverlays(true)
-    await beginNarration(sectionIndex.value, range ? mediaOverlayEntriesOverlapping(range) : null)
-    return
-  }
-
-  primeAudioContext()
-  selection.dismiss()
-  const book = await buildTtsBook()
-  if (!book) return
-  try {
-    const { providerId, voiceId, speed } = await resolveProviderAndVoice()
-    if (!voiceId.trim()) {
-      toast.error('No TTS voices are available for the selected provider')
-      return
-    }
-    const chapterIdx = sectionIndex.value
-    // Map the selection directly to its paragraph index. The block ranges come
-    // from the same segmentation the server uses, so this index matches the
-    // audio block exactly - no fuzzy text matching.
-    const blockIndex = range ? getBlockIndexForRange(range) : -1
-    const startBlock = blockIndex >= 0 ? blockIndex : 0
-    await startPlayback(book, providerId, voiceId, speed, (chapterIndex) => getServerTextBlocks(fileId, chapterIndex), chapterIdx, startBlock)
-  } catch {
-    toast.error('Failed to start TTS playback')
-  }
-}
-
-async function handleResumeTts() {
-  if (!ensureTtsAvailable()) return
-  primeAudioContext()
-  showTtsResumePrompt.value = false
-  const saved = ttsPosition.savedPosition.value
-  if (!saved) {
-    await handleStartTts()
-    return
-  }
-  const match = /^tts:(\d+):(\d+)$/.exec(saved.cfi)
-  const chapterIdx = match ? parseInt(match[1]!, 10) : (saved.chapterIndex ?? sectionIndex.value)
-  const blockIdx = match ? parseInt(match[2]!, 10) : 0
-  const book = await buildTtsBook()
-  if (!book) return
-  try {
-    const { providerId, voiceId, speed } = await resolveProviderAndVoice()
-    if (!voiceId.trim()) {
-      toast.error('No TTS voices are available for the selected provider')
-      return
-    }
-    await startPlayback(book, providerId, voiceId, speed, (chapterIndex) => getServerTextBlocks(fileId, chapterIndex), chapterIdx, blockIdx)
-  } catch {
-    toast.error('Failed to resume TTS playback')
-  }
-}
-
-function dismissResumePrompt() {
-  showTtsResumePrompt.value = false
-  clearHighlight()
-}
-
-async function handleClearSavedTtsPosition() {
-  if (clearingSavedTtsPosition.value) return
-  clearingSavedTtsPosition.value = true
-  try {
-    await ttsPosition.clearPosition(fileId)
-    showTtsResumePrompt.value = false
-    clearHighlight()
-  } catch {
-    toast.error('Failed to clear saved TTS position')
-  } finally {
-    clearingSavedTtsPosition.value = false
-  }
-}
-
-async function handlePlayFromCurrentPage() {
-  if (!ensureTtsAvailable()) return
-  primeAudioContext()
-  showTtsResumePrompt.value = false
-  const book = await buildTtsBook()
-  if (!book) return
-  try {
-    const { providerId, voiceId, speed } = await resolveProviderAndVoice()
-    if (!voiceId.trim()) {
-      toast.error('No TTS voices are available for the selected provider')
-      return
-    }
-    const chapterIdx = sectionIndex.value
-    // The range cached from the last relocate event is the most reliable source
-    // of the currently visible position; map it to its paragraph index.
-    const blockIndex = getBlockIndexForRange(getVisibleRange())
-    const startBlock = blockIndex >= 0 ? blockIndex : 0
-    await startPlayback(book, providerId, voiceId, speed, (chapterIndex) => getServerTextBlocks(fileId, chapterIndex), chapterIdx, startBlock)
-  } catch {
-    toast.error('Failed to start TTS playback')
-  }
+  speech.onChapterLoad(doc, viewEl)
+  narration.onChapterLoad(doc)
 }
 
 function onRelocateHandler(detail: RelocateDetail) {
-  progress.onRelocate(detail, relocationSource)
-  onActivity()
-  if (getMediaOverlay()) scheduleNarrationPrepare()
+  progress.onRelocate(detail, listen.relocationSource())
+  followAlong.onRelocate(detail)
+  if (!followAlong.isSpeaking.value) onActivity()
   bookmarks.setCfi(detail?.cfi ?? null)
   toc.setActiveHref(detail?.tocItem?.href ?? '')
   const renderer = getRenderer()
@@ -978,80 +342,7 @@ function onApplyStylesHandler(renderer: FoliateRenderer) {
   }
 }
 
-// A reader left open while another device reads on would save its old page over the newer one at
-// its next turn. Coming back to the tab asks the server first, and the reader chooses, as on iOS.
-const NEWER_POSITION_CHECK_INTERVAL_MS = 5000
-let lastNewerPositionCheckAt = 0
-const newerPosition = ref<NewerPosition | null>(null)
-const newerPositionLocalPercentage = ref(0)
-
-async function offerNewerPosition() {
-  if (document.visibilityState !== 'visible' || initialNavigationPending.value || newerPosition.value) return
-  if (mediaOverlay.isPlaying.value || isTtsActive.value) return
-  const now = Date.now()
-  if (now - lastNewerPositionCheckAt < NEWER_POSITION_CHECK_INTERVAL_MS) return
-  lastNewerPositionCheckAt = now
-  const newer = await progress.checkForNewerPosition().catch(() => null)
-  if (!newer || newerPosition.value) return
-  newerPositionLocalPercentage.value = progress.percentage.value
-  newerPosition.value = newer
-}
-
-async function narrationSecondsAt(fragment: string, section: number | null): Promise<number | null> {
-  const playlist = await loadMediaOverlayPlaylist()
-  return playlist ? mediaOverlayFragmentSeconds(playlist, fragment, section) : null
-}
-
-let resumeNarrationAfterStay = false
-let askedOverNarration = false
-
-/** A narration save held back because another device sent narration well behind it: pause and ask. */
-function handleNarrationMovedBack(newer: NewerPosition) {
-  if (newerPosition.value) return
-  askedOverNarration = true
-  if (mediaOverlay.isPlaying.value) {
-    mediaOverlay.pause()
-    resumeNarrationAfterStay = true
-  }
-  newerPositionLocalPercentage.value = progress.percentage.value
-  newerPosition.value = newer
-}
-
-function handleFollowNewerPosition() {
-  const newer = newerPosition.value
-  newerPosition.value = null
-  resumeNarrationAfterStay = false
-  askedOverNarration = false
-  if (newer) void goToNewerPosition(newer)
-}
-
-function handleStayAtCurrentPosition() {
-  const newer = newerPosition.value
-  newerPosition.value = null
-  if (newer) void progress.keepCurrentPosition(newer, askedOverNarration ? 'narration' : 'text')
-  if (resumeNarrationAfterStay) mediaOverlay.resume()
-  resumeNarrationAfterStay = false
-  askedOverNarration = false
-}
-
-async function goToNewerPosition(newer: NewerPosition) {
-  relocationSource = 'text'
-  await progress.adoptNewerPosition(newer, async () => {
-    // A paused narration resumes from its own sentence, so it gives way to the one adopted.
-    if (mediaOverlay.isActive.value) mediaOverlay.stop()
-    try {
-      if (progress.cfi.value) await goTo(progress.cfi.value)
-      else await goToFraction(newer.percentage / 100)
-    } catch {
-      toast.error(t('reader.toast.newerPositionError'))
-    }
-  })
-  const narration = getCurrentNarrationPos()
-  if (narration) saveNarrationPos(narration.section, narration.fragment)
-}
-
 function handleReaderReturn() {
-  void offerNewerPosition()
   if (document.visibilityState === 'visible') void refreshMarks()
 }
 
@@ -1067,21 +358,16 @@ function onMiddleTapHandler() {
 function canRunManualNavigation(): boolean {
   if (initialNavigationPending.value) return false
 
-  if (isNarratingHere.value) {
-    mediaOverlay.detach()
-    relocationSource = 'text'
-    return true
-  }
-
-  if (!isNavigationLocked.value) {
-    relocationSource = 'text'
+  const lockMessage = listen.pageLock.value
+  if (lockMessage === null) {
+    listen.pageTurnedByHand()
     return true
   }
 
   const now = Date.now()
   if (now - lastNavigationBlockedToastAt.value >= 1200) {
     lastNavigationBlockedToastAt.value = now
-    toast.info('Pause TTS playback to navigate pages.')
+    toast.info(lockMessage)
   }
 
   return false
@@ -1096,6 +382,7 @@ const {
   error,
   open,
   goTo,
+  isShowing,
   goToFraction,
   goToSection,
   getSectionFractions,
@@ -1109,12 +396,11 @@ const {
   setTextSelectedHandler,
   setSelectionInteractionStartHandler,
   setAnnotationClickHandler,
+  setKeyInterceptor,
   view: foliateView,
   bookLanguage,
   isFixedLayout,
   hasMediaOverlay,
-  narrationViaIndex,
-  indexNarrationMissing,
   getMediaOverlay,
   getMediaActiveClass,
   setMediaOverlayFollow,
@@ -1123,36 +409,77 @@ const {
   releaseNarration,
 } = useFoliate(() => containerRef.value, onRelocateHandler, onApplyStylesHandler, onMiddleTapHandler, onChapterLoadHandler, canRunManualNavigation)
 
-setMediaOverlayFollow((el) => {
-  const decision = decideNarrationFollow(el, getVisibleRange(), {
-    detached: mediaOverlay.isDetached.value,
-    wasInView: narrationWasInView,
-    scrolling: narrationFollow.isScrolling(),
-  })
-  narrationWasInView = decision.inView
-  if (decision.attach) mediaOverlay.attach()
-  return decision.follow
+const { describe: describeBook } = useListenBook({ bookId, fileId, meta: bookMeta, chapterTitle, totalSections })
+const speech = useSynthesizedSpeech({
+  bookId,
+  fileId,
+  isEpub: isTtsAvailable,
+  sectionIndex,
+  goToSection,
+  describeBook: () => {
+    const isVisit = knowledgeHost.value?.visitActive === true
+    return describeBook(() => !isPeekMode.value && !isVisit)
+  },
+  clearPage: clearPageForListening,
 })
-
-onUnmounted(
-  registerNarrationChapters({
-    toc: chapters,
-    resolveSectionIndex,
-    hasNarration: sectionHasMediaOverlay,
-    playSection: (section) => beginNarration(section, null),
-  }),
+const narration = useBackgroundNarration({
+  bookId,
+  fileId,
+  isEpub: isTtsAvailable,
+  hasMediaOverlay,
+  getMediaOverlay,
+  getMediaActiveClass,
+  getVisibleRange: speech.getVisibleRange,
+  progress,
+  describeBook,
+  clearPage: clearPageForListening,
+  trackingEnabled,
+  isPeek: isPeekMode,
+  bookMeta,
+  bookSettings,
+  chapters,
+  goTo,
+  getRenderer,
+  setMediaOverlayFollow,
+  resolveSectionIndex,
+  sectionHasMediaOverlay,
+  releaseNarration,
+})
+const showNarrationStart = computed(
+  () => isOverlayFooterVisible.value && narration.source.isAvailable.value && !narration.isActive.value && !speech.isActive.value,
 )
+const followAlong = useFollowAlong({
+  bookId,
+  fileId,
+  isWanted: computed(() => isTtsAvailable && narration.isAbsent.value),
+  isOpen: computed(() => !initialNavigationPending.value),
+  trackingEnabled,
+  getView: () => foliateView.value,
+  progress,
+  clearPage: clearPageForListening,
+  // The player counts the time as listening from here on.
+  onVoiceStarts: () => endSession(),
+})
+setKeyInterceptor(followAlong.handleKey)
+const listen = useListenSource([narration.source, followAlong.source, speech.source])
 
-const narrationFollow = useMediaOverlayFollow({
-  isNarrating: () => isNarratingHere.value,
-  isScrolledFlow: () => getRenderer()?.getAttribute?.('flow') === 'scrolled',
-  onScrollIntent: mediaOverlay.detach,
-  onRelocate: trackNarrationInView,
+const newerPosition = useNewerPosition({
+  progress,
+  canAsk: () => !initialNavigationPending.value && !listen.holdsPlace.value,
+  isShowing,
+  goTo,
+  goToFraction,
+  narration,
+  onLeave: leaveNarrationForNewerPosition,
+  onAdopted: narration.rememberSavedPlace,
+  onKept: followAlong.keepPlace,
 })
 
-watch(hasMediaOverlay, (available) => {
-  if (available && isTtsAvailable) void loadMediaOverlayPlaylist()
-})
+// A paused narration resumes from its own sentence, so it gives way to the one adopted.
+function leaveNarrationForNewerPosition() {
+  narration.pageTurnedByHand()
+  if (narration.isActive.value) narration.stop()
+}
 
 const {
   isSaving: isSavingAnnotation,
@@ -1198,49 +525,11 @@ setTextSelectedHandler(handleTextSelected)
 setSelectionInteractionStartHandler(selection.dismiss)
 setAnnotationClickHandler(handleAnnotationClick)
 
-onUnmounted(clearFoliateSource)
-
-let bookDetailsLoaded: Promise<void> = Promise.resolve()
-
-// The page title fetches the book; a failed fetch leaves it null, so the wait is bounded.
-const BOOK_DETAILS_WAIT_MS = 5_000
-
-function whenBookMetaLoaded(): Promise<void> {
-  if (bookMeta.value) return Promise.resolve()
-  return new Promise((resolve) => {
-    const timer = setTimeout(finish, BOOK_DETAILS_WAIT_MS)
-    const stop = watch(bookMeta, (value) => {
-      if (value) finish()
-    })
-    function finish() {
-      clearTimeout(timer)
-      stop()
-      resolve()
-    }
-  })
-}
-
-const { resumeHandedOffNarration } = useReaderNarrationHandoff({
-  fileId,
-  trackingEnabled,
-  isNarratingHere,
-  isMediaOverlayAvailable,
-  chapters,
-  releaseNarration,
-  progress,
-  saveNarrationPos,
-  bookDetailsLoaded: () => bookDetailsLoaded,
-  buildTtsBook,
-  beginNarration,
-  adoptRate: (rate) => {
-    narrationRate = rate
-  },
-})
-
 onMounted(async () => {
   if (isSpecializedReader) return
 
-  bookDetailsLoaded = Promise.all([whenBookMetaLoaded(), ...(isTtsAvailable ? [loadUserPreferences().catch(() => {})] : [])]).then(() => undefined)
+  speech.loadPreferences()
+  void followAlong.prepare()
 
   await customFonts.fetchAllFonts()
   await refreshFontFaces()
@@ -1265,21 +554,14 @@ onMounted(async () => {
   const deepLinkCfi = typeof route.query.cfi === 'string' ? route.query.cfi : null
   const hadProgress = progress.percentage.value > 0
   const resumeTarget = resolveReaderResumeTarget(deepLinkCfi ? undefined : route.query.checkpoint, progress.cfi.value, progress.percentage.value)
-  // When the audiobook is ahead of the ebook, resume at the exact narration passage. Skipped when a
-  // deep link or checkpoint targets a specific location (those win) or when tracking is off (peek mode).
-  const hasExplicitTarget = Boolean(deepLinkCfi) || resumeTarget.checkpointPercentage != null
-  const crossFormatResume = trackingEnabled.value && !hasExplicitTarget ? await fetchEbookCrossFormatResume(bookId, fileId) : null
-  const priorCfi = progress.cfi.value
-  const priorFraction = progress.percentage.value > 0 ? progress.percentage.value / 100 : null
-  const savedNarration = await resolveSavedNarrationPos()
-  const { crossFormatResumed } = await open(bookId, fileId, fileFormat, {
+  const savedNarration = await narration.resolveSavedPlace()
+  await open(bookId, fileId, fileFormat, {
     cfi: resumeTarget.cfi,
     fallbackFraction: resumeTarget.fraction,
     fixedLayoutSpread: state.value.fixedLayoutSpread,
     mediaOverlayFragment: savedNarration?.fragment,
     mediaOverlaySectionIndex: savedNarration?.section,
-    preferMediaOverlay: savedNarration != null,
-    crossFormatResume,
+    preferMediaOverlay: savedNarration !== null,
   })
   setChapters(getChapters())
   sectionFractions.value = getSectionFractions()
@@ -1308,41 +590,19 @@ onMounted(async () => {
   }
 
   initialNavigationPending.value = error.value !== null
-  if (!error.value) void resumeHandedOffNarration()
+  if (!error.value) void narration.resumeHandedOffNarration()
 
-  if (crossFormatResumed) {
-    toast.info(t('reader.toast.crossFormatResumed'), {
-      duration: 6000,
-      action: { label: t('reader.toast.crossFormatUndo'), onClick: () => undoCrossFormatResume(priorCfi, priorFraction) },
-    })
-  }
-  const resumedPercentage = crossFormatResumed ? null : (resumeTarget.checkpointPercentage ?? (hadProgress ? progress.percentage.value : null))
+  const resumedPercentage = resumeTarget.checkpointPercentage ?? (hadProgress ? progress.percentage.value : null)
   if (resumedPercentage !== null) {
     const pct = Math.round(resumedPercentage)
     const label = chapterTitle.value || t('reader.chapterNumber', { number: sectionIndex.value + 1 })
     toast.info(t('reader.toast.resumed', { pct, label }), { duration: 2500 })
   }
 
-  if (isTtsAvailable) {
-    // Load saved TTS position and show its marker immediately on open.
-    await ttsPosition.loadPosition(fileId)
-    if (ttsPosition.hasSavedPosition.value) {
-      await nextTick()
-      applySavedTtsResumeHighlight()
-    }
-  }
+  // A voice of its own leaves the mark of a synthesized one without a use.
+  await followAlong.prepare()
+  if (!followAlong.isAvailable.value) await speech.showSavedPosition()
 })
-
-// Restores the reader to where it was before a cross-format resume jumped it to the audiobook position.
-function undoCrossFormatResume(priorCfi: string | null, priorFraction: number | null) {
-  if (priorCfi) {
-    void goTo(priorCfi)
-  } else if (priorFraction != null) {
-    void goToFraction(priorFraction)
-  } else {
-    void goToFraction(0)
-  }
-}
 
 const epubSetters: Record<string, (v: unknown) => void> = {
   fontSize: (v) => setFontSize(v as number),
@@ -1641,10 +901,7 @@ watch(
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', handleReaderReturn)
   window.removeEventListener('focus', handleReaderReturn)
-  mediaOverlayStartId++
-  if (narrationPrepareTimer) clearTimeout(narrationPrepareTimer)
   setReaderFooterVisible(false)
-  if (isNarratingHere.value) mediaOverlay.stop()
 })
 </script>
 
@@ -1666,10 +923,9 @@ onUnmounted(() => {
         :settings-open="showSettings"
         :footerMode="footerMode"
         :peek-mode="isPeekMode"
-        :isTtsActive="isTtsActive || (isNarratingHere && mediaOverlay.isPlaying.value)"
+        :isTtsActive="listen.isSpeaking.value"
         :isTtsAvailable="isTtsAvailable"
-        :isMediaOverlay="isMediaOverlayAvailable"
-        :narration-via-index="narrationViaIndex"
+        :isMediaOverlay="listen.isRecorded.value"
         :isPinned="isPinned"
         :showTapZones="showTapZones"
         class="transition-all duration-300 motion-reduce:transition-none"
@@ -1686,7 +942,7 @@ onUnmounted(() => {
         @toggleHelp="toggleHelpModal"
         @cycleFooterMode="cycleFooterMode"
         @startReading="startTrackedReading"
-        @startTts="handleStartListen"
+        @startTts="listen.toggle"
         @togglePin="togglePinned"
         @toggleTapZones="toggleTapZones"
       >
@@ -1724,7 +980,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="relative min-h-0 flex-1" :class="{ 'mt-3': isPinned }">
+      <div class="relative min-h-0 flex-1" :class="{ 'mt-3': isPinned, 'mb-22': followAlong.isEngaged.value }">
         <div ref="containerRef" class="absolute inset-0" />
         <Transition name="bookmark-fade">
           <div v-if="bookmarks.isCurrentCfiBookmarked.value" class="pointer-events-none absolute start-8 top-0 z-30" aria-hidden="true">
@@ -1997,7 +1253,7 @@ onUnmounted(() => {
         @nextSection="navigateNextSection"
         @seek="navigateToFraction"
       />
-      <MediaOverlayStartButton :visible="showNarrationStart" :via-index="narrationViaIndex" @start="handleStartMediaOverlay" />
+      <MediaOverlayStartButton :visible="showNarrationStart" @start="narration.source.toggle" />
     </div>
 
     <ReaderSidebar
@@ -2080,25 +1336,30 @@ onUnmounted(() => {
 
     <Teleport to="body">
       <Transition name="tts-resume-fade">
-        <div v-if="showTtsResumePrompt && !isTtsActive" class="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 w-full max-w-sm px-4">
+        <div
+          v-if="speech.showResumePrompt.value && !speech.isActive.value"
+          class="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 w-full max-w-sm px-4"
+        >
           <TtsResumePrompt
-            :chapterIndex="ttsPosition.savedPosition.value?.chapterIndex ?? null"
-            :clearing="clearingSavedTtsPosition"
-            @resume="handleResumeTts"
-            @playFromHere="handlePlayFromCurrentPage"
-            @clearSavedPosition="handleClearSavedTtsPosition"
-            @cancel="dismissResumePrompt"
+            :chapterIndex="speech.savedChapterIndex.value"
+            :clearing="speech.clearingSavedPosition.value"
+            @resume="speech.resumeSaved"
+            @playFromHere="speech.playFromCurrentPage"
+            @clearSavedPosition="speech.clearSavedPosition"
+            @cancel="speech.dismissResumePrompt"
           />
         </div>
       </Transition>
     </Teleport>
 
+    <FollowAlongReturn v-if="followAlong.isAway.value" @return="followAlong.returnToVoice" />
+
     <NewerPositionDialog
-      :open="newerPosition !== null"
-      :remotePercentage="newerPosition?.percentage ?? 0"
-      :localPercentage="newerPositionLocalPercentage"
-      @follow="handleFollowNewerPosition"
-      @stay="handleStayAtCurrentPosition"
+      :open="newerPosition.position.value !== null"
+      :remotePercentage="newerPosition.position.value?.percentage ?? 0"
+      :localPercentage="newerPosition.localPercentage.value"
+      @follow="newerPosition.follow"
+      @stay="newerPosition.stay"
     />
 
     <DictionaryPopover
@@ -2118,7 +1379,7 @@ onUnmounted(() => {
 
     <TranslationSheet v-if="showTranslation && isMobile" :text="translationText" @close="showTranslation = false" />
 
-    <KeyboardShortcutsModal v-if="showHelpModal" @close="showHelpModal = false" />
+    <KeyboardShortcutsModal v-if="showHelpModal" :follow-along="followAlong.isAvailable.value" @close="showHelpModal = false" />
   </div>
 </template>
 

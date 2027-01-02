@@ -2,12 +2,9 @@ import type {
   EditionSyncBookListItem,
   EditionSyncBookSyncMode,
   EditionSyncInvalidatedReason,
-  EditionSyncOverride,
   EditionSyncProvenance,
   ReadAloudErrorCode,
 } from '@bookorbit/types';
-
-import type { EditionSyncBookIndexRow, EditionSyncUserSettingsRow } from './schema/edition-sync.schema';
 
 /** A `book_files` row as the index store and provenance checks read it. */
 export interface EditionSyncBookFileRef {
@@ -45,13 +42,6 @@ export interface EditionSyncEligibility {
   hasReadAlong: boolean;
   hasAudio: boolean;
   libraryId: number;
-}
-
-/** What the overlay resolver reads for one user and book, in one indexed query. */
-export interface EditionSyncResolverInputs {
-  settings: EditionSyncUserSettingsRow | null;
-  override: EditionSyncOverride;
-  index: Pick<EditionSyncBookIndexRow, 'status' | 'indexFileId' | 'indexPath' | 'provenance' | 'invalidatedAt'> | null;
 }
 
 /** A book the queue handed to the scheduler; its row is already `running` with this worker job id. */

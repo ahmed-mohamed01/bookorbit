@@ -22,7 +22,6 @@ export function bookItem(overrides: Partial<EditionSyncBookListItem> = {}): Edit
     matchedSentences: null,
     workerVersion: null,
     indexBytes: null,
-    whisperFallback: false,
     canRunNow: false,
     canRetry: false,
     canReindex: false,

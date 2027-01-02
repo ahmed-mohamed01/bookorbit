@@ -25,9 +25,12 @@ export const EDITION_SYNC_FAILED_WORK_TTL_MS = 7 * 24 * 60 * 60_000;
 export const EDITION_SYNC_SWEEP_INTERVAL_MS = 60 * 60_000;
 /** Transient worker loss retries before a book is marked failed. */
 export const EDITION_SYNC_MAX_ATTEMPTS = 4;
-/** Per-user per-book cache of the overlay resolver's decision. */
-export const EDITION_SYNC_RESOLVER_CACHE_MS = 30_000;
 /** Rows handled per transaction by Clear unused. */
 export const EDITION_SYNC_CLEAR_BATCH_SIZE = 200;
 
 export const EDITION_SYNC_SERVER_DISABLED_MESSAGE = 'Edition sync is turned off on this server';
+export const EDITION_SYNC_ALIGNMENT_BATCH_SIZE = 20;
+/** No further book is started in a tick once this has passed. */
+export const EDITION_SYNC_ALIGNMENT_BUDGET_MS = 20_000;
+export const EDITION_SYNC_ALIGNMENT_RETRY_MS = 60 * 60_000;
+export const EDITION_SYNC_ALIGNMENT_MAX_ATTEMPTS = 5;

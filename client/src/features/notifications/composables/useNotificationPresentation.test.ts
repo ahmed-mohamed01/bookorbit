@@ -60,6 +60,7 @@ const STORED: Record<ClientWorded, Record<string, unknown>> = {
   bulk_run_completed_with_errors: { kind: 'x', total: 2, failed: 1 },
   bulk_run_failed: { kind: 'x' },
   bulk_run_interrupted: { kind: 'x' },
+  notification_channel_paused: { channelId: 1, channelName: 'Home ntfy', service: 'ntfy', shared: true, code: 'forbidden' },
 }
 
 describe('notificationCopy', () => {

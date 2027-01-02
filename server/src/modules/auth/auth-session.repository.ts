@@ -47,9 +47,9 @@ export class AuthSessionRepository {
     return this.db.query.authSessions.findFirst({ where: eq(schema.authSessions.id, id) });
   }
 
-  async isActive(id: number, userId: number, tokenVersion: number, authenticationMethod: string) {
+  async findActive(id: number, userId: number, tokenVersion: number, authenticationMethod: string) {
     const [row] = await this.db
-      .select({ id: schema.authSessions.id })
+      .select({ id: schema.authSessions.id, deviceLabel: schema.authSessions.deviceLabel })
       .from(schema.authSessions)
       .where(
         and(
@@ -62,7 +62,24 @@ export class AuthSessionRepository {
         ),
       )
       .limit(1);
-    return !!row;
+    return row ?? null;
+  }
+
+  /** Of these sign-ins of one user on the web, those nobody ended, and that ran out after `ranOutAfter` if they did. Never lets anybody in. */
+  async findForDeviceAlerts(ids: readonly number[], userId: number, tokenVersion: number, ranOutAfter: Date) {
+    return this.db
+      .select({ id: schema.authSessions.id, authenticationMethod: schema.authSessions.authenticationMethod })
+      .from(schema.authSessions)
+      .where(
+        and(
+          inArray(schema.authSessions.id, [...ids]),
+          eq(schema.authSessions.userId, userId),
+          eq(schema.authSessions.tokenVersion, tokenVersion),
+          eq(schema.authSessions.clientKind, 'web'),
+          isNull(schema.authSessions.revokedAt),
+          gt(schema.authSessions.expiresAt, ranOutAfter),
+        ),
+      );
   }
 
   async exchange(params: {

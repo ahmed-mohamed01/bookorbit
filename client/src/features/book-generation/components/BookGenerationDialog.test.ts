@@ -66,6 +66,32 @@ describe('BookGenerationDialog', () => {
     expect(document.querySelector('[role="dialog"] li')?.textContent).toContain('No audiobook tracks on this book.')
   })
 
+  it('queues read-alouds without a new file, with their highlighting, and says when a book already has one', async () => {
+    const syncRun: BookGenerationRun = { ...run, kind: 'book-read-aloud', issues: [{ bookId: 2, title: 'Dune', reason: 'already-aligned' }] }
+    request.mockResolvedValueOnce(Response.json({ settings: { defaultLanguage: null, defaultGranularity: 'word' } }))
+    request.mockImplementation(async () => Response.json(syncRun))
+
+    open({ kind: 'book-read-aloud', bookIds: [1, 2], opener: null })
+    await flushPromises()
+    const output = document.querySelector<HTMLSelectElement>('select[id$="-output"]')!
+    expect(output.value).toBe('read_along')
+    output.value = 'sync_only'
+    output.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushPromises()
+    expect(document.querySelector<HTMLSelectElement>('select[id$="-highlighting"]')?.value).toBe('word')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('no file is added')
+    button('Queue read-alouds')!.click()
+    await flushPromises()
+
+    expect(JSON.parse(String(request.mock.calls[1]![1]?.body))).toEqual({
+      bookIds: [1, 2],
+      output: 'sync_only',
+      granularity: 'word',
+      fallbackLanguage: null,
+    })
+    expect(document.querySelector('[role="dialog"] li')?.textContent).toContain('The timings are already saved.')
+  })
+
   it('explains missing story guide sources in the confirmation without queueing anything', async () => {
     request.mockResolvedValueOnce(Response.json({ selected: 2, skipped: 1, reasons: { 'no-story-text': 1 } }))
     open({ kind: 'book-story-guide', bookIds: [1, 2], opener: null })

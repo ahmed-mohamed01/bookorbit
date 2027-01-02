@@ -55,7 +55,6 @@ export function editionSyncIndex(overrides: Partial<EditionSyncIndexState> = {})
     errorCode: null,
     error: null,
     attemptCount: 1,
-    whisperFallback: false,
     workerVersion: '2.0.0',
     ...overrides,
   }

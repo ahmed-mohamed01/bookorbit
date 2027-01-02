@@ -40,7 +40,7 @@ export const forkSettingsNav: SettingsNavItem = {
       labelKey: 'forkSettings.editionSync.title',
       descriptionKey: 'forkSettings.editionSync.description',
       icon: ArrowLeftRight,
-      keywords: 'fork edition sync read aloud timing index whisper audiobook ebook position schedule worker queue failed retry',
+      keywords: 'fork edition sync read aloud timing index audiobook ebook position schedule worker queue failed retry',
       isVisible: allowed(Permission.EditionSync, Permission.ManageAppSettings),
     },
     {

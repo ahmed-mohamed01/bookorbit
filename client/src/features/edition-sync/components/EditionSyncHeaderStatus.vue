@@ -7,7 +7,7 @@ import type { BookDetail, EditionSyncBookState } from '@bookorbit/types'
 import type { useReadAloudSyncStatus } from '@/features/book/composables/useReadAloudSyncStatus'
 import SyncIssueMenu from '@/components/sync/SyncIssueMenu.vue'
 import { SYNC_STATUS_TEXT_CLASS } from '@/lib/sync-issue'
-import { headerStatus, type EditionSyncStatusActionId } from '../lib/header-status'
+import { headerStatus, setUpRoute, type EditionSyncStatusActionId } from '../lib/header-status'
 import { describeNextRun } from '../lib/next-run'
 import { readAlongEditions, type EditionSyncToggleKind } from '../lib/toggle-plan'
 
@@ -20,12 +20,14 @@ const props = withDefaults(
     status: ReturnType<typeof useReadAloudSyncStatus>
     checked: boolean
     acting?: boolean
+    /** The viewer can set up a read-aloud on the Files tab. */
+    canSetUp?: boolean
     /** Put on whichever element names the status, for the switch's aria-describedby. */
     describedById?: string
   }>(),
-  { acting: false, describedById: undefined },
+  { acting: false, canSetUp: false, describedById: undefined },
 )
-const emit = defineEmits<{ run: []; retry: [] }>()
+const emit = defineEmits<{ run: []; retry: []; reindex: []; setUp: [] }>()
 
 const { t } = useI18n()
 
@@ -44,6 +46,8 @@ function nextRunText(iso: string | null): string | null {
 
 const editions = computed(() => readAlongEditions(props.book.files, props.book.formatPriority))
 
+const setUp = computed(() => setUpRoute(props.state, props.book.libraryReadOnly ?? false, props.canSetUp))
+
 const header = computed(() => {
   const state = props.state
   const sync = props.status.sync.value
@@ -53,6 +57,7 @@ const header = computed(() => {
       checked: props.checked,
       libraryReadOnly: props.book.libraryReadOnly ?? false,
       acting: props.acting,
+      setUp: setUp.value,
       index: state
         ? {
             status: state.index.status,
@@ -60,7 +65,7 @@ const header = computed(() => {
             progress: state.index.progress,
             queuePosition: state.index.queuePosition,
             error: state.index.error,
-            whisperFallback: state.index.whisperFallback,
+            alignment: state.index.alignment,
             canRunNow: state.canRunNow,
             canRetry: state.canRetry,
             startingSoon: !props.book.libraryReadOnly && (state.pinned || state.runActive),
@@ -81,9 +86,12 @@ const header = computed(() => {
 })
 
 function handleAction(id: EditionSyncStatusActionId) {
-  if (id === 'recheck') props.status.retry()
-  else if (id === 'retry') emit('retry')
-  else emit('run')
+  const action = id === 'setUpAgain' ? setUp.value : id
+  if (action === 'recheck') props.status.retry()
+  else if (action === 'retry') emit('retry')
+  else if (action === 'run') emit('run')
+  else if (action === 'reindex') emit('reindex')
+  else if (action === 'dialog') emit('setUp')
 }
 </script>
 

@@ -48,6 +48,8 @@ const isAwaitingPlay = ref(false)
 export interface MediaOverlayBackgroundSink {
   saveProgress: (fragment: string, sectionIndex: number) => void
   flush: () => void
+  /** Gives up a place that could not be saved, once the book has moved on without it. */
+  discard?: () => void
   release: () => void
 }
 
@@ -55,6 +57,10 @@ export interface MediaOverlayTakeover extends NarrationPosition {
   wasPlaying: boolean
   // False when there was no engine to stop: the state only came back from a page reload.
   hasEngine: boolean
+  /** When the sentence was last being spoken, to tell whether the book has moved on elsewhere since. */
+  heardAt: number
+  /** False when it was started in a peek, whose place is nobody's. */
+  trackingEnabled: boolean
 }
 
 export interface MediaOverlayStartOptions {
@@ -72,6 +78,7 @@ let timeListener: ((e: Event) => void) | null = null
 let endListener: ((e: Event) => void) | null = null
 let snapshotUserId: number | null = null
 let trackingEnabled = true
+let heardAt = 0
 // Bumped whenever a headless engine load starts or is abandoned, so a load that finishes late can tell.
 let headlessLoadId = 0
 let headlessLoading = false
@@ -89,7 +96,7 @@ function persistSnapshot(force = false) {
   const fragment = currentFragment.value
   const sectionIndex = currentSectionIndex.value
   if (!book || !fragment || sectionIndex === null) return
-  writeSnapshot({ userId: snapshotUserId, book, fragment, sectionIndex, rate: rate.value, trackingEnabled }, force)
+  writeSnapshot({ userId: snapshotUserId, book, fragment, sectionIndex, rate: rate.value, trackingEnabled, heardAt }, force)
 }
 
 const mediaSession = useTtsMediaSession()
@@ -145,6 +152,7 @@ function pause() {
     return
   }
   if (!instance) return
+  if (isPlaying.value) heardAt = Date.now()
   instance.pause()
   isPlaying.value = false
   mediaSession.setPlaybackState('paused')
@@ -257,6 +265,7 @@ function bindInstance(mo: FoliateMediaOverlay, book: TtsCurrentBook, actions?: M
 
   highlightListener = (e: Event) => {
     isPlaying.value = true
+    heardAt = Date.now()
     const text = (e as CustomEvent).detail?.text
     const section = (e as CustomEvent).detail?.sectionIndex
     currentSectionIndex.value = Number.isInteger(section) && section >= 0 ? section : null
@@ -287,6 +296,7 @@ function bindInstance(mo: FoliateMediaOverlay, book: TtsCurrentBook, actions?: M
   // The end of the book: narration stops on the last sentence.
   endListener = () => {
     traceNarration('end')
+    heardAt = Date.now()
     isPlaying.value = false
     isBuffering.value = false
     mediaSession.setPlaybackState('paused')
@@ -347,6 +357,7 @@ function restoreBackground(userId: number) {
   }
   rate.value = Math.min(MAX_RATE, Math.max(MIN_RATE, snapshot.rate))
   trackingEnabled = snapshot.trackingEnabled
+  heardAt = snapshot.heardAt ?? 0
   enterPausedState(snapshot.book, snapshot, true)
 }
 
@@ -464,7 +475,8 @@ export function useMediaOverlay() {
   // Keeps the running narration going once its reader closes. The reader-only actions go with
   // the reader, so nothing is left detached. `released` is the reader's own engine: it is only
   // kept when it is the one playing, otherwise it is stopped so no audio element outlives the view.
-  function handOff(sink: MediaOverlayBackgroundSink, released: FoliateMediaOverlay): boolean {
+  function handOff(sink: MediaOverlayBackgroundSink, released: FoliateMediaOverlay, tracked = trackingEnabled): boolean {
+    trackingEnabled = tracked
     if (isActive.value && !instance && pendingReaderResume) {
       released.stop()
       sink.release()
@@ -503,12 +515,14 @@ export function useMediaOverlay() {
       return null
     }
     const hasEngine = !!instance
-    return { fragment, sectionIndex, hasEngine, wasPlaying: hasEngine && isPlaying.value }
+    return { fragment, sectionIndex, hasEngine, wasPlaying: hasEngine && isPlaying.value, heardAt, trackingEnabled }
   }
 
   // The reader now owns the narration of its file, so the background session ends.
-  function stopBackground() {
-    if (isBackground.value) stop()
+  function stopBackground({ discard = false } = {}) {
+    if (!isBackground.value) return
+    if (discard) backgroundSink?.discard?.()
+    stop()
   }
 
   // A reloaded reader shows the saved narration paused at its sentence. `resume` runs only when
@@ -532,6 +546,7 @@ export function useMediaOverlay() {
   }
 
   return {
+    isTracked: () => trackingEnabled,
     isActive,
     isPlaying,
     rate,

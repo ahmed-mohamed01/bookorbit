@@ -101,6 +101,10 @@ function immutableProvenance(value: EditionSyncProvenance) {
   };
 }
 
+function isSameIndex(bookId: number, stored: EditionSyncProvenance, recorded: EditionSyncProvenance): boolean {
+  return stored.bookId === bookId && isDeepStrictEqual(immutableProvenance(stored), immutableProvenance(recorded));
+}
+
 @Injectable()
 export class EditionSyncIndexStoreService {
   private readonly logger = new Logger(EditionSyncIndexStoreService.name);
@@ -492,6 +496,13 @@ export class EditionSyncIndexStoreService {
     }
   }
 
+  /** The aligner's report as the index keeps it; null for an index without one. */
+  async readReport(indexPath: string): Promise<string | null> {
+    const archive = await unzipper.Open.file(indexPath);
+    const entry = archive.files.find((file) => file.path === EDITION_SYNC_REPORT_ENTRY);
+    return entry ? boundedText(entry) : null;
+  }
+
   async readProvenance(indexPath: string): Promise<EditionSyncProvenance | null> {
     try {
       if (!(await lstat(indexPath)).isFile()) return null;
@@ -511,20 +522,29 @@ export class EditionSyncIndexStoreService {
     }
   }
 
+  /** Where the index is now: it moves with its book, and its own file row says where to. */
+  async followMovedIndex(bookId: number, row: { indexFileId: number | null; indexPath: string | null }): Promise<string | null> {
+    if (!row.indexFileId) return row.indexPath;
+    const [file] = await this.repo.findBookFilesByIds([row.indexFileId]);
+    if (!file || file.bookId !== bookId || file.absolutePath === row.indexPath) return row.indexPath;
+    if (!(await lstat(file.absolutePath).catch(() => null))?.isFile()) return row.indexPath;
+    await this.repo.updateIndexRow(bookId, { indexPath: file.absolutePath });
+    return file.absolutePath;
+  }
+
+  /** Whether the file at this path is a readable index holding what was recorded. Changes nothing. */
+  async matchesIndex(bookId: number, indexPath: string, recorded: EditionSyncProvenance): Promise<boolean> {
+    const stored = await this.readProvenance(indexPath);
+    return !!stored && isSameIndex(bookId, stored, recorded);
+  }
+
   async verifyProvenance(bookId: number): Promise<EditionSyncVerification> {
     const row = await this.repo.findIndexRow(bookId);
-    if (row?.indexFileId) {
-      const [file] = await this.repo.findBookFilesByIds([row.indexFileId]);
-      if (file && file.bookId === bookId && file.absolutePath !== row.indexPath && (await lstat(file.absolutePath).catch(() => null))?.isFile()) {
-        await this.repo.updateIndexRow(bookId, { indexPath: file.absolutePath });
-        row.indexPath = file.absolutePath;
-      }
-    }
+    if (row) row.indexPath = await this.followMovedIndex(bookId, row);
     if (!row?.provenance || !row.indexPath || !(await lstat(row.indexPath).catch(() => null))?.isFile())
       return this.invalidate(bookId, 'index_missing');
     const stored = await this.readProvenance(row.indexPath);
-    if (!stored || stored.bookId !== bookId || !isDeepStrictEqual(immutableProvenance(stored), immutableProvenance(row.provenance)))
-      return this.invalidate(bookId, 'index_missing');
+    if (!stored || !isSameIndex(bookId, stored, row.provenance)) return this.invalidate(bookId, 'index_missing');
     const current = row.provenance;
     const ids = [current.epub.bookFileId, ...current.audio.map((file) => file.bookFileId)];
     const source = await this.repo.findIndexSource(bookId);

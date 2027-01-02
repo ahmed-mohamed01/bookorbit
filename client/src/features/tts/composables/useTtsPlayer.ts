@@ -51,7 +51,7 @@ const mediaSession = useTtsMediaSession()
 const readingSession = useTtsReadingSession()
 
 function queueCurrentPositionSave(blockIdx = currentBlockIndex.value) {
-  if (!currentBook.value) return
+  if (!currentBook.value || currentBook.value.isTracked?.() === false) return
   positionComposable.scheduleSave(currentBook.value.bookFileId, `tts:${currentChapterIndex.value}:${blockIdx}`, currentChapterIndex.value)
 }
 
@@ -80,7 +80,7 @@ function primeAudioContext(): void {
 function internalReset(): void {
   flushCurrentPositionSave()
   stopAllSources()
-  if (currentBook.value && readingSession.sessionId.value) {
+  if (currentBook.value && readingSession.sessionId.value && currentBook.value.isTracked?.() !== false) {
     void readingSession.endSession({
       bookFileId: currentBook.value.bookFileId,
       endedAt: new Date(),

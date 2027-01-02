@@ -111,7 +111,6 @@ import EditionSyncCardHeader from '@/features/edition-sync/components/EditionSyn
 import EditionSyncHeaderStatus from '@/features/edition-sync/components/EditionSyncHeaderStatus.vue'
 import { useEditionSyncBookState } from '@/features/edition-sync/composables/useEditionSyncBookState'
 import { useEditionSyncToggle } from '@/features/edition-sync/composables/useEditionSyncToggle'
-import { useTimingIndexReadAlong } from '@/features/edition-sync/composables/useTimingIndexReadAlong'
 import BookEditionsCard, { type EditionProgress } from '@/features/book/components/detail/details/BookEditionsCard.vue'
 import AudiobookshelfSyncRow from '@/features/book/components/detail/details/AudiobookshelfSyncRow.vue'
 import EditionsReadAloudRow from '@/features/book/components/detail/details/EditionsReadAloudRow.vue'
@@ -451,11 +450,10 @@ const readAloudSyncStatus = useReadAloudSyncStatus(() => props.book)
 const editionSyncToggle = useEditionSyncToggle({
   book: () => props.book,
   editionSync,
+  status: readAloudSyncStatus,
   onSaved: handleEditionSyncSaved,
 })
 const editionSyncCount = editionSyncToggle.count
-// Fork: the index reads along in the plain EPUB it was aligned to.
-const timingIndexReadAlong = useTimingIndexReadAlong(editionSync, () => formatEntries.value)
 const editionSyncStatusId = useId()
 
 function handleEditionSyncSaved(updated: BookDetail) {
@@ -480,8 +478,16 @@ function handleEditionSyncRun() {
 function handleEditionSyncRetry() {
   void editionSync.retry()
 }
+
+function handleEditionSyncReindex() {
+  void editionSync.reindex()
+}
 const readAloudInviteBook = computed(() => props.book)
-const { invite: readAloudInvite } = useReadAloudInvite(readAloudInviteBook)
+const { invite: readAloudInvited, available: readAloudAvailable, syncOnly: readAloudSyncOnly } = useReadAloudInvite(readAloudInviteBook)
+/** Timings that no longer fit already ask for a rebuild in the Editions card's sync status. */
+const readAloudInvite = computed(() => readAloudInvited.value && readAloudSyncStatus.sync.value.source !== 'alignment')
+/** Listen highlights the plain EPUB while the audiobook plays, from timings that still fit both. */
+const followsAlong = computed(() => readAloudSyncStatus.sync.value.source === 'alignment' && readAloudSyncStatus.sync.value.state === 'enabled')
 
 const readAloudCreate = useReadAloudCreate({
   book: () => props.book,
@@ -518,6 +524,10 @@ function handleCreateReadAloudFromDialog(input: CreateReadAloudJobRequest) {
 
 function handleCreateReadAloud() {
   void router.push({ name: 'book-detail', params: { bookId: props.book.id }, query: { tab: 'files', readAloud: 'create' } })
+}
+
+function handleSetUpSyncAgain() {
+  void router.push({ name: 'book-detail', params: { bookId: props.book.id }, query: { tab: 'files', readAloud: 'sync' } })
 }
 const authorLinks = computed(() => props.book.authors.filter((author) => author.name.trim().length > 0))
 const narratorLine = computed(() => props.book.audioMetadata?.narrators?.map((n) => n.name).join(', ') || null)
@@ -1847,7 +1857,7 @@ watch(
           :primary="entry.primary"
           class="rounded-xs px-2 py-0.5 text-[10px] tracking-wider"
         />
-        <ReadAloudInviteChip v-if="readAloudInvite" @create="handleCreateReadAloud" />
+        <ReadAloudInviteChip v-if="readAloudInvite" :sync-only="readAloudSyncOnly" @create="handleCreateReadAloud" />
         <div v-if="providerLinks.length || unlinkedCommunityBadges.length" class="contents">
           <div class="hidden sm:block w-px h-3.5 bg-border" />
           <a
@@ -2287,9 +2297,12 @@ watch(
               :status="readAloudSyncStatus"
               :checked="editionSyncToggle.checked.value"
               :acting="editionSync.acting.value"
+              :can-set-up="readAloudAvailable"
               :described-by-id="editionSyncStatusId"
               @run="handleEditionSyncRun"
               @retry="handleEditionSyncRetry"
+              @reindex="handleEditionSyncReindex"
+              @set-up="handleSetUpSyncAgain"
             />
             <EditionSyncCardHeader
               :model-value="editionSyncToggle.checked.value"
@@ -2302,7 +2315,7 @@ watch(
         <template #extra-rows>
           <EditionsReadAloudRow
             :state="readAloudCreate.slot.value"
-            :via-index="timingIndexReadAlong"
+            :follow-along="followsAlong"
             @create="handleReadAloudCreate"
             @options="handleReadAloudOptions"
             @cancel="handleReadAloudCancel"

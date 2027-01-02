@@ -108,7 +108,13 @@ export class AudiobookService {
     return offset >= file.durationSeconds! * 1000 ? total : Math.min(offset, total);
   }
 
-  async putPlaybackState(bookId: number, dto: PutAudiobookPlaybackStateDto, user: RequestUser, userAgent?: string): Promise<AudiobookPlaybackState> {
+  async putPlaybackState(
+    bookId: number,
+    dto: PutAudiobookPlaybackStateDto,
+    user: RequestUser,
+    userAgent?: string,
+    savedFrom: string | null = null,
+  ): Promise<AudiobookPlaybackState> {
     const context = await this.loadManifestContext(bookId, user);
     const { files, tracks, preferred } = context.layout;
     const source = files.find((file) => this.assetId(file.publicId) === dto.assetId);
@@ -137,6 +143,7 @@ export class AudiobookService {
         preferred ? existing.positionMs / 1000 : previous.positionSeconds,
         existing.percentage,
         previous.capturedAt,
+        savedFrom,
       );
       return existing;
     }
@@ -192,11 +199,12 @@ export class AudiobookService {
       values.positionSeconds,
       percentage,
       saved.capturedAt,
+      savedFrom,
     );
     if (!previous || Math.round(previous.percentage) !== Math.round(saved.percentage)) {
       this.achievementEvents.emit(AUDIOBOOK_PROGRESS_CHANGED_EVENT, { userId: user.id, bookId });
     }
-    // No occurredAt from dto.capturedAt: the server-stamped updatedAt is the honest recency signal, and a backwards client clock would stall cross-format projection.
+    // No occurredAt from dto.capturedAt: the server-stamped updatedAt is the honest recency signal, and a client clock can run backwards.
     if (measured && isStoredPercentageChanged(previous?.percentage, percentage)) {
       this.achievementEvents.emit(ACHIEVEMENT_EVENT_BOOK_PROGRESS_CHANGED, {
         userId: user.id,

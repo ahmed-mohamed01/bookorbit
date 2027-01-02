@@ -42,6 +42,7 @@ export function useFoliateInput(
   let lastTouchTime = 0
   let isTextSelectionInProgress = false
   let longHoldTimeout: ReturnType<typeof setTimeout> | null = null
+  let interceptKey: ((e: KeyboardEvent) => boolean) | null = null
 
   function getViewEl() {
     return getView() as FoliateInputView | null
@@ -410,9 +411,15 @@ export function useFoliateInput(
     }
   }
 
+  /** Lets something that is playing answer a key first; it returns true for one it has dealt with. */
+  function setKeyInterceptor(intercept: ((e: KeyboardEvent) => boolean) | null) {
+    interceptKey = intercept
+  }
+
   function handleKeydown(e: KeyboardEvent) {
     const target = (e.composedPath?.()[0] || e.target) as HTMLElement | null
     if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable) return
+    if (interceptKey?.(e)) return
     const view = getViewEl()
     if (!view) return
     if (e.key === 'ArrowLeft') {
@@ -453,5 +460,5 @@ export function useFoliateInput(
     for (const remove of hostTouchCleanups.splice(0)) remove()
   }
 
-  return { attachIframeClicks, attachHostTouch, suppressNextTapNavigation, cleanup }
+  return { attachIframeClicks, attachHostTouch, suppressNextTapNavigation, setKeyInterceptor, cleanup }
 }

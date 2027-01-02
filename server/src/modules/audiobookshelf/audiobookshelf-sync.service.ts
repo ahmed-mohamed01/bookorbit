@@ -750,7 +750,7 @@ export class AudiobookshelfSyncService {
       capturedAt,
     );
     // Announce the position write on the shared bus like every other progress writer (web reader, Kobo,
-    // KOReader), so source-agnostic listeners such as the reading-alignment sync observe ABS advances.
+    // KOReader), so source-agnostic listeners observe ABS advances.
     this.achievementEvents.emit(ACHIEVEMENT_EVENT_BOOK_PROGRESS_CHANGED, {
       userId,
       bookId,

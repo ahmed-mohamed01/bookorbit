@@ -122,6 +122,33 @@ describe('useFoliate.open', () => {
     expect(mockGoToFraction).not.toHaveBeenCalled()
   })
 
+  it('tells whether a place is on the page, and does not mistake another chapter for this one', async () => {
+    const foliate = useFoliate(() => container)
+    expect(foliate.isShowing('any')).toBe(false)
+    await foliate.open(1, 1, 'epub', 'epubcfi(/6/2!)', undefined)
+
+    const text = document.createTextNode('One page. Another page.')
+    container.append(text)
+    const rangeFrom = (from: number, to: number) => {
+      const range = document.createRange()
+      range.setStart(text, from)
+      range.setEnd(text, to)
+      return range
+    }
+    Object.assign(viewEl!, {
+      lastLocation: { range: rangeFrom(0, 9) },
+      resolveCFI: (cfi: string) => {
+        const [index, offset] = cfi.split(':').map(Number)
+        return { index, anchor: () => rangeFrom(offset!, offset! + 1) }
+      },
+    })
+    Object.assign((viewEl as unknown as { renderer: object }).renderer, { getContents: () => [{ index: 3, doc: document }] })
+
+    expect(foliate.isShowing('3:4')).toBe(true)
+    expect(foliate.isShowing('3:12')).toBe(false)
+    expect(foliate.isShowing('4:4')).toBe(false)
+  })
+
   it('passes the authenticated api fetcher to the streaming book loader', async () => {
     const foliate = useFoliate(() => container)
 
@@ -225,6 +252,18 @@ describe('useFoliate.open', () => {
     expect(detail.data).toBe('body { font-size: medium }')
   })
 
+  it.each(['reflowable', 'pre-paginated'])('adds px to unitless publisher lengths in a %s EPUB', async (layout) => {
+    const book = { type: 'book', rendition: { layout }, transformTarget: new EventTarget() }
+    ;(window as unknown as { makeStreamingBook: ReturnType<typeof vi.fn> }).makeStreamingBook.mockResolvedValueOnce(book)
+    const foliate = useFoliate(() => container)
+
+    await foliate.open(1, 2, 'epub', null, undefined)
+
+    const detail = { data: '.page { width: 600; height: 770 }' }
+    book.transformTarget.dispatchEvent(new CustomEvent('css', { detail }))
+    expect(detail.data).toBe('.page { width: 600px; height: 770px }')
+  })
+
   it('marks the book alignment in each loaded chapter of a reflowable EPUB', async () => {
     ;(window as unknown as { makeStreamingBook: ReturnType<typeof vi.fn> }).makeStreamingBook.mockResolvedValueOnce({
       type: 'book',
@@ -314,7 +353,7 @@ describe('useFoliate.open', () => {
     mockGoTo.mockRejectedValue(new Error('invalid CFI'))
     const foliate = useFoliate(() => container)
 
-    await expect(foliate.open(1, 1, 'epub', 'epubcfi(/bad)', undefined)).resolves.toEqual({ crossFormatResumed: false })
+    await expect(foliate.open(1, 1, 'epub', 'epubcfi(/bad)', undefined)).resolves.toBeUndefined()
   })
 
   it('falls back to fraction when CFI navigation rejects', async () => {
@@ -439,6 +478,19 @@ describe('useFoliate.open', () => {
     expect(mockGoTo).toHaveBeenCalledExactlyOnceWith('OPS/ch1.xhtml#s12')
   })
 
+  it('ignores a narration fragment left on a plain EPUB when asked to prefer narration', async () => {
+    const foliate = useFoliate(() => container)
+
+    await foliate.open(1, 1, 'epub', {
+      cfi: 'epubcfi(/6/4!)',
+      mediaOverlayFragment: 'OPS/ch1.xhtml#s12',
+      mediaOverlaySectionIndex: 2,
+      preferMediaOverlay: true,
+    })
+
+    expect(mockGoTo).toHaveBeenCalledExactlyOnceWith('epubcfi(/6/4!)')
+  })
+
   it('falls back to narration when both reading targets fail', async () => {
     mockGoTo.mockRejectedValueOnce(new Error('invalid CFI'))
     mockGoToFraction.mockRejectedValueOnce(new Error('invalid fraction'))
@@ -465,71 +517,5 @@ describe('useFoliate.open', () => {
     })
 
     expect(mockGoTo.mock.calls).toEqual([['OPS/ch1.xhtml#missing'], [2]])
-  })
-
-  describe('a book read along from a timing index', () => {
-    const playlist = {
-      source: 'timing-index',
-      items: [{ sectionIndex: 0 }],
-      sections: [],
-      textPositions: { 'OPS/ch1.xhtml': { ids: [], starts: [], ends: [], length: 0, hash: 0 } },
-    }
-    let chapter: Document
-
-    function serve(narration: unknown) {
-      vi.mocked(api).mockImplementation((input) => {
-        const body = String(input).includes('/media-overlay') ? narration : { timingIndexNarration: true }
-        return Promise.resolve({ ok: narration !== null || !String(input).includes('/media-overlay'), json: () => Promise.resolve(body) } as Response)
-      })
-      ;(window as unknown as { makeStreamingBook: ReturnType<typeof vi.fn> }).makeStreamingBook.mockResolvedValue({
-        sections: [{ id: 'OPS/ch1.xhtml' }],
-      })
-      mockOpen.mockImplementation((book: { sections: { mediaOverlay?: unknown }[] }) => {
-        Object.assign(viewEl!, { book, mediaOverlay: book.sections.some((s) => s.mediaOverlay) ? {} : null })
-        Object.assign((viewEl as unknown as { renderer: object }).renderer, { getContents: () => [{ index: 0, doc: chapter }] })
-        return Promise.resolve()
-      })
-    }
-
-    beforeEach(() => {
-      chapter = document.implementation.createHTMLDocument('chapter')
-    })
-
-    it('resumes at the narrated sentence its chapter marked', async () => {
-      serve(playlist)
-      chapter.body.innerHTML = '<p><span data-bo-ra="s12" id="s12">Here.</span></p>'
-      const foliate = useFoliate(() => container)
-
-      await foliate.open(1, 1, 'epub', { cfi: 'epubcfi(/6/4!)', mediaOverlayFragment: 'OPS/ch1.xhtml#s12', preferMediaOverlay: true })
-
-      expect(mockGoTo.mock.calls).toEqual([['OPS/ch1.xhtml#s12']])
-      expect(foliate.indexNarrationMissing.value).toBe(false)
-    })
-
-    it('restores the reading CFI when the chapter did not mark the saved sentence', async () => {
-      serve(playlist)
-      chapter.body.innerHTML = '<p>Plain text the index did not match.</p>'
-      const foliate = useFoliate(() => container)
-
-      await foliate.open(1, 1, 'epub', { cfi: 'epubcfi(/6/4!)', mediaOverlayFragment: 'OPS/ch1.xhtml#s12', preferMediaOverlay: true })
-
-      expect(mockGoTo.mock.calls).toEqual([['OPS/ch1.xhtml#s12'], ['epubcfi(/6/4!)']])
-    })
-
-    it('restores the reading CFI, without trying the sentence, when the narration did not come', async () => {
-      serve(null)
-      const foliate = useFoliate(() => container)
-
-      await foliate.open(1, 1, 'epub', {
-        cfi: 'epubcfi(/6/4!)',
-        mediaOverlayFragment: 'OPS/ch1.xhtml#s12',
-        mediaOverlaySectionIndex: 0,
-        preferMediaOverlay: true,
-      })
-
-      expect(mockGoTo.mock.calls).toEqual([['epubcfi(/6/4!)']])
-      expect(foliate.hasMediaOverlay.value).toBe(false)
-      expect(foliate.indexNarrationMissing.value).toBe(true)
-    })
   })
 })

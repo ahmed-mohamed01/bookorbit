@@ -12,7 +12,6 @@ import { FileLockService, bookOperationLockKey } from '../../common/services/fil
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { selectPrimaryFileKeepingCurrent } from '../../common/utils/primary-file-selection.utils';
 import { naturalCompare } from '../../common/utils/natural-sort.utils';
-import { FORMATS_WITH_UNBOUNDED_METADATA_READS, MAX_BUFFERED_METADATA_BYTES } from '../../common/constants/upload.constants';
 
 import { DB } from '../../db';
 import * as schema from '../../db/schema';
@@ -22,6 +21,7 @@ import { BookCoverStore } from '../book-cover-store/book-cover-store.service';
 import { CoverSlotReconciler } from '../metadata/cover-slot-reconciler.service';
 import { MetadataService } from '../metadata/metadata.service';
 import type { FiledSeriesVolume } from '../metadata/regex/regex-metadata.service';
+import { NewBooksAnnouncer } from '../notification/channels/new-books-announcer.service';
 import { ScannerService } from '../scanner/scanner.service';
 import { METADATA_AUDIO_FORMATS } from '../metadata/metadata-extraction.service';
 import { computeFileHash } from '../scanner/lib/hash';
@@ -117,6 +117,7 @@ export class UploadProcessorService {
     @Optional() private readonly coverReconciler?: CoverSlotReconciler,
     @Optional() private readonly scanner?: ScannerService,
     @Optional() private readonly bookChanges?: BookChangesService,
+    @Optional() private readonly newBooks?: NewBooksAnnouncer,
   ) {}
 
   /**
@@ -205,6 +206,7 @@ export class UploadProcessorService {
       return upserted;
     });
     this.bookChanges?.notify({ bookIds: [result.bookId] });
+    if (result.createdBook) this.newBooks?.record(libraryId, [result.bookId]);
     return { bookId: result.bookId, created: result.createdBook };
   }
 
@@ -260,6 +262,7 @@ export class UploadProcessorService {
       return { bookIds, createdBookIds, audioBookIds: [...audioBookIds], attachedFileIds, replacedPrimaries };
     });
     this.bookChanges?.notify({ bookIds: records.bookIds });
+    this.newBooks?.record(libraryId, records.createdBookIds);
     return records;
   }
 
@@ -451,15 +454,6 @@ export class UploadProcessorService {
     volume?: FiledSeriesVolume,
   ): Promise<void> {
     try {
-      const fileSize = await stat(absolutePath)
-        .then((value) => value.size)
-        .catch(() => 0);
-      if (FORMATS_WITH_UNBOUNDED_METADATA_READS.has(format) && fileSize > MAX_BUFFERED_METADATA_BYTES) {
-        this.logger.warn(
-          `[${event}] [end] bookId=${bookId} format=${format} sizeBytes=${fileSize} durationMs=${Date.now() - startedAt} skipped=true - metadata extraction skipped because the parser is not bounded for this file size`,
-        );
-        return;
-      }
       // An upload records its own file, so no later scan would apply the library's regex rules to it.
       const extractedWithRules = (await this.scanner?.extractMetadataWithLibraryRules(bookId)) ?? false;
       if (!extractedWithRules) await this.metadataService.extractAndSave(bookId, absolutePath, format);

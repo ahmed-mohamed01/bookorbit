@@ -6,8 +6,8 @@ declined Audiobookshelf support, so this fork carries it as a permanent overlay:
 - **Audiobookshelf metadata.json / cover.jpg sidecar support**
 - **Audiobookshelf reading-progress + position sync**
 
-It also carries the reading-alignment, Watchlist (`monitored`), Web Serials and read-along
-narration player overlays described below.
+It also carries the Watchlist (`monitored`), Web Serials, edition sync and read-along narration
+player overlays described below.
 
 We track `upstream/main` and merge its releases indefinitely. We do **not** follow
 upstream's submission requirements (no squash-for-PR, no upstream commit
@@ -189,7 +189,7 @@ git fetch upstream
 git merge --no-commit --no-ff upstream/main   # resolve per the audit below
 pnpm install                                  # upstream bumps deps most cycles
 pnpm -w run verify:fast                       # lint + typecheck, both workspaces (the pre-push gate)
-(cd server && npx vitest run)                 # full server suite: ABS, alignment, monitored included
+(cd server && npx vitest run)                 # full server suite: ABS, edition sync, monitored included
 (cd client && npx vitest run)                 # full client suite
 (cd server && pnpm db:migrate)                # apply the cycle's upstream migrations to the dev DB
 git commit -F <message>                       # one signed merge commit
@@ -227,6 +227,36 @@ the permission catalog (`UserFormDrawer.spec.ts` expects one more than upstream 
 breaks it). Each is a one-line catch-up; make it rather than carry a red test.
 
 ### Merge log
+
+- **2027-01-01, upstream `692ebcd06..432432a74`, 42 commits (v3.14.0 plus 20).** 31 conflicts. Migrations 0193 to
+  0197 came in unchanged and recreate no constraint the fork widens. The owner approved Fable's verdicts, then changed
+  the first two: upstream's ebook and audiobook sync and its plain-EPUB Listen are now the base, all Whisper sync is
+  removed, and the fork keeps a layer on top (nightly job, backfill, quick EPUB3 rebuild, Lectern support, background
+  narration for real read-along EPUBs). Sonnet wrote the server half and Opus the client half, because Codex was at its
+  limit; two other Opus reviewers checked one half each. Checked live on a copy of the dev database: backfill, sync
+  both ways, the off switch, the nightly job, the quick EPUB3 rebuild, tag-only edits and an unmounted library.
+  Two older narration faults were then fixed at the owner's request (an old paused place winning, a peek moving the
+  real place) and reviewed by Opus in three passes; see "Whose place wins" and "A peek never moves a saved place".
+
+  | Commit                                | Overlap                                     | Verdict            | Reason                                                                                                                                                         |
+  | ------------------------------------- | ------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `bd7d71d1e`                           | Edition sync, reading alignment             | Replace + layer    | Upstream's saved timings are the sync. The index-based sync and Whisper are removed. See "Edition sync overlay" and "Reading-alignment overlay".               |
+  | `ccc47765b`                           | Narration player, `ReaderView.vue`          | Replace + wrap     | Upstream's Listen is the only one for a plain EPUB. A fork composable takes the place of `useEmbeddedNarration`, which stops the voice when the reader closes. |
+  | `c1924a175`                           | Watchlist, Web Serials                      | Take + adopt       | Fork imports use remembered name merges.                                                                                                                       |
+  | `218a42f8c`                           | Watchlist and Web Serials notifications     | Take + hook        | The fork's four types stay in the bell.                                                                                                                        |
+  | `c1cc83240`                           | Scanner, ABS `metadata.json`                | Take + keep        | A metadata file with a new mtime still counts as changed. The fork's file role check stays.                                                                    |
+  | `58f3303b7`, `432432a74`, `45388dffe` | None in code                                | Take               | Audio read with `music-metadata`, safer large files.                                                                                                           |
+  | `d93c0ceb0`                           | None                                        | Take               | Renaming no longer merges books. The Watchlist pairs formats another way.                                                                                      |
+  | `51dd0f388`                           | Fork strings that name the Requests page    | Take               | Reworded to Book Radar.                                                                                                                                        |
+  | `c6e2a7233`                           | Session check, false finish position update | Take + small fixes | The fork's parallel reads call `sessionRepo.findActive`; the update that moves an ebook position sets `savedFrom: null`.                                       |
+  | `1c702a4ad`                           | Story Guide Plus                            | Take               | French story guides.                                                                                                                                           |
+
+  The other 31 commits are plain takes. Follow-ups:
+  - Lectern has not been tested against the merged server.
+  - Books whose nightly analysis failed get no sync; Whisper was their fallback.
+  - Read-only libraries get timings only through upstream's dialog, because the nightly job cannot store an index there.
+  - An index whose report names no source tracks stays ready and unsynced until it is re-indexed by hand.
+  - Upstream's publisher takes no book lock (see "Edition sync overlay").
 
 - **2026-12-29, local `monitored` `f789d132c` into the Discover branch, 5 commits.** 11 conflicts. The taste engine's switch
   and the critic sites left `ForkAdminSettings.vue`, now the Lectern page, for a page of their own,
@@ -1094,7 +1124,7 @@ ABS schema is **not** a Drizzle migration. It is applied at runtime by
 
 **Rules that keep the database switchable between this fork and the upstream image.**
 Prod must survive a switch to the upstream container and a later return to the fork.
-Every fork feature with schema (ABS, reading alignment, monitored, web serials) follows
+Every fork feature with schema (ABS, edition sync, monitored, web serials) follows
 these; the pattern is a deliberate fork exception to the CLAUDE.md rule "never hand-write
 migration SQL", which exists for upstream contributions - fork schema never goes upstream.
 
@@ -1242,7 +1272,7 @@ changes from the reading log and the Timeline.
 - **Position.** An audio position still at the end, put there since the deleted session began, goes to where the
   last session left in the read ended; `revision` moves on, so an open player is refused and reads it again. An ebook gets
   the percentage only: its CFI, page, Kobo, KOReader and narration places are cleared, and every reader opens at the
-  percentage. Where the reading alignment wrote the percentage after the last read
+  percentage. Where the reading alignment (removed 2027-01-01) wrote the percentage after the last read
   (`alignment_projected_at` not before `last_read_at`), the reader's own place and times stay and only the percentage moves. With no session left
   that knows its place, nothing moves.
 - **Position follows the last session left** (owner's rule, 2026-12-27: "if I remove the last session, the one before
@@ -1321,6 +1351,32 @@ changes from the reading log and the Timeline.
 `findDeletedActiveByOrigin` no longer takes an open read that upstream's "merge with previous read" absorbed for one its
 reader deleted: a live read that starts no later and ends after it began shows it was merged. Before, the next
 listen opened a `manual` read dated today. `server/test/reading-false-finish.e2e-spec.ts` covers all of this.
+
+### Metadata sidecar change detection
+
+Since the 2027-01-01 merge upstream treats a file with a new mtime but the same size and sampled hash as
+unchanged. The hash samples blocks, so a same-size edit in a `metadata.json` (series #1 to #2) could be
+missed for good. `scanner.service.ts` therefore still counts a file with role `metadata` as changed when
+only its mtime moves (three places: by path and both inode resolvers). Audio, ebook and cover files follow
+upstream.
+
+**Watched cross-module import:** `audiobookshelf-match.utils.ts` (ABS) imports the pure helpers
+`applyPathMappings`/`pathMatchesPrefix` (and the `PathMapping` type) from upstream's `migration/planner/`
+for the path-mapping match tier, rather than reimplementing it. Signature drift (a rename, a moved file, a
+changed parameter) breaks it at typecheck; behaviour drift that keeps the signature is caught by the
+upstream-contract tests in `audiobookshelf-upstream-contract.test.ts`, which pin the no-match passthrough,
+longest-source-prefix ordering, the skipping of a prefix that normalizes to empty, and
+`pathMatchesPrefix`'s trailing-slash handling. Re-point or inline the two functions if they move.
+Audio-format predicates in ABS come from
+`@bookorbit/types` (`AUDIO_FORMAT_LIST` / `isAudioFormat`), not from `scanner/lib/classify.ts`.
+
+**Audio play order must match upstream's manifest.** Every consumer of an absolute audio position (the ABS
+push through `resolveAudioBookPosition`, and edition sync's indexer) gets the clock from the fork-only
+`AudioPlayOrderService` (`audiobook-chapters/audio-play-order.service.ts`, registered and exported by upstream's
+`audiobook-chapters.module.ts`). It orders tracks with upstream's `orderAudiobookTracks`, resolves stored
+chapters with `resolveStoredAudiobookChapters` and snaps rounded file boundaries onto chapter starts with
+`snapAudioFileStarts` (`common/utils/audio-timeline.utils.ts`); `buildAudioTimeline` consumes the result. A
+divergent order or start silently writes wrong percentages.
 
 ## Landed seams - the pattern to copy
 
@@ -1493,6 +1549,39 @@ Measured with `git diff -w --numstat 692ebcd06`.
 | `server/src/modules/reading-session/reading-session.repository.test.ts` |    0/0 |  10/4 | Three expectations carry `endProgress`.                                                                                                                                |
 | `scripts/e2e/suite-registry.mjs`                                        |   27/0 |  30/0 | Spreads `FORK_E2E_SUITES` from the fork-owned `fork-suites.mjs`. New fork suites go there.                                                                             |
 
+### 2027-01-01 upstream merge hooks
+
+Before is `git diff -w --numstat 692ebcd06 HEAD`, after is `git diff -w --numstat upstream/main` on the merged tree.
+
+| File                                                                                           |     Before |      After | Hook                                                                                                                                                                                                                               |
+| ---------------------------------------------------------------------------------------------- | ---------: | ---------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/book/audiobook-ebook-progress-sync.service.ts`                             |     104/18 |        2/1 | The timing-index resolver hooks are gone. What stays wraps upstream's playlist in `withTrackBoundaryClipDurations` (`fork-track-boundary-clips.ts`), so a Storyteller track-boundary clip takes its share of the section's length. |
+| `server/src/modules/book/book.repository.ts`                                                   |        0/0 |        3/1 | Optional `READ_ALOUD_SYNC_DEFAULT`: the mode of a reader with no stored choice.                                                                                                                                                    |
+| `server/src/modules/book/book.service.ts`                                                      |       34/4 |       17/0 | The index arguments to `fragmentToPositions` are gone.                                                                                                                                                                             |
+| `server/src/modules/read-aloud-alignment/read-aloud-alignment.service.ts` and `.repository.ts` |        0/0 |   1/1 each | `jobId` may be null: a nightly alignment has no job.                                                                                                                                                                               |
+| `server/src/modules/position-converter/epub-dom.service.ts`                                    |        8/3 |        0/0 | Gone.                                                                                                                                                                                                                              |
+| `server/src/modules/reader/epub/epub-media-overlay.ts`                                         |        4/2 |        0/0 | Gone. Upstream's `timingsOnly` reads an EPUB without its audio.                                                                                                                                                                    |
+| `server/src/modules/reader/epub/epub.service.ts`                                               |     146/18 |      72/13 | Index narration and `extractSpineText` are gone; Range streaming stays.                                                                                                                                                            |
+| `server/src/modules/reader/epub/epub.controller.ts` and `epub.module.ts`                       | 36/12, 4/1 | 34/11, 2/1 | The index narration fallback and provider are gone.                                                                                                                                                                                |
+| `server/src/modules/scanner/scanner.service.ts`                                                |     315/38 |     318/39 | The metadata sidecar clause. See "Metadata sidecar change detection".                                                                                                                                                              |
+| `server/src/modules/auth/auth.service.ts`                                                      |       16/3 |       15/3 | Parallel reads around upstream's `findActive`.                                                                                                                                                                                     |
+| `server/src/app.module.ts`                                                                     |       24/0 |       22/0 | `ReadingAlignmentModule` is gone.                                                                                                                                                                                                  |
+| `server/src/config/config.ts`                                                                  |        5/0 |        0/0 | Gone.                                                                                                                                                                                                                              |
+| `Dockerfile`                                                                                   |       30/1 |        1/1 | The Whisper stage is gone; the `sqlite-libs` pin stays.                                                                                                                                                                            |
+| `server/.env.example`                                                                          |       24/0 |        7/0 | The Whisper settings are gone.                                                                                                                                                                                                     |
+| `packages/types/src/index.ts` and `jobs.ts`                                                    | 17/0, 25/1 | 16/0, 24/1 | `reading-alignment` export and `whisper-alignment` job type are gone.                                                                                                                                                              |
+| `packages/types/src/epub.ts`                                                                   |       25/0 |        0/0 | Gone.                                                                                                                                                                                                                              |
+| `packages/types/src/notification-channel.ts` and `-message.ts`                                 |        new |   5/2, 2/1 | The fork types are bell-only, from `notification-channel.fork.ts`.                                                                                                                                                                 |
+| `client/src/features/reader/ReaderView.vue`                                                    |     341/34 |      69/10 | `useBackgroundNarration` and the start button, Book Knowledge and story guide hooks. Index narration and cross-format resume are gone.                                                                                             |
+| `client/src/features/reader/epub/composables/useFoliate.ts`                                    |     111/53 |      72/50 | Only the narration player and streaming loader hooks remain.                                                                                                                                                                       |
+| `client/src/features/reader/epub/components/ReaderHeader.vue`                                  |       24/6 |       14/0 | The `viaIndex` Listen label is gone.                                                                                                                                                                                               |
+| `client/src/features/reader/media-overlay/lib/media-overlay-range.ts`                          |       10/7 |        0/0 | Gone.                                                                                                                                                                                                                              |
+| `client/public/assets/foliate/view.js`                                                         |       42/9 |       30/7 | `data-bo-ra` handling is gone; follow and release stay.                                                                                                                                                                            |
+| `client/public/assets/foliate/epubcfi.js`                                                      |       20/4 |        0/0 | Gone.                                                                                                                                                                                                                              |
+| `client/src/features/reader/shared/composables/useReaderProgress.ts`                           |     75/116 |     87/135 | Upstream's `noteAudiobookSave` and `noteNewerPosition` on the fork's progress saver.                                                                                                                                               |
+| `client/src/features/book/components/detail/tabs/DetailsTab.vue`                               |    154/174 |    166/195 | Upstream's follow-along decides the Read-aloud row and the invite.                                                                                                                                                                 |
+| `client/vite.config.ts`                                                                        |       35/1 |       35/3 | Upstream's push worker hash beside the fork's foliate hash.                                                                                                                                                                        |
+
 ### 2026-12-25 upstream merge hooks
 
 Measured with `git diff -w --numstat 692ebcd06`. Before is HEAD against its merge base.
@@ -1536,13 +1625,13 @@ Resolved by hand with the same size as before: `ai-job-runner.service.ts`,
 
 Measured with `git diff -w --numstat d977950a2`. Before is HEAD against its merge base.
 
-| File                                       | Before | After | Hook                                                                                                                                                                           |
-| ------------------------------------------ | -----: | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `server/test/e2e/app-harness.ts`           |    0/0 |   4/0 | The metadata stand-in gains `getCoverSource` and `applyCoverSource`, which the fork scanner calls.                                                                             |
-| `server/test/jobs.e2e-spec.ts`             |    0/0 |   9/4 | Editors also see `whisper-alignment`, so they may ask for everyone's jobs and still see only their own of the other types; request users also see their own `watchlist-fetch`. |
-| `server/test/reading-attempts.e2e-spec.ts` |    0/0 |   2/2 | The first read ends in the past, because the fork ignores reading dated no later than the last finish.                                                                         |
-| `server/test/story-guides.e2e-spec.ts`     |    0/0 |   2/0 | Speeds for the Plus steps `strands` and `guises`, without which a build has no time estimate.                                                                                  |
-| `server/test/ai-admin.e2e-spec.ts`         |    0/0 |   1/0 | `book-knowledge` in the feature list.                                                                                                                                          |
+| File                                       | Before | After | Hook                                                                                                   |
+| ------------------------------------------ | -----: | ----: | ------------------------------------------------------------------------------------------------------ |
+| `server/test/e2e/app-harness.ts`           |    0/0 |   4/0 | The metadata stand-in gains `getCoverSource` and `applyCoverSource`, which the fork scanner calls.     |
+| `server/test/jobs.e2e-spec.ts`             |    0/0 |   1/1 | Request users also see their own `watchlist-fetch`.                                                    |
+| `server/test/reading-attempts.e2e-spec.ts` |    0/0 |   2/2 | The first read ends in the past, because the fork ignores reading dated no later than the last finish. |
+| `server/test/story-guides.e2e-spec.ts`     |    0/0 |   2/0 | Speeds for the Plus steps `strands` and `guises`, without which a build has no time estimate.          |
+| `server/test/ai-admin.e2e-spec.ts`         |    0/0 |   1/0 | `book-knowledge` in the feature list.                                                                  |
 
 ### 2026-12-17 upstream merge hooks
 
@@ -2026,49 +2115,47 @@ is level with 2026-09-16 (1607) only because the per-format release-date work th
 between added about 75 lines to the Hardcover client. Fork-authored new files never conflict and
 are excluded.
 
-| File                                                                                                     | Semantic          | Owner         | Status                                                                                                                                                                                                                    |
-| -------------------------------------------------------------------------------------------------------- | ----------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scanner/scanner.service.ts`                                                                             | 353 (2026-11-24)  | ABS           | Phase B (fork-internal shrink only; see rejected list)                                                                                                                                                                    |
-| `metadata/metadata.service.ts`                                                                           | 134               | ABS           | cover/sidecar precedence, no ABS identifiers                                                                                                                                                                              |
-| `metadata-fetch/providers/hardcover/hardcover.client.ts` + `.types.ts`                                   | 168 / 114         | monitored     | author search, contributions, per-format editions; reuse `BOOK_FIELDS`                                                                                                                                                    |
-| `user-book-status/reading-attempt.service.ts` / `.repository.ts`                                         | 54 / 0            | ABS           | 2026-11-28 read import extraction; core activity handling remains in the service                                                                                                                                          |
-| `book-request/book-request.repository.ts` / `.service.ts` / dto                                          | 47 / 18 / 8       | monitored     | `auto_grab` column, research filter, create passthrough                                                                                                                                                                   |
-| `reader/epub/epub.service.ts`                                                                            | 128               | alignment     | `extractSpineText` seam + Range/ETag/HEAD streaming via fork-only `EpubMediaStreamService`                                                                                                                                |
-| client `settings/LibrariesSettings.vue` / `LibraryRowActions.vue`                                        | 39 / 10           | ABS           | re-extract metadata library action                                                                                                                                                                                        |
-| `authors/authors.repository.ts`                                                                          | 38                | monitored     | name lookup/create + portrait candidates (was 73)                                                                                                                                                                         |
-| client `reader/ReaderView.vue` / `epub/composables/useFoliate.ts`                                        | 29 / 15           | alignment     | resume ladder via the `crossFormatResume` open option (was 38 / 37)                                                                                                                                                       |
-| `dashboard/dashboard-widget.service.ts`                                                                  | 17                | ABS           | status-change listener (generic, propose upstream)                                                                                                                                                                        |
-| client `author/views/AuthorsView.vue` / `AuthorTile.vue` / `AuthorIndexRow.vue`                          | 35 / 25 / 25      | monitored     | monitor action via `useMonitorAuthorAction()`                                                                                                                                                                             |
-| `.github/workflows/container-image.yml`                                                                  | 32                | fork          | deliberate: any-branch manual builds + stable branch-name image tag; `APP_VERSION` is the newest `CHANGELOG.fork.md` version plus the commit (`3.12.0-m1+fe2bd7f`, else `sha-<12>`) so the sidebar names the fork release |
-| client `router/index.ts` / `useSidebarNav.ts` / `settings-nav.ts` / `AppSidebar.vue`                     | 28 / 21 / 19 / 12 | mixed         | route, nav and badge registration (ABS + monitored)                                                                                                                                                                       |
-| `achievement/achievement.repository.ts`                                                                  | 4                 | ABS           | `'audiobookshelf'` in upstream's two source `IN` lists (was 22)                                                                                                                                                           |
-| `common/utils/ssrf.utils.ts`                                                                             | 0 (was 21)        | ABS           | byte-identical to upstream since 2026-11-19; fork callers use upstream's `isLinkLocalOrMetadataAddress`                                                                                                                   |
-| client `book-requests/components/RequestSearchPanel.vue`                                                 | 20                | monitored     | quick-monitor bell via `useMonitorGroupAction()` (was 75)                                                                                                                                                                 |
-| `.env.example` / `Dockerfile` / `config/config.ts`                                                       | 17 / 15 / 6       | alignment     | whisper stage + alignment config, additive                                                                                                                                                                                |
-| `audiobook/audiobook.service.ts` / `.module.ts`                                                          | 12 / 0            | ABS+alignment | `book:progress-changed` emit from `putPlaybackState` - **propose upstream**                                                                                                                                               |
-| `book-request/fulfillment/request-automation.service.ts` / `indexers/indexer-search.service.ts` / module | 13 / 11 / 4       | monitored     | `grabAllowed`, `IndexerSearchRequest` Pick, exports                                                                                                                                                                       |
-| client `book/.../tabs/DetailsTab.vue`                                                                    | 191 (30+/161-)    | alignment     | `LinkBookControl` + `useBookProgressRefresh`; upstream read-aloud sync popover removed                                                                                                                                    |
-| `metadata/metadata-extraction.service.ts`                                                                | 12                | ABS           | the extractor seam itself                                                                                                                                                                                                 |
-| client `useLibraryCreator.ts`                                                                            | 12                | ABS           | UI registration                                                                                                                                                                                                           |
-| `book/book.service.ts` / `book.controller.ts`                                                            | 10 / 8            | ABS           | progress emit for file progress; `BULK_COVER_REFRESHER` seam (was 19)                                                                                                                                                     |
-| `authors/authors.module.ts` / `author-enrichment-executor.service.ts`                                    | 9 / 8             | monitored     | export + `allowOrphan` flag                                                                                                                                                                                               |
-| `app.module.ts`                                                                                          | 20                | all           | fork module registrations, including `ForkStoryGuideModule` (2 lines)                                                                                                                                                     |
-| `position-converter/position-converter.module.ts`                                                        | 1 (1+/1-)         | story guides  | exports `EpubDomService` for the recap route                                                                                                                                                                              |
-| `notification/notification.service.ts`                                                                   | 34                | web serials   | `groupKey` passthrough and `upsertByGroupKey` (rewrite a group's newest row in place)                                                                                                                                     |
-| `notification/notification.repository.ts`                                                                | 20                | web serials   | `updateLatestByGroupKey`, type taken from `excluded` on the group upsert                                                                                                                                                  |
-| client `notifications/components/NotificationItem.vue`                                                   | 139               | monitored     | release-available icon and the request action on Watchlist release notifications                                                                                                                                          |
-| `packages/types/src/notification.ts`                                                                     | 10                | mixed         | four enum members, two categories and their meta entries (monitored, web serials)                                                                                                                                         |
-| `scripts/migrate.ts`                                                                                     | 2                 | ABS           | pre-migrate row parking call (generic name, no ABS identifiers)                                                                                                                                                           |
-| `scanner/scanner.controller.ts` / `scanner.repository.ts`                                                | 7 / 2             | ABS           | re-extract endpoint                                                                                                                                                                                                       |
-| `achievement-events.service.ts` / `koreader.service.ts`                                                  | 6 / 3             | ABS+alignment | `occurredAt` widening - **propose upstream**                                                                                                                                                                              |
-| `metadata-fetch.module.ts` / `providers/goodreads/goodreads.provider.ts`                                 | 2 / +3/-1         | mixed         | `GoodreadsProvider` exported, `fetchHtml` public (was a copy), and optional `onBookPage` observer                                                                                                                         |
-| `scanner/lib/classify.ts`                                                                                | 1                 | ABS           | `metadata.json` sidecar recognition (was 6)                                                                                                                                                                               |
-| Book Knowledge: 17 files, `ReaderView.vue` 27 the largest (2026-11-24, uncommitted)                      | 91 total          | knowledge     | see the per-file table in its overlay section                                                                                                                                                                             |
-| Book Knowledge entry and description rules                                                               | 0 added           | knowledge     | fiction role review skips names, context filtering, shared-line retries and description refresh                                                                                                                           |
-| Book Knowledge fiction line prompts                                                                      | 0 added           | knowledge     | lasting details by kind and stat or skill labels visible at the unit cutoff                                                                                                                                               |
-| Book Knowledge About and Now prose                                                                       | 0 added           | knowledge     | core identity facts, situational Now lines, and fiction prose checks in fork-owned files                                                                                                                                  |
-| everything else                                                                                          | <= 6 each         | mixed         | enum members, `Record<Union>` exhaustiveness, trivial registrations                                                                                                                                                       |
-| `client/src/locales/*.json`                                                                              | ~60 each          | all           | i18n keys, trivial conflicts                                                                                                                                                                                              |
+| File                                                                                                     | Semantic          | Owner        | Status                                                                                                                                                                                                                    |
+| -------------------------------------------------------------------------------------------------------- | ----------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scanner/scanner.service.ts`                                                                             | 353 (2026-11-24)  | ABS          | Phase B (fork-internal shrink only; see rejected list)                                                                                                                                                                    |
+| `metadata/metadata.service.ts`                                                                           | 134               | ABS          | cover/sidecar precedence, no ABS identifiers                                                                                                                                                                              |
+| `metadata-fetch/providers/hardcover/hardcover.client.ts` + `.types.ts`                                   | 168 / 114         | monitored    | author search, contributions, per-format editions; reuse `BOOK_FIELDS`                                                                                                                                                    |
+| `user-book-status/reading-attempt.service.ts` / `.repository.ts`                                         | 54 / 0            | ABS          | 2026-11-28 read import extraction; core activity handling remains in the service                                                                                                                                          |
+| `book-request/book-request.repository.ts` / `.service.ts` / dto                                          | 47 / 18 / 8       | monitored    | `auto_grab` column, research filter, create passthrough                                                                                                                                                                   |
+| `reader/epub/epub.service.ts`                                                                            | 85 (72+/13-)      | read-along   | Range/ETag/HEAD streaming via fork-only `EpubMediaStreamService`                                                                                                                                                          |
+| client `settings/LibrariesSettings.vue` / `LibraryRowActions.vue`                                        | 39 / 10           | ABS          | re-extract metadata library action                                                                                                                                                                                        |
+| `authors/authors.repository.ts`                                                                          | 38                | monitored    | name lookup/create + portrait candidates (was 73)                                                                                                                                                                         |
+| `dashboard/dashboard-widget.service.ts`                                                                  | 17                | ABS          | status-change listener (generic, propose upstream)                                                                                                                                                                        |
+| client `author/views/AuthorsView.vue` / `AuthorTile.vue` / `AuthorIndexRow.vue`                          | 35 / 25 / 25      | monitored    | monitor action via `useMonitorAuthorAction()`                                                                                                                                                                             |
+| `.github/workflows/container-image.yml`                                                                  | 32                | fork         | deliberate: any-branch manual builds + stable branch-name image tag; `APP_VERSION` is the newest `CHANGELOG.fork.md` version plus the commit (`3.12.0-m1+fe2bd7f`, else `sha-<12>`) so the sidebar names the fork release |
+| client `router/index.ts` / `useSidebarNav.ts` / `settings-nav.ts` / `AppSidebar.vue`                     | 28 / 21 / 19 / 12 | mixed        | route, nav and badge registration (ABS + monitored)                                                                                                                                                                       |
+| `achievement/achievement.repository.ts`                                                                  | 4                 | ABS          | `'audiobookshelf'` in upstream's two source `IN` lists (was 22)                                                                                                                                                           |
+| `common/utils/ssrf.utils.ts`                                                                             | 0 (was 21)        | ABS          | byte-identical to upstream since 2026-11-19; fork callers use upstream's `isLinkLocalOrMetadataAddress`                                                                                                                   |
+| client `book-requests/components/RequestSearchPanel.vue`                                                 | 20                | monitored    | quick-monitor bell via `useMonitorGroupAction()` (was 75)                                                                                                                                                                 |
+| `audiobook/audiobook.service.ts` / `.module.ts`                                                          | 12 / 0            | ABS          | `book:progress-changed` emit from `putPlaybackState` - **propose upstream**                                                                                                                                               |
+| `book-request/fulfillment/request-automation.service.ts` / `indexers/indexer-search.service.ts` / module | 13 / 11 / 4       | monitored    | `grabAllowed`, `IndexerSearchRequest` Pick, exports                                                                                                                                                                       |
+| client `book/.../tabs/DetailsTab.vue`                                                                    | 361 (166+/195-)   | edition sync | Editions card, sync switch and status; upstream read-aloud sync popover removed                                                                                                                                           |
+| `metadata/metadata-extraction.service.ts`                                                                | 12                | ABS          | the extractor seam itself                                                                                                                                                                                                 |
+| client `useLibraryCreator.ts`                                                                            | 12                | ABS          | UI registration                                                                                                                                                                                                           |
+| `book/book.service.ts` / `book.controller.ts`                                                            | 10 / 8            | ABS          | progress emit for file progress; `BULK_COVER_REFRESHER` seam (was 19)                                                                                                                                                     |
+| `authors/authors.module.ts` / `author-enrichment-executor.service.ts`                                    | 9 / 8             | monitored    | export + `allowOrphan` flag                                                                                                                                                                                               |
+| `app.module.ts`                                                                                          | 20                | all          | fork module registrations, including `ForkStoryGuideModule` (2 lines)                                                                                                                                                     |
+| `position-converter/position-converter.module.ts`                                                        | 1 (1+/1-)         | story guides | exports `EpubDomService` for the recap route                                                                                                                                                                              |
+| `notification/notification.service.ts`                                                                   | 34                | web serials  | `groupKey` passthrough and `upsertByGroupKey` (rewrite a group's newest row in place)                                                                                                                                     |
+| `notification/notification.repository.ts`                                                                | 20                | web serials  | `updateLatestByGroupKey`, type taken from `excluded` on the group upsert                                                                                                                                                  |
+| client `notifications/components/NotificationItem.vue`                                                   | 139               | monitored    | release-available icon and the request action on Watchlist release notifications                                                                                                                                          |
+| `packages/types/src/notification.ts`                                                                     | 10                | mixed        | four enum members, two categories and their meta entries (monitored, web serials)                                                                                                                                         |
+| `scripts/migrate.ts`                                                                                     | 2                 | ABS          | pre-migrate row parking call (generic name, no ABS identifiers)                                                                                                                                                           |
+| `scanner/scanner.controller.ts` / `scanner.repository.ts`                                                | 7 / 2             | ABS          | re-extract endpoint                                                                                                                                                                                                       |
+| `achievement-events.service.ts` / `koreader.service.ts`                                                  | 6 / 3             | ABS          | `occurredAt` widening - **propose upstream**                                                                                                                                                                              |
+| `metadata-fetch.module.ts` / `providers/goodreads/goodreads.provider.ts`                                 | 2 / +3/-1         | mixed        | `GoodreadsProvider` exported, `fetchHtml` public (was a copy), and optional `onBookPage` observer                                                                                                                         |
+| `scanner/lib/classify.ts`                                                                                | 1                 | ABS          | `metadata.json` sidecar recognition (was 6)                                                                                                                                                                               |
+| Book Knowledge: 17 files, `ReaderView.vue` 27 the largest (2026-11-24, uncommitted)                      | 91 total          | knowledge    | see the per-file table in its overlay section                                                                                                                                                                             |
+| Book Knowledge entry and description rules                                                               | 0 added           | knowledge    | fiction role review skips names, context filtering, shared-line retries and description refresh                                                                                                                           |
+| Book Knowledge fiction line prompts                                                                      | 0 added           | knowledge    | lasting details by kind and stat or skill labels visible at the unit cutoff                                                                                                                                               |
+| Book Knowledge About and Now prose                                                                       | 0 added           | knowledge    | core identity facts, situational Now lines, and fiction prose checks in fork-owned files                                                                                                                                  |
+| everything else                                                                                          | <= 6 each         | mixed        | enum members, `Record<Union>` exhaustiveness, trivial registrations                                                                                                                                                       |
+| `client/src/locales/*.json`                                                                              | ~60 each          | all          | i18n keys, trivial conflicts                                                                                                                                                                                              |
 
 Zeroed on 2026-09-16: `app-settings/app-settings.service.ts` (62 -> 0), `app-settings.controller.ts`
 (17 -> 0), `common/constants/app-settings.constants.ts` (16 -> 0) and `seed/seed.service.ts`
@@ -2125,11 +2212,9 @@ threshold.
 `revision` (optimistic concurrency: the player sends `baseRevision` and reloads on 409),
 `captured_at`, `operation_id` and `manifest_revision`. Both fork writers honour it: ABS
 (`upsertAudioProgressGuarded`) uses `revision` as its compare-and-set base, bumps it, and stamps
-`captured_at` from the ABS media-progress time; the alignment projection
-(`projectAudiobookProgress`) keeps its newest-wins `updatedAt` guard but also bumps `revision` and
-stamps `captured_at`. Neither touches `operation_id` or `manifest_revision`. Do not route either
-writer through `AudiobookService.putPlaybackState`: it derives read status from percentage (ABS
-decides on "finished" instead) and has no freshness guard (the projection needs one).
+`captured_at` from the ABS media-progress time. It does not touch `operation_id` or
+`manifest_revision`. Do not route it through `AudiobookService.putPlaybackState`: that derives read
+status from percentage, and ABS decides on "finished" instead.
 
 **`dashboard-widget.service.ts` live-cache invalidation (generic, not ABS-coupled).** The
 "Currently Reading" header is served from a 120s `liveCache`, while the scrollers
@@ -2144,128 +2229,20 @@ KOReader and manual edits too - so it is a **generic upstream improvement and sh
 upstream**. It survives plugin removal untouched. Carried because the ABS reread flip is what made the
 lag visible.
 
-## Reading-alignment overlay (second permanent feature)
+## Reading-alignment overlay (removed 2027-01-01)
 
-The fork carries a **second** overlay beside Audiobookshelf: **ebook <-> audiobook cross-format
-alignment**. A Whisper build samples the audiobook, matches transcripts to EPUB spine text, and stores
-anchors; a progress-sync listener projects progress across the plain EPUB and the audio files of one
-book - gated by a movement
-classifier that only trusts an actively-read side (sudden seeks are quarantined until reading
-continues from them for two minutes) - and an open-time resolver
-returns a precise ebook resume point. Whisper aligns the book's plain EPUB only: `findEbookFile` skips
-EPUBs with a media overlay, and `ReadingAlignmentPairService` reports no pair for any book that holds
-one (`hasReadAlong`), so nothing builds, resolves or projects whisper there, because upstream's read-aloud sync already joins a read-along to the audio and to
-the plain EPUB exactly through its SMIL playlist. Upstream has no analogue for a book without a
-read-along, so this is maintained here indefinitely under the same rules as ABS.
+The fork's second overlay joined a plain EPUB to its audiobook without a read-along: a Whisper build matched
+samples of the audio to the EPUB text, a listener projected progress across the two, and opening a book resumed
+from the other format. Owner decision at the 2027-01-01 upstream merge: upstream's sync (`bd7d71d1e`, saved
+timings from its read-aloud worker) is the base, and it covers this. The whole overlay was removed: the
+`reading-alignment` module, `packages/types/src/reading-alignment.ts`, cross-format resume in the client, the
+`whisper-alignment` job type, its config and env vars, and the whisper.cpp Docker stage. Edition sync's Whisper
+fallback went with it, so a book whose nightly analysis failed gets no sync.
 
-The Position sync UI still uses the read-aloud status and error messages in English. After a
-translation sync, remove any revived `book.detail.details.readAloudSync` keys absent from English.
-
-**Owned (fork-only) modules - never conflict:** `server/src/modules/reading-alignment/`,
-`packages/types/src/reading-alignment.ts` (including the `CrossFormatResume` response),
-`server/src/modules/audiobook-chapters/audio-play-order.service.ts`,
-`server/src/common/utils/audio-timeline.utils.ts`, and the client feature files
-(`features/reader/shared/composables/useCrossFormatResume.ts`,
-`features/reader/epub/composables/crossFormatResumeNav.ts`, and the `*Control.vue` components). The
-Position sync panel is owned as well, all under `client/src/features/book/`:
-`components/detail/tabs/edition-link/` (`chain-ui.ts`, `EditionCover.vue`, `PositionSyncTicks.vue` and
-every `SyncChain*.vue`: `SyncChainAbsDetails`, `SyncChainAbsSearch`, `SyncChainActionButton`,
-`SyncChainCard`, `SyncChainChevron`, `SyncChainConnector`, `SyncChainGhost`, `SyncChainPanel`,
-`SyncChainPlaceholder`, `SyncChainRailSwitch`, `SyncChainReadAloudSlot`, `SyncChainReadAloudStepper`,
-`SyncChainRow`, `SyncChainSettingsLink`), `composables/` (`useSyncChainPanel.ts`,
-`useSyncChainReadAloud.ts`, `useAudiobookshelfSyncActions.ts`, `useAudiobookshelfSyncLink.ts`,
-`useReadingAlignment.ts`) and `lib/` (`sync-chain.ts`, `sync-chain-messages.ts`, `sync-chain-view.ts`,
-`read-aloud-defaults.ts`, `abs-sync-status.ts`, `position-sync.ts`). The `edition-link/` folder name and the
-`book.detail.editionLink.*` i18n namespace are kept as misnomers; renaming them would only churn.
-The trigger shows only when there is something to sync or set up: two of EPUB, read-along and audio,
-or Audiobookshelf set up for the book's audio. With a read-along the chain reads ebook, read-along,
-audio, joined by upstream's read-aloud sync; without one, ebook and audio are joined by whisper and a
-read-aloud slot trails the audio. The slot runs upstream's generator (`useReadAloud`, gated like the
-Files tab: `library_generate_read_aloud` and not a demo account) and hides wherever upstream hides its
-entry, unless a job is running or failed. Create starts a job in one click with the defaults
-upstream's `ReadAloudDialog` would start with (`lib/read-aloud-defaults.ts`) and opens the dialog
-instead when no supported language is known; Modify opens the dialog, rendered by `LinkBookControl`
-outside the popover; a job shows queued, processing (upstream's steps and percent), review or failed,
-and Review opens the Files tab with `?readAloud=details`. A published job reloads the book so the chain
-switches to ebook, read-aloud, audio.
-
-**Schema decoupling (same pattern as ABS):** two tables - `audiobook_alignment` and
-`audiobook_alignment_anchor` - are applied at runtime by `ReadingAlignmentSchemaBootstrapService`
-(`OnApplicationBootstrap`) from SQL embedded in the module's `schema/*-schema.ts`. They are **not** reachable from
-`db/schema/index.ts` (drizzle-kit ignores them; `db:generate` reports no changes), use `db.select()`,
-and add no migration to `server/src/db/migrations/`. `ReadingAlignmentSchemaBootstrapService` also resets
-interrupted `building` rows on boot. `book_edition_links`, `book_edition_read_along_offsets` and the
-`storyteller_*` tables stay in existing databases unreferenced; nothing creates or reads them.
-
-**Live ebook projection (fork column `reading_progress.alignment_projected_at`):** when the audiobook
-side advances, the sync writes the mapped percentage onto the ebook's `reading_progress` row so every
-view of the ebook's progress agrees with the audiobook. It never touches `cfi`, and on update it leaves
-`updated_at` and `last_read_at` alone, so the open-time resolver still fires and the reader's Undo still
-has its target. A row is a projection while `alignment_projected_at >= last_read_at`; any real read bumps
-`last_read_at` through the upstream table's `$onUpdateFn`, so no writer ever clears the column. Per the
-fork-column rule it is nullable, added with `ADD COLUMN IF NOT EXISTS` from the module's own bootstrap
-SQL, and read or written only through the module-local `pgTable` in
-`modules/reading-alignment/schema/reading-progress-projection.schema.ts`.
-
-**Seams / hooks in shared files (keep minimal + generic):**
-
-| Shared file                                             | Hook                                                                                                                                                                                                    | Conflict cost                                                                                                                                                                                                   |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app.module.ts`                                         | register `ReadingAlignmentModule` (20 lines across all fork registrations, including `ForkStoryGuideModule`)                                                                                            | 2 lines, trivial                                                                                                                                                                                                |
-| `reader/epub/epub.service.ts`                           | `extractSpineText()` added (spine text for matching/backfill); Range/ETag/HEAD streaming of EPUB media through `EpubMediaStreamService` (`epub-media-stream.service.ts`, `epub-zip-range.ts`)           | real; generic methods - keep them generic                                                                                                                                                                       |
-| `config/config.ts`                                      | `whisperPath`/`whisperModel`/`ffmpegPath`/`readingAlignment*` on `appConfig`                                                                                                                            | additive                                                                                                                                                                                                        |
-| `achievement-events.service.ts` + `koreader.service.ts` | `occurredAt` (effective activity time) on the progress event                                                                                                                                            | **generic, shared with ABS**, additive/removable - propose upstream                                                                                                                                             |
-| `packages/types/src/index.ts`                           | `export * from "./reading-alignment"`                                                                                                                                                                   | 1 line, trivial                                                                                                                                                                                                 |
-| client `DetailsTab.vue`                                 | `<LinkBookControl>` in the action bar, replacing upstream's read-aloud sync popover (the invite chip stays upstream's); passes `editionProgress`, forwards `saved`                                      | keep additive (do not relocate upstream buttons)                                                                                                                                                                |
-| client `read-aloud/components/ReadAloudJobCard.vue`     | optional `initialDetailsOpen` prop seeding `detailsOpen`, so the panel's Review lands with Details expanded                                                                                             | 2 lines, trivial                                                                                                                                                                                                |
-| client `book/.../tabs/FilesTab.vue`                     | consumes `?readAloud=details` once (like upstream's `readAloud=create`), passes `initial-details-open` to the job card and scrolls it into view                                                         | ~12 lines, additive                                                                                                                                                                                             |
-| client `ReaderView.vue`                                 | open-time `fetchEbookCrossFormatResume(bookId, fileId)`, passed to `useFoliate` as the `crossFormatResume` open option; the server answers only for the aligned plain EPUB of a book with no read-along | one option field, one branch, a `{ crossFormatResumed }` return                                                                                                                                                 |
-| `audiobook-chapters/audiobook-chapters.module.ts`       | register and export `AudioPlayOrderService`                                                                                                                                                             | 2 lines, trivial                                                                                                                                                                                                |
-| `book/audiobook-ebook-progress-sync.service.ts`         | `resolveAudioBookPosition` + the `AudioPlayOrderService` injection, feeds the ABS push; `itemDurations` gives a track-boundary clip of unknown length the rest of its section's declared length         | ~30 lines; since 2026-11-19 the guard is `clockItems`, an adapter over upstream's `locateItemByNarratedSeconds` and timeline helpers; drop it once upstream stops treating an unknown-length clip as open-ended |
-| client `ReadingLogLedger.vue` / `ReadingLogTab.vue`     | one `audiobookshelf` pill token (ABS); `useBookProgressRefresh` (6 lines)                                                                                                                               | trivial                                                                                                                                                                                                         |
-| `Dockerfile`                                            | `whisper-builder` stage compiles whisper.cpp `v1.9.1` (CPU-only, static) -> `whisper-cli`; runtime adds `libstdc++`/`libgomp`                                                                           | isolated stage + one COPY                                                                                                                                                                                       |
-
-**Runtime deps (feature is OFF by default):** `whisper-cli` (bundled) + `ffmpeg` (already present) +
-a GGML model, downloaded automatically on first build into `<APP_DATA_PATH>/models` (`WhisperModelService`;
-`WHISPER_MODEL` defaults to `base.en`, accepts any whisper.cpp model name or an absolute file path).
-Enable with `READING_ALIGNMENT_ENABLED=true`; `WHISPER_PATH` defaults to the bundled binary;
-`FFMPEG_PATH` defaults to `ffmpeg`. See `.env.example`.
-
-**Plugin removal:** unregister `ReadingAlignmentModule` in `app.module.ts`. The app still builds and
-runs: the resolver route 404s and the client falls back to its normal saved-position restore; the
-progress-sync listener simply isn't registered; the Position sync panel still shows its ABS and
-read-aloud rows, and only the whisper connector shows "Not aligned" with no backend (the status route
-404s). The fork Vue component files must remain for the client to compile (expected UI-registration
-coupling). The two tables are left in place, unused.
-
-**Watched cross-module import:** `audiobookshelf-match.utils.ts` (ABS) imports the pure helpers
-`applyPathMappings`/`pathMatchesPrefix` (and the `PathMapping` type) from upstream's `migration/planner/`
-for the path-mapping match tier, rather than reimplementing it. Signature drift (a rename, a moved file, a
-changed parameter) breaks it at typecheck; behaviour drift that keeps the signature is caught by the
-upstream-contract tests in `audiobookshelf-upstream-contract.test.ts`, which pin the no-match passthrough,
-longest-source-prefix ordering, the skipping of a prefix that normalizes to empty, and
-`pathMatchesPrefix`'s trailing-slash handling. Re-point or inline the two functions if they move.
-Audio-format predicates in ABS and `reading-alignment` come from
-`@bookorbit/types` (`AUDIO_FORMAT_LIST` / `isAudioFormat`), not from `scanner/lib/classify.ts`.
-
-**Audio play order must match upstream's manifest.** Every consumer of an absolute audio position
-(the ABS push through `resolveAudioBookPosition`, and the whisper build, resolve, sync and pair
-services through `reading-alignment.repository.ts`) gets the clock from the fork-only
-`AudioPlayOrderService` (`audiobook-chapters/audio-play-order.service.ts`). It orders tracks with
-upstream's `orderAudiobookTracks`, resolves stored chapters with `resolveStoredAudiobookChapters` and
-snaps rounded file boundaries onto chapter starts with `snapAudioFileStarts`
-(`common/utils/audio-timeline.utils.ts`); `buildAudioTimeline` consumes the result. A divergent order
-or start silently writes wrong percentages. A snapped start is part of the alignment content hash, so
-a book whose boundaries move is rebuilt; starts that match the summed durations are left out of the
-hash, so alignments built before snapping stay fresh. The projection's percentage divides by the sum
-of file durations (upstream's player prefers `book_metadata.duration_seconds`); they differ only when
-that column is overridden.
-
-**Merge notes:** the progress-sync projection into reading-state is the irreducible core coupling (like
-ABS). `extractSpineText` on `epub.service.ts` is the one seam worth watching on an upstream EPUB
-refactor. The `occurredAt` widening is shared with ABS - resolve it once. The `BOOK_PROGRESS_CHANGED`
-emit in the ABS pull is ordered after upstream's `syncEbookProgressForAudiobookPlayback`, like
-`audiobook.service.ts`.
+The `audiobook_alignment` and `audiobook_alignment_anchor` tables and
+`reading_progress.alignment_projected_at` stay in existing databases. Nothing creates or writes them any more;
+the false finish queries (`reading-false-finish.queries.ts`) still read the column, through `to_jsonb` so a
+database without it works. Dropping them needs the owner's yes. Their foreign keys cascade with the book.
 
 ## Monitored overlay (third permanent feature)
 
@@ -2369,6 +2346,12 @@ scheduled fetch is still queued upgrades it, and the fetch job sends its idle ev
 rather than before, so a page settling on that event shows the new dates. Undated ebooks it rechecks get Apple on the next sweep. All code is fork-owned. The one upstream
 file touched is `client/src/locales/en.json`, which gains the `monitored.slot.pattern.*` keys (additive,
 inside the fork's `monitored` block).
+
+**Name rules and channels (2027-01-01 merge).** A merged or removed library author leaves the monitor
+unlinked. Linking maps the name through upstream's remembered merges first, and a fetch for a monitor that had
+been fetched before but had lost its link requests nothing; the next run, linked again, does. The Watchlist
+notification type, like the three Web Serials ones, stays in the bell: `notification-channel.fork.ts` marks them
+`nowhere` for upstream's notification channels.
 
 ### Author books without following
 
@@ -3992,6 +3975,9 @@ and import them as CBZ or EPUB volumes. **Owned (fork-only) code - never conflic
 the module registration in `app.module.ts`, the notification group-key upsert and the notification
 enum members (see the conflict table).
 
+- **Name rules.** The import applies upstream's remembered name merges before it creates the dock row, because
+  the dock treats selected metadata as typed by a person and leaves it alone. Chapter marking compares with the
+  mapped series name. Notifications stay in the bell (see the Monitored overlay).
 - **Editor access.** Creating a download needs editor access to its library, as upstream's uploads do. Its books are
   filed for its owner, so retry, resume and move check the owner's access, whoever asks. A job outlives the request
   that started it, so `assertOwnerMayFile` asks again before each unit is fetched and before it is filed. When access
@@ -4347,6 +4333,32 @@ playlist timeline, a resume snapshot, background playback: 435 semantic lines on
 now this overlay's largest upstream hunk and the first file to check on an upstream narration change. Outside the reader, narration uses
 upstream's `MediaOverlayMiniPlayer.vue` unchanged, docked in the app shell. `useNowPlayingOwner.ts` keeps it to one bar at a time.
 
+Since the 2027-01-01 merge this player is only for real read-along EPUBs; a plain EPUB uses upstream's Listen,
+which plays the audiobook in the normal player. In `ReaderView.vue`, the fork's
+`composables/useBackgroundNarration.ts` takes the place of upstream's `listen/useEmbeddedNarration.ts`, with the
+same return shape. It holds the background playback, the hand-back to a reopened reader, page following, the
+resume highlight, per-book speed and warm-up, so that upstream composable stays untouched and unused. Re-read
+it on each merge for behaviour to port.
+
+**Whose place wins.** A narration that plays on in the background is the live place, and a reader opened on its
+book takes it over. A paused one gives way when the server's place was saved after the voice was last heard
+(`heardAt`, kept in the resume snapshot, against `movedSince` in `useReaderProgress.ts`, with 5 seconds of grace
+for the narration's own last save). A sentence that could not be saved when it was heard is dropped if the server
+has a newer place by the time it can be. Pressing play in the bar without opening the reader does not ask yet.
+
+**A peek never moves a saved place.** `shared/composables/useReaderPeekMode.ts` decides it in place of upstream's
+computed, and keeps its answer once the address belongs to another page, because a voice outlives its reader. A
+peek's narration is handed over untracked; a reader opened to read ends it and starts from the real place, and a
+peek leaves real narration playing. The same rule reaches the other voices: `TtsCurrentBook.isTracked` keeps the
+synthesized voice's place and session, and the audiobook player loads the book anew when it changes between peek
+and listening. Its own Start button still goes on from the peeked place.
+`shared/composables/usePeekVoices.ts` ends the synthesized voice or audiobook a peek left behind before the book
+is opened to read, and has a speaking audiobook count once a peek becomes reading. A Book Knowledge visit is not
+a peek: narration handed over during one is still saved. A passage listened to on
+a visit is the exception: it saves nothing, and both "Return" and "Continue here" end that voice, since the visit
+does not say which was pressed. Reading back elsewhere leaves the narration marker behind, so a page newer than the
+marker also counts as the newer place.
+
 Since the v3.10.0 follow-ups, the start button and dock sit inside upstream's reader
 content wrapper with `absolute` positioning. The start button registers the dock target, and
 `MediaOverlayDock` teleports into it, so the controls centre on the text with a pinned sidebar.
@@ -4356,23 +4368,27 @@ content wrapper with `absolute` positioning. The start button registers the dock
 `components/MediaOverlayDock.vue` (+ `.test.ts`), `components/MediaOverlayFullPlayer.vue`
 (+ `.test.ts`), `components/MediaOverlayDetachedChips.vue`, `components/MediaOverlayStartButton.vue`
 (+ `.test.ts`), `composables/useNarrationChapters.ts` (+ `.test.ts`),
-`composables/useNarrationSleep.ts` (+ `.test.ts`), `composables/useNarrationReaderLayer.ts` and
+`composables/useNarrationSleep.ts` (+ `.test.ts`), `composables/useBackgroundNarration.ts`,
+`composables/useNarrationReaderLayer.ts` and
 `composables/useNarrationDockPosition.ts`; plus `useNowPlayingOwner.ts` and the slot clearance composable in
 `client/src/features/audio-player/composables/`.
 
 **Seams / hooks in shared files (keep minimal + generic):**
 
-| Shared file      | Hook                                                                                                                                                                                                                       | Conflict cost     |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `App.vue`        | import and render `MediaOverlayDock` in place of the floating `MediaOverlayMiniPlayer`                                                                                                                                     | 2 lines, trivial  |
-| `ReaderView.vue` | `MediaOverlayStartButton` import and render, the `showNarrationStart` computed, `registerNarrationChapters` import and its registration wrapped in `onUnmounted`, `sectionHasMediaOverlay` in the `useFoliate` destructure | additive          |
-| `useFoliate.ts`  | `sectionHasMediaOverlay` on the returned API + the `sections` field on the view's `book` type                                                                                                                              | 2 lines, additive |
-| `en.json`        | `reader.narration.*` additions                                                                                                                                                                                             | additive, en-only |
+| Shared file                                           | Hook                                                                                                                                                                                                  | Conflict cost     |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `App.vue`                                             | import and render `MediaOverlayDock` in place of the floating `MediaOverlayMiniPlayer`                                                                                                                | 2 lines, trivial  |
+| `ReaderView.vue`                                      | `useBackgroundNarration` import in place of `useEmbeddedNarration`, with the options it adds and the `useFoliate` returns it needs; `MediaOverlayStartButton` import and render; `showNarrationStart` | additive          |
+| `ReaderView.vue`                                      | `useReaderPeekMode` in place of the `isPeekMode` computed; the `usePeekVoices` call; `isTracked` passed with the book the synthesized voice reads                                                     | 2 lines           |
+| `useListenBook.ts`, `tts-state.ts`, `useTtsPlayer.ts` | optional `isTracked`, checked before the voice's place and session are saved                                                                                                                          | 6 lines, additive |
+| `useAudiobookPlayer.ts`                               | `open` reuses the loaded book only when both are a peek or neither is                                                                                                                                 | 2 lines           |
+| `useReaderProgress.ts`                                | `movedSince`                                                                                                                                                                                          | additive          |
+| `useFoliate.ts`                                       | `sectionHasMediaOverlay` on the returned API + the `sections` field on the view's `book` type                                                                                                         | 2 lines, additive |
+| `en.json`                                             | `reader.narration.*` additions                                                                                                                                                                        | additive, en-only |
 
 **Plugin removal:** in `App.vue`, swap the `MediaOverlayDock` import and render back to
-`MediaOverlayMiniPlayer`. In `ReaderView.vue`, drop the `MediaOverlayStartButton` import and render,
-the `showNarrationStart` computed, the `registerNarrationChapters` import and the `onUnmounted`
-registration, and `sectionHasMediaOverlay` from the `useFoliate` destructure. In `useFoliate.ts`, drop
+`MediaOverlayMiniPlayer`. In `ReaderView.vue`, go back to `useEmbeddedNarration` and drop the extra options,
+the `MediaOverlayStartButton` import and render and the `showNarrationStart` computed. In `useFoliate.ts`, drop
 `sectionHasMediaOverlay` and the `sections` type field. Then delete the fork-only files listed above.
 The unused `reader.narration.*` keys in `en.json` can go too; nothing else reads them. Restore
 `useMediaOverlay.ts` from upstream as well; upstream's bar then works as before.
@@ -4381,11 +4397,11 @@ The unused `reader.narration.*` keys in `en.json` can go too; nothing else reads
 
 The fork runs upstream's read-aloud worker as a scheduled background job and keeps only an audioless
 **timing index** per book (`<stem>.bookorbit-timings`, a zip next to the book that the scanner files
-under Extras). Ebook / audiobook / Kobo / KOReader / ABS position sync maps through it at sentence
-level via upstream's own `AudiobookEbookProgressSyncService`, and Create read-aloud reuses it to
-rebuild a full EPUB3 in seconds instead of re-analysing. Gated by the fork permission `edition_sync`
-(user side) and `manage_app_settings` (schedule, run now, clear unused). Whisper (`reading-alignment`)
-stays only as the fallback for books whose worker run failed.
+under Extras). Since the 2027-01-01 merge, position sync and the plain-EPUB Listen are upstream's, working
+from the alignment saved in the database; the nightly job saves that alignment. The index file stays because
+Create read-aloud rebuilds a full EPUB3 from it in seconds, and Lectern downloads it for read along, offline
+too. Gated by the fork permission `edition_sync`
+(user side) and `manage_app_settings` (schedule, run now, clear unused).
 
 Capture and deletion use upstream's path write lease for the timing index beside the EPUB.
 Clearing unused indexes takes the lease before it deletes the row and the index file. When it cannot confirm the file is this book's index, it deletes only the row and takes no lease.
@@ -4399,87 +4415,87 @@ from the source EPUB at its original place and the output matches a full run ent
 mismatch falls back to full alignment; an entry without `position` goes last. Provenance
 remains version 1; older indexes without this field rebuild as before.
 
-**Read along via index.** A book with a plain EPUB, an audiobook and a ready index, but no
-read-along EPUB, reads along anyway: the reader's Listen plays the audiobook with each sentence
-highlighted, as Absorb does. `EpubIndexNarrationService` builds a media overlay playlist from the
-index (clips mapped through provenance onto the book's own audio files, ordered by provenance
-order, sentences that run backwards dropped) and serves the audio under the virtual path
-`bookorbit-audio/<fileId><ext>` through the normal EPUB file routes. Each sentence also gets its
-place in the plain chapter, counted in non-whitespace characters of text and CDATA in `<body>`
-outside script, style, svg and math, with a length and hash check; the client wraps it in
-`data-bo-ra` spans only when both match, and foliate's CFIs look through those spans, so
-positions, highlights and notes stay the plain EPUB's. The book page's Editions card shows the
-dashed Read-aloud row with "Available via index". The index is read from a private temp copy,
-since unzipper reopens the file per entry and an index replaced or cleared mid-read would
-otherwise throw from an unhandled stream; book info reads only its provenance, through one open
-handle, cached by path, mtime and size. Builds are cached (LRU, 8) by index, EPUB and audio paths,
-and audio bytes are authorised from provenance without a build. The Editions row shows only while the plain EPUB the index was aligned to (`index.epubFileId`) is still one of the book's files. A saved
-narration sentence is resumed only when this session's index narration placed it; otherwise the
-saved CFI wins. If the playlist misses the reader's 10 s wait, Listen waits for it, reopens the
-book in place and narrates; TTS only if it never comes. Narration progress for a plain EPUB is
-placed through the index (`sourceBookFileId`), so background narration moves the text and
-audiobook positions forward.
+**Saving upstream's alignment.** `EditionSyncAlignmentService` saves it through upstream's
+`ReadAloudAlignmentService` under the book's operation lock, with no job id.
+
+- After a successful index, from the worker's output EPUB, report tracks and source files. A sync-only
+  read-aloud job (`omitAudio`) neither rebuilds from an index nor captures one.
+- A backfill on the scheduler's tick covers ready indexes with no settled alignment, built from the index file:
+  one bounded batch, sequential, with a time budget, only while the server switch is on, no worker needed. Books
+  with a queued, running or in-review read-aloud job are left out. A failed save is retried after an hour, at most
+  five times.
+- A person's own job alignment that still fits the files is kept (`kept`).
+- A failure never marks the index stale or flags it: quick rebuild and Lectern need a ready one. A report with no
+  source tracks is recorded as `no_tracks` and the index stays ready. An EPUB that cannot be reached
+  (`unavailable`, probably an unmounted share) ends the batch without using up an attempt.
+- A metadata-only change saves it again (see "Edition sync metadata-only source changes"). A stale or cleared
+  index leaves the alignment alone; upstream's own freshness check decides.
+- State is in `edition_sync_book_index.alignment_state`, `alignment_indexed_at`, `alignment_attempted_at` and
+  `alignment_attempts`, added by the bootstrap SQL.
+- The book state sends it as the optional `index.alignment` (`pending`, `saved`, `failed`), only for a ready index.
+  `failed` means the backfill gave up: the card then says "Not linked" and offers "Set up again" (a re-index) instead
+  of "Setting up sync", which it polls every 30 seconds.
+
+**Who syncs.** Upstream's rule: everyone who can open the book, with a switch per book. A reader who had turned
+edition sync off stays off: with no stored upstream choice, `READ_ALOUD_SYNC_DEFAULT`
+(`book/fork-read-aloud-sync-default.ts`) answers `disabled` when their edition sync is off, the book is excluded,
+or their mode is selected-only and the book is not included. Anyone else, and any book with a read-along EPUB,
+gets `auto`. A stored upstream choice always wins. The edition sync switch writes both: off stores `disabled`,
+on deletes the stored row, so the default decides and a later account-wide change still reaches the book. The
+book state and the books list use the same effective value. Without the edition sync permission the book page's
+switch uses upstream's `PATCH /books/:id/read-aloud-sync`.
+
+**Lectern** relies on the `/edition-sync/*` routes, which keep their paths and shapes except that
+`whisperFallback` is gone (a missing value reads as false), on `PATCH /edition-sync/books/:id/state` switching
+sync on and off, and on the index file and its contents being unchanged.
+
+**Known limits.** Upstream's publisher takes no book lock, so a person's job that publishes while the nightly
+save runs can be overwritten. Merging books deletes the merged-away book's finished jobs, so a person's
+alignment that names one then looks like a nightly one and the backfill may replace it.
 
 **Owned (fork-only) files - never conflict:** `server/src/modules/edition-sync/` (module, bootstrap
-SQL, repository, services, controller, DTOs, including `edition-sync-fallback.service.ts`),
+SQL, repository, services, controller, DTOs),
 `workers/read-aloud/src/rebuild.ts`, `workers/read-aloud/src/rebuild-metadata.ts`,
 `workers/read-aloud/src/rebuild-error.ts`,
 `workers/read-aloud/src/audio-fingerprint.ts`, `workers/read-aloud/test/rebuild.test.mjs`,
 `workers/read-aloud/test/fixtures/chapter-fingerprints.json`, `packages/types/src/edition-sync.ts`,
-`client/src/features/edition-sync/` (including `composables/useTimingIndexReadAlong.ts`),
-`server/src/modules/reader/epub/epub-index-narration.ts`, `epub-index-narration.service.ts` (+ tests),
-`client/src/features/reader/media-overlay/lib/index-narration.ts` (+ test). Fork-owned files of
-other features edited for this one (no upstream conflict): `client/src/features/reader/epub/foliate-loader.ts`
-(+ test), `media-overlay/lib/media-overlay-playlist.ts` (+ test; `forgetMediaOverlayPlaylist`, failures
-not cached), `media-overlay/lib/media-overlay-follow.ts`, `media-overlay/lib/headless-narration.ts`
-(+ test; waits without the cap), `media-overlay/components/MediaOverlayStartButton.vue`,
-`client/src/features/book/components/detail/details/EditionsReadAloudRow.vue` (+ spec). And three seam token files that live inside upstream folders:
-`server/src/modules/read-aloud/read-aloud-hooks.ts`, `server/src/modules/book/overlay-source-provider.ts`,
-`server/src/modules/position-converter/epub-dom-source-provider.ts` (each with a fork `*.test.ts`
-beside it). Schema: `edition_sync_user_settings`, `edition_sync_book_overrides`,
-`edition_sync_book_index`, `edition_sync_settings`, `edition_sync_runs`, created by
+`client/src/features/edition-sync/`. Fork-owned files of other features edited for this one (no upstream
+conflict): `client/src/features/book/components/detail/details/EditionsReadAloudRow.vue` (+ spec). And two seam
+files that live inside upstream folders: `server/src/modules/read-aloud/read-aloud-hooks.ts` and
+`server/src/modules/book/fork-read-aloud-sync-default.ts`. Schema: `edition_sync_user_settings`,
+`edition_sync_book_overrides`, `edition_sync_book_index`, `edition_sync_settings`, `edition_sync_runs`, created by
 `EditionSyncSchemaBootstrapService` (idempotent SQL, `onModuleInit`), never Drizzle migrations.
 
 **Seams / hooks in upstream files:**
 
-| Upstream file                                                                           | Hook                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Conflict cost                                    |
-| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| `book_files` (database trigger)                                                         | Bootstrap-owned `edition_sync_book_files_changed` trigger depends on `book_id`, `role` (value `'content'`), `size_bytes`, `mtime`, `file_hash`, `absolute_path`.                                                                                                                                                                                                                                                                                                                                                                                                       | No upstream source edit; verify columns on merge |
-| `read-aloud/read-aloud.module.ts`                                                       | `exports: [ReadAloudWorkerClientService, ReadAloudWorkspace, ReadAloudWorkerService]`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | 1 line                                           |
-| `read-aloud/read-aloud-worker.service.ts`                                               | `@Optional() @Inject(READ_ALOUD_HOOKS) hooks = NO_READ_ALOUD_HOOKS` ctor arg; `adoptRunning` returns null when `hooks.ownsWorkerJob(jobId)`; `process()` passes the request through `hooks.prepareRequest`; `finish()` takes that request and calls `hooks.onOutputValidated` inside `publisher.withHeartbeat` after the `output_validated` activity                                                                                                                                                                                                                   | ~10 lines                                        |
-| `read-aloud/read-aloud-lifecycle.service.ts`                                            | optional `READ_ALOUD_HOOKS` ctor arg; `removeOrphanFolders` adds `hooks.keepWorkFolders()` to the keep set                                                                                                                                                                                                                                                                                                                                                                                                                                                             | 3 lines                                          |
-| `book/audiobook-ebook-progress-sync.service.ts`                                         | optional `OVERLAY_SOURCE_RESOLVER` ctor arg; `selectOverlaySourceFile` is async, takes `(userId, bookId, ...)` and falls back to `overlaySource.resolveOverlaySource` when the book has no read-along EPUB; `resolveProgress` / `resolveEbookOverlayPosition` param types gain `userId`; `resolveProgress` keeps only EPUB targets (a resolved non-EPUB source is never written as progress); `timingIndexSourceFileId` + `isTimingIndex`, and `resolveOverlaySecondsFromEbookPosition` takes `timingIndexNarration` so a plain EPUB's index sentence places the audio | ~35 lines                                        |
-| `position-converter/epub-dom.service.ts`                                                | optional `EPUB_DOM_SOURCE_RESOLVER` ctor arg; `getSpineEntry` asks `sources.resolveEpubDomSource` for a row that is not `epub`/`kepub` (`const [file]` became `const [row]` + one line)                                                                                                                                                                                                                                                                                                                                                                                | ~6 lines                                         |
-| `app.module.ts`                                                                         | import + register `EditionSyncModule`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | 2 lines, additive                                |
-| `packages/types/src/permissions.ts`                                                     | `EditionSync = "edition_sync"` + label "Edition sync" (no `PERMISSION_REQUIRES` entry)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | 2 lines, additive                                |
-| `packages/types/src/index.ts`                                                           | `export * from "./edition-sync"`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | 1 line, additive                                 |
-| `client/src/features/admin/lib/permission-presets.ts`                                   | `Permission.EditionSync` in the `readingIntegrations` group (not in `STANDARD_PRESET`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | 1 line                                           |
-| `workers/read-aloud/src/protocol.ts`                                                    | `ReadAloudWorkerRebuildRequest` accepted on submit; validation of the `rebuild` block (`validation.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                | ~15 lines                                        |
-| `workers/read-aloud/src/jobs.ts`                                                        | job records carry the optional `rebuild` block and pass it to the runner                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | ~6 lines                                         |
-| `workers/read-aloud/src/runner.ts`                                                      | when `job.rebuild` is set: plan `preparing_audio -> aligning -> validating`, `rebuildFromIndex` in place of alignment, `RebuildMismatchError` falls back to the full pipeline in the same job                                                                                                                                                                                                                                                                                                                                                                          | ~45 lines                                        |
-| `workers/read-aloud/src/server.ts`                                                      | authenticated `/health` adds `rebuild: true`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 1 line                                           |
-| `workers/read-aloud/test/fixtures/fake-pipeline.mjs`, `test/server.test.mjs`            | fixture support for the rebuild stage; health assertion                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | test only                                        |
-| `client/src/features/book/components/detail/details/BookEditionsCard.vue`               | prop `syncCount`, slots `header-action` and `status`, footer summary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | ~20 lines                                        |
-| `client/src/features/book/components/detail/tabs/DetailsTab.vue`                        | mounts `useEditionSyncBookState` and the two edition-sync components inside the card; `useTimingIndexReadAlong` feeds the Read-aloud row's `via-index`                                                                                                                                                                                                                                                                                                                                                                                                                 | ~27 lines                                        |
-| `reader/epub/epub.service.ts`                                                           | optional `EpubIndexNarrationService` ctor arg; `getBookInfo` sets `timingIndexNarration`; `getMediaOverlayPlaylist` takes `{ narrationFallback }` (reader route only, so Watch keeps the EPUB's own overlay); `streamMediaOverlayFile` and `streamFile` hand `bookorbit-audio/...` paths outside the archive to the service                                                                                                                                                                                                                                            | ~38 lines                                        |
-| `reader/epub/epub.controller.ts`, `reader/epub/epub.module.ts`                          | media-overlay route passes `{ narrationFallback: true }`; `EpubIndexNarrationService` provider                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | 2 lines                                          |
-| `book/book-read.service.ts`                                                             | `findAudioEbookProgressSyncFiles` pass-through                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | 5 lines                                          |
-| `book/book.service.ts`                                                                  | `resolveTextPosition` / `narratedSentenceCfi` take a plain EPUB's `{ userId, bookId }` and pass the index as `sourceBookFileId` to `fragmentToPositions`                                                                                                                                                                                                                                                                                                                                                                                                               | ~12 lines                                        |
-| Upstream tests (test only)                                                              | `foliate-navigation.spec.ts`, `useFoliate.spec.ts`, `ReaderHeader.spec.ts`, `media-overlay-range.test.ts`, `epub.controller.test.ts`, `epub.module.test.ts`, `book.service.test.ts`, `audiobook-ebook-progress-sync.service.test.ts`: cases for the hooks above                                                                                                                                                                                                                                                                                                        | test only                                        |
-| `packages/types/src/epub.ts`                                                            | `EpubBookInfo.timingIndexNarration?`, `EpubMediaOverlayTextPositions`, playlist `source?` and `textPositions?`                                                                                                                                                                                                                                                                                                                                                                                                                                                         | additive                                         |
-| `client/public/assets/foliate/epubcfi.js`                                               | `getChildNodes` / `nodeToParts` look through `data-bo-ra` spans                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | ~25 lines                                        |
-| `client/public/assets/foliate/view.js`                                                  | highlight/unhighlight light every `data-bo-ra` piece; a sentence with no element in its loaded chapter is neither followed nor marked                                                                                                                                                                                                                                                                                                                                                                                                                                  | ~12 lines                                        |
-| `client/src/features/reader/epub/composables/useFoliate.ts`                             | load handler calls `markIndexSection`; `narrationViaIndex` / `indexNarrationMissing` refs; fragment resume only via `goToIndexSentence` for index books; `keepIndexNarration` open option                                                                                                                                                                                                                                                                                                                                                                              | ~20 lines                                        |
-| `client/src/features/reader/ReaderView.vue`, `media-overlay/lib/media-overlay-range.ts` | resume highlight, start-from-page and in-view checks use every piece (`narratedPieces`); `ensureTtsAvailable` waits for a late index playlist (`listenOnceIndexNarrationLoads`)                                                                                                                                                                                                                                                                                                                                                                                        | ~15 lines                                        |
-| `client/src/features/reader/epub/components/ReaderHeader.vue`                           | `viaIndex` label for Listen                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | ~10 lines                                        |
-| `client/src/features/settings/lib/settings-nav.ts`, `client/src/router/index.ts`        | `forkSettingsNav` entry and `forkSettingsRoutes` (see Fork settings pages)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | 2 lines each                                     |
-| `client/src/locales/en.json`                                                            | `editionSync.*`, `book.detail.editionLink.readAloud.viaIndex*` and `reader.header.listenViaTimingIndex*` keys                                                                                                                                                                                                                                                                                                                                                                                                                                                          | additive                                         |
-| `client/src/features/book/lib/sync-chain.ts`, `composables/useSyncChainPanel.ts`        | Whisper connector and build controls removed from the Position sync panel (fork-owned files; listed because the alignment scaffolding they still import is dead)                                                                                                                                                                                                                                                                                                                                                                                                       | n/a                                              |
-| `docker-compose.yml`, `docs/READ_ALOUD.md`                                              | worker image default `ghcr.io/ahmed-mohamed01/bookorbit-read-aloud-worker:latest`; fork timing-index section                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 1 line + section                                 |
-| `.github/workflows/container-image.yml`, `.github/workflows/fork-release.yml`           | worker image scope/build/manifest/retag jobs; release waits for and retags the worker image; worker builds skip the cache for the runtime stage (`no-cache-filters: runtime`) so `apt-get upgrade` picks up new Debian security fixes instead of a cached layer                                                                                                                                                                                                                                                                                                        | fork-only workflows                              |
+| Upstream file                                                                    | Hook                                                                                                                                                                                                                                                                                                                                                 | Conflict cost                                    |
+| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `book_files` (database trigger)                                                  | Bootstrap-owned `edition_sync_book_files_changed` trigger depends on `book_id`, `role` (value `'content'`), `size_bytes`, `mtime`, `file_hash`, `absolute_path`.                                                                                                                                                                                     | No upstream source edit; verify columns on merge |
+| `read-aloud/read-aloud.module.ts`                                                | `exports: [ReadAloudWorkerClientService, ReadAloudWorkspace, ReadAloudWorkerService]`                                                                                                                                                                                                                                                                | 1 line                                           |
+| `read-aloud/read-aloud-worker.service.ts`                                        | `@Optional() @Inject(READ_ALOUD_HOOKS) hooks = NO_READ_ALOUD_HOOKS` ctor arg; `adoptRunning` returns null when `hooks.ownsWorkerJob(jobId)`; `process()` passes the request through `hooks.prepareRequest`; `finish()` takes that request and calls `hooks.onOutputValidated` inside `publisher.withHeartbeat` after the `output_validated` activity | ~10 lines                                        |
+| `read-aloud/read-aloud-lifecycle.service.ts`                                     | optional `READ_ALOUD_HOOKS` ctor arg; `removeOrphanFolders` adds `hooks.keepWorkFolders()` to the keep set                                                                                                                                                                                                                                           | 3 lines                                          |
+| `app.module.ts`                                                                  | import + register `EditionSyncModule`                                                                                                                                                                                                                                                                                                                | 2 lines, additive                                |
+| `book/book.repository.ts`                                                        | optional `READ_ALOUD_SYNC_DEFAULT` ctor arg; `findReadAloudSyncMode` asks it when no row is stored                                                                                                                                                                                                                                                   | 3 lines                                          |
+| `read-aloud-alignment/*.service.ts`, `*.repository.ts`                           | `jobId: string \| null` on upstream's save                                                                                                                                                                                                                                                                                                           | 1 line each                                      |
+| `packages/types/src/permissions.ts`                                              | `EditionSync = "edition_sync"` + label "Edition sync" (no `PERMISSION_REQUIRES` entry)                                                                                                                                                                                                                                                               | 2 lines, additive                                |
+| `packages/types/src/index.ts`                                                    | `export * from "./edition-sync"`                                                                                                                                                                                                                                                                                                                     | 1 line, additive                                 |
+| `client/src/features/admin/lib/permission-presets.ts`                            | `Permission.EditionSync` in the `readingIntegrations` group (not in `STANDARD_PRESET`)                                                                                                                                                                                                                                                               | 1 line                                           |
+| client `ReadAloudJobCard.vue`, `FilesTab.vue`                                    | `initialDetailsOpen` and `?readAloud=details`, which `useReadAloudCreate` links to                                                                                                                                                                                                                                                                   | ~12 lines                                        |
+| `workers/read-aloud/src/protocol.ts`                                             | `ReadAloudWorkerRebuildRequest` accepted on submit; validation of the `rebuild` block (`validation.ts`)                                                                                                                                                                                                                                              | ~15 lines                                        |
+| `workers/read-aloud/src/jobs.ts`                                                 | job records carry the optional `rebuild` block and pass it to the runner                                                                                                                                                                                                                                                                             | ~6 lines                                         |
+| `workers/read-aloud/src/runner.ts`                                               | when `job.rebuild` is set: plan `preparing_audio -> aligning -> validating`, `rebuildFromIndex` in place of alignment, `RebuildMismatchError` falls back to the full pipeline in the same job                                                                                                                                                        | ~45 lines                                        |
+| `workers/read-aloud/src/server.ts`                                               | authenticated `/health` adds `rebuild: true`                                                                                                                                                                                                                                                                                                         | 1 line                                           |
+| `workers/read-aloud/test/fixtures/fake-pipeline.mjs`, `test/server.test.mjs`     | fixture support for the rebuild stage; health assertion                                                                                                                                                                                                                                                                                              | test only                                        |
+| `client/src/features/book/components/detail/details/BookEditionsCard.vue`        | prop `syncCount`, slots `header-action` and `status`, footer summary                                                                                                                                                                                                                                                                                 | ~20 lines                                        |
+| `client/src/features/book/components/detail/tabs/DetailsTab.vue`                 | mounts `useEditionSyncBookState` and the two edition-sync components inside the card; upstream's follow-along state feeds the Read-aloud row                                                                                                                                                                                                         | ~27 lines                                        |
+| Upstream tests (test only)                                                       | `book.repository` and sync service cases live in fork-owned tests beside them; upstream specs carry cases only for the hooks above                                                                                                                                                                                                                   | test only                                        |
+| `client/src/features/settings/lib/settings-nav.ts`, `client/src/router/index.ts` | `forkSettingsNav` entry and `forkSettingsRoutes` (see Fork settings pages)                                                                                                                                                                                                                                                                           | 2 lines each                                     |
+| `client/src/locales/en.json`                                                     | `editionSync.*` and `book.detail.editionLink.readAloud.*` keys                                                                                                                                                                                                                                                                                       | additive                                         |
+| `docker-compose.yml`, `docs/READ_ALOUD.md`                                       | worker image default `ghcr.io/ahmed-mohamed01/bookorbit-read-aloud-worker:latest`; fork timing-index section                                                                                                                                                                                                                                         | 1 line + section                                 |
+| `.github/workflows/container-image.yml`, `.github/workflows/fork-release.yml`    | worker image scope/build/manifest/retag jobs; release waits for and retags the worker image; worker builds skip the cache for the runtime stage (`no-cache-filters: runtime`) so `apt-get upgrade` picks up new Debian security fixes instead of a cached layer                                                                                      | fork-only workflows                              |
 
-`EditionSyncModule` is `@Global()` and supplies all three tokens (`READ_ALOUD_HOOKS`,
-`OVERLAY_SOURCE_RESOLVER`, `EPUB_DOM_SOURCE_RESOLVER`), the same pattern as
+`EditionSyncModule` is `@Global()` and supplies both tokens (`READ_ALOUD_HOOKS`,
+`READ_ALOUD_SYNC_DEFAULT`), the same pattern as
 `AudiobookshelfMetadataModule`. Every upstream injection is `@Optional()` with a no-op default, so
 with the module unregistered upstream behaves byte-for-byte as before (pinned by the seam tests).
 
@@ -4528,15 +4544,10 @@ and a partial claim index. Library managers can swap within editable libraries o
 ranked below first to the front. Claims and reorders use the same order and coordinate through transaction-level
 advisory locks. The adapters publish state changes through the existing Jobs notifications.
 
-**Plugin removal:** drop `EditionSyncModule` from `app.module.ts`, delete the owned files above, revert
-the server and client seams in the table (the read-along-via-index rows go with it: without
-`EpubIndexNarrationService` the EPUB hooks are no-ops). `reading-alignment/reading-alignment-pair.service.ts`
-imports `../edition-sync/edition-sync-fallback.service` (optional injection) and
-`edition-sync.module.ts` imports `ReadingAlignmentModule` for the fallback probe
-(`ReadingAlignmentStatusService.hasReadyAlignment`); remove both imports with the module, or the
-server does not compile. Whisper removal later: delete `reading-alignment/` and the two seams above;
-`whisperFallback` on the book state becomes `false`. The worker image seams stay with the fork image
-even if the server module is removed. The fork tables can stay in the database; nothing else reads them.
+**Plugin removal:** drop `EditionSyncModule` from `app.module.ts`, delete the owned files above and revert
+the seams in the table. Saved alignments stay and upstream keeps syncing from them, including for readers whom
+the default had kept off. The worker image seams stay with the fork image even if the server module is removed.
+The fork tables can stay in the database; nothing else reads them.
 
 ## Jobs request drawer overlay
 
@@ -5519,21 +5530,23 @@ the metadata duration, about one frame short of the decoded end; on a raw ADTS `
 piece stops at an estimated duration, short of the real end; and a copied MP3 piece can open with up to
 two frames of silence at a cut, because MP3 frames borrow data from the frames before them.
 `AUDIO_PREPARE_VERSION` (in the fork-owned `xhe-aac.ts`) went to 4 so cached splits are redone; a
-read-along generated before this keeps its drift until it is regenerated. BookOrbit's own timing indexes
-place each piece at its recorded start for playback (`buildIndexNarration`). Progress sync with the index
-as overlay source still lays the pieces end to end through upstream's `buildAudioTimeline`, so it keeps
-any drift a piece carries; moving it onto upstream's `buildMappedAudioTimeline` is an open adopt (see the
-2026-12-06 merge log).
+read-along generated before this keeps its drift until it is regenerated. Alignments saved from BookOrbit's timing
+indexes are built from the source tracks in the index's report.
 
 Since upstream `8ce8bae54` the server maps BookOrbit-generated read-alouds through each piece's recorded
 source range (`read_aloud_jobs.audio_source_map`), which fixes dropped pauses and packet overrun for
 server sync on jobs that have a map. The patch stays: Absorb and other EPUB 3 players lay pieces end to
 end, jobs without a map and upstream's legacy recovery (pieces must sum to each file within 1 s) still
-depend on continuity, timing-index sync is end to end, and the VAD scratch-file race has nothing to do
+depend on continuity, and the VAD scratch-file race has nothing to do
 with sync. The patch keeps track names (`NNNNN-NNNNN.ext`) and `.source.json` ranges in the shape
 upstream's `parseSourceTracks` reads.
 
-**Owned (fork-only) files:** `patches/@storyteller__align@0.2.19.patch`,
+Upstream patches the same package for sync-only jobs (`embedAudio`, which leaves the narration out of the
+work files). Since the 2027-01-01 merge the one patch file holds both, and the worker Dockerfile greps for each
+(`snapToPacketBoundary` for the fork's half, `options.embedAudio` for upstream's). Losing either half fails the
+image build.
+
+**Owned (fork-only) files:** the fork's half of `patches/@storyteller__align@0.2.19.patch`,
 `workers/read-aloud/test/split-continuity.test.mjs`. Its cases: pause cuts, chapter cuts, a chapter
 shorter than a frame, a long chapter cut at a pause, a chapter after such a cut, a mark in the last
 packet, audio starting after zero, copied CBR MP3, PCM WAV and FLAC (both compared sample for sample),
@@ -5601,21 +5614,6 @@ Each of these was analysed and deliberately left alone. Re-attempting them waste
   unwrap in upstream `common/utils/db-error.utils.ts`, but hoisting a shared
   `findPgErrorCode()` into that upstream file would add ~10 upstream lines to delete 25
   fork-only lines. Net loss on the surface that matters; rejected.
-- **Upstream `AudiobookEbookProgressSyncService` vs the alignment overlay** (re-checked 2026-10-30,
-  after the same-record switch). Both now work inside one book. Upstream maps audio through the
-  read-along's SMIL playlist, refuses pairs whose durations differ by more than 5%, and writes every
-  EPUB of the book (the read-along first, then plain copies, with a full CFI). The whisper overlay
-  aligns the plain EPUB with no overlay and writes percentage-only projections. When a book has both,
-  they would target the same plain-EPUB row, so the pair service reports no whisper pair for any book
-  that holds a media-overlay EPUB, whatever its read-aloud sync mode, and the resolver
-  also returns nothing when the opened file is not the aligned plain EPUB. Upstream's exact mapping
-  owns every book with a read-along. **Not substitutable:** whisper exists for books with no
-  read-along at all.
-- **Upstream `TtsTextExtractorService` vs `EpubService.extractSpineText`** (checked at the v3.0.0
-  merge). Upstream's extractor serves one chapter per call (it reopens the zip each time), is not
-  exported from `TtsModule`, and splits text with `htmlToBlocks`, whereas alignment matching reads
-  the whole spine in one pass through `extractVisibleText`. Swapping normalizers would shift every
-  stored anchor. **Not substitutable; the seam stays.**
 
 ## Where the remaining work is
 
@@ -5700,9 +5698,11 @@ Content mutations flag only the affected books; the library catalog listener is 
 Provenance stays jsonb version 1, with optional `epub.chapterFingerprint`,
 `audio[].audioFingerprint`, `chunks[].audioMd5`, and rebuild `chapterFingerprint`.
 No schema changes are needed. The scheduler shares a 10-second content-check budget across each
-tick; sync lookups never invoke ffmpeg and return off while a fingerprinted mismatch awaits verification.
+tick, and book state reads never invoke ffmpeg.
 The server uses typed `audioToolsConfig.ffmpegPath`; STAlign and the worker use ffmpeg on PATH.
 The DB provenance owns refreshed source file metadata while the zip retains its capture snapshot.
+A refresh clears `alignment_indexed_at`, so the backfill saves upstream's alignment again with the new file
+hashes and durations.
 Verification compares immutable alignment fields, source IDs and fingerprints across both copies.
 
 `workers/read-aloud/src/rebuild-metadata.ts` runs STAlign upgrade and cheap markup and replays
@@ -5752,13 +5752,10 @@ returns true), the catch-up is the next book state read, whose valid branch refr
 with no proven hashes costs no query; otherwise the steady state
 is one indexed UPDATE that matches no row and writes nothing. It never throws. This is a fork write into
 upstream's `read_aloud_jobs.input`: recheck its shape and `findReadAloudAudioSource`'s ordering at every
-merge. Upstream's `generatedTimeline` cache key is built by the fork's `generatedTimelineKey`
-(`overlay-source-provider.ts`): job id, `input.sourceHashes`, `audio_source_map.outputHash`, the EPUB
-hash and upstream's audio tuples, never `map.tracks`. A job refreshed in place is re-resolved without
-waiting for the playlist cache to drop.
+merge.
 Indexes from before this merge carry no `provenHashes`, so a job left behind by an earlier metadata
 save stays off until the next read-aloud run. The proof never covers a metadata save on the generated
-read-aloud EPUB itself (`audio_source_map.outputHash`), because the index source excludes media-overlay
-EPUBs; that save still turns generated sync off until the read-aloud is rebuilt. The audio fingerprint
+read-aloud EPUB itself (`audio_source_map.outputHash`), because an index is never built from a media-overlay
+EPUB; that save still turns generated sync off until the read-aloud is rebuilt. The audio fingerprint
 hashes packets without timestamps, so a timestamp-only remux passes as metadata-only; this refresh
 inherits that edition sync behaviour.

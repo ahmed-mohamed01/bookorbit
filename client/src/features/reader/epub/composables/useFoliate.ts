@@ -5,12 +5,10 @@ import { useFoliateAnnotations } from './useFoliateAnnotations'
 import { getSelectionAnchor, useFoliateSelection, type SelectionDetail } from './useFoliateSelection'
 import { useFoliateInput } from './useFoliateInput'
 import { scalePublisherFontSizes } from '../lib/publisher-font-sizes'
+import { fixPublisherUnitlessLengths } from '../lib/publisher-unitless-lengths'
 import { markBookAlignment } from '../lib/book-alignment'
-import { goToIndexSentence, hasIndexNarration, markIndexSection } from '../../media-overlay/lib/index-narration'
 import { loadFoliate, openStreamingEpub } from '../foliate-loader'
 import type { EpubReaderSettings } from '@bookorbit/types'
-import type { CrossFormatEbookResume } from '../../shared/composables/useCrossFormatResume'
-import { resumeCrossFormat } from './crossFormatResumeNav'
 
 export interface RelocateDetail {
   /** Why the view moved: a user's `page`/`snap`/`scroll`, a programmatic `navigation`, or an `anchor` relayout. */
@@ -18,6 +16,8 @@ export interface RelocateDetail {
   /** The view is still opening the book at its starting position. */
   restoring?: boolean
   cfi?: string | null
+  /** What the page shows; null in a fixed layout, whose pages are shown whole. */
+  range?: Range | null
   fraction?: number
   index?: number
   source?: string | null
@@ -41,7 +41,7 @@ export interface FoliateRenderer {
   getAttribute?: (name: string) => string | null
   addEventListener?: EventTarget['addEventListener']
   removeEventListener?: EventTarget['removeEventListener']
-  getContents?: () => { index: number }[]
+  getContents?: () => { index: number; doc?: Document }[]
 }
 
 export interface FoliateLocationContext {
@@ -124,9 +124,6 @@ export interface FoliateOpenOptions extends EpubOpenOptions {
   mediaOverlayFragment?: string | null
   mediaOverlaySectionIndex?: number | null
   preferMediaOverlay?: boolean
-  crossFormatResume?: CrossFormatEbookResume | null
-  /** Fork: narrate from the timing-index playlist already loaded, rather than asking for it again. */
-  keepIndexNarration?: boolean
 }
 
 export function useFoliate(
@@ -144,10 +141,6 @@ export function useFoliate(
   const bookLanguage = ref<string>('en')
   const isFixedLayout = ref(false)
   const hasMediaOverlay = ref(false)
-  /** Fork: the narration is the audiobook, timed by the book's edition sync timing index. */
-  const narrationViaIndex = ref(false)
-  /** Fork: the book reads along from a timing index, but its narration did not come this session. */
-  const indexNarrationMissing = ref(false)
   let mediaOverlayFollow: MediaOverlayFollowDecider | null = null
 
   let onAnnotationClick: ((cfi: string, getAnchor: SelectionDetail['getAnchor']) => void) | null = null
@@ -179,15 +172,12 @@ export function useFoliate(
     const options: FoliateOpenOptions =
       typeof optionsOrCfi === 'object' && optionsOrCfi !== null ? optionsOrCfi : { ...epubOptions, cfi: optionsOrCfi, fallbackFraction }
     const el = container()
-    if (!el) return { crossFormatResumed: false }
+    if (!el) return
 
     loading.value = true
     error.value = null
     isFixedLayout.value = false
     hasMediaOverlay.value = false
-    narrationViaIndex.value = false
-    indexNarrationMissing.value = false
-    let readsAlongFromIndex = false
 
     let loadTimeoutId: ReturnType<typeof setTimeout> | undefined
     let initialNavigationPending = true
@@ -238,8 +228,6 @@ export function useFoliate(
         setTimeout(() => {
           if (onApplyStyles) onApplyStyles(view.renderer)
         }, 0)
-        // Fork: sentences read along from a timing index are marked before anything reads the page.
-        if (detail?.doc && typeof detail.index === 'number') markIndexSection(view.book, detail.index, detail.doc as Document)
         annotations.reAddAll(view)
         if (detail?.doc) {
           if (!isFixedLayout.value) markBookAlignment(detail.doc as Document)
@@ -286,21 +274,13 @@ export function useFoliate(
       let shouldRestoreByFraction = false
 
       if (format === 'epub') {
-        const {
-          book,
-          info: bookInfo,
-          indexNarrationMissing: narrationMissing,
-        } = await openStreamingEpub(bookId, fileId, {
-          keepIndexNarration: options.keepIndexNarration,
-        })
-        // Fork: whether a saved narration sentence needs this session's index narration to be found.
-        readsAlongFromIndex = !!bookInfo?.timingIndexNarration
-        indexNarrationMissing.value = narrationMissing
+        const { book, info: bookInfo } = await openStreamingEpub(bookId, fileId)
         const rawLang = bookInfo?.metadata?.language
         bookLanguage.value = typeof rawLang === 'string' && rawLang ? (rawLang.split('-')[0] ?? 'en').toLowerCase() : 'en'
         applyEpubOpenOptions(book, options)
         shouldRestoreByFraction = isFixedLayoutBook(book)
         isFixedLayout.value = shouldRestoreByFraction
+        fixPublisherUnitlessLengths(book)
         if (!shouldRestoreByFraction) scalePublisherFontSizes(book)
         await view.open(book as never)
       } else {
@@ -313,7 +293,6 @@ export function useFoliate(
         await view.open(file)
       }
       hasMediaOverlay.value = !!view.mediaOverlay
-      narrationViaIndex.value = hasMediaOverlay.value && hasIndexNarration(view.book)
       if (onApplyStyles) onApplyStyles(view.renderer)
       const navigateTo = async (target: string | number | null | undefined) => {
         if (target === null || target === undefined) return false
@@ -324,17 +303,10 @@ export function useFoliate(
           return false
         }
       }
-      // Fork: a sentence saved from timing-index narration is gone to only where it is marked.
-      const navigateToFragment = (fragment: string) =>
-        readsAlongFromIndex ? goToIndexSentence(view, fragment, narrationViaIndex.value) : navigateTo(fragment)
 
-      // Cross-format resume wins over every saved position: when the audiobook is ahead, jump to the exact
-      // passage the narration reached (a precise text search), not the reader's own last spot.
-      const crossFormatResumed =
-        options.crossFormatResume && !shouldRestoreByFraction ? await resumeCrossFormat(view, options.crossFormatResume) : false
-      let didNavigate = crossFormatResumed
-      if (!didNavigate && options.preferMediaOverlay && options.mediaOverlayFragment) {
-        didNavigate = await navigateToFragment(options.mediaOverlayFragment)
+      let didNavigate = false
+      if (hasMediaOverlay.value && options.preferMediaOverlay && options.mediaOverlayFragment) {
+        didNavigate = await navigateTo(options.mediaOverlayFragment)
       }
       if (!didNavigate && options.cfi && !shouldRestoreByFraction) {
         didNavigate = await navigateTo(options.cfi)
@@ -353,7 +325,7 @@ export function useFoliate(
         didNavigate = await navigateTo(0)
       }
       if (!didNavigate && options.mediaOverlayFragment) {
-        didNavigate = await navigateToFragment(options.mediaOverlayFragment)
+        didNavigate = await navigateTo(options.mediaOverlayFragment)
       }
       if (!didNavigate && options.mediaOverlaySectionIndex !== null && options.mediaOverlaySectionIndex !== undefined) {
         didNavigate = await navigateTo(options.mediaOverlaySectionIndex)
@@ -363,14 +335,12 @@ export function useFoliate(
       }
       initialNavigationPending = false
       loading.value = false
-      return { crossFormatResumed }
     } catch (e) {
       console.error('[useFoliate]', e)
       clearTimeout(loadTimeoutId)
       error.value = e instanceof Error && e.message ? e.message : i18n.global.t('reader.failedToLoadBook')
       loading.value = false
     }
-    return { crossFormatResumed: false }
   }
 
   function getViewEl() {
@@ -389,6 +359,8 @@ export function useFoliate(
           mediaOverlay?: FoliateMediaOverlay | null
           startMediaOverlay?: () => unknown
           releaseMediaOverlay?: () => FoliateMediaOverlay | null
+          lastLocation?: { range?: Range | null }
+          resolveCFI?: (cfi: string) => { index: number; anchor: (doc: Document) => Range | null } | undefined
         })
       | null
   }
@@ -403,6 +375,21 @@ export function useFoliate(
       mediaOverlay,
       resolveSectionIndex: (target: string) => resolveSectionIndexIn(view, target),
       hasNarration: (index: number) => !!view.book?.sections?.[index]?.mediaOverlay,
+    }
+  }
+
+  /** Whether the place a CFI points at is on the page now. */
+  function isShowing(cfi: string): boolean {
+    const view = getViewEl()
+    const page = view?.lastLocation?.range
+    if (!page) return false
+    try {
+      const target = view?.resolveCFI?.(cfi)
+      const content = view?.renderer?.getContents?.().find(({ index }) => index === target?.index)
+      const place = content?.doc && target?.anchor(content.doc)
+      return !!place && page.comparePoint(place.startContainer, place.startOffset) === 0
+    } catch {
+      return false
     }
   }
 
@@ -451,8 +438,6 @@ export function useFoliate(
     bookLanguage,
     isFixedLayout,
     hasMediaOverlay,
-    narrationViaIndex,
-    indexNarrationMissing,
     getMediaOverlay: (): FoliateMediaOverlay | null => getViewEl()?.mediaOverlay ?? null,
     startMediaOverlay: (): unknown => getViewEl()?.startMediaOverlay?.(),
     getMediaActiveClass: (): string | null => getViewEl()?.book?.media?.activeClass ?? null,
@@ -472,6 +457,7 @@ export function useFoliate(
     getSectionFractions: (): number[] => getViewEl()?.getSectionFractions?.() ?? [],
     getChapters: (): unknown[] => getViewEl()?.book?.toc ?? [],
     getRenderer: (): FoliateRenderer | null => getViewEl()?.renderer ?? null,
+    isShowing,
     getLocationContext: (target: string): Promise<FoliateLocationContext> => getLocationContext(target),
     addAnnotation: (cfi: string, color = '#FACC15', style = 'highlight') => annotations.addAnnotation(viewRef.value, cfi, color, style),
     addAnnotations: (anns: { cfi: string; color: string; style: string }[]) => annotations.addAnnotations(viewRef.value, anns),
@@ -480,5 +466,6 @@ export function useFoliate(
     setTextSelectedHandler: selection.setHandler,
     setSelectionInteractionStartHandler: selection.setInteractionStartHandler,
     setAnnotationClickHandler,
+    setKeyInterceptor: input.setKeyInterceptor,
   }
 }

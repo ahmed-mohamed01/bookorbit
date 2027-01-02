@@ -7,10 +7,14 @@ import {
   normalizePageNumber,
   normalizePercentage,
   normalizeString,
+  OWN_SAVE_GRACE_MS,
   parseProgressRecord,
+  positionStamp,
+  serverTime,
   type ProgressRecord,
   type ProgressSource,
 } from '../lib/progress-writer'
+import type { RelocationSource } from '../../listen/listen-source'
 
 export type FooterDisplayMode = 0 | 1 | 2
 
@@ -30,20 +34,6 @@ export interface NewerPosition {
   percentage: number
   stamp: number
   data: Record<string, unknown>
-}
-
-function serverTime(value: unknown): number | null {
-  if (typeof value !== 'string') return null
-  const parsed = Date.parse(value)
-  return Number.isFinite(parsed) ? parsed : null
-}
-
-/** When the row's positions last moved, on the server's clock; the row's own stamp before the split. */
-function positionStamp(data: Record<string, unknown>): number {
-  const text = serverTime(data.textUpdatedAt)
-  const narration = serverTime(data.narrationUpdatedAt)
-  if (text === null && narration === null) return serverTime(data.updatedAt) ?? 0
-  return Math.max(text ?? 0, narration ?? 0)
 }
 
 export function formatTimeRemaining(minutes: number): string {
@@ -101,6 +91,8 @@ export function useReaderProgress(
   // have carried narration along with. `Date` counts whole seconds, so a row inside that second
   // holding another marker was written by another device just after this one.
   let knownNarrationFragment: string | null = null
+  // The page moved last, without narration: reading back elsewhere leaves the narration marker behind.
+  let isTextNewest = false
   let adoptingNewerPosition = false
 
   onUnmounted(() => flush())
@@ -128,6 +120,7 @@ export function useReaderProgress(
       (typeof data.percentage === 'number' && data.percentage > 0)
     applyServerProgress(record)
     knownServerStamp = positionStamp(data)
+    isTextNewest = (serverTime(data.textUpdatedAt) ?? 0) > (serverTime(data.narrationUpdatedAt) ?? 0)
     knownNarrationFragment = record.mediaOverlayFragment
   }
 
@@ -176,7 +169,7 @@ export function useReaderProgress(
   })
   const { flush, save } = saver
 
-  function onRelocate(detail: RelocateDetail, source: 'text' | 'narration' = 'text') {
+  function onRelocate(detail: RelocateDetail, source: RelocationSource = 'text') {
     cfi.value = normalizeString(detail?.cfi)
     const relocatedFraction = normalizeFraction(detail?.fraction)
     if (relocatedFraction !== null) {
@@ -210,6 +203,9 @@ export function useReaderProgress(
     // under paused narration would also restamp its old sentence as just narrated.
     const repositionOnly = (detail?.restoring === true && hadSavedPosition) || adoptingNewerPosition || detail?.reason === 'anchor'
     if (repositionOnly) return
+    // The page start this would save lies before the sentence being spoken, and would pull the
+    // audiobook back to it.
+    if (source === 'audiobook') return
     pendingSource.value = source
     saver.schedule()
   }
@@ -259,8 +255,13 @@ export function useReaderProgress(
   function noteOwnWrite(res: Response | undefined, narrationFragment: string | null) {
     const date = serverTime(res?.headers?.get?.('Date') ?? null)
     if (date === null) return
-    knownServerStamp = Math.max(knownServerStamp, date + 1000)
+    noteAudiobookSave(date)
     knownNarrationFragment = narrationFragment
+  }
+
+  /** The audiobook player in this tab saved its place, which moved this file's along with it. */
+  function noteAudiobookSave(savedAt: number) {
+    knownServerStamp = Math.max(knownServerStamp, savedAt + 1000)
   }
 
   /**
@@ -282,12 +283,21 @@ export function useReaderProgress(
     return { percentage: normalizePercentage(data.percentage) ?? 0, stamp, data }
   }
 
+  /** Whether the server's place is another than `fragment` and was saved after `at`, when this device last heard that. */
+  function movedSince(at: number, fragment: string): boolean {
+    return knownServerStamp > at + OWN_SAVE_GRACE_MS && (isTextNewest || mediaOverlayFragment.value !== fragment)
+  }
+
+  function noteNewerPosition(position: NewerPosition) {
+    knownServerStamp = Math.max(knownServerStamp, position.stamp)
+    knownNarrationFragment = normalizeString(position.data.mediaOverlayFragment)
+  }
+
   /** Takes the newer position, both text and narration, and lets `navigate` go there without saving it back. */
   async function adoptNewerPosition(position: NewerPosition, navigate: () => Promise<void>) {
     saver.discardPending()
     applyServerProgress(parseProgressRecord(position.data))
-    knownServerStamp = Math.max(knownServerStamp, position.stamp)
-    knownNarrationFragment = normalizeString(position.data.mediaOverlayFragment)
+    noteNewerPosition(position)
     adoptingNewerPosition = true
     try {
       await navigate()
@@ -298,8 +308,7 @@ export function useReaderProgress(
 
   /** Keeps this reader's page over the one it turned down, and saves it so other devices follow. */
   async function keepCurrentPosition(position: NewerPosition, source: ProgressSource = 'text') {
-    knownServerStamp = Math.max(knownServerStamp, position.stamp)
-    knownNarrationFragment = normalizeString(position.data.mediaOverlayFragment)
+    noteNewerPosition(position)
     saver.discardPending()
     pendingSource.value = source
     await save()
@@ -446,9 +455,13 @@ export function useReaderProgress(
     footerMode,
     load,
     checkForNewerPosition,
+    movedSince,
+    noteNewerPosition,
     adoptNewerPosition,
     keepCurrentPosition,
     onRelocate,
+    cancelScheduledSave: saver.discardPending,
+    noteAudiobookSave,
     setMediaOverlayProgress,
     save,
     flush,

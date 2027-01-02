@@ -30,7 +30,6 @@ function row(overrides: Record<string, unknown> = {}) {
     workerVersion: null,
     indexBytes: null,
     error: null,
-    whisperFallback: false,
     formats: ['m4b', 'epub'],
     ...overrides,
   };
@@ -128,15 +127,6 @@ it.each([
     expect((await service.list({ id: 1 } as never, {})).items[0].syncEnabled).toBe(expected);
   },
 );
-
-it.each([
-  [true, true],
-  [false, false],
-])('passes the whisper fallback through while sync is on (stored %s)', async (stored, expected) => {
-  const { service, repo } = await setup();
-  repo.listBooks.mockResolvedValue({ items: [row({ status: 'failed', whisperFallback: stored })], counts: COUNTS });
-  expect((await service.list({ id: 1 } as never, {})).items[0].whisperFallback).toBe(expected);
-});
 
 it('logs a slow book list at warn', async () => {
   const { service } = await setup();

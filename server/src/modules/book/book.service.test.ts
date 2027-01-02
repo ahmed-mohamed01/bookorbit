@@ -278,6 +278,7 @@ function makeService(
     scheduleRename: vi.fn(),
     cancelPendingRename: vi.fn(),
     performRename: vi.fn(),
+    notifyRenameSkipped: vi.fn(),
   };
   const achievementEvents = {
     emit: vi.fn(),
@@ -2425,6 +2426,21 @@ describe('BookService', () => {
       });
     });
 
+    it('updateMetadata reports a sync rename held back because another copy uses the folder', async () => {
+      const { service, fileWriteService, fileRenameService } = makeService();
+      const user = makeUser();
+      const rename = { status: 'skipped', code: 'target_folder_has_copy', reason: 'another copy of this book', durationMs: 4 };
+      vi.spyOn(service, 'verifyBookAccess').mockResolvedValue(undefined);
+      vi.spyOn(service, 'getDetail').mockResolvedValue({ id: 5 } as never);
+      fileWriteService.findLibraryWriteSettingsForBook.mockResolvedValue({ fileWriteEnabled: false, fileRenameEnabled: true });
+      fileRenameService.performRename.mockResolvedValue(rename);
+
+      const result = await service.updateMetadata(5, { title: 'Dune' }, user, { postSaveMode: 'sync' });
+
+      expect(fileRenameService.notifyRenameSkipped).toHaveBeenCalledWith(user.id, 5, 'another copy of this book');
+      expect(result).toEqual({ book: { id: 5 }, write: null, libraryAutoWriteEnabled: false, rename });
+    });
+
     it('updateMetadata rejects manual writes to locked fields', async () => {
       const { service, bookRepo, bookMetadataLockService } = makeService();
       const user = makeUser();
@@ -3368,7 +3384,7 @@ describe('BookService', () => {
         expect(paths.every((path) => !selfWriteRegistry.isSuppressed(path))).toBe(true);
 
         await vi.advanceTimersByTimeAsync(WATCHER_DEBOUNCE_MS);
-        expect(processor.handleUnlink).toHaveBeenCalledExactlyOnceWith(paths[0], 7);
+        expect(processor.handleUnlink).toHaveBeenCalledExactlyOnceWith(paths[0], 7, undefined);
         if (fails) {
           expect(scanner.bufferBookMissingEvent).toHaveBeenCalledExactlyOnceWith(7, [3]);
           expect(scanner.bufferBooksUnavailableNotification).toHaveBeenCalledExactlyOnceWith(7, [3]);
@@ -3851,6 +3867,7 @@ describe('BookService', () => {
         null,
         expect.any(Date),
         undefined,
+        null,
       );
     });
 
@@ -3882,6 +3899,7 @@ describe('BookService', () => {
         null,
         expect.any(Date),
         undefined,
+        null,
       );
       expect(libraryService.findOne).toHaveBeenCalledWith(2);
       expect(userBookStatusService.autoUpdate).toHaveBeenCalledWith(user.id, 11, 50, 3, 97, {
@@ -3920,6 +3938,7 @@ describe('BookService', () => {
         null,
         expect.any(Date),
         undefined,
+        null,
       );
       expect(userBookStatusService.autoUpdate).toHaveBeenCalledWith(user.id, 11, 50, 3, 97, {
         origin: 'bookorbit',
@@ -4091,7 +4110,6 @@ describe('BookService', () => {
           const audiobookEbookProgressSync = {
             syncFromEbookProgress: vi.fn().mockResolvedValue(false),
             advanceNarrationToText: vi.fn().mockResolvedValue(false),
-            timingIndexSourceFileId: vi.fn().mockResolvedValue(null),
           };
           const made = makeService({ positionConverter, audiobookEbookProgressSync });
           const user = makeUser({ permissions: [Permission.KoboSync] });
@@ -4123,58 +4141,6 @@ describe('BookService', () => {
           expect(cfi).toBe('epubcfi(/6/40!/4/76/18[s160]/1:0)');
           expect(percentage).toBe(32);
           expect(textUpdatedAt).toEqual(expect.any(Date));
-        });
-
-        // Fork: a plain EPUB read along from its book's timing index names the index's sentences.
-        describe('from the timing index', () => {
-          const indexSetup = () => {
-            const made = sentenceSetup('epubcfi(/6/40!/4/76/1:0)');
-            made.positionConverter.fragmentToPositions.mockImplementation(({ sourceBookFileId }: { sourceBookFileId?: number }) =>
-              Promise.resolve(
-                sourceBookFileId === 40
-                  ? { status: 'exact', cfi: 'epubcfi(/6/40!/4/76/1:0)', chapterIndex: 19 }
-                  : { status: 'failed', reason: 'fragment_not_found' },
-              ),
-            );
-            made.audiobookEbookProgressSync.timingIndexSourceFileId.mockResolvedValue(40);
-            return made;
-          };
-
-          it('moves the page of a plain EPUB to the sentence the index narrates', async () => {
-            const { service, bookRepo, user, positionConverter, audiobookEbookProgressSync } = indexSetup();
-
-            await service.saveProgress(user.id, 8, { ...(narrated(30) as object), positionSeconds: null } as never, user);
-
-            expect(audiobookEbookProgressSync.timingIndexSourceFileId).toHaveBeenCalledWith(user.id, 11, 8);
-            expect(positionConverter.fragmentToPositions).toHaveBeenCalledWith({
-              bookFileId: 8,
-              chapterIndex: 19,
-              fragment: 's160',
-              sourceBookFileId: 40,
-            });
-            const [, , cfi] = bookRepo.upsertProgress.mock.calls[0] as unknown[];
-            expect(cfi).toBe('epubcfi(/6/40!/4/76/1:0)');
-            expect(audiobookEbookProgressSync.syncFromEbookProgress).toHaveBeenCalledWith(
-              expect.objectContaining({ cfi: 'epubcfi(/6/40!/4/76/1:0)', mediaOverlayFragment: 'split_019.html#s160' }),
-            );
-          });
-
-          it('never asks for the index for a file with media overlays of its own', async () => {
-            const { service, bookRepo, user, positionConverter, audiobookEbookProgressSync } = indexSetup();
-            bookRepo.findFileById.mockResolvedValue({
-              id: 8,
-              bookId: 11,
-              libraryId: 2,
-              absolutePath: '/books/b.epub',
-              format: 'epub',
-              mediaOverlayAvailable: true,
-            });
-
-            await service.saveProgress(user.id, 8, narrated(30), user);
-
-            expect(audiobookEbookProgressSync.timingIndexSourceFileId).not.toHaveBeenCalled();
-            expect(positionConverter.fragmentToPositions).toHaveBeenCalledWith({ bookFileId: 8, chapterIndex: 19, fragment: 's160' });
-          });
         });
 
         it('keeps the page when the sentence is behind it, even when the percentage is ahead', async () => {
@@ -6481,6 +6447,71 @@ describe('BookService', () => {
       });
     });
 
+    describe('from timings saved without a read-along', () => {
+      const ALIGNED_AT = new Date('2026-03-01T00:00:00.000Z');
+
+      async function statusOf(params: {
+        alignment: { current: boolean } | null;
+        mode?: string;
+        keepReadAlong?: boolean;
+        audioSeconds?: number | null;
+      }) {
+        const alignmentStatus = vi.fn().mockResolvedValue(params.alignment && { ...params.alignment, alignedAt: ALIGNED_AT });
+        const audiobookEbookProgressSync = { supportsGeneratedSync: vi.fn().mockResolvedValue(null), alignmentStatus };
+        const { service, bookRepo } = makeService({ audiobookEbookProgressSync });
+        vi.spyOn(service, 'verifyBookAccess').mockResolvedValue(undefined);
+        mockReadAlongDetail(
+          bookRepo,
+          params.keepReadAlong
+            ? { mediaOverlayDurationSeconds: 15000, mediaOverlayCheckedAt: new Date('2026-09-30T00:00:00.000Z') }
+            : { mediaOverlayAvailable: false, mediaOverlayDurationSeconds: null, mediaOverlayCheckedAt: new Date('2026-09-30T00:00:00.000Z') },
+        );
+        mockReadAudioTimelineSeconds.mockResolvedValue(15000);
+        const { files, primaryFileId } = await bookRepo.findAudioEbookProgressSyncFiles(31);
+        if (params.audioSeconds !== undefined) files[1].durationSeconds = params.audioSeconds;
+        bookRepo.findAudioEbookProgressSyncFiles.mockResolvedValue({ files, primaryFileId });
+        bookRepo.findReadAloudSyncMode.mockResolvedValue(params.mode ?? 'auto');
+        return (await service.getDetail(31, makeUser())).readAloudSync;
+      }
+
+      it('is on, and says where it comes from', async () => {
+        await expect(statusOf({ alignment: { current: true } })).resolves.toMatchObject({
+          state: 'enabled',
+          unavailableReason: null,
+          source: 'alignment',
+          overlayFileId: null,
+        });
+      });
+
+      it('keeps a reader who switched it off, off', async () => {
+        await expect(statusOf({ alignment: { current: true }, mode: 'disabled' })).resolves.toMatchObject({ state: 'disabled', source: 'alignment' });
+      });
+
+      it('says the files changed rather than going quiet', async () => {
+        await expect(statusOf({ alignment: { current: false } })).resolves.toMatchObject({
+          state: 'unavailable',
+          unavailableReason: 'source_changed',
+          source: 'alignment',
+        });
+      });
+
+      it('takes over from a read-along that cannot be mapped to the audiobook', async () => {
+        await expect(statusOf({ alignment: { current: true }, keepReadAlong: true })).resolves.toMatchObject({
+          state: 'enabled',
+          source: 'alignment',
+        });
+        await expect(statusOf({ alignment: { current: false }, keepReadAlong: true })).resolves.toMatchObject({
+          state: 'unavailable',
+          unavailableReason: 'duration_mismatch',
+          source: 'read_along',
+        });
+      });
+
+      it('is absent for a book never aligned', async () => {
+        await expect(statusOf({ alignment: null })).resolves.toMatchObject({ state: 'unavailable', source: null });
+      });
+    });
+
     it('inspects a read-along EPUB again once its check is cleared, and bridges to the audiobook with the fresh duration', async () => {
       const { service, bookRepo } = makeService();
       vi.spyOn(service, 'verifyBookAccess').mockResolvedValue(undefined);
@@ -6862,6 +6893,77 @@ describe('BookService', () => {
       });
     });
 
+    it('loads tagged Opus metadata from the primary file through the real reader (#1447)', async () => {
+      const { mkdtemp, rm } = await vi.importActual<typeof import('fs/promises')>('fs/promises');
+      const { createRequire } = await import('module');
+      const { execFileSync } = await import('child_process');
+      const { extractAudioMetadata: readAudio } = await vi.importActual<typeof import('../metadata/extractors/audio.extractor')>(
+        '../metadata/extractors/audio.extractor',
+      );
+      const requirePackage = createRequire(import.meta.url);
+      const ffmpeg = (requirePackage('@ffmpeg-installer/ffmpeg') as { path: string }).path;
+      const directory = await mkdtemp(join(tmpdir(), 'bookorbit-opus-file-metadata-'));
+      try {
+        const absolutePath = join(directory, 'blinkist-style.opus');
+        execFileSync(
+          ffmpeg,
+          [
+            '-v',
+            'error',
+            '-y',
+            '-f',
+            'lavfi',
+            '-i',
+            'sine=frequency=440:duration=1.25',
+            '-c:a',
+            'libopus',
+            '-metadata',
+            'title=Track title',
+            '-metadata',
+            'album=Test audiobook',
+            '-metadata',
+            'artist=Test Author',
+            '-metadata',
+            'composer=Test Narrator',
+            '-metadata',
+            'description=Regression description',
+            '-metadata',
+            'publisher=Test Publisher',
+            '-metadata',
+            'language=eng',
+            '-metadata',
+            'date=2024-03-21',
+            '-metadata',
+            'genre=Nonfiction',
+            absolutePath,
+          ],
+          { timeout: 10_000 },
+        );
+        const { service, bookRepo } = makeService();
+        const user = makeUser();
+        const access = vi.spyOn(service, 'verifyBookAccess').mockResolvedValue(undefined);
+        bookRepo.findPrimaryFile.mockResolvedValue({ absolutePath, format: 'opus' });
+        mockExtractAudioMetadata.mockImplementation(readAudio);
+
+        await expect(service.getMetadataFromFile(5, user)).resolves.toMatchObject({
+          title: 'Test audiobook',
+          authors: ['Test Author'],
+          narrators: ['Test Narrator'],
+          description: 'Regression description',
+          publisher: 'Test Publisher',
+          language: 'eng',
+          publishedDate: '2024-03-21',
+          publishedYear: 2024,
+          genres: ['Nonfiction'],
+          durationSeconds: 1,
+        });
+        expect(access).toHaveBeenCalledWith(5, user);
+        expect(mockExtractAudioMetadata).toHaveBeenCalledWith(absolutePath);
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    });
+
     it('getMetadataFromFile handles missing or unsupported primary files', async () => {
       const { service, bookRepo } = makeService();
       const user = makeUser();
@@ -7017,24 +7119,9 @@ describe('BookService', () => {
         (
           _path: string,
           options: {
-            onWarning: (warning: {
-              code: string;
-              updatedAt: Date;
-              absolutePath: string;
-              sizeBytes?: number;
-              thresholdBytes?: number;
-              errorClass?: string;
-              errorMessage?: string;
-            }) => void;
+            onWarning: (warning: { code: string; updatedAt: Date; absolutePath: string; errorClass?: string; errorMessage?: string }) => void;
           },
         ) => {
-          options.onWarning({
-            code: 'buffered-large-pdf',
-            updatedAt: new Date('2026-01-01'),
-            absolutePath: '/books/doc.pdf',
-            sizeBytes: 100,
-            thresholdBytes: 10,
-          });
           options.onWarning({
             code: 'parse-warning',
             updatedAt: new Date('2026-01-01'),

@@ -18,6 +18,7 @@ import {
   emailConfig,
   fileWriteConfig,
   migrationConfig,
+  notificationConfig,
   oidcRuntimeConfig,
   readAloudConfig,
   bulkRunsConfig,
@@ -109,7 +110,6 @@ import { BookLinkModule } from './modules/book-link/book-link.module';
 import { BookMergeModule } from './modules/book-merge/book-merge.module';
 import { BookMoveModule } from './modules/book-move/book-move.module';
 import { MonitoredModule } from './modules/monitored/monitored.module';
-import { ReadingAlignmentModule } from './modules/reading-alignment/reading-alignment.module';
 import { WebSerialsModule } from './modules/web-serials/web-serials.module';
 import { ForkStoryGuideModule } from './modules/fork-story-guide/fork-story-guide.module';
 import { AudiobookModule } from './modules/audiobook/audiobook.module';
@@ -162,6 +162,7 @@ import { BulkRunsModule } from './modules/bulk-runs/bulk-runs.module';
         readAloudConfig,
         bulkRunsConfig,
         audioToolsConfig,
+        notificationConfig,
       ],
     }),
     ScheduleModule.forRoot(),
@@ -262,7 +263,6 @@ import { BulkRunsModule } from './modules/bulk-runs/bulk-runs.module';
     SearchModule,
     WatchDownloadModule,
     MonitoredModule,
-    ReadingAlignmentModule,
     WebSerialsModule,
     ForkStoryGuideModule,
     AppAttestModule,

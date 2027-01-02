@@ -280,7 +280,7 @@ const formatAuthorLine = useRequestAuthorLine()
 const authorLine = computed(() => formatAuthorLine(request.value))
 const localOnlyCriteriaFacts = computed(() => (criteria.value ? localOnlyFacts(criteria.value) : []))
 /**
- * Adding a source or switching one back on happens under Settings > System > Requests, which is
+ * Adding a source or switching one back on happens under Settings > System > Book Radar, which is
  * gated on managing settings. Gating this on managing requests pointed some approvers at a page
  * the router would not open for them.
  */
