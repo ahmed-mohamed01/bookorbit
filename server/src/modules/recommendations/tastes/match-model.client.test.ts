@@ -181,6 +181,15 @@ describe('MatchModelClient', () => {
     expect(Date.now() - startedAt).toBeGreaterThanOrEqual(950);
   });
 
+  it('sends the matching model test once when the provider is unreachable', async () => {
+    const { client, send, rows } = await setup();
+    send.mockRejectedValue(new AiNetworkError('unreachable', 'gone'));
+
+    await expect(client.embed(['one'], undefined, { tries: 1 })).rejects.toMatchObject({ code: 'provider-down' });
+    expect(send).toHaveBeenCalledOnce();
+    expect(rows.map(({ attempt }) => attempt)).toEqual([1]);
+  });
+
   it('takes turns with every other feature on the connection', async () => {
     const { client, send, limiters } = await setup({ connection: { maxParallel: 1 } });
     const release = await limiters.for(1).acquire({ maxParallel: 1, requestsPerMinute: null });

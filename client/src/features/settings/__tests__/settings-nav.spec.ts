@@ -18,10 +18,10 @@ const SUPERUSER: SettingsNavContext = { isSuperuser: true, permissions: [], isDe
 /** Detail pages reached from a list, not destinations in the rail. */
 const NON_NAV_ROUTES = new Set(['settings-admin-shared-insights'])
 
-function settingsRouteNames(): string[] {
+function settingsRouteNames(includeRedirects = false): string[] {
   const settingsRoot = routes.flatMap((route) => route.children ?? []).find((route: RouteRecordRaw) => route.path === '/settings')
   const children = settingsRoot?.children ?? []
-  return children.filter((child) => child.name && !child.redirect).map((child) => String(child.name))
+  return children.filter((child) => child.name && (includeRedirects || !child.redirect)).map((child) => String(child.name))
 }
 
 function navRouteNames(): string[] {
@@ -37,7 +37,7 @@ function forkPages(context: SettingsNavContext): string[] {
 
 describe('settings navigation model', () => {
   it('points every rail destination at a real route', () => {
-    const routeNames = new Set(settingsRouteNames())
+    const routeNames = new Set(settingsRouteNames(true))
     const missing = navRouteNames().filter((name) => !routeNames.has(name))
     expect(missing).toEqual([])
   })
@@ -141,6 +141,17 @@ describe('visibleSettingsNav', () => {
     expect(forkPages({ ...NOBODY, permissions: [Permission.ManageAppSettings] })).not.toContain('audiobookshelf')
   })
 
+  it('shows the one Discovery page for either admin permission and hides the old rail entry', () => {
+    expect(forkPages({ ...NOBODY, permissions: [Permission.ManageMetadataConfig] })).toContain('fork-discovery')
+    expect(forkPages({ ...NOBODY, permissions: [Permission.ManageAppSettings] })).toContain('fork-discovery')
+    expect(forkPages(NOBODY)).not.toContain('fork-discovery')
+
+    const libraryIds = visibleSettingsNav(SUPERUSER)
+      .find((group) => group.id === 'library')
+      ?.items.map((item) => item.id)
+    expect(libraryIds).not.toContain('discovery')
+  })
+
   it('drops a grouping row once every child behind it is hidden', () => {
     const server = visibleSettingsNav({ ...NOBODY, permissions: [Permission.ManageBookDock] }).find((group) => group.id === 'server')
     expect(server?.items.map((item) => item.id)).not.toContain('users-access')
@@ -191,5 +202,13 @@ describe('searchSettingsNav', () => {
   it('no longer offers the Book Dock settings for book page toolbar searches', () => {
     const ids = searchSettingsNav(SETTINGS_NAV, 'toolbar', identity).map((hit) => hit.item.id)
     expect(ids).not.toContain('book-dock')
+  })
+
+  it('finds the one Discovery page and not the hidden old entry', () => {
+    const groups = visibleSettingsNav(SUPERUSER)
+    expect(searchSettingsNav(groups, 'discovery', identity).map((hit) => hit.item.id)).toContain('fork-discovery')
+    expect(searchSettingsNav(groups, 'discovery', identity).map((hit) => hit.item.id)).not.toContain('discovery')
+    expect(searchSettingsNav(groups, 'marketplace', identity).map((hit) => hit.item.id)).toContain('fork-discovery')
+    expect(searchSettingsNav(groups, 'kirkus', identity).map((hit) => hit.item.id)).toContain('fork-discovery')
   })
 })

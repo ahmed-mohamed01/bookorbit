@@ -16,6 +16,7 @@ import { ReaderStateService } from './reader-state/reader-state.service';
 import { LatestFeedService } from './latest/latest-feed.service';
 import { MyReviewsService } from './my-reviews/my-reviews.service';
 import { ReaderTastesService } from './tastes/reader-tastes.service';
+import { TasteModelsService } from './tastes/taste-models.service';
 import { TasteSettingsService } from './tastes/taste-settings.service';
 import { WebListsService } from './web/web-lists.service';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
@@ -73,6 +74,10 @@ describe('RecommendationsController', () => {
     get: vi.fn(() => Promise.resolve({ enabled: false, connectionId: null, model: null })),
     set: vi.fn((change: object) => Promise.resolve({ enabled: false, connectionId: null, model: null, ...change })),
   };
+  const tasteModels = {
+    models: vi.fn(() => Promise.resolve({ suggested: { connectionId: 3, model: 'vendor/qwen3-embedding-8b' }, connections: [] })),
+    save: vi.fn((change: object) => Promise.resolve({ enabled: false, connectionId: null, model: null, ...change })),
+  };
   const browse = { browse: vi.fn(), header: vi.fn(), listCatalog: vi.fn(), getSettings: settings.get, saveSettings: settings.save };
   const readerState = {
     saved: vi.fn().mockResolvedValue({ books: [], lists: [], page: 2, pageCount: 2 }),
@@ -108,6 +113,7 @@ describe('RecommendationsController', () => {
         { provide: CriticPagesService, useValue: criticPages },
         { provide: ReaderStateService, useValue: readerState },
         { provide: TasteSettingsService, useValue: tasteSettings },
+        { provide: TasteModelsService, useValue: tasteModels },
         { provide: ReaderTastesService, useValue: tastes },
         { provide: MyReviewsService, useValue: myReviews },
         {
@@ -531,22 +537,26 @@ describe('RecommendationsController', () => {
     expect((await hide({})).statusCode).toBe(400);
   });
 
-  it('gives the taste ranking, saves a change and validates it', async () => {
+  it('gives the taste ranking, its matching models, saves a change and validates it', async () => {
     const url = '/recommendations/taste-ranking';
     expect((await app.inject({ method: 'GET', url })).json()).toEqual({ enabled: false, connectionId: null, model: null });
+    expect((await app.inject({ method: 'GET', url: `${url}/models` })).json()).toEqual({
+      suggested: { connectionId: 3, model: 'vendor/qwen3-embedding-8b' },
+      connections: [],
+    });
     const saved = await app.inject({ method: 'PUT', url, payload: { connectionId: 3, model: ' vendor/embed ' } });
     expect(saved.statusCode).toBe(200);
-    expect(tasteSettings.set).toHaveBeenCalledExactlyOnceWith({ connectionId: 3, model: 'vendor/embed' });
+    expect(tasteModels.save).toHaveBeenCalledExactlyOnceWith({ connectionId: 3, model: 'vendor/embed' });
     expect((await app.inject({ method: 'PUT', url, payload: { connectionId: null, model: null } })).statusCode).toBe(200);
-    tasteSettings.set.mockClear();
+    tasteModels.save.mockClear();
     for (const payload of [{ enabled: 'yes' }, { connectionId: 0 }, { connectionId: 1.5 }, { model: 7 }, { model: 'm'.repeat(201) }, { other: 1 }]) {
       expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(400);
     }
-    expect(tasteSettings.set).not.toHaveBeenCalled();
+    expect(tasteModels.save).not.toHaveBeenCalled();
   });
 
   it('keeps the taste ranking routes for admins who manage app settings', () => {
-    for (const route of ['tasteRanking', 'setTasteRanking'] as const) {
+    for (const route of ['tasteRanking', 'tasteRankingModels', 'setTasteRanking'] as const) {
       expect(Reflect.getMetadata(PERMISSION_KEY, RecommendationsController.prototype[route])).toBe(Permission.ManageAppSettings);
     }
   });

@@ -96,6 +96,7 @@ import { TasteStoreRepository } from './tastes/taste-store.repository';
 import { ReviewFetchSettingsService } from './reviews/review-fetch-settings.service';
 import { ReviewFetchStatusService } from './reviews/review-fetch-status.service';
 import { ReviewWantedRepository } from './reviews/review-wanted.repository';
+import { TasteModelsService } from './tastes/taste-models.service';
 import { TasteSettingsService } from './tastes/taste-settings.service';
 import { RedditBookReviewsService } from './threads/reddit-book-reviews.service';
 import { RedditReadsRepository } from './threads/reddit-reads.repository';
@@ -172,6 +173,7 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     LibraryListsService,
     ReadyBuildsService,
     TasteSettingsService,
+    TasteModelsService,
     ReviewFetchSettingsService,
     ReviewFetchStatusService,
     ReviewWantedRepository,

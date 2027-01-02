@@ -1,5 +1,6 @@
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_DISCOVERY_CONFIG } from '@bookorbit/types'
 import type { onBeforeRouteLeave } from 'vue-router'
 import type { toast } from 'vue-sonner'
 
@@ -13,10 +14,39 @@ const mocks = vi.hoisted(() => ({ load: vi.fn<typeof fetchReviewFetching>(), sav
 vi.mock('@/features/auth/composables/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: () => mocks.allowed }),
 }))
+vi.mock('@/lib/api', () => ({
+  api: async (path: string) => (path.endsWith('/discover/config') ? Response.json(DEFAULT_DISCOVERY_CONFIG) : new Response(null, { status: 404 })),
+  NetworkError: class NetworkError extends Error {},
+}))
 vi.mock('../api/review-fetching', () => ({ fetchReviewFetching: mocks.load, saveReviewFetching: mocks.save }))
 vi.mock('../api/critic-sites', () => ({ fetchCriticSettings: async () => ({ kirkus: false, bookmarks: false, offReason: {}, searchReady: true }) }))
-vi.mock('../api/tastes', () => ({ fetchTasteRanking: async () => ({ enabled: false, connectionId: null, model: null }) }))
-vi.mock('@/features/ai/api/ai.api', () => ({ listConnections: async () => [], listModels: vi.fn<typeof listModels>() }))
+vi.mock('../api/tastes', () => ({
+  fetchTasteRanking: async () => ({ enabled: false, connectionId: null, model: null }),
+  fetchTasteRankingModels: async () => ({ suggested: null, connections: [] }),
+}))
+vi.mock('../api/web-lists', () => ({
+  LOCAL_AI_JOBS: ['reviews', 'lists', 'threads', 'feel'],
+  fetchWebListsSettings: async () => ({
+    enabled: true,
+    searchUrl: null,
+    modelUrl: null,
+    model: '',
+    localJobs: [],
+    localTimeoutSeconds: 60,
+    collider: false,
+  }),
+  fetchWebListsStatus: async () => ({ running: false, nextRunAt: null, last: null }),
+  saveWebListsSettings: async (settings: object) => settings,
+  runWebLists: async () => ({ started: true }),
+}))
+vi.mock('@/features/ai/api/ai.api', () => ({
+  getSettings: async () => ({
+    slots: { fast: { connectionId: 7, model: 'test-fast' } },
+    features: [{ id: 'discover-opinions', settings: { enabled: true } }],
+  }),
+  listConnections: async () => [],
+  listModels: vi.fn<typeof listModels>(),
+}))
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn<typeof toast.error>(), success: vi.fn<typeof toast.success>() } }))
 vi.mock('vue-router', async (original) => ({ ...(await original<object>()), onBeforeRouteLeave: vi.fn<typeof onBeforeRouteLeave>() }))
 
@@ -47,7 +77,9 @@ describe('Reader review settings', () => {
     const { wrapper, input, save } = await open()
     expect(wrapper.text()).toContain('Reader reviews')
     expect(wrapper.text()).toContain('Reviews saved for 120 books.')
-    expect(wrapper.text()).toContain('It reads Goodreads pages for books in the library in the background, and Goodreads may refuse these requests.')
+    expect(wrapper.text()).toContain(
+      'Collects reviews: it reads Goodreads pages for books in the library in the background, and Goodreads may refuse these requests.',
+    )
     expect(wrapper.text()).toContain('265 of 1,000 used this month')
     expect(wrapper.text()).toContain('300 are kept for recommendations.')
     expect(wrapper.text()).toContain('7 books looked up today')
@@ -195,7 +227,7 @@ describe('Reader review settings', () => {
     await error.get('button').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('Goodreads is off. Turn it on under Settings > Metadata > Providers.')
-    expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({ name: 'settings-metadata-providers' })
+    expect(wrapper.findAllComponents(RouterLinkStub).map((link) => link.props('to'))).toContainEqual({ name: 'settings-metadata-providers' })
   })
 
   it('does not load or show controls without app settings permission', async () => {

@@ -18,7 +18,7 @@ const sources = computed(() =>
     key,
     on: config.value[key].enabled,
     label: t(`discover.settings.${key}`),
-    hint: t(`discover.settings.${key}Hint`),
+    hint: key === 'goodreads' ? t('discoverAi.goodreadsHint') : t(`discover.settings.${key}Hint`),
   })),
 )
 const missing = computed(() => config.value.enabled && !sources.value.some(({ on }) => on))

@@ -1,5 +1,5 @@
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
-import type { DiscoverCriticSettings as Settings } from '@bookorbit/types'
+import { DEFAULT_DISCOVERY_CONFIG, type DiscoverCriticSettings as Settings } from '@bookorbit/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { REVIEW_FETCHING_FIXTURE } from './review-fetching.fixture'
@@ -11,6 +11,10 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn<(message: string) => void>(),
   permissions: new Set<string>(),
 }))
+vi.mock('@/lib/api', () => ({
+  api: async (path: string) => (path.endsWith('/discover/config') ? Response.json(DEFAULT_DISCOVERY_CONFIG) : new Response(null, { status: 404 })),
+  NetworkError: class NetworkError extends Error {},
+}))
 vi.mock('../api/review-fetching', () => ({ fetchReviewFetching: async () => REVIEW_FETCHING_FIXTURE }))
 vi.mock('@/features/auth/composables/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: (permission: string) => mocks.permissions.has(permission) }),
@@ -21,9 +25,29 @@ vi.mock('vue-router', async (original) => ({ ...(await original<object>()), onBe
 // The taste ranking shares the page; its own specs cover it.
 vi.mock('../api/tastes', () => ({
   fetchTasteRanking: async () => ({ enabled: false, connectionId: null, model: null }),
+  fetchTasteRankingModels: async () => ({ suggested: null, connections: [] }),
   saveTasteRanking: vi.fn<() => void>(),
 }))
-vi.mock('@/features/ai/api/ai.api', () => ({ listConnections: async () => [], listModels: vi.fn<() => void>() }))
+vi.mock('../api/web-lists', () => ({
+  LOCAL_AI_JOBS: ['reviews', 'lists', 'threads', 'feel'],
+  fetchWebListsSettings: async () => ({
+    enabled: true,
+    searchUrl: null,
+    modelUrl: null,
+    model: '',
+    localJobs: [],
+    localTimeoutSeconds: 60,
+    collider: false,
+  }),
+  fetchWebListsStatus: async () => ({ running: false, nextRunAt: null, last: null }),
+  saveWebListsSettings: async (settings: object) => settings,
+  runWebLists: async () => ({ started: true }),
+}))
+vi.mock('@/features/ai/api/ai.api', () => ({
+  getSettings: async () => ({ features: [{ id: 'discover-opinions', settings: { enabled: true } }] }),
+  listConnections: async () => [],
+  listModels: vi.fn<() => void>(),
+}))
 
 import DiscoveryEngineSettings from '../settings/DiscoveryEngineSettings.vue'
 
@@ -120,22 +144,15 @@ describe('DiscoverCriticSettings', () => {
     expect(described('bookmarks')).toEqual([expect.stringContaining('at most 30 pages a day')])
   })
 
-  it('says a search server is needed, and links to where it is set', async () => {
-    mocks.permissions.add('manage_metadata_config')
+  it('says the search server is below, without a link to the old page', async () => {
     const { wrapper } = await open({ searchReady: false })
-    expect(wrapper.get('[data-testid="discover-critic-search"]').text()).toContain('Settings > Library > Discovery')
-    expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({ name: 'settings-discovery' })
-  })
-
-  it('only names that page for an admin who may not open it', async () => {
-    const { wrapper } = await open({ searchReady: false })
-    expect(wrapper.get('[data-testid="discover-critic-search"]').text()).toContain('Settings > Library > Discovery')
-    expect(wrapper.findComponent(RouterLinkStub).exists()).toBe(false)
+    expect(wrapper.get('[data-testid="discover-critic-search"]').text()).toBe('These need a search server. Set the search server below.')
+    expect(wrapper.findAllComponents(RouterLinkStub).map((link) => link.props('to'))).not.toContainEqual({ name: 'settings-discovery' })
   })
 
   it('offers a retry when the settings do not load', async () => {
     mocks.load.mockRejectedValueOnce(new Error('down'))
-    const wrapper = mount(DiscoveryEngineSettings)
+    const wrapper = mount(DiscoveryEngineSettings, { global: { stubs: { RouterLink: RouterLinkStub } } })
     await flushPromises()
     expect(wrapper.find('#discover-critic-kirkus').exists()).toBe(false)
     mocks.load.mockResolvedValue(SAVED)

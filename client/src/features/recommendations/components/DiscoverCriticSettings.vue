@@ -2,11 +2,9 @@
 // Fork: Settings › Fork settings › Discovery, the critic sites. Admin only.
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink } from 'vue-router'
-import { Permission, type DiscoverCriticSettings } from '@bookorbit/types'
+import type { DiscoverCriticSettings } from '@bookorbit/types'
 
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
-import { usePermissions } from '@/features/auth/composables/usePermissions'
 import FieldHint from '@/features/settings/components/FieldHint.vue'
 import SettingsLoadState from '@/features/settings/fork/SettingsLoadState.vue'
 import SettingsStrip from '@/features/settings/fork/SettingsStrip.vue'
@@ -19,9 +17,6 @@ const emit = defineEmits<{ retry: [] }>()
 /** The switches as the admin set them, null until the stored ones are there. */
 const draft = defineModel<Record<CriticSite, boolean> | null>({ required: true })
 const { t } = useI18n()
-const { hasPermission } = usePermissions()
-// The search server's page has a permission of its own.
-const canOpenSearch = computed(() => hasPermission(Permission.ManageMetadataConfig))
 
 const sites = computed(() => {
   const current = props.stored
@@ -48,21 +43,9 @@ function retry(): void {
   <section aria-labelledby="discover-critics-title" data-testid="discover-critic-settings">
     <SettingsStrip title-id="discover-critics-title" :title="t('discoverCritics.heading')" />
     <div v-if="stored && draft" class="space-y-4 px-4 py-4 md:px-6">
-      <i18n-t
-        v-if="!stored.searchReady"
-        keypath="discoverCritics.searchNeeded"
-        tag="p"
-        scope="global"
-        class="text-xs text-muted-foreground"
-        data-testid="discover-critic-search"
-      >
-        <template #page>
-          <RouterLink v-if="canOpenSearch" :to="{ name: 'settings-discovery' }" class="text-primary hover:underline">
-            {{ t('discoverCritics.searchPage') }}
-          </RouterLink>
-          <span v-else>{{ t('discoverCritics.searchPage') }}</span>
-        </template>
-      </i18n-t>
+      <p v-if="!stored.searchReady" class="text-xs text-muted-foreground" data-testid="discover-critic-search">
+        {{ t('discoverCritics.searchNeeded') }}
+      </p>
       <!-- Laid out as SettingsToggleField, which has no place for a second description. -->
       <div v-for="{ site, id, on, offReason, describedBy } in sites" :key="site" class="flex min-w-0 flex-col gap-1">
         <div class="flex items-center gap-2.5">

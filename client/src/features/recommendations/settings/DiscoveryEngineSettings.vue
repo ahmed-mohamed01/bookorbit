@@ -1,120 +1,129 @@
 <script setup lang="ts">
-// Fork: Settings › Fork settings › Discovery. Admin only. One save bar covers the page.
-import { computed, onMounted, ref } from 'vue'
+// Fork: Settings › Fork settings › Discovery. Holds everything both old Discovery pages held, with one
+// save bar. Each section shows only with the permission its own endpoints ask for.
 import { useI18n } from 'vue-i18n'
-import { toast } from 'vue-sonner'
-import { Permission } from '@bookorbit/types'
-
-import { usePermissions } from '@/features/auth/composables/usePermissions'
+import { Button } from '@/components/ui/button'
 import SettingsForm from '@/features/settings/fork/SettingsForm.vue'
 import SettingsLoadState from '@/features/settings/fork/SettingsLoadState.vue'
+import SettingsStrip from '@/features/settings/fork/SettingsStrip.vue'
 import DiscoverCriticSettings from '../components/DiscoverCriticSettings.vue'
 import DiscoverReviewFetchingSettings from '../components/DiscoverReviewFetchingSettings.vue'
 import DiscoverTasteRankingSettings from '../components/DiscoverTasteRankingSettings.vue'
-import { useCriticSitesSettings } from '../composables/useCriticSitesSettings'
-import { useReviewFetchingSettings } from '../composables/useReviewFetchingSettings'
-import { useTasteRankingSettings } from '../composables/useTasteRankingSettings'
+import { useDiscoveryEnginePage } from '../composables/useDiscoveryEnginePage'
+import DiscoverAiForDiscover from './DiscoverAiForDiscover.vue'
+import DiscoverAiJobs from './DiscoverAiJobs.vue'
+import DiscoverWebLists from './DiscoverWebLists.vue'
+import DiscoveryConfigGate from './DiscoveryConfigGate.vue'
+import DiscoveryEnableRow from './DiscoveryEnableRow.vue'
+import DiscoveryPlaces from './DiscoveryPlaces.vue'
+import DiscoverySources from './DiscoverySources.vue'
 
 const { t } = useI18n()
-const { hasPermission } = usePermissions()
-const allowed = computed(() => hasPermission(Permission.ManageAppSettings))
 const {
-  draft: taste,
-  loadFailed: tasteFailed,
-  unsaved: tasteUnsaved,
-  invalid: tasteInvalid,
-  discard: discardTaste,
-  load: loadTaste,
-  save: saveTaste,
-} = useTasteRankingSettings()
-const {
-  saved: critics,
-  draft: criticSites,
-  loadFailed: criticsFailed,
-  unsaved: criticsUnsaved,
-  discard: discardCritics,
-  load: loadCritics,
-  save: saveCritics,
-} = useCriticSitesSettings()
-
-const {
-  saved: reviews,
-  draft: reviewDraft,
-  loadFailed: reviewsFailed,
-  saveFailed: reviewSaveFailed,
-  unsaved: reviewsUnsaved,
-  invalid: reviewsInvalid,
-  discard: discardReviews,
-  load: loadReviews,
-  save: saveReviews,
-  restart: restartGoodreads,
-  restarting: restartingGoodreads,
-} = useReviewFetchingSettings()
-
-const loading = ref(true)
-const saving = ref(false)
-const unsaved = computed(() => tasteUnsaved.value + criticsUnsaved.value + reviewsUnsaved.value)
-const invalid = computed(() => tasteInvalid.value || reviewsInvalid.value)
-
-async function attempt(save: () => Promise<void>, failure: string): Promise<boolean> {
-  try {
-    await save()
-    return true
-  } catch {
-    toast.error(t(failure))
-    return false
-  }
-}
-
-async function save(): Promise<void> {
-  if (!unsaved.value || saving.value || restartingGoodreads.value || invalid.value) return
-  saving.value = true
-  const results = await Promise.all([
-    tasteUnsaved.value ? attempt(saveTaste, 'discoverAi.toast.saveFailed') : true,
-    criticsUnsaved.value ? attempt(saveCritics, 'discoverCritics.saveFailed') : true,
-    reviewsUnsaved.value ? saveReviews() : true,
-  ])
-  saving.value = false
-  if (results.every(Boolean)) toast.success(t('forkSettings.saved'))
-}
-
-function discard(): void {
-  discardTaste()
-  discardCritics()
-  discardReviews()
-}
-
-onMounted(async () => {
-  if (!allowed.value) return
-  void loadReviews()
-  await Promise.all([loadTaste(), loadCritics()])
-  loading.value = false
-})
+  allowed,
+  canMetadata,
+  canApp,
+  config,
+  configError,
+  web,
+  status,
+  webFailed,
+  timeoutValid,
+  taste,
+  tasteFailed,
+  tasteModels,
+  tasteModelsFailed,
+  tasteEditing,
+  tasteTestError,
+  tasteUnsaved,
+  critics,
+  criticDraft,
+  criticsFailed,
+  reviews,
+  reviewDraft,
+  reviewsFailed,
+  reviewSaveFailed,
+  restartingGoodreads,
+  unsaved,
+  saving,
+  invalid,
+  blockedReason,
+  canRun,
+  loadSources,
+  loadWeb,
+  setJob,
+  loadTaste,
+  loadTasteModels,
+  loadCritics,
+  loadReviews,
+  restartGoodreads,
+  save,
+  discard,
+  run,
+} = useDiscoveryEnginePage()
 </script>
 
 <template>
-  <template v-if="allowed">
-    <SettingsLoadState v-if="loading" />
-    <SettingsForm
-      v-else
-      :unsaved="unsaved"
-      :name="t('forkSettings.discovery.title')"
-      :saving="saving || restartingGoodreads"
-      :invalid="invalid"
-      @save="save"
-      @discard="discard"
-    >
-      <DiscoverTasteRankingSettings v-model="taste" :load-failed="tasteFailed" :saving="saving" @retry="loadTaste" />
-      <DiscoverCriticSettings v-model="criticSites" :stored="critics" :load-failed="criticsFailed" @retry="loadCritics" />
-      <DiscoverReviewFetchingSettings
-        v-model="reviewDraft"
-        :stored="reviews"
-        :load-failed="reviewsFailed"
-        :save-failed="reviewSaveFailed"
-        :busy="saving || restartingGoodreads"
-        @retry="loadReviews"
-        @restart="restartGoodreads"
+  <SettingsForm
+    v-if="allowed"
+    :unsaved="unsaved"
+    :name="t('forkSettings.discovery.title')"
+    :saving="saving || restartingGoodreads"
+    :invalid="invalid"
+    :blocked-reason="blockedReason ?? undefined"
+    @save="save"
+    @discard="discard"
+  >
+    <DiscoveryConfigGate v-if="canMetadata" :ready="Boolean(config)" :failed="configError === 'loadFailed'" @retry="loadSources">
+      <DiscoveryEnableRow v-if="config" v-model="config" :disabled="saving" />
+    </DiscoveryConfigGate>
+
+    <section v-if="canApp" aria-labelledby="discover-picks-title">
+      <SettingsStrip title-id="discover-picks-title" :title="t('discoverAi.picks.heading')" />
+      <DiscoverAiForDiscover />
+      <DiscoverTasteRankingSettings
+        v-model="taste"
+        v-model:editing="tasteEditing"
+        :load-failed="tasteFailed"
+        :saving="saving"
+        :unsaved="tasteUnsaved"
+        :models="tasteModels"
+        :models-failed="tasteModelsFailed"
+        :test-error="tasteTestError"
+        @retry="loadTaste"
+        @retry-models="loadTasteModels"
       />
-    </SettingsForm>
-  </template>
+    </section>
+
+    <DiscoverySources v-if="canMetadata && config" v-model="config" :disabled="saving || !config.enabled" />
+
+    <DiscoverCriticSettings v-if="canApp" v-model="criticDraft" :stored="critics" :load-failed="criticsFailed" @retry="loadCritics" />
+    <DiscoverReviewFetchingSettings
+      v-if="canApp"
+      v-model="reviewDraft"
+      :stored="reviews"
+      :load-failed="reviewsFailed"
+      :save-failed="reviewSaveFailed"
+      :busy="saving || restartingGoodreads"
+      @retry="loadReviews"
+      @restart="restartGoodreads"
+    />
+
+    <template v-if="canApp">
+      <div v-if="webFailed" role="alert" class="flex flex-wrap items-center gap-3 border-t border-border px-4 py-4 text-sm text-destructive md:px-6">
+        {{ t('discoverAi.loadFailed') }}
+        <Button variant="outline" size="sm" type="button" @click="loadWeb">{{ t('common.retry') }}</Button>
+      </div>
+      <!-- Edits made while a save is on its way would be replaced by its answer. -->
+      <fieldset v-else-if="web" class="contents" :disabled="saving">
+        <DiscoverWebLists v-model="web" :status="status" :can-run="canRun" @run="run" />
+        <DiscoverAiJobs v-model="web" :timeout-valid="timeoutValid" @job="setJob" />
+      </fieldset>
+      <div v-else class="border-t border-border px-4 py-4 md:px-6">
+        <SettingsLoadState @retry="loadWeb" />
+      </div>
+    </template>
+
+    <DiscoveryPlaces v-if="canMetadata && config" v-model="config" :disabled="saving || !config.enabled" />
+  </SettingsForm>
 </template>

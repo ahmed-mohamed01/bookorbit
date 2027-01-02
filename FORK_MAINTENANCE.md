@@ -1357,59 +1357,60 @@ book-move and scanner paths the slot and flag cascade together.
 The After column measures the working tree with `git diff -w --numstat upstream/main`.
 Before counts are from the previous entries.
 
-| File                                                                               |     Before |      After | Hook                                                                                                                           |
-| ---------------------------------------------------------------------------------- | ---------: | ---------: | ------------------------------------------------------------------------------------------------------------------------------ |
-| `packages/types/src/index.ts`                                                      |       15/3 |       17/0 | Re-exports the fork recommendations contract.                                                                                  |
-| `packages/types/src/app-info.ts`                                                   |       2/16 |       14/0 | Advertises `recommendations` and `author-preview` in `SERVER_FEATURES`.                                                        |
-| `server/src/app.module.ts`                                                         |       22/0 |       24/0 | Imports and registers `RecommendationsModule`.                                                                                 |
-| `client/src/features/recommendations/`                                             | Fork-owned | Fork-owned | Owns the Discover feed, full lists, shared request buttons, archive, tastes and matching settings.                             |
-| `server/src/modules/recommendations/discover.service.ts`                           | Fork-owned | Fork-owned | Applies reader filters, annotates picks and schedules faster rebuilds after feedback.                                          |
-| `server/src/modules/recommendations/browse/`                                       | Fork-owned | Fork-owned | Places shared Highly recommended by saved build and serves its preview and full row.                                           |
-| `server/src/modules/recommendations/pipeline/`                                     | Fork-owned | Fork-owned | Selects continuations and taste evidence and scores list and comparison votes.                                                 |
-| `server/src/modules/recommendations/picking/`                                      | Fork-owned | Fork-owned | Judges books by taste, makes the taste rows and orders them by recent reading.                                                 |
-| `server/src/modules/recommendations/my-reviews/`                                   | Fork-owned | Fork-owned | Extracts evidence from private notes and checks each reply for answers no honest note gives.                                   |
-| `server/src/modules/recommendations/schema/discover-schema.ts`                     | Fork-owned | Fork-owned | Bootstraps Discover tables, the nullable web article column and note-triggered rebuilds.                                       |
-| `server/src/modules/recommendations/candidates/`                                   | Fork-owned | Fork-owned | Gets books ready to compare in the background and asks for early builds.                                                       |
-| `server/src/modules/recommendations/feel/` and `critics/`                          | Fork-owned | Fork-owned | Writes book records and reads their review sources.                                                                            |
-| `server/src/modules/recommendations/reviews/` and `providers/goodreads-*`          | Fork-owned | Fork-owned | Serves saved reviews, fetches Hardcover reviews on an open, and rotates recent Reddit additions by library.                    |
-| `server/src/modules/metadata-fetch/providers/goodreads/goodreads.provider.test.ts` |        0/0 |       52/0 | Verifies that the optional book page listener gets detail pages and preserves metadata results.                                |
-| `server/src/modules/architecture/architecture-boundaries.test.ts`                  |       16/0 |       19/0 | Records the review-order repository's direct database injection.                                                               |
-| `server/src/modules/recommendations/tastes/`                                       | Fork-owned | Fork-owned | Groups, names and saves tastes; calls the matching model.                                                                      |
-| `server/src/scripts/` (replay, test reviews, load tastes)                          | Fork-owned | Fork-owned | Replays ranking on held-out reading and saved reviews, and loads hand-made tastes.                                             |
-| `server/src/modules/recommendations/discover-refresh.service.ts`                   | Fork-owned | Fork-owned | Runs saved-data reorders on the existing Discover refresh timer.                                                               |
-| `server/src/modules/book/book.service.ts`                                          |       33/4 |       34/4 | Adds the prior saved percentage to the existing progress event.                                                                |
-| `server/src/modules/book/book.service.test.ts`                                     |     134/74 |     135/74 | Covers the prior percentage in the saved progress event.                                                                       |
-| `server/src/modules/recommendations/schema/`                                       | Fork-owned | Fork-owned | Installs the taste and review tables; a foreign key and a note-change trigger rest on `user_book_notes`.                       |
-| `server/src/modules/monitored/`                                                    | Fork-owned | Fork-owned | Exposes a batched Watchlist check for audiobook releases.                                                                      |
-| `server/src/modules/recommendations/tiers/` and `schema/`                          | Fork-owned | Fork-owned | Validates and replaces tier ratings and excludes owned series.                                                                 |
-| `server/src/modules/recommendations/threads/` and `schema/`                        | Fork-owned | Fork-owned | Builds Reddit rows and fills reviews with shared limits, per-book retries and a monthly reserve for opened books.              |
-| `server/.env.example`                                                              |       22/0 |       24/0 | Documents the tier CSV directory and Reddit quota.                                                                             |
-| `server/src/modules/recommendations/web/`                                          | Fork-owned | Fork-owned | Reads and counts article entries, verifies series for authorless matches, and retries failed lookups.                          |
-| `server/src/modules/recommendations/latest/`                                       | Fork-owned | Fork-owned | Ranks cards, serves full article order and batches article visibility checks across the feed.                                  |
-| `server/src/modules/recommendations/lists/`                                        | Fork-owned | Fork-owned | Budgets Goodreads requests, preserves club snapshots and schedules web article retries.                                        |
-| `server/src/modules/recommendations/reader-state/`                                 | Fork-owned | Fork-owned | Mirrors saves and dismissals and registers optional cleanup.                                                                   |
-| `server/src/modules/discover/discover.repository.ts`                               |        0/0 |       14/4 | Four optional cleanup calls inside the save, unsave, hide and unhide transactions.                                             |
-| `server/src/common/library-scope/library-scope-guard.test.ts`                      |        1/0 |        4/0 | Allows two direct grant reads: the daily web list search and the offline replay script.                                        |
-| `packages/types/src/recommendations.ts`                                            | Fork-owned | Fork-owned | Defines recommendation responses, including neutral Reddit threads, article entries and optional visible article totals.       |
-| `server/src/modules/recommendations/dto/discover-latest.dto.ts`                    | Fork-owned | Fork-owned | Validates card IDs for opening, saving and unsaving.                                                                           |
-| `scripts/e2e/fork-suites.mjs`                                                      | Fork-owned | Fork-owned | Registers the recommendations suites.                                                                                          |
-| `scripts/e2e/suite-registry.mjs`                                                   |     28/112 |       30/0 | Loads fork suites through the registry.                                                                                        |
-| `server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json`  | Fork-owned | Fork-owned | Records the fork recommendation routes.                                                                                        |
-| `client/src/router/fork-routes.ts`                                                 | Fork-owned | Fork-owned | Registers the Discover feed, archive and full list routes.                                                                     |
-| `client/src/router/index.ts`                                                       |            |       10/2 | Moves upstream Discover to `/beyond-your-library` and opens the fork's Discovery settings page.                                |
-| `client/src/features/settings/lib/settings-nav.ts`                                 |            |        4/1 | Names the web list and Ollama settings in the Discovery page's search keywords.                                                |
-| `client/src/composables/useSidebarNav.ts`                                          |       28/1 |      37/11 | Links Discover to the recommendations routes.                                                                                  |
-| `client/src/locales/en.json`                                                       |    3821/41 |    3823/41 | Taste controls, matching model, critic sites, AI call limits and reader review settings, including the monthly Reddit reserve. |
-| `client/src/features/book/components/BookCardHoverPanel.vue`                       |        0/0 |        5/1 | Accepts an absent or disabled primary action and an actions slot.                                                              |
-| `packages/types/src/ai.ts`                                                         |       16/1 |       21/1 | Registers `discover-opinions` with a `serverCallsPerDay` limit and `reviewCallsPerDay` kept for reviews.                       |
-| `server/src/modules/ai/dto/ai-admin.dto.ts`                                        |        0/0 |        8/0 | Accepts `serverCallsPerDay` and `reviewCallsPerDay` among the feature limits.                                                  |
-| `docs/AI_PROVIDERS.md`                                                             |        0/0 |        7/1 | Says that Discover sends readers' own reviews to the AI, and names its call limits.                                            |
-| `server/src/modules/ai/ai.module.ts`                                               |        0/0 |        1/0 | Exports upstream's `AiLimiterService`, so Discover's AI calls share each connection's limits.                                  |
-| `client/src/features/ai/components/AiFeatureRow.vue`                               |        0/0 |       12/3 | Lists both Discover call limits and renders the fork-owned `DiscoverAiCallsField.vue`.                                         |
-| `client/src/features/ai/lib/ai-settings-ui.ts`                                     |        3/1 |        3/1 | Uses the existing feature icon for `discover-opinions`.                                                                        |
-| `server/src/modules/ai/ai.setup-flow.test.ts`                                      |        1/1 |        1/1 | Includes book opinion summaries in the setup expectations.                                                                     |
-| `client/src/composables/__tests__/useSidebarNav.spec.ts`                           |       54/2 |       75/8 | Covers placement, custom layouts and active Discover routes.                                                                   |
-| `client/src/router/__tests__/route-meta-title.spec.ts`                             |        0/0 |       14/0 | Checks the route title rows.                                                                                                   |
+| File                                                                                 |     Before |      After | Hook                                                                                                                           |
+| ------------------------------------------------------------------------------------ | ---------: | ---------: | ------------------------------------------------------------------------------------------------------------------------------ |
+| `packages/types/src/index.ts`                                                        |       15/3 |       17/0 | Re-exports the fork recommendations contract.                                                                                  |
+| `packages/types/src/app-info.ts`                                                     |       2/16 |       14/0 | Advertises `recommendations` and `author-preview` in `SERVER_FEATURES`.                                                        |
+| `server/src/app.module.ts`                                                           |       22/0 |       24/0 | Imports and registers `RecommendationsModule`.                                                                                 |
+| `client/src/features/recommendations/`                                               | Fork-owned | Fork-owned | Owns the Discover feed, full lists, request buttons, archive, tastes, matching settings and the one Discovery page.            |
+| `server/src/modules/recommendations/discover.service.ts`                             | Fork-owned | Fork-owned | Applies reader filters, annotates picks and schedules faster rebuilds after feedback.                                          |
+| `server/src/modules/recommendations/browse/`                                         | Fork-owned | Fork-owned | Places shared Highly recommended by saved build and serves its preview and full row.                                           |
+| `server/src/modules/recommendations/pipeline/`                                       | Fork-owned | Fork-owned | Selects continuations and taste evidence and scores list and comparison votes.                                                 |
+| `server/src/modules/recommendations/picking/`                                        | Fork-owned | Fork-owned | Judges books by taste, makes the taste rows and orders them by recent reading.                                                 |
+| `server/src/modules/recommendations/my-reviews/`                                     | Fork-owned | Fork-owned | Extracts evidence from private notes and checks each reply for answers no honest note gives.                                   |
+| `server/src/modules/recommendations/schema/discover-schema.ts`                       | Fork-owned | Fork-owned | Bootstraps Discover tables, the nullable web article column and note-triggered rebuilds.                                       |
+| `server/src/modules/recommendations/candidates/`                                     | Fork-owned | Fork-owned | Gets books ready to compare in the background and asks for early builds.                                                       |
+| `server/src/modules/recommendations/feel/` and `critics/`                            | Fork-owned | Fork-owned | Writes book records and reads their review sources.                                                                            |
+| `server/src/modules/recommendations/reviews/` and `providers/goodreads-*`            | Fork-owned | Fork-owned | Serves saved reviews, fetches Hardcover reviews on an open, and rotates recent Reddit additions by library.                    |
+| `server/src/modules/metadata-fetch/providers/goodreads/goodreads.provider.test.ts`   |        0/0 |       52/0 | Verifies that the optional book page listener gets detail pages and preserves metadata results.                                |
+| `server/src/modules/architecture/architecture-boundaries.test.ts`                    |       16/0 |       19/0 | Records the review-order repository's direct database injection.                                                               |
+| `server/src/modules/recommendations/tastes/`                                         | Fork-owned | Fork-owned | Groups, names and saves tastes; calls the matching model.                                                                      |
+| `server/src/scripts/` (replay, test reviews, load tastes)                            | Fork-owned | Fork-owned | Replays ranking on held-out reading and saved reviews, and loads hand-made tastes.                                             |
+| `server/src/modules/recommendations/discover-refresh.service.ts`                     | Fork-owned | Fork-owned | Runs saved-data reorders on the existing Discover refresh timer.                                                               |
+| `server/src/modules/book/book.service.ts`                                            |       33/4 |       34/4 | Adds the prior saved percentage to the existing progress event.                                                                |
+| `server/src/modules/book/book.service.test.ts`                                       |     134/74 |     135/74 | Covers the prior percentage in the saved progress event.                                                                       |
+| `server/src/modules/recommendations/schema/`                                         | Fork-owned | Fork-owned | Installs the taste and review tables; a foreign key and a note-change trigger rest on `user_book_notes`.                       |
+| `server/src/modules/monitored/`                                                      | Fork-owned | Fork-owned | Exposes a batched Watchlist check for audiobook releases.                                                                      |
+| `server/src/modules/recommendations/tiers/` and `schema/`                            | Fork-owned | Fork-owned | Validates and replaces tier ratings and excludes owned series.                                                                 |
+| `server/src/modules/recommendations/threads/` and `schema/`                          | Fork-owned | Fork-owned | Builds Reddit rows and fills reviews with shared limits, per-book retries and a monthly reserve for opened books.              |
+| `server/.env.example`                                                                |       22/0 |       24/0 | Documents the tier CSV directory and Reddit quota.                                                                             |
+| `server/src/modules/recommendations/web/`                                            | Fork-owned | Fork-owned | Reads and counts article entries, verifies series for authorless matches, and retries failed lookups.                          |
+| `server/src/modules/recommendations/latest/`                                         | Fork-owned | Fork-owned | Ranks cards, serves full article order and batches article visibility checks across the feed.                                  |
+| `server/src/modules/recommendations/lists/`                                          | Fork-owned | Fork-owned | Budgets Goodreads requests, preserves club snapshots and schedules web article retries.                                        |
+| `server/src/modules/recommendations/reader-state/`                                   | Fork-owned | Fork-owned | Mirrors saves and dismissals and registers optional cleanup.                                                                   |
+| `server/src/modules/discover/discover.repository.ts`                                 |        0/0 |       14/4 | Four optional cleanup calls inside the save, unsave, hide and unhide transactions.                                             |
+| `server/src/common/library-scope/library-scope-guard.test.ts`                        |        1/0 |        4/0 | Allows two direct grant reads: the daily web list search and the offline replay script.                                        |
+| `packages/types/src/recommendations.ts`                                              | Fork-owned | Fork-owned | Defines recommendation responses, including neutral Reddit threads, article entries and optional visible article totals.       |
+| `server/src/modules/recommendations/dto/discover-latest.dto.ts`                      | Fork-owned | Fork-owned | Validates card IDs for opening, saving and unsaving.                                                                           |
+| `scripts/e2e/fork-suites.mjs`                                                        | Fork-owned | Fork-owned | Registers the recommendations suites.                                                                                          |
+| `scripts/e2e/suite-registry.mjs`                                                     |     28/112 |       30/0 | Loads fork suites through the registry.                                                                                        |
+| `server/test/e2e/authorization-matrix/route-inventory/uncovered-routes.fork.json`    | Fork-owned | Fork-owned | Records the fork recommendation routes.                                                                                        |
+| `client/src/router/fork-routes.ts`                                                   | Fork-owned | Fork-owned | Registers the Discover feed, archive, full list and fork settings routes.                                                      |
+| `client/src/router/index.ts`                                                         |            |        9/2 | Moves upstream Discover to `/beyond-your-library` and redirects its Discovery page to the fork page.                           |
+| `client/src/features/settings/lib/settings-nav.ts`                                   |            |        3/1 | Hides upstream's Discovery entry; its keywords are upstream's again and the fork entry absorbs them.                           |
+| `client/src/features/settings/metadata-preferences/components/FieldRulesSaveBar.vue` |        0/0 |        3/0 | Shows optional text explaining why Save is blocked.                                                                            |
+| `client/src/composables/useSidebarNav.ts`                                            |       28/1 |      37/11 | Links Discover to the recommendations routes.                                                                                  |
+| `client/src/locales/en.json`                                                         |    3821/41 |    3854/41 | Taste controls, matching model, critic sites, AI call limits and reader review settings, including the monthly Reddit reserve. |
+| `client/src/features/book/components/BookCardHoverPanel.vue`                         |        0/0 |        5/1 | Accepts an absent or disabled primary action and an actions slot.                                                              |
+| `packages/types/src/ai.ts`                                                           |       16/1 |       21/1 | Registers `discover-opinions` with a `serverCallsPerDay` limit and `reviewCallsPerDay` kept for reviews.                       |
+| `server/src/modules/ai/dto/ai-admin.dto.ts`                                          |        0/0 |        8/0 | Accepts `serverCallsPerDay` and `reviewCallsPerDay` among the feature limits.                                                  |
+| `docs/AI_PROVIDERS.md`                                                               |        0/0 |        7/1 | Says Discover sends readers' own reviews to the AI, names its call limits and the feature's new label.                         |
+| `server/src/modules/ai/ai.module.ts`                                                 |        0/0 |        1/0 | Exports upstream's `AiLimiterService`, so Discover's AI calls share each connection's limits.                                  |
+| `client/src/features/ai/components/AiFeatureRow.vue`                                 |        0/0 |       12/3 | Lists both Discover call limits and renders the fork-owned `DiscoverAiCallsField.vue`.                                         |
+| `client/src/features/ai/lib/ai-settings-ui.ts`                                       |        3/1 |        3/1 | Uses the existing feature icon for `discover-opinions`.                                                                        |
+| `server/src/modules/ai/ai.setup-flow.test.ts`                                        |        1/1 |        1/1 | Includes book opinion summaries in the setup expectations.                                                                     |
+| `client/src/composables/__tests__/useSidebarNav.spec.ts`                             |       54/2 |       75/8 | Covers placement, custom layouts and active Discover routes.                                                                   |
+| `client/src/router/__tests__/route-meta-title.spec.ts`                               |        0/0 |       14/0 | Checks the route title rows.                                                                                                   |
 
 The API, Audible lookups, cache, filtering, scoring, per-user build, refresh scheduler, ownership
 annotation, awards, curated lists, learning, rating strip, preview and table bootstrap live in fork-owned files. Discover
@@ -1461,7 +1462,7 @@ Measured with `git diff -w --numstat upstream/main`.
 | `server/src/app.module.ts`        |   2/0 | `AbsorbSettingsSyncModule` import and list entry, beside `CoverThumbnailsModule`. |
 | `packages/types/src/index.ts`     |   1/0 | `export * from "./absorb-settings-sync"`.                                         |
 | `client/src/locales/en.json`      |  49/0 | `absorbSettingsSync.*` block, including the export and own-copies strings.        |
-| `settings-nav.spec.ts`            |  33/1 | Plain users now see the Server group, and the Fork settings pages by permission.  |
+| `settings-nav.spec.ts`            |  56/4 | Checks the Server group, the Fork settings pages and the hidden Discovery entry.  |
 | `SettingsNav.spec.ts`             |   2/2 | The same.                                                                         |
 | `SettingsSidebar.spec.ts`         |   2/2 | The same.                                                                         |
 | `uncovered-routes.fork.json`      |   8/0 | Fork-only inventory entries for the sync, version and admin routes.               |
@@ -2458,6 +2459,19 @@ missing from For you or unexpectedly present on Latest.
 The Discover settings routes save hidden sources and awards, page size, and the selected library
 per reader in the fork-owned `discover_browse_settings` table. The routes add no upstream hooks.
 
+**One Discovery settings page.** The Library-group Discovery page and the fork Discovery page are now one page at
+Settings > Fork settings > Discovery (`/settings/fork/discovery`, route `settings-fork-discovery`). It opens for
+Manage metadata config or Manage app settings, shows each section only with the permission its own endpoints ask for,
+and has one save bar that sends only the parts that changed; a part that fails keeps its edits while the others save.
+In order, the page holds the enable switch; Your picks (the `discover-opinions` state and link to the AI page, then
+Taste ranking with its matching-model line and in-place provider/model choice, or a typed model when the provider
+lists none); Sources; Critic reviews; Reader reviews; Book lists from the web; Who does the AI work; and where
+recommendations appear. The old `/settings/discovery` address redirects here, and upstream's Discovery rail entry is
+hidden while its search keywords move to the fork entry. Because upstream's own Discovery settings page is not
+reachable, a merge that changes it must carry those changes into `DiscoveryEngineSettings.vue` and its section
+components. `composables/useDiscoveryEnginePage.ts` loads, saves and discards every section. Saving a new search
+server address refreshes the critic sites and keeps their unsaved edits, and Discard keeps a load error and its Retry.
+
 `GET /recommendations/browse` searches, sorts and pages the historical list headers and newest award years.
 With `byYear=1`, which the web page sends, every stored year of every award with known books is a header too,
 ended awards included, and the sources of one year come in turn, undated lists first. `sort` then only picks
@@ -3240,10 +3254,11 @@ weights. Its last line counts every book the reader has a verdict for by how wel
 ### Picking by taste
 
 `GET`/`PUT /recommendations/taste-ranking` (`ManageAppSettings`, saved at `feel/settings/taste-ranking`) holds the
-switch, a connection and a matching model. Turning it on needs both.
+switch, a connection and a matching model. Turning it on needs both. `GET /recommendations/taste-ranking/models`
+lists the models each usable OpenAI-compatible connection can compare books with.
 
-**The Discovery switch.** This name stands for `enabled`, shown as "Taste ranking" on Settings > Fork settings > Discovery and not to be confused with the switch on
-Settings > Library > Discovery. It is the one switch for the whole new engine, off by default.
+**The Discovery switch.** This name stands for `enabled`, shown as "Taste ranking" in the Your picks section of
+Settings > Fork settings > Discovery. It is the one switch for the whole new engine, off by default.
 `TasteSettingsService.matchModel()` answers null while it is off, whatever model is chosen, and the candidate pass,
 records, answers, vectors, own-review reading, background Goodreads review pages and taste groups all pass through it. A run
 in progress looks again between books and before each AI or embedding request; a request already sent finishes
@@ -3279,6 +3294,24 @@ settings, which must have an OpenAI-compatible API type. No new host is built in
 at once, cuts vectors to 1,024 numbers, and obeys the `discover-opinions` switch, monthly budget and usage ledger.
 It does not count against the daily calls. Vectors and the other fill state are saved in the `feel` cache kind.
 
+`tastes/taste-models.service.ts` lists the choices for the settings page. For each usable `openai-chat` or
+`openai-responses` connection it reads `<baseUrl>/embeddings/models` (OpenRouter's embedding models are there), else
+keeps the embedding ids (`embed`, `bge-`, `gte-`, `e5-`, `minilm`, `voyage`) from the connection's normal model list,
+and answers null when neither lists one. Connections are asked at once with a 10 second deadline each; one that fails
+answers null alone. It suggests the first connection listing `qwen3-embedding-8b`, else `qwen3-embedding-4b`, comparing
+the id after the last slash in any case and without a `:suffix`, and sends the provider's own spelling. These list
+requests write no ledger row. While the switch is on or being turned on, `PUT taste-ranking` embeds one short
+fixed text with a new choice before saving. A choice made while it is off is saved untested and tested when it is
+turned on. The test makes one attempt with a 20-second deadline.
+A failed test answers 400 with the provider's scrubbed reason and saves nothing. While `discover-opinions` is off it saves
+without the test.
+
+On the settings page, the switch shows "Matching model: X at Y", and Change opens the provider and model choice in
+place, listing only models that can do the job and taking a typed model when the provider lists none. Turning the
+switch on fills the suggestion when there is one. With no suggestion it stays off and opens the choice with a prompt.
+A model list that arrives late moves focus only from the choice itself or from the document body. A choice with no
+provider can close while ranking is off.
+
 **Saved tables.** `discover_tastes` (one row a reader), `discover_my_review_settings` and `discover_my_reviews` come
 from the fork's bootstrap (`schema/discover-schema.ts`). There is no Drizzle migration.
 
@@ -3288,7 +3321,8 @@ pass is 5 minutes later, or an hour when nothing is left. It reads up to 20 read
 1. It checks that the Discovery switch is on (if not, it looks again at the next tick), and that Audible and the
    feel AI are set.
 2. Records: the readers' own books, liked first, then books on the library's lists, then award and list books. At
-   most 100 own and 100 other books wait in the feel queue, which also paces Hardcover and Audible reviews.
+   most 100 own and 100 other books wait in the feel queue, which also paces Hardcover and Audible reviews. The
+   cache query returns only keys with a saved Hardcover review that meets the AI length threshold.
 3. Vectors for up to 100 books, while the monthly budget lasts.
 4. Audible lookups: lists of liked series and books, then award and list titles, then the other lists. At most 40
    lists and 40 titles, 1.5 s apart, within 5 minutes a step and 10 in all. A refusal from Audible, or five
@@ -3337,8 +3371,8 @@ dismissed book. A liked book's saved list votes with the book's verdict as its w
 takes up to two picks near each of up to five books finished, or read past a quarter, in the last 90 days (two
 needed), sits under Highly recommended and adds up to 20 points to the order of matching picks.
 
-Routes added: `GET`/`PUT` of `taste-ranking`, `my-reviews` and `critic-sites/settings`, `GET /tastes` and
-`PUT /tastes/:id`, all under `/recommendations` and in `uncovered-routes.fork.json`.
+Routes added: `GET`/`PUT` of `taste-ranking`, `GET /taste-ranking/models`, `my-reviews` and `critic-sites/settings`,
+`GET /tastes` and `PUT /tastes/:id`, all under `/recommendations` and in `uncovered-routes.fork.json`.
 
 Taste rows count eligible community lists alongside awards and major lists for scoring and backing.
 A list's first two ID segments identify it across editions. Web lists count only while an admin has web lists on,
@@ -3356,10 +3390,12 @@ same picks, not with the exact page while off, whose seeds, candidates and score
 
 The web client adds Your picks beside Sources on For you and next to Sources in the phone menu.
 It saves the reader's review preference and taste visibility. Individual taste rows use the feed's
-Undo notice and update immediately. The switch is the first setting on Settings > Fork settings > Discovery
-(`recommendations/settings/DiscoveryEngineSettings.vue`, route `settings-fork-discovery`, `ManageAppSettings`), above
-the critic sites. It offers an OpenAI-compatible connection and matching model, and cannot be turned on until one is
-chosen. Sources, places, web lists and Ollama stay on Settings > Library > Discovery. The page is one
+Undo notice and update immediately. The switch sits in the Your picks section of Settings > Fork settings > Discovery
+(`recommendations/settings/DiscoveryEngineSettings.vue`, route `settings-fork-discovery`, `ManageAppSettings`), below
+the `discover-opinions` state and above the critic sites. It shows "Matching model: X at Y", and Change opens the
+OpenAI-compatible connection and model choice in place, listing only models that can do the job or taking a typed
+model when the provider lists none; it cannot be turned on until one is chosen, and turning it on fills the
+suggestion when there is one. Sources, places, web lists and Ollama are on the same page. The page is one
 `SettingsForm`: `useTasteRankingSettings.ts` and `useCriticSitesSettings.ts` hold the drafts, and a part that fails to load or save
 leaves the other usable.
 For the taste switches, readers without that permission use the presence of saved tastes as the availability
@@ -3470,6 +3506,8 @@ script prints the review text or extracted phrases.
   `FeelService.recordsStrict` and `profilesStrict`, which throw `FeelReadError`. `records` and `profiles`
   still answer a failed read with nothing for every other caller, a build with ranking off included, and a
   saved page is left in its order when it cannot be read again.
+- While the AI budget is used up, the matching model's test is refused, so taste ranking cannot be turned on or its
+  model changed until the budget allows it.
 - Turning taste ranking on or off marks every reader due. Saving the settings reads them strictly, so a
   failed read cannot wipe the connection and model.
 - The matching model and review calls take turns in upstream's `AiLimiterService`, and a 429 with a wait
@@ -3526,7 +3564,10 @@ It skips page records saved less than 24 hours ago and uses the existing partial
 Discover's Goodreads pauses and spends no requests, budget, or AI calls.
 
 Fork settings > Discovery gives administrators a Goodreads reader reviews switch, a count of books with
-reviews, the last stop and a restart control after two stops in 24 hours. The fill leases one page at a
+reviews, the last stop and a restart control after two stops in 24 hours. Its critic and reader sections sit on the
+same page as the sources. The critic help says the search server is below, without a link to another page, and the
+reader help says it collects reviews, so the Goodreads that finds similar books is not mistaken for the one that
+reads background reviews. The fill leases one page at a
 time and saves its last request start to enforce a 25-second gap. It uses separate robots rules, waits for
 the metadata queue and a 25-second quiet period after the provider's page observer, and records refusals
 in the shared provider cooldown. Opens take priority over batches of ten, which follow reading, ratings
@@ -3630,8 +3671,8 @@ and its background status from the server.
   from them alone. Book Marks quotes from a critic already in the list are left out. An admin's "off" hides
   a site's saved pages; a block keeps them. Opening a book's details puts that book first in line at each site that is on: the one way a signed-in reader without admin rights causes a request, under the same limits.
 - **Settings.** `GET` and `PUT /recommendations/critic-sites/settings`, `Permission.ManageAppSettings`, on
-  Settings > Fork settings > Discovery, saved with the page's save bar. They need the search URL set on Settings >
-  Library > Discovery.
+  Settings > Fork settings > Discovery, saved with the page's save bar. They need the search server set in Book
+  lists from the web, below.
 - **Shared code changed.** `web-page.fetcher.ts` marks a robots.txt it could not read as `unread`, which the web
   lists ignore. `web-search.client.ts` treats an answer without a list of results as a failed search, for the
   web lists too.
@@ -3863,8 +3904,8 @@ The client pairs the server-provided title with "New and recent audiobooks from 
 ### Web lists (Latest source "web")
 
 A daily job finds book lists on the web and adds them to Latest as list source `web`. It is off until an admin
-sets it up with `PUT /recommendations/web-lists/settings` (`ManageAppSettings`) or on Settings > Library > Discovery. All of it is
-fork-owned, under `server/src/modules/recommendations/web/`:
+sets it up with `PUT /recommendations/web-lists/settings` (`ManageAppSettings`) or on Settings > Fork settings >
+Discovery. All of it is fork-owned, under `server/src/modules/recommendations/web/`:
 
 - `web-queries.ts`: up to 10 queries a run, from readers' lanes, moods and recently finished or loved titles.
   Queries hold book titles, genres and moods only. Book queries use the anchor's own subtitle, genres and tags.
@@ -3907,10 +3948,12 @@ fork-owned, under `server/src/modules/recommendations/web/`:
   upstream hooks `packages/types/src/ai.ts`, `ai-admin.dto.ts`, `AiFeatureRow.vue` and `en.json`);
   background review summaries have their own 100. Feel and
   threads each rest an hour after the Fast model is down or refuses its key.
-  The settings are edited on Settings > Library > Discovery, a fork page (`client/.../recommendations/settings/`) that
-  the upstream route in `router/index.ts` opens instead of `settings/DiscoverySettings.vue`. It has all of upstream's
-  settings too, so check that file for new ones on a sync. The web list and Ollama settings also need `ManageAppSettings`. Upstream's file and test stay untouched. The upstream
-  `settings-nav.ts` keywords for the page name the new settings.
+  The settings are edited on Settings > Fork settings > Discovery, a fork page
+  (`client/src/features/recommendations/settings/DiscoveryEngineSettings.vue`) that the upstream `/settings/discovery`
+  route redirects to instead of rendering `settings/DiscoverySettings.vue`. It has all of upstream's settings too, so
+  check that file for new ones on a sync, and carry them into the fork page at each merge because the upstream page is
+  not reachable. The web list and Ollama settings also need `ManageAppSettings`. Upstream's file and test stay
+  untouched. Upstream's `settings-nav.ts` entry is hidden, and its keywords for the page moved into the fork entry.
   While the Discovery switch is off, the day stops at 300 calls at most.
 - `web-lists.service.ts`: the schedule, a cache lease for one run at a time, and page memory.
   Unreadable pages and their redirect targets wait 30 days. Other failures wait one day and refusals
@@ -4954,22 +4997,27 @@ that touches those literals, keep the entry; if a test literal is rewritten to s
 
 ## Fork settings pages
 
-Every setting this fork adds, except the sources, web lists and Ollama settings on Discovery (Library group), is behind one
-**Fork settings** entry at the top of the Server group, with one page per feature: General, Audiobookshelf, Edition sync,
-Story guide, Discovery (the engine that picks by taste, and the critic sites), Audio conversion, Watchlist, Manga & Light
-Novels, Lectern. Readers see only the pages with settings of their own. A new fork setting goes on the
-page of its feature, or on General when it belongs to none.
+Every setting this fork adds is behind one **Fork settings** entry at the top of the Server group, with one page per
+feature: General, Audiobookshelf, Edition sync, Story guide, Discovery (all of Discovery's settings: sources, picks,
+matching model, critic and reader reviews, web lists, Ollama jobs and where recommendations appear), Audio conversion,
+Watchlist, Manga & Light Novels, Lectern. Readers see only the pages with settings of their own. A new fork setting
+goes on the page of its feature, or on General when it belongs to none.
 
 - `client/src/features/settings/lib/fork-settings-nav.ts` (`forkSettingsNav`) holds the entry and its pages, and
   `client/src/router/fork-routes.ts` (`forkSettingsRoutes`) the routes, plus redirects from the addresses these pages had
   before. An old address keeps its query and anchor, and an anchor of a section that moved opens that section's own page.
   Route names did not change. Upstream hooks: one import and one line each in `settings-nav.ts` and `router/index.ts`,
-  plus the `monitored` and `audiobookshelf` lines of the `?tab=` maps in `router/index.ts`.
+  plus the `monitored` and `audiobookshelf` lines of the `?tab=` maps in `router/index.ts`. Upstream's Discovery rail
+  entry is hidden with `isVisible: () => false`, and its `/settings/discovery` route replaces the `component:` line with
+  `redirect: { name: 'settings-fork-discovery' }, // Fork`. Because that upstream page is not reachable, carry each
+  upstream change to it into `DiscoveryEngineSettings.vue` and its section components at merge time.
 - `client/src/features/settings/fork/` holds the shared pieces: `SettingsForm` (card and save bar),
   `SettingsStrip`, `SettingsChoices`, `SettingsToggleItem`, `SettingsOption`, `SettingsNumber`, `SettingsSegmented`,
   `SettingsLoadState`, `useSettingsDraft` (keeps edited fields when the stored settings change, and gives only those to
   save) and `useLeaveWarning` (asks before leaving with unsaved changes). `SettingsForm` reuses upstream's
-  `FieldRulesSaveBar.vue`. Settings > Library > Discovery has a form of its own and uses only `SettingsStrip` and `useLeaveWarning`.
+  `FieldRulesSaveBar.vue` in `client/src/features/settings/metadata-preferences/components/`, with an optional
+  `blockedReason` message. `SettingsForm` runs `reportValidity()` before emitting Save. The one Discovery page
+  uses `SettingsForm` and splits its sections into components under `client/src/features/recommendations/settings/`.
 - Upstream's `EmailSegmented.vue` takes only text values, has no counts or full width, and uses the up and down keys, with
   which Convert to M4B walks its books; `SettingsSegmented` covers those. Upstream's `SettingsRow.vue` has no error text
   and follows the window's width; `SettingsOption` shows the error and stacks by the width of its card.

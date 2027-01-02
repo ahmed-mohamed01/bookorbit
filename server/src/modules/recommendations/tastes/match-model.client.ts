@@ -9,7 +9,7 @@ import { AiBudgetService, toMicros } from '../../ai/ai-budget.service';
 import { AiError } from '../../ai/ai-client.types';
 import { AiConnectionService, type ResolvedAiConnection } from '../../ai/ai-connection.service';
 import { AiLedgerRepository } from '../../ai/ai-ledger.repository';
-import { AiLimiterService, type AiConnectionLimiter } from '../../ai/ai-limiter';
+import { AiLimiterService, type AiConnectionLimiter, type AiLimiterPriority } from '../../ai/ai-limiter';
 import { aiMonthKey } from '../../ai/ai-month';
 import { AiHttpService, AiNetworkError, type AiHttpResponse } from '../../ai/ai-network';
 import { aiProviderTarget } from '../../ai/ai-provider-target';
@@ -59,6 +59,15 @@ interface Usage {
 
 type Attempted = { vectors: Float32Array[] } | { retry: AiError; delayMs: number };
 
+export interface EmbedOptions {
+  /** How many times one batch may be asked before it fails. */
+  tries?: number;
+  /** Place in the connection's queue; `background` when left out. */
+  priority?: AiLimiterPriority;
+  /** Aborting it drops a request still waiting and cancels one in flight. */
+  signal?: AbortSignal;
+}
+
 const NO_USAGE: Usage = { input: 0, cost: null };
 
 /** Turns texts into vectors with the matching model, on an OpenAI-compatible connection from AI settings. */
@@ -79,7 +88,7 @@ export class MatchModelClient {
   ) {}
 
   /** One vector of length 1 for each text, in order. `use` holds a longer job to the model it began with. */
-  async embed(texts: string[], use?: MatchModel): Promise<Float32Array[]> {
+  async embed(texts: string[], use?: MatchModel, options: EmbedOptions = {}): Promise<Float32Array[]> {
     if (!texts.length) return [];
     const run = await this.prepare(use ?? (await this.tastes.matchModel()));
     let failed = false;
@@ -87,7 +96,7 @@ export class MatchModelClient {
       // The whole call fails with the first batch, so nothing more is paid for.
       if (failed) return [];
       try {
-        return await this.batch(run, batch);
+        return await this.batch(run, batch, options);
       } catch (error) {
         failed = true;
         throw error;
@@ -114,32 +123,33 @@ export class MatchModelClient {
     if (!features[FEATURE]?.enabled) throw new AiError('off', 'This AI feature is turned off');
   }
 
-  private async batch(run: Run, texts: string[]): Promise<Float32Array[]> {
+  private async batch(run: Run, texts: string[], options: EmbedOptions): Promise<Float32Array[]> {
     try {
-      return await this.request(run, texts);
+      return await this.request(run, texts, options);
     } catch (error) {
       if (!(error instanceof ReplyTooLargeError)) throw error;
       if (texts.length === 1) throw new AiError('provider-down', error.message, { connectionId: run.connectionId, failure: 'provider-error' });
       const half = Math.ceil(texts.length / 2);
-      return [...(await this.batch(run, texts.slice(0, half))), ...(await this.batch(run, texts.slice(half)))];
+      return [...(await this.batch(run, texts.slice(0, half), options)), ...(await this.batch(run, texts.slice(half), options))];
     }
   }
 
-  private async request(run: Run, texts: string[]): Promise<Float32Array[]> {
+  private async request(run: Run, texts: string[], options: EmbedOptions): Promise<Float32Array[]> {
+    const tries = options.tries ?? TRIES;
     for (let number = 1; ; number++) {
       await this.checkSwitch();
       await this.budget.checkRequest({ feature: FEATURE, worstCaseMicros: null });
-      const result = await this.attempt(run, texts, number);
+      const result = await this.attempt(run, texts, number, options);
       if ('vectors' in result) return result.vectors;
-      if (number >= TRIES) throw result.retry;
+      if (number >= tries) throw result.retry;
       if (result.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, result.delayMs));
     }
   }
 
-  private async attempt(run: Run, texts: string[], number: number): Promise<Attempted> {
+  private async attempt(run: Run, texts: string[], number: number, { priority, signal }: EmbedOptions): Promise<Attempted> {
     const { connection, connectionId, model, target } = run;
     const limiter = this.limiters.for(connectionId);
-    const release = await limiter.acquire(connection);
+    const release = await limiter.acquire(connection, signal, priority);
     const at = new Date();
     const record = (outcome: AiUsageOutcome, usage: Usage, detail = '') => this.record(run, at, number, texts.length, outcome, usage, detail);
     let response: AiHttpResponse;
@@ -151,7 +161,7 @@ export class MatchModelClient {
           headers: bearerHeaders(target.key, target.headers),
           body: JSON.stringify({ model, input: texts, encoding_format: 'float' }),
         },
-        { networkProfile: connection.networkProfile, timeoutMs: connection.timeoutMs },
+        { networkProfile: connection.networkProfile, timeoutMs: connection.timeoutMs, signal },
       );
     } catch (error) {
       if (!(error instanceof AiNetworkError)) throw error;

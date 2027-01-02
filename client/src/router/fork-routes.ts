@@ -25,7 +25,7 @@ function adminSettingsMeta(titleKey: string) {
 const MOVED_SECTIONS: Record<string, string> = {
   '#fork-cover-thumbnails': 'settings-fork-general',
   '#story-guide-settings-heading': 'settings-fork-story-guide',
-  '#fork-discover-ai': 'settings-discovery',
+  '#fork-discover-ai': 'settings-fork-discovery',
 }
 
 /** The router carries the query and the anchor over, unless the anchor picked the page. */
@@ -71,7 +71,11 @@ export const forkSettingsRoutes: RouteRecordRaw[] = [
     path: 'fork/discovery',
     name: 'settings-fork-discovery',
     component: () => import('@/features/recommendations/settings/DiscoveryEngineSettings.vue'),
-    meta: adminSettingsMeta('forkSettings.discovery.title'),
+    meta: {
+      ...settingsMeta('forkSettings.discovery.title'),
+      requiredPermission: [Permission.ManageMetadataConfig, Permission.ManageAppSettings],
+      permissionFallback: 'settings-account-profile',
+    },
   },
   {
     path: 'fork/audio-conversion',

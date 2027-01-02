@@ -19,7 +19,7 @@ const { t } = useI18n()
 const router = useRouter()
 
 function openSettings() {
-  void router.push({ name: 'settings-discovery' })
+  void router.push({ name: 'settings-fork-discovery' })
 }
 const { authorsText } = useDiscoverLabels()
 const { kind, books, mutes, loading, error, pending, open, close, load, setPage, remove } = useDiscoverHidden(handleChange)

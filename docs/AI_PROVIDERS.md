@@ -73,7 +73,7 @@ Reading help writes short answers for readers while they read: who or what a sel
 
 ## Discover
 
-Discover, under **Book opinion summaries**, sends book descriptions, public reviews, reader threads and web pages to the provider. It also sends readers' own reviews, the notes they write on books, to choose their picks. Each reader is told this the first time they open Discover, and nothing of theirs is sent before that. Each reader can turn it off, in that notice or later under **Your picks**.
+Discover, under **Discover: summaries and picks**, sends book descriptions, public reviews, reader threads and web pages to the provider. It also sends readers' own reviews, the notes they write on books, to choose their picks. Each reader is told this the first time they open Discover, and nothing of theirs is sent before that. Each reader can turn it off, in that notice or later under **Your picks**.
 
 A number of the daily background calls (20 unless changed) is kept for reading those reviews, so that a large first run cannot use them all.
 

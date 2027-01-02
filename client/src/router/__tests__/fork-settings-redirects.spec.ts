@@ -31,9 +31,13 @@ describe('fork settings addresses', () => {
   it.each([
     ['/settings/fork#fork-cover-thumbnails', '/settings/fork/general'],
     ['/settings/fork-settings#story-guide-settings-heading', '/settings/fork/story-guide'],
-    ['/settings/fork-settings#fork-discover-ai', '/settings/discovery'],
+    ['/settings/fork-settings#fork-discover-ai', '/settings/fork/discovery'],
   ])('follows a section that has its own page now, %s', async (from, to) => {
     expect(await landing(from)).toBe(to)
+  })
+
+  it('sends the old Library Discovery address to the one page', async () => {
+    expect(await landing('/settings/discovery')).toBe('/settings/fork/discovery')
   })
 
   it('opens Audiobookshelf only with its permission, as the menu does', () => {
@@ -42,10 +46,10 @@ describe('fork settings addresses', () => {
     expect(meta.permissionFallback).toBe('settings-account-profile')
   })
 
-  it('opens the Discovery engine page to app admins only', () => {
+  it('opens the Discovery page for either admin permission', () => {
     const { name, meta } = createRouter({ history: createMemoryHistory(), routes }).resolve('/settings/fork/discovery')
     expect(name).toBe('settings-fork-discovery')
-    expect(meta.requiredPermission).toBe('manage_app_settings')
+    expect(meta.requiredPermission).toEqual(['manage_metadata_config', 'manage_app_settings'])
     expect(meta.permissionFallback).toBe('settings-account-profile')
   })
 })

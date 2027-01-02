@@ -32,12 +32,9 @@ export class TasteSettingsService {
 
   async set(change: Partial<DiscoverTasteRanking>): Promise<DiscoverTasteRanking> {
     const saved = await this.read();
-    const next: DiscoverTasteRanking = {
-      enabled: change.enabled ?? saved.enabled,
-      connectionId: change.connectionId === undefined ? saved.connectionId : change.connectionId,
-      model: change.model === undefined ? saved.model : change.model?.trim() || null,
-    };
-    if (typeof change.connectionId === 'number') await this.checkConnection(change.connectionId);
+    const next = mergeSettings(saved, change);
+    const usesConnection = next.connectionId;
+    if (usesConnection !== null && (next.enabled || usesConnection !== saved.connectionId)) await this.checkConnection(usesConnection);
     if (next.enabled && !matchModelOf(next)) throw new BadRequestException('Choose a connection and a model before turning this on');
     await this.cache.set(...TASTE_SETTINGS_KEY, next);
     const changed = next.connectionId !== saved.connectionId || next.model !== saved.model;
@@ -61,7 +58,16 @@ export class TasteSettingsService {
   }
 }
 
-function matchModelOf({ connectionId, model }: DiscoverTasteRanking): MatchModel | null {
+/** What a change leaves out keeps its saved value; null clears the connection or the model. */
+export function mergeSettings(saved: DiscoverTasteRanking, change: Partial<DiscoverTasteRanking>): DiscoverTasteRanking {
+  return {
+    enabled: change.enabled ?? saved.enabled,
+    connectionId: change.connectionId === undefined ? saved.connectionId : change.connectionId,
+    model: change.model === undefined ? saved.model : change.model?.trim() || null,
+  };
+}
+
+export function matchModelOf({ connectionId, model }: DiscoverTasteRanking): MatchModel | null {
   return connectionId !== null && model !== null ? { connectionId, model } : null;
 }
 

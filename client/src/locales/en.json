@@ -1960,7 +1960,7 @@
           "vision-scan": "Photo scans",
           "reading-help": "Reading help",
           "book-knowledge": "Book Knowledge",
-          "discover-opinions": "Book opinion summaries"
+          "discover-opinions": "Discover: summaries and picks"
         },
         "status": {
           "label": "AI status",
@@ -2269,7 +2269,7 @@
             "vision-scan": "Photo scans",
             "reading-help": "Reading help",
             "book-knowledge": "Book Knowledge",
-            "discover-opinions": "Book opinion summaries"
+            "discover-opinions": "Discover: summaries and picks"
           },
           "sends": {
             "story-guides": "sends whole book text",
@@ -24059,13 +24059,42 @@
     "unresolved": "{count, plural, one {# cover could not be read.} other {# covers could not be read.}}"
   },
   "discoverAi": {
+    "goodreadsHint": "Finds similar books from Goodreads readers' shelves. Goodreads has no public API, so BookOrbit reads its public pages: lookups are slower and can stop working without notice.",
+    "saveBlocked": {
+      "reviews": "Check the reader review limits."
+    },
     "taste": {
       "heading": "Taste ranking",
       "enabled": "Pick books by each reader's tastes",
       "help": "Off is Discover as it is today. On picks books by each reader's tastes: the server's AI then reads books and readers' own reviews, which can cost money. Readers keep today's page until enough books are read. Turning it off stops the reading and keeps what was read.",
-      "chooseFirst": "Choose a provider and a matching model first.",
+      "chooseFirst": "Choose a matching model first.",
       "model": "Matching model",
-      "connectionUnavailable": "Saved connection unavailable"
+      "noModel": "No matching model chosen.",
+      "modelAt": "Matching model: {model} at {provider}",
+      "modelOnly": "Matching model: {model}",
+      "modelHelp": "The matching model is separate from the Fast model. It turns what the Fast model writes about books into numbers so they can be compared, and costs very little.",
+      "modelPlaceholder": "Enter the model name",
+      "otherModel": "Other model",
+      "modelName": "Model name",
+      "modelsFailed": "Could not list the models.",
+      "modelsLoading": "Loading the models...",
+      "testFailed": "The provider could not use this model.",
+      "change": "Change",
+      "provider": "Provider",
+      "connectionUnavailable": "Saved connection unavailable",
+      "noConnection": "Add an AI connection first in {link}."
+    },
+    "picks": {
+      "heading": "Your picks"
+    },
+    "aiForDiscover": {
+      "label": "AI for Discover",
+      "on": "On",
+      "off": "Off",
+      "noModel": "No Fast model chosen",
+      "help": "It writes review summaries and what each book is about. Model and budget are on the AI page.",
+      "link": "AI settings",
+      "loadFailed": "Could not load the AI setting."
     },
     "heading": "Book lists from the web",
     "onCount": "{on} of {total} on",
@@ -24155,8 +24184,7 @@
     "heading": "Critic reviews",
     "loadFailed": "Could not load the critic review settings.",
     "saveFailed": "Could not save the critic review settings",
-    "searchNeeded": "These need a search server. Set one in “Search server” under {page}.",
-    "searchPage": "Settings > Library > Discovery",
+    "searchNeeded": "These need a search server. Set the search server below.",
     "help": "BookOrbit finds the review through your search server and reads at most 30 pages a day from the site, once per book.",
     "blocked": "Turned off: the site refused BookOrbit",
     "failing": "Turned off: the site gave no page BookOrbit could read, three days in a row",
@@ -24170,7 +24198,7 @@
     "loadFailed": "Could not load the reader review settings.",
     "saveFailed": "Could not save the reader review settings. Your changes are still here.",
     "goodreads": "Background Goodreads reviews",
-    "goodreadsHelp": "It reads Goodreads pages for books in the library in the background, and Goodreads may refuse these requests.",
+    "goodreadsHelp": "Collects reviews: it reads Goodreads pages for books in the library in the background, and Goodreads may refuse these requests.",
     "goodreadsBackgroundOff": "Background Goodreads reviews are off.",
     "goodreadsSaved": "Reviews saved for {count, plural, one {# book} other {# books}}.",
     "goodreadsLastStop": "Last stopped {date}: {reason}{status}.",
@@ -24606,7 +24634,7 @@
         "vision-scan": "Vision scan",
         "reading-help": "Reading help",
         "book-knowledge": "Book Knowledge",
-        "discover-opinions": "Book opinion summaries"
+        "discover-opinions": "Discover: summaries and picks"
       },
       "slots": {
         "fast": "Fast",
@@ -25768,7 +25796,7 @@
     },
     "discovery": {
       "title": "Discovery",
-      "description": "Picks books by each reader's tastes, with critic review sites. Places and sources are under Library > Discovery."
+      "description": "Everything Discover uses: sources, picks, reviews, web lists and where it shows."
     },
     "lectern": {
       "title": "Lectern",

@@ -1,5 +1,6 @@
-import type { DiscoverMyReviewsSettings, DiscoverTaste, DiscoverTasteRanking, DiscoverTastesResponse } from '@bookorbit/types'
+import type { DiscoverMatchModels, DiscoverMyReviewsSettings, DiscoverTaste, DiscoverTasteRanking, DiscoverTastesResponse } from '@bookorbit/types'
 import { api } from '@/lib/api'
+import { apiJson, jsonBody } from '@/lib/api-json'
 
 const endpoint = '/api/v1/recommendations'
 
@@ -38,5 +39,10 @@ export function fetchTasteRanking() {
 }
 
 export function saveTasteRanking(settings: DiscoverTasteRanking) {
-  return tasteRequest<DiscoverTasteRanking>('taste-ranking', settings)
+  return apiJson<DiscoverTasteRanking>(`${endpoint}/taste-ranking`, jsonBody('PUT', settings), 'discoverAi.toast.saveFailed')
+}
+
+/** The connections and models that can compare books, and the one BookOrbit suggests. */
+export function fetchTasteRankingModels() {
+  return apiJson<DiscoverMatchModels>(`${endpoint}/taste-ranking/models`, undefined, 'discoverAi.loadFailed')
 }

@@ -303,6 +303,14 @@ export interface DiscoverTasteRanking {
   model: string | null;
 }
 
+/** The models that can compare books, by connection. */
+export interface DiscoverMatchModels {
+  /** The model BookOrbit picks by itself. Null when no connection lists one it was tuned on. */
+  suggested: { connectionId: number; model: string } | null;
+  /** `models` is null when the connection could not list them. */
+  connections: { id: number; name: string; models: string[] | null }[];
+}
+
 export interface DiscoverTasteBook {
   workKey: string;
   title: string;
