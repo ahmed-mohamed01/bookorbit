@@ -72,6 +72,7 @@
   "GET /edition-sync/books",
   "GET /edition-sync/books/:bookId/state",
   "GET /monitored",
+  "GET /monitored/author-preview",
   "GET /monitored/authors",
   "GET /monitored/authors/:id",
   "GET /monitored/authors/:id/portrait",
