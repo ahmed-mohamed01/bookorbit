@@ -5,6 +5,7 @@ import { BookChangesService } from '../../common/book-changes/book-changes.servi
 import { SeriesIdentityService } from '../../common/services/series-identity.service';
 import { SeriesMembershipService, type SeriesMembershipRef } from '../../common/services/series-membership.service';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
+import { NameRulesService } from '../name-rules/name-rules.service';
 import { describeError } from './web-serials-log.utils';
 import { WebSerialsSchemaBootstrapService } from './web-serials-schema-bootstrap.service';
 import { WebSerialsRepository, type WebSerialsTransaction } from './web-serials.repository';
@@ -36,6 +37,7 @@ export class WebSerialsSeriesUnitService implements OnApplicationBootstrap, OnMo
     private readonly memberships: SeriesMembershipService,
     private readonly identity: SeriesIdentityService,
     private readonly bookChanges: BookChangesService,
+    private readonly nameRules: NameRulesService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -51,7 +53,8 @@ export class WebSerialsSeriesUnitService implements OnApplicationBootstrap, OnMo
     const startedAt = Date.now();
     if (this.flagClearPending) await this.tryClearBackfillFlag(bookId, startedAt);
     try {
-      const key = this.identity.normalizeName(seriesName);
+      // The book was filed under the name a remembered merge gives the series.
+      const key = this.identity.normalizeName((await this.nameRules.current()).single('series', seriesName));
       if (!key) return false;
       const matches = (membership: SeriesMembershipRef) =>
         (!onlyIfUnitUnset || membership.unit === null) && this.identity.normalizeName(membership.seriesName) === key;

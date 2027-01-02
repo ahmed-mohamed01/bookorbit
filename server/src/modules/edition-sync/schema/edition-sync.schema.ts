@@ -23,6 +23,9 @@ import {
   varchar,
 } from 'drizzle-orm/pg-core';
 
+/** What became of the read-aloud alignment saved from an index; only `failed` is tried again. */
+export type EditionSyncAlignmentState = 'saved' | 'kept' | 'no_tracks' | 'unplaceable' | 'failed';
+
 // Module-local table declarations for the fork tables created by EDITION_SYNC_SCHEMA_SQL. They are
 // not in the db/schema barrel, so drizzle-kit never sees them; query them with db.select(), not
 // db.query.<table>. Constraints and indexes live in the bootstrap SQL only.
@@ -68,6 +71,11 @@ export const editionSyncBookIndex = pgTable('edition_sync_book_index', {
   lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }),
   retryRequested: boolean('retry_requested').notNull().default(false),
   pinnedAt: timestamp('pinned_at', { withTimezone: true }),
+  alignmentState: varchar('alignment_state', { length: 16 }).$type<EditionSyncAlignmentState>(),
+  /** The `indexed_at` the state above was settled for; null asks for the alignment to be saved again. */
+  alignmentIndexedAt: timestamp('alignment_indexed_at', { withTimezone: true }),
+  alignmentAttemptedAt: timestamp('alignment_attempted_at', { withTimezone: true }),
+  alignmentAttempts: integer('alignment_attempts').notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()

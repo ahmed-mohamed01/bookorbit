@@ -16,7 +16,7 @@ import { mapWithConcurrency } from '../../common/utils/batch.utils';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { resolveTimeZone } from '../../common/utils/timezone.utils';
 import { isSemverNewer } from '../../common/utils/semver.utils';
-import { KoreaderRepository, type DeviceProgressUpsert } from './koreader.repository';
+import { KOREADER_CLIENT_LABEL, KoreaderRepository, type DeviceProgressUpsert } from './koreader.repository';
 import { KoreaderChapterService } from './koreader-chapter.service';
 import { KoreaderChapterExtractorService } from './koreader-chapter-extractor.service';
 import { KoreaderPackageService } from './koreader-package.service';
@@ -41,8 +41,8 @@ const SHARED_PROGRESS_CONCURRENCY = 4;
 const CHAPTER_EXTRACTION_CONCURRENCY = 2;
 // Percentages from different readers disagree slightly about one place; only a clear lead counts.
 const LATE_PUSH_PERCENT_EPSILON = 0.05;
-const RESET_DEVICE = 'web';
-const RESET_DEVICE_ID = 'bookorbit-web';
+const BOOKORBIT_DEVICE = 'web';
+const BOOKORBIT_DEVICE_ID = 'bookorbit-web';
 /** The start of a paged document, in the page-number form KOReader sends for those formats. */
 const RESET_PAGED_POSITION = '1';
 /** The start of a reflowable document, in the same xpointer shape the web branch synthesises. */
@@ -542,6 +542,7 @@ export class KoreaderService {
         cfi,
         koreaderProgress: data.progress ?? null,
         sourceUpdatedAt: readAt,
+        savedFrom: KOREADER_CLIENT_LABEL,
       })
       .catch(() => undefined);
     const strongRereadEvidence = previousPercentage !== null && previousPercentage - bookorbitPercentage >= 10;
@@ -560,7 +561,7 @@ export class KoreaderService {
       progress: bookorbitPercentage,
       source: 'koreader',
       // KOReader deliberately does not bump reading_progress.updatedAt, so carry the device's real read
-      // time for any consumer (e.g. reading-alignment sync) that compares recency across formats.
+      // time for any consumer that compares recency across formats.
       ...(data.timestamp ? { occurredAt: new Date(data.timestamp * 1000) } : {}),
     });
     return true;
@@ -599,8 +600,8 @@ export class KoreaderService {
         // leaves it sitting exactly where it was. This is also the position a converged push
         // has to report back, so what we ask for and what we accept are the same thing.
         progress: isPagedReadingFormat(bookFile.format) ? RESET_PAGED_POSITION : RESET_REFLOWABLE_POSITION,
-        device: RESET_DEVICE,
-        device_id: RESET_DEVICE_ID,
+        device: BOOKORBIT_DEVICE,
+        device_id: BOOKORBIT_DEVICE_ID,
         // Stamped now rather than when the user reset, because a live marker is a standing
         // instruction. Both clients compare this against their last page turn and default
         // backward syncs to disabled, so the original time would lose that comparison on any
@@ -665,8 +666,10 @@ export class KoreaderService {
         document: documentHash,
         percentage: toKoreaderPercentage(readingProg.percentage),
         progress: xpointer,
-        device: 'web',
-        device_id: 'bookorbit-web',
+        // Both stay as they are whichever client it was: the plugin knows a reset by them.
+        device: BOOKORBIT_DEVICE,
+        device_id: BOOKORBIT_DEVICE_ID,
+        ...(readingProg.savedFrom ? { device_name: readingProg.savedFrom } : {}),
         timestamp: Math.floor(readerTime / 1000),
       };
     }
@@ -1026,7 +1029,7 @@ export function isResetStartPosition(format: string | null | undefined, percenta
     // wherever it happens to be sitting. Paged formats need no such guard, because a page
     // number says exactly where the reader is however short the book.
     if (trimmed) {
-      return /^\/body\/DocFragment\[1\](\/|$)/.test(trimmed) && percentage <= RESET_CONVERGED_PERCENTAGE_FALLBACK;
+      return /^\/body(?:\[1\])?\/DocFragment\[1\](\/|$)/.test(trimmed) && percentage <= RESET_CONVERGED_PERCENTAGE_FALLBACK;
     }
   }
   return percentage <= RESET_CONVERGED_PERCENTAGE_FALLBACK;

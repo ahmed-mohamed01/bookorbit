@@ -50,6 +50,12 @@ export type EditionSyncInvalidatedReason =
 export const EDITION_SYNC_FILES_CHANGED_MODES = ["next_run", "immediate"] as const;
 export type EditionSyncFilesChangedMode = (typeof EDITION_SYNC_FILES_CHANGED_MODES)[number];
 
+/**
+ * Whether a ready index's timings are saved for position sync. `pending`: still to be saved, or tried again.
+ * `failed`: the server will not try again for this index.
+ */
+export type EditionSyncAlignmentStatus = "pending" | "saved" | "failed";
+
 export interface EditionSyncIndexState {
   status: EditionSyncIndexStatus;
   /** Set while running. */
@@ -61,8 +67,9 @@ export interface EditionSyncIndexState {
   indexedAt: string | null;
   indexFileId: number | null;
   /**
-   * The EPUB file the index was aligned to (its provenance `epub.bookFileId`). The reader narrates from
-   * the index only when it opens this file. Null or absent for an index without provenance.
+   * The EPUB file the index was aligned to (its provenance `epub.bookFileId`). The phone app narrates from
+   * the index only when it opens this file; the web reader does not use it. Null or absent for an index
+   * without provenance.
    */
   epubFileId?: number | null;
   sentences: number | null;
@@ -71,9 +78,9 @@ export interface EditionSyncIndexState {
   errorCode: ReadAloudErrorCode | null;
   error: string | null;
   attemptCount: number;
-  /** Failed, and the Whisper alignment is used instead. */
-  whisperFallback: boolean;
   workerVersion: string | null;
+  /** Set while ready. Absent otherwise, and from older servers. */
+  alignment?: EditionSyncAlignmentStatus;
 }
 
 export interface EditionSyncBookState {
@@ -193,7 +200,6 @@ export interface EditionSyncBookListItem {
   matchedSentences: number | null;
   workerVersion: string | null;
   indexBytes: number | null;
-  whisperFallback: boolean;
   canRunNow: boolean;
   canRetry: boolean;
   /** Ready, so it can be indexed again from scratch. */

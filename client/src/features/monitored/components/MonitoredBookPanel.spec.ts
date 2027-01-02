@@ -1655,7 +1655,7 @@ describe('MonitoredBookPanel slot accessibility and reasons', () => {
     expect(upcoming.attributes('title')).toBeUndefined()
     const unannounced = slot(wrapper, 'audiobook').get('button[aria-label="Request audiobook"]')
     expect(unannounced.attributes('disabled')).toBeUndefined()
-    expect(unannounced.attributes('title')).toBe('No release date known. Requesting searches now; if nothing is found it waits in Requests.')
+    expect(unannounced.attributes('title')).toBe('No release date known. Requesting searches now; if nothing is found it waits in Book Radar.')
     wrapper.unmount()
   })
 

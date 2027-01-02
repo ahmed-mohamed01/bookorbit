@@ -7,6 +7,8 @@ export interface TtsCurrentBook {
   author: string | null
   coverUrl: string | null
   totalChapters: number
+  /** False while the book is only peeked at, which leaves the voice's saved place alone. */
+  isTracked?: () => boolean
 }
 
 export interface TtsPlayerState {

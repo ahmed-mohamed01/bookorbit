@@ -1,4 +1,4 @@
-import { computed, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, reactive, ref, shallowRef, watch, type Ref } from 'vue'
 import type {
   AudioReaderSettings,
   AudiobookClientKind,
@@ -79,6 +79,8 @@ export interface PlayerJump {
 }
 
 interface SessionContext {
+  /** The session's own, so what it still has to save is not refused once the next one is a peek. */
+  tracking: Ref<boolean>
   progress: ReturnType<typeof useAudioProgress>
   reading: ReturnType<typeof useReadingSession>
   bookSettings: ReturnType<typeof useReaderSettings>
@@ -102,6 +104,8 @@ const manifest = shallowRef<AudiobookManifest | null>(null)
 const assetIndex = ref(0)
 const position = ref(0)
 const isPlaying = ref(false)
+/** Whether the listener wants sound: true from play to pause, also while it buffers or moves to the next track. */
+const wantPlay = ref(false)
 const isBuffering = ref(false)
 const speed = ref(1)
 const volume = ref(readNumber(VOLUME_KEY, 1))
@@ -112,6 +116,8 @@ const lastJump = ref<PlayerJump | null>(null)
 const forecast = ref<Date | null>(null)
 /** Peek: listening without saving progress or a reading session, until the listener starts for real. */
 const peek = ref(false)
+/** The newest position the server took from this player, on the server's clock. */
+const lastSave = shallowRef<{ bookId: number; at: number } | null>(null)
 const bookmarkStore = shallowRef<ReturnType<typeof useAudioBookmarks> | null>(null)
 const sleep = reactive({ mode: 'off' as 'off' | 'minutes' | 'chapters', remaining: 0, endsAt: null as number | null, chapters: 0 })
 const remote = reactive({ kind: null as RemoteKind | null, available: false, connected: false, connecting: false })
@@ -125,7 +131,6 @@ let standbyIndex = -1
 let ctx: SessionContext | null = null
 let epoch = 0
 let pendingSeek: number | null = null
-let wantPlay = false
 let pausedAt: number | null = null
 let recoveryAt = 0
 let lastActivityAt = 0
@@ -241,8 +246,8 @@ function createElement(): HTMLAudioElement {
     isBuffering.value = false
     updatePlaybackState()
   })
-  element.addEventListener('waiting', () => element === audio && wantPlay && (isBuffering.value = true))
-  element.addEventListener('stalled', () => element === audio && wantPlay && (isBuffering.value = true))
+  element.addEventListener('waiting', () => element === audio && wantPlay.value && (isBuffering.value = true))
+  element.addEventListener('stalled', () => element === audio && wantPlay.value && (isBuffering.value = true))
   element.addEventListener('canplay', () => element === audio && (isBuffering.value = false))
   element.addEventListener('ended', () => onEnded(element))
   element.addEventListener('error', () => onError(element))
@@ -269,7 +274,7 @@ function onLoadedMetadata(element: HTMLAudioElement) {
   }
   element.playbackRate = speed.value
   applyVolume()
-  if (wantPlay) void startElement(element)
+  if (wantPlay.value) void startElement(element)
 }
 
 function onTimeUpdate(element: HTMLAudioElement) {
@@ -316,7 +321,7 @@ function onEnded(element: HTMLAudioElement) {
       audio.playbackRate = speed.value
       applyVolume()
       watchRemote(audio)
-      if (wantPlay) void startElement(audio)
+      if (wantPlay.value) void startElement(audio)
     } else {
       activate(next, 0)
     }
@@ -357,7 +362,7 @@ function onError(element: HTMLAudioElement) {
 }
 
 function fail(code: PlayerErrorCode) {
-  wantPlay = false
+  wantPlay.value = false
   isPlaying.value = false
   isBuffering.value = false
   errorCode.value = code
@@ -372,7 +377,7 @@ async function startElement(element: HTMLAudioElement) {
     if (element !== audio) return
     if (error instanceof DOMException && error.name === 'AbortError') return
     // NotAllowedError: the browser wants a click first. Stay paused and let the button do it.
-    wantPlay = false
+    wantPlay.value = false
     isPlaying.value = false
     isBuffering.value = false
   }
@@ -386,7 +391,7 @@ function activate(index: number, offset: number) {
   if (standbyIndex === index) standbyIndex = -1
   element.src = assetUrl(index)
   element.load()
-  if (wantPlay) isBuffering.value = true
+  if (wantPlay.value) isBuffering.value = true
 }
 
 // ---- Media Session ------------------------------------------------------------------------------
@@ -645,7 +650,7 @@ function play() {
   }
   requestAudioFocus('audiobook')
   registerMediaHandlers()
-  wantPlay = true
+  wantPlay.value = true
   audio.playbackRate = speed.value
   applyVolume()
   if (audio.readyState >= 1 && pendingSeek === null) void startElement(audio)
@@ -655,7 +660,7 @@ function play() {
 }
 
 function pause() {
-  wantPlay = false
+  wantPlay.value = false
   if (audio && !audio.paused) audio.pause()
   isPlaying.value = false
   isBuffering.value = false
@@ -665,32 +670,66 @@ function pause() {
 }
 
 function toggle() {
-  if (wantPlay || isPlaying.value) pause()
+  if (wantPlay.value || isPlaying.value) pause()
   else play()
 }
 
-/** Moves to a point on the book's clock. A long jump the listener made can be undone. */
-function seekTo(seconds: number, options: { undoable?: boolean } = {}) {
-  if (!manifest.value || !audio) return
-  const target = Math.max(0, Math.min(totalSeconds.value, seconds))
-  const from = position.value
-  if (options.undoable && Math.abs(target - from) >= UNDOABLE_JUMP_SECONDS) lastJump.value = { from, to: target, at: Date.now() }
+/** The book's clock this very moment; `position` moves only a few times a second. */
+function livePosition(): number {
+  if (!audio || pendingSeek !== null || audio.readyState < 1) return position.value
+  return (offsets.value[assetIndex.value] ?? 0) + audio.currentTime
+}
+
+function moveTo(target: number): { index: number; offset: number } {
   const { index, offset } = locate(assets.value, target)
   if (index !== assetIndex.value) {
     activate(index, offset)
-  } else if (audio.readyState >= 1 && pendingSeek === null) {
+  } else if (audio && audio.readyState >= 1 && pendingSeek === null) {
     audio.currentTime = offset
   } else {
     pendingSeek = offset
   }
   position.value = target
   if (target < totalSeconds.value - 0.5) endOfBook.value = null
-  const asset = assets.value[index]
-  if (asset) ctx?.progress.update(asset.assetId, offset)
   if (sleep.mode === 'chapters' && sleep.endsAt !== null && target >= sleep.endsAt) cancelSleep()
   checkChapterChange()
   updatePositionState()
+  return { index, offset }
+}
+
+function clampToBook(seconds: number): number {
+  return Math.max(0, Math.min(totalSeconds.value, seconds))
+}
+
+/** Moves to a point on the book's clock. A long jump the listener made can be undone. */
+function seekTo(seconds: number, options: { undoable?: boolean } = {}) {
+  if (!manifest.value || !audio) return
+  const target = clampToBook(seconds)
+  const from = position.value
+  if (options.undoable && Math.abs(target - from) >= UNDOABLE_JUMP_SECONDS) lastJump.value = { from, to: target, at: Date.now() }
+  const { index, offset } = moveTo(target)
+  const asset = assets.value[index]
+  if (asset) ctx?.progress.update(asset.assetId, offset)
   ctx?.reading.onActivity()
+}
+
+/** Speaks from exactly this point, without the few seconds a pause usually goes back. */
+function playFrom(seconds: number) {
+  pausedAt = null
+  seekTo(seconds, { undoable: true })
+  play()
+}
+
+/**
+ * Takes a paused book to where its reader has read on to. The page they turned is what gets saved,
+ * so this saves nothing and counts as no listening.
+ */
+function movePaused(seconds: number) {
+  if (!manifest.value || !audio || wantPlay.value) return
+  moveTo(clampToBook(seconds))
+  pausedAt = null
+  handoff.value = null
+  pendingHandoffState = null
 }
 
 function skipBack() {
@@ -727,7 +766,7 @@ function playChapter(index: number) {
   const target = chapters.value[index]
   if (!target) return
   seekTo(target.start, { undoable: true })
-  if (!wantPlay) play()
+  if (!wantPlay.value) play()
 }
 
 function undoJump() {
@@ -778,7 +817,7 @@ function retry() {
   if (status.value === 'error') status.value = 'ready'
   recoveryAt = 0
   const { index, offset } = locate(assets.value, position.value)
-  wantPlay = true
+  wantPlay.value = true
   activate(index, offset)
 }
 
@@ -801,7 +840,7 @@ function updateBookmark(id: string, patch: { title?: string; note?: string | nul
 // ---- Another device's position ------------------------------------------------------------------
 
 async function checkHandoff(force = false) {
-  if (!ctx || peek.value || status.value !== 'ready' || wantPlay || isPlaying.value) return
+  if (!ctx || peek.value || status.value !== 'ready' || wantPlay.value || isPlaying.value) return
   const now = Date.now()
   if (!force && now - lastHandoffCheck < HANDOFF_CHECK_INTERVAL_MS) return
   lastHandoffCheck = now
@@ -848,7 +887,7 @@ function dismissHandoff() {
 // ---- End of the book and Up Next ----------------------------------------------------------------
 
 function finishBook() {
-  wantPlay = false
+  wantPlay.value = false
   isPlaying.value = false
   isBuffering.value = false
   position.value = totalSeconds.value
@@ -950,7 +989,7 @@ function ensureInitialized() {
   if (initialized) return
   initialized = true
   registerAudioFocusOwner('audiobook', () => {
-    if (wantPlay || isPlaying.value) pause()
+    if (wantPlay.value || isPlaying.value) pause()
   })
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') ctx?.progress.flush({ keepalive: true })
@@ -1004,14 +1043,15 @@ export interface OpenOptions {
   autoplay?: boolean
   /** A finished book starts again from the beginning instead of at its end. */
   restartIfFinished?: boolean
-  /** Listen without saving anything. Ignored for the book already playing with tracking on. */
+  /** Listen without saving anything. A book already playing for real is loaded anew, its place kept. */
   peek?: boolean
 }
 
 async function open(bookId: number, fileId: number | null, options: OpenOptions = {}): Promise<void> {
   ensureInitialized()
-  if (session.value?.bookId === bookId && status.value !== 'idle' && status.value !== 'error') {
-    if (!options.peek && peek.value && status.value === 'ready') startTracking()
+  // Peeking and listening for real each have their own place, so going from one to the other loads the book anew.
+  const samePeek = peek.value === (options.peek === true)
+  if (session.value?.bookId === bookId && samePeek && status.value !== 'idle' && status.value !== 'error') {
     if (typeof options.atMs === 'number') seekTo(options.atMs / 1000, { undoable: true })
     if (options.autoplay) play()
     return
@@ -1050,16 +1090,17 @@ async function open(bookId: number, fileId: number | null, options: OpenOptions 
       return
     }
 
-    const tracking = computed(() => !peek.value)
+    const tracking = ref(!peek.value)
     const progressSync = useAudioProgress(bookId, {
       trackingEnabled: tracking,
       manifestRevision: computed(() => manifest.value?.revision ?? ''),
       assets,
       onManifestStale: () => void reloadStaleManifest(sessionEpoch),
+      onSaved: (at) => (lastSave.value = { bookId, at }),
     })
     const bookSettings = useReaderSettings(firstFileId, 'm4b')
     const reading = useReadingSession(firstFileId, () => ({ percentage: progress.value * 100 }), { sessionType: 'listen', trackingEnabled: tracking })
-    ctx = { progress: progressSync, reading, bookSettings, epoch: sessionEpoch }
+    ctx = { tracking, progress: progressSync, reading, bookSettings, epoch: sessionEpoch }
     bookmarkStore.value = useAudioBookmarks(bookId)
     await Promise.all([progressSync.load(), bookSettings.load()])
     if (sessionEpoch !== epoch) return
@@ -1122,6 +1163,7 @@ async function reloadStaleManifest(sessionEpoch: number) {
 function startTracking() {
   if (!peek.value || !ctx) return
   peek.value = false
+  ctx.tracking.value = true
   const asset = assets.value[assetIndex.value]
   if (asset) {
     ctx.progress.update(asset.assetId, offsetIn(assetIndex.value, position.value))
@@ -1151,7 +1193,7 @@ async function restore(): Promise<void> {
 async function close(options: { forget?: boolean } = {}): Promise<void> {
   epoch++
   if (audio && !audio.paused) audio.pause()
-  wantPlay = false
+  wantPlay.value = false
   isPlaying.value = false
   isBuffering.value = false
   stopCountdown()
@@ -1217,7 +1259,10 @@ export function useAudiobookPlayer() {
     isActive,
     isPlaying,
     isBuffering,
+    wantPlay,
     position,
+    livePosition,
+    lastSave,
     totalSeconds,
     progress,
     assets,
@@ -1251,6 +1296,8 @@ export function useAudiobookPlayer() {
     pause,
     toggle,
     seekTo,
+    playFrom,
+    movePaused,
     skipBack,
     skipForward,
     previousChapter,

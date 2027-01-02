@@ -48,8 +48,7 @@ function setup(outcome: 'valid' | 'metadata_only' | 'content_changed' | 'retry',
     markStale: vi.fn().mockResolvedValue(true),
   };
   const indexStore = { checkContent: vi.fn().mockResolvedValue(outcome) };
-  const overlaySource = { invalidateBook: vi.fn() };
-  const service = new EditionSyncQueueService(repo as never, indexStore as never, {} as never, overlaySource as never);
+  const service = new EditionSyncQueueService(repo as never, indexStore as never, {} as never);
   return { service, repo };
 }
 

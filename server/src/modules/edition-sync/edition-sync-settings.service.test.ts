@@ -46,9 +46,8 @@ function setup(row: { enabled: boolean; bookSyncMode: 'all_eligible' | 'selected
     ),
   };
   const scheduler = { stop: vi.fn().mockResolvedValue({}), syncSchedule: vi.fn().mockReturnValue(true), changed: vi.fn() };
-  const overlaySource = { invalidate: vi.fn() };
-  const service = new EditionSyncSettingsService(repo as never, new PermissionService(), scheduler as never, overlaySource as never);
-  return { service, repo, scheduler, overlaySource };
+  const service = new EditionSyncSettingsService(repo as never, new PermissionService(), scheduler as never);
+  return { service, repo, scheduler };
 }
 
 describe('EditionSyncSettingsService', () => {
@@ -72,11 +71,10 @@ describe('EditionSyncSettingsService', () => {
     await expect(service.getSettings(unpermitted)).resolves.toMatchObject({ effectiveEnabled: false, disabledReason: 'permission_denied' });
   });
 
-  it('saves user settings and drops cached sync decisions', async () => {
-    const { service, repo, overlaySource, scheduler } = setup();
+  it('saves user settings and reports the change', async () => {
+    const { service, repo, scheduler } = setup();
     await expect(service.upsertSettings(permitted, { enabled: true })).resolves.toMatchObject({ enabled: true, effectiveEnabled: true });
     expect(repo.upsertUserSettings).toHaveBeenCalledWith(7, { enabled: true, bookSyncMode: undefined });
-    expect(overlaySource.invalidate).toHaveBeenCalledWith(7);
     expect(scheduler.changed).toHaveBeenCalled();
   });
 
@@ -131,13 +129,12 @@ it('keeps a scope-only first save enabled', async () => {
     bookSyncMode: 'selected_only',
   });
 });
-it('disables scheduling, stops work and invalidates every overlay decision', async () => {
-  const { service, scheduler, overlaySource, repo } = setup();
+it('disables scheduling and stops work', async () => {
+  const { service, scheduler, repo } = setup();
   await expect(service.updateAdminSettings(permitted, { enabled: false })).resolves.toMatchObject({ enabled: false });
   expect(scheduler.syncSchedule).toHaveBeenCalledWith('0 2 * * *', false);
   expect(scheduler.stop).toHaveBeenCalled();
   expect(scheduler.changed).toHaveBeenCalled();
-  expect(overlaySource.invalidate).toHaveBeenCalledWith();
   repo.isServerEnabled.mockResolvedValue(false);
   await expect(service.getSettings(unpermitted)).resolves.toMatchObject({
     enabled: true,
@@ -146,17 +143,15 @@ it('disables scheduling, stops work and invalidates every overlay decision', asy
   });
 });
 it('restores the saved cron when enabled', async () => {
-  const { service, scheduler, overlaySource, repo } = setup();
+  const { service, scheduler, repo } = setup();
   repo.findAdminSettings.mockResolvedValue({ enabled: false } as never);
   await service.updateAdminSettings(permitted, { enabled: true });
   expect(scheduler.syncSchedule).toHaveBeenCalledWith('0 2 * * *', true);
-  expect(overlaySource.invalidate).toHaveBeenCalledWith();
   expect(scheduler.stop).not.toHaveBeenCalled();
 });
-it('leaves the overlay cache and running work alone when the switch did not change', async () => {
-  const { service, scheduler, overlaySource, repo } = setup();
+it('leaves running work alone when the switch did not change', async () => {
+  const { service, scheduler, repo } = setup();
   await service.updateAdminSettings(permitted, { runHours: 4 });
-  expect(overlaySource.invalidate).not.toHaveBeenCalled();
   expect(scheduler.changed).not.toHaveBeenCalled();
   expect(scheduler.stop).not.toHaveBeenCalled();
   repo.findAdminSettings.mockResolvedValue({ enabled: false } as never);
@@ -170,6 +165,5 @@ it('leaves the overlay cache and running work alone when the switch did not chan
     updatedByUserId: 7,
   });
   await service.updateAdminSettings(permitted, { cronExpression: null });
-  expect(overlaySource.invalidate).not.toHaveBeenCalled();
   expect(scheduler.stop).not.toHaveBeenCalled();
 });

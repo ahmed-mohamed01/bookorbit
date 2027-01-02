@@ -1,5 +1,10 @@
 import { patternSeriesMemberships } from '../../db/book-pattern-series';
-import { recordBookFileHashHistory, deleteBookFilesWithHashInvalidation, deleteBooksWithHashInvalidation } from '../../db/book-file-hash-history';
+import {
+  recordBookFileHashHistory,
+  deleteBookFilesWithHashInvalidation,
+  deleteBooksWithHashInvalidation,
+  findRewrittenFileHashes,
+} from '../../db/book-file-hash-history';
 import { BadRequestException, Inject, Injectable, Optional } from '@nestjs/common';
 import { SQL, and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { SUPPORTED_BOOK_FORMATS } from '../upload/upload-validator.service';
@@ -94,6 +99,7 @@ import {
   tags,
   userBookStatus,
 } from '../../db/schema';
+import { READ_ALOUD_SYNC_DEFAULT, type ReadAloudSyncDefault } from './fork-read-aloud-sync-default';
 import type { BookFileAudioTimelineRow, NewBookFileAudioTimelineRow } from '../../db/schema';
 
 type Db = NodePgDatabase<typeof schema>;
@@ -595,6 +601,7 @@ export class BookRepository {
     @Inject(DB) private readonly db: Db,
     @Optional() private readonly seriesIdentity?: SeriesIdentityService,
     @Optional() private readonly seriesMemberships?: SeriesMembershipService,
+    @Optional() @Inject(READ_ALOUD_SYNC_DEFAULT) private readonly syncDefault?: ReadAloudSyncDefault,
   ) {}
 
   private visibleWhere(where: SQL | undefined): SQL {
@@ -1862,7 +1869,7 @@ export class BookRepository {
       .from(userBookReadAloudSyncSettings)
       .where(and(eq(userBookReadAloudSyncSettings.userId, userId), eq(userBookReadAloudSyncSettings.bookId, bookId)))
       .limit(1);
-    return row?.mode ?? 'auto';
+    return row?.mode ?? (await this.syncDefault?.defaultReadAloudSyncMode(userId, bookId)) ?? 'auto';
   }
 
   async upsertReadAloudSyncMode(userId: number, bookId: number, mode: 'auto' | 'disabled'): Promise<void> {
@@ -2085,6 +2092,10 @@ export class BookRepository {
       .orderBy(desc(jobs.completedAt), desc(jobs.id))
       .limit(1);
     return row ?? null;
+  }
+
+  async findRewrittenHashes(fileIds: readonly number[]): Promise<Map<number, Set<string>>> {
+    return findRewrittenFileHashes(this.db, fileIds);
   }
 
   async findAudioEbookProgressSyncFiles(bookId: number) {
@@ -3029,6 +3040,8 @@ export class BookRepository {
     /** Set when this write moved the text position, so clients can tell which one is fresher. */
     textUpdatedAt?: Date | null,
     editedAt?: Date,
+    /** The client that moved the text position. Ignored on a row whose text position stays put. */
+    savedFrom: string | null = null,
   ): Promise<boolean> {
     const now = new Date();
     const normalizedKoboLocationSource = this.normalizeKoboLocationPart(koboLocationSource);
@@ -3039,7 +3052,7 @@ export class BookRepository {
     const narrationColumns = narration
       ? { narrationPercentage: this.clampProgressPercentage(narration.percentage), narrationUpdatedAt: narration.updatedAt }
       : {};
-    const textColumns = textUpdatedAt ? { textUpdatedAt } : {};
+    const textColumns = textUpdatedAt ? { textUpdatedAt, savedFrom } : {};
     // A write that leaves out the narration marker keeps the one stored: a client that saves only
     // its text position used to erase the marker another client had left. An explicit null clears.
     const markerColumns = {
@@ -3116,6 +3129,7 @@ export class BookRepository {
     mediaOverlaySectionIndex: number | null;
     koreaderProgress: string | null;
     sourceUpdatedAt: Date;
+    savedFrom: string | null;
   }): Promise<boolean> {
     // A marker moved here moves the narration's stamp with it, or a comparison of stamps would
     // prefer the text position over a newer marker.
@@ -3138,6 +3152,7 @@ export class BookRepository {
         updatedAt: params.sourceUpdatedAt,
         lastReadAt: params.sourceUpdatedAt,
         textUpdatedAt: params.sourceUpdatedAt,
+        savedFrom: params.savedFrom,
         ...narrationColumns,
       })
       .onConflictDoUpdate({
@@ -3153,6 +3168,7 @@ export class BookRepository {
           updatedAt: params.sourceUpdatedAt,
           lastReadAt: params.sourceUpdatedAt,
           textUpdatedAt: params.sourceUpdatedAt,
+          savedFrom: params.savedFrom,
           ...narrationColumns,
         },
         setWhere: lte(readingProgress.updatedAt, params.sourceUpdatedAt),

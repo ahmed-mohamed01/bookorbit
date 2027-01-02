@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
-import { ref, type Ref } from 'vue'
+import { effectScope, ref, type Ref } from 'vue'
 import type { TocItem } from '@/features/reader/epub/composables/useToc'
 import MediaOverlayFullPlayer from './MediaOverlayFullPlayer.vue'
 import { useMediaOverlay } from '../composables/useMediaOverlay'
 import { registerNarrationChapters } from '../composables/useNarrationChapters'
-import { registerNarrationReaderLayer } from '../composables/useNarrationReaderLayer'
+import { registerNarrationReader, registerNarrationReaderLayer } from '../composables/useNarrationReaderLayer'
 import { useNarrationSleep } from '../composables/useNarrationSleep'
 
 const push = vi.fn<(to: unknown) => Promise<void>>().mockResolvedValue(undefined)
@@ -19,6 +19,7 @@ vi.mock('../composables/useMediaOverlay', async () => {
     isWaitingForAudio: ref(false),
     isDetached: ref(false),
     isBackground: ref(false),
+    isTracked: vi.fn<() => boolean>(() => true),
     rate: ref(1),
     currentBook: ref({ bookId: 7, bookFileId: 9, title: 'Book', author: 'Author' }),
     error: ref<string | null>(null),
@@ -225,6 +226,23 @@ describe('MediaOverlayFullPlayer', () => {
 
     expect(push).toHaveBeenCalledWith({ name: 'reader', params: { bookId: '7', fileId: '9' } })
     expect(wrapper.emitted('minimise')).toHaveLength(1)
+    background.value = false
+  })
+
+  it('opens a peeked book as a peek, and offers no second way into the reader it is open in', async () => {
+    const background = useMediaOverlay().isBackground as Ref<boolean>
+    background.value = true
+    push.mockClear()
+    vi.mocked(useMediaOverlay().isTracked).mockReturnValueOnce(false)
+    const wrapper = mount(MediaOverlayFullPlayer)
+    await wrapper.find('[aria-label="Open book"]').trigger('click')
+    expect(push).toHaveBeenCalledWith({ name: 'reader', params: { bookId: '7', fileId: '9' }, query: { mode: 'peek' } })
+
+    const reader = effectScope()
+    reader.run(() => registerNarrationReader(9))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[aria-label="Open book"]').exists()).toBe(false)
+    reader.stop()
     background.value = false
   })
 

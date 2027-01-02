@@ -427,12 +427,6 @@ describe('settings books list', () => {
     expect(counts.params).toEqual(expect.arrayContaining(['failed', 'queued', 'stale', 'running', 'ready', 'off']));
   });
 
-  it('only offers the whisper fallback on a failed row, which an off row never is', async () => {
-    const [page] = await listQueries({ id: 17, isSuperuser: true, contentFilters: noFilters });
-    expect(page.sql).toContain("(s.status = 'failed' AND");
-    expect(page.sql).toContain("CASE WHEN NOT enabled THEN 'off'");
-  });
-
   it('takes the title from book metadata, falling back to the folder, for the search and the order', async () => {
     const [page, counts] = await listQueries({ id: 17, isSuperuser: true, contentFilters: noFilters }, allEligible, 'dune');
     for (const query of [page, counts]) {

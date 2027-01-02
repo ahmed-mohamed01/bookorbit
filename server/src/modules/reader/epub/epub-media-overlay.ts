@@ -119,9 +119,19 @@ function findIndexedEntry(index: EpubZipEntryIndex, path: string): unzipper.File
 export function findEpubZipEntry(files: unzipper.File[], path: string): unzipper.File | undefined {
   const index = zipEntryIndex(files);
   const entry = findIndexedEntry(index, path);
-  if (entry || !path.includes('%40')) return entry;
-  // OPF/SMIL writers can escape @ while leaving it literal in ZIP names. It cannot change path structure.
-  return findIndexedEntry(index, path.replaceAll('%40', '@'));
+  if (entry || !path.includes('%')) return entry;
+
+  // Preserve the previous match for archives that mix literal @ with escape-looking filenames.
+  const atPath = path.replaceAll('%40', '@');
+  if (atPath !== path) {
+    const atEntry = findIndexedEntry(index, atPath);
+    if (atEntry) return atEntry;
+  }
+
+  // Only at ZIP lookup, after query and fragment parsing, can # and ? be filename characters.
+  // Decode the remaining escapes left by decodeURI except '/', which would change the path.
+  const literal = atPath.replace(/%(?:23|24|26|2B|2C|3A|3B|3D|3F)/gi, decodeURIComponent);
+  return literal === atPath ? undefined : findIndexedEntry(index, literal);
 }
 
 function parseClock(value: unknown): number | null {
@@ -343,12 +353,17 @@ async function parseSmilItems(
     .filter((item): item is NonNullable<typeof item> => item != null);
 }
 
+export type MediaOverlayPlaylistOptions = {
+  /** Read an EPUB made without its narration, whose clips are wanted for their timings and not to be played. */
+  timingsOnly?: boolean;
+};
+
 export async function buildEpubMediaOverlayPlaylist(
   epubPath: string,
   info: EpubBookInfo,
   bookId: number,
   fileId: number | null,
-  options: { audioStoredElsewhere?: boolean } = {}, // Fork: a timing index times audio it does not contain
+  options: MediaOverlayPlaylistOptions = {},
 ): Promise<EpubMediaOverlayPlaylist> {
   const manifestById = new Map(info.manifest.map((item) => [item.id, item]));
   const manifestByHref = new Map(info.manifest.map((item) => [item.href, item]));
@@ -422,7 +437,7 @@ export async function buildEpubMediaOverlayPlaylist(
     }
   }
 
-  const resources = (options.audioStoredElsewhere ? [] : [...audioHrefs]).map((href) => {
+  const resources = [...audioHrefs].map((href) => {
     const manifestItem = manifestByHref.get(href);
     const entry = findEpubZipEntry(zip.files, href);
     return {
@@ -434,7 +449,7 @@ export async function buildEpubMediaOverlayPlaylist(
 
   // Keep the original clip offsets for partially damaged books. Removing individual clips
   // would shift saved narration positions, even on chapters whose audio still plays.
-  if (resources.length > 0 && resources.every(({ size }) => size === 0)) {
+  if (!options.timingsOnly && resources.length > 0 && resources.every(({ size }) => size === 0)) {
     return { bookId, fileId, durationSeconds: null, items: [], sections: [], resources: [] };
   }
 
@@ -452,7 +467,7 @@ export async function buildEpubMediaOverlayPlaylistFromFile(
   epubPath: string,
   bookId: number,
   fileId: number | null,
-  options?: { audioStoredElsewhere?: boolean },
+  options: MediaOverlayPlaylistOptions = {},
 ): Promise<EpubMediaOverlayPlaylist> {
   const info = await parseEpubMediaOverlayBookInfo(epubPath);
   return buildEpubMediaOverlayPlaylist(epubPath, info, bookId, fileId, options);

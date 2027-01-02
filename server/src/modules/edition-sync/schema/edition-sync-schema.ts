@@ -175,4 +175,12 @@ ALTER TABLE "edition_sync_settings" ADD COLUMN IF NOT EXISTS "enabled" boolean D
 ALTER TABLE "edition_sync_user_settings" ALTER COLUMN "enabled" SET DEFAULT true;
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "edition_sync_book_index_jobs_finish_idx" ON "edition_sync_book_index" USING btree ((coalesce(CASE WHEN "status" = 'ready' THEN "indexed_at" ELSE "failed_at" END, "created_at")), "book_id") WHERE "status" IN ('ready', 'failed');
+--> statement-breakpoint
+ALTER TABLE "edition_sync_book_index" ADD COLUMN IF NOT EXISTS "alignment_state" varchar(16);
+--> statement-breakpoint
+ALTER TABLE "edition_sync_book_index" ADD COLUMN IF NOT EXISTS "alignment_indexed_at" timestamp with time zone;
+--> statement-breakpoint
+ALTER TABLE "edition_sync_book_index" ADD COLUMN IF NOT EXISTS "alignment_attempted_at" timestamp with time zone;
+--> statement-breakpoint
+ALTER TABLE "edition_sync_book_index" ADD COLUMN IF NOT EXISTS "alignment_attempts" integer DEFAULT 0 NOT NULL;
 `;

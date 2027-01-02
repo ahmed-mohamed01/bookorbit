@@ -45,6 +45,7 @@ import { BookEmbedderService } from '../embedding/book-embedder.service';
 import { BookMetadataLockService } from '../book-metadata-lock/book-metadata-lock.service';
 import { ComicMetadataRepository } from './comic-metadata.repository';
 import { MetadataScoreService } from '../metadata-score/metadata-score.service';
+import { NameRulesService } from '../name-rules/name-rules.service';
 import { NarratorService } from '../narrator/narrator.service';
 import { bookSeries, authors, bookAuthors, bookGenres, bookMetadata, bookTags, genres, tags } from '../../db/schema';
 import {
@@ -199,6 +200,7 @@ export class MetadataService {
     @Optional() private readonly seriesMemberships?: SeriesMembershipService,
     @Optional() private readonly seriesExpectedCount?: SeriesExpectedCountService,
     @Optional() private readonly issueNaming?: IssueNamingService,
+    @Optional() private readonly nameRules?: NameRulesService,
     @Optional() @Inject(EXTRA_COVER_SOURCE_HANDLERS) extraCoverSourceHandlers: readonly CoverSourceHandler[] = [],
   ) {
     this.coverSourceHandlers = new Map(extraCoverSourceHandlers.map((handler) => [handler.kind, handler]));
@@ -305,8 +307,9 @@ export class MetadataService {
     // rules lead would replace what it says, and an unchanged file is never re-read to repair that.
     if (!base && readFailed) return 'unreadable';
     const fields = (await this.issueNaming?.read(regex)) ?? regex;
-    const decided = decideRegexFields(base, fields, regexLeads(precedence, selected?.key), options);
-    if (Object.keys(decided).length === 0) return 'unchanged';
+    const read = decideRegexFields(base, fields, regexLeads(precedence, selected?.key), options);
+    if (Object.keys(read).length === 0) return 'unchanged';
+    const decided = (await this.nameRules?.apply(read)) ?? read;
     if (decided.issue) return this.applyIssueRules(bookId, decided, decided.issue, await this.withKnownNaming(fields, options), base);
 
     const [current] = await this.db
@@ -974,12 +977,15 @@ export class MetadataService {
     const sources: AudioChapterSource[] = [];
     await onProgress?.(0, orderedAudioPaths.length);
     for (const absolutePath of orderedAudioPaths) {
-      const { chapters, durationMs } = await probeAudioChapters(absolutePath);
+      const hint = byPath.get(absolutePath);
+      const stamp = hint?.chapterWriteProvenance;
+      // Read as a scan does, so that a revert restores the chapters the scan found.
+      const { chapters, durationMs } = stamp
+        ? await probeAudioChapters(absolutePath)
+        : await probeAudioChapters(absolutePath, this.audioTools.scanReader);
       // A failed probe also reads as "no chapters", so a missing or unreadable file would otherwise
       // pass for a chapterless one and a revert would clear the stored list.
       if (durationMs === null) return null;
-      const hint = byPath.get(absolutePath);
-      const stamp = hint?.chapterWriteProvenance;
       const stats = stamp ? await stat(absolutePath) : null;
       const verified =
         stamp &&
@@ -1387,7 +1393,8 @@ export class MetadataService {
 
   // ── Persistence ──────────────────────────────────────────────────────────────
 
-  private async persistMetadata(bookId: number, data: ParsedBookData, format: string, preserveAbsentRelations = false): Promise<void> {
+  private async persistMetadata(bookId: number, parsed: ParsedBookData, format: string, preserveAbsentRelations = false): Promise<void> {
+    const data = (await this.nameRules?.apply(parsed)) ?? parsed;
     // Only the book path files a magazine issue, so an Audiobookshelf sidecar naming one goes there too.
     if (isAudioFormat(format) || (format === 'json' && !data.issue)) {
       await this.persistAudioMetadata(bookId, data, preserveAbsentRelations);

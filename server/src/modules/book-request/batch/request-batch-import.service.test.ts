@@ -207,7 +207,7 @@ describe('RequestBatchImportService through RequestImportService.importDownload'
     await expect(harness.service.importDownload(download(named))).resolves.toBe(true);
 
     expect(harness.fulfillment.holdForReview).not.toHaveBeenCalled();
-    expect(harness.dockRepo.createUnit).toHaveBeenCalledWith(expect.objectContaining({ fileName: 'request-7-Dune.epub', format: 'epub' }), []);
+    expect(harness.dockRepo.createUnit).toHaveBeenCalledWith(expect.objectContaining({ fileName: 'Dune.epub', format: 'epub' }), []);
   });
 
   describe('batch requests', () => {

@@ -33,6 +33,7 @@ import { formatBytes } from '@/lib/formatting'
 import { toDisplayCoverUrl } from '@/features/book/lib/metadata-fetch'
 import { withOtherSeries } from '@/features/book/lib/metadata-diff-fields'
 import { effectiveMetadata, isAwaitingMetadataExtraction } from '../lib/file-display'
+import { fileErrorText } from '../lib/file-error'
 
 const { t } = useI18n()
 
@@ -54,6 +55,7 @@ const tagsInputId = useId()
 const { libraryId: targetLibraryId, folderId: targetFolderId, hasDestination, fetchLibraries: fetchLibs } = destination
 
 const awaitingExtraction = computed(() => isAwaitingMetadataExtraction(props.file))
+const errorText = computed(() => fileErrorText(props.file, t))
 
 const metaView = ref<'editor' | 'search' | 'diff'>('editor')
 /** Metadata fetched earlier, compared on its own without a search. */
@@ -531,7 +533,7 @@ onMounted(() => {
       <!-- Metadata editor view -->
       <template v-if="metaView === 'editor' || awaitingExtraction">
         <div class="flex-1 overflow-y-auto px-4 py-4 space-y-3">
-          <p v-if="file.errorMessage" class="text-xs text-red-500 bg-red-500/10 rounded-lg p-2">{{ file.errorMessage }}</p>
+          <p v-if="errorText" class="text-xs text-red-500 bg-red-500/10 rounded-lg p-2">{{ errorText }}</p>
 
           <div v-if="saveError" class="flex items-center gap-2 p-2.5 rounded-lg border border-red-500/30 bg-red-500/5">
             <AlertCircle class="size-3.5 text-red-500 shrink-0" />

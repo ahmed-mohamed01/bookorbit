@@ -1141,7 +1141,8 @@ it('contains no legacy feature source, locale keys or environment configuration'
     path === 'client/src/features/notifications/composables/useNotificationPresentation.test.ts' ||
     path === 'client/src/features/notifications/lib/system-notification-copy.ts' ||
     path === 'client/src/features/notifications/lib/system-notification-copy.test.ts' ||
-    path === 'packages/types/src/notification.ts';
+    path === 'packages/types/src/notification.ts' ||
+    path === 'packages/types/src/notification-channel.fork.ts';
   const currentEnv = new RegExp(`^${token.toUpperCase()}APIS_(?:KEY|MONTHLY_READS)=.*$`, 'gmu');
   const matches = [...new Set(files)].filter((path) => {
     if (threadsSource(path)) return false;

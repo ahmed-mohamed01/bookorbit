@@ -11,6 +11,7 @@ import MediaOverlayDock from '@/features/reader/media-overlay/components/MediaOv
 import { useMediaOverlay } from '@/features/reader/media-overlay/composables/useMediaOverlay'
 import PlayerDock from '@/features/audio-player/components/PlayerDock.vue'
 import { useNowPlayingOwner } from '@/features/audio-player/composables/useNowPlayingOwner'
+import { useDeviceAlertsSync } from '@/features/notification-channels/composables/useDeviceAlertsSync'
 import { useNowPlayingSlot } from '@/features/audio-player/composables/useNowPlayingSlot'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -38,6 +39,7 @@ const { user } = useAuth()
 const { unreachable: serverUnreachable } = useSessionBootstrap()
 const { popupOpen, evaluate, syncPopup } = useWhatsNew()
 const narration = useMediaOverlay()
+useDeviceAlertsSync()
 // The app shell hosts the players in its now-playing slot; pages without the shell get floating bars.
 const { slotMounted, fullPlayerOpen } = useNowPlayingSlot()
 const { owner } = useNowPlayingOwner()

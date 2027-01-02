@@ -765,9 +765,9 @@
           "hint": "Group books in the same series into a single card in library and collection views"
         },
         "bookRequests": {
-          "label": "Show Book Requests",
+          "showLabel": "Show Book Radar",
           "hint": "Show request pages, prompts, and settings in this account. Existing requests keep running when hidden.",
-          "saveFailed": "Could not update Book Requests visibility"
+          "updateFailed": "Could not update Book Radar visibility"
         },
         "ratings": {
           "title": "Ratings",
@@ -4949,7 +4949,7 @@
         "file-naming": "File Naming",
         "book-dock": "Library Dock",
         "monitored": "Watchlist",
-        "requests": "Requests",
+        "bookRadar": "Book Radar",
         "maintenance": "Maintenance",
         "audit-log": "Audit Log"
       },
@@ -4986,7 +4986,7 @@
         }
       },
       "requests": {
-        "title": "Requests",
+        "heading": "Book Radar",
         "subtitle": "Where releases are found, what fetches them, and what happens once they land.",
         "tabs": {
           "sources": "Sources",
@@ -5674,7 +5674,7 @@
         "appearance-book-covers": "How covers look across the app: placeholder art for books without one, how covers fit their slots, spine and gloss effects, and the cover tint on book pages.",
         "appearance-icons": "Upload your own icons to use alongside the built-in set for libraries, smart scopes and collections.",
         "appearance-layout": "Cover sizes and spacing for the library grid, the cover shown for a collapsed series, and how the author grid is laid out.",
-        "appearance-behavior": "What opening a book from a grid or list does, whether series collapse into one card, and whether Book Requests appear in this account.",
+        "appearance-behavior": "What opening a book from a grid or list does, whether series collapse into one card, and whether Book Radar appears in this account.",
         "appearance-library-visibility": "Which libraries show up in your reading shelves, the Series page and your stats.",
         "appearance-language": "The language BookOrbit uses for menus, labels and messages, and the regional formats for dates and numbers.",
         "reader-ebook": "Defaults for the eBook reader: whether new books start with your settings, page flow and columns, theme, and typography such as font, size and spacing.",
@@ -5684,7 +5684,7 @@
         "reader-fonts": "Upload your own fonts for the reader, and choose which fonts shared by your server administrator appear in it.",
         "reader-general": "Where your reader preferences are saved, and the defaults shared by every reading mode.",
         "tts": "Your default voice and speed when BookOrbit reads a book aloud.",
-        "notifications": "Choose which events notify you, from finished scans and metadata fetches to file renames, imports and Library Dock results.",
+        "notifications": "Choose what shows under the bell, and what else reaches you outside BookOrbit.",
         "privacy": "Decide how much of your reading activity administrators can see, preview your shared profile, and check who has viewed it.",
         "restrictions": "Content limits set on this account, such as age ratings and hidden content, and what they keep out of your libraries.",
         "libraries": "Every library at a glance: its folders, what it holds, how it is scanned and when it last ran. Add, edit or rescan libraries here.",
@@ -6166,7 +6166,7 @@
         "notifications": "Notifications",
         "restrictions": "Restrictions",
         "libraryBooks": "Library & Books",
-        "bookRequests": "Book Requests",
+        "bookRadar": "Book Radar",
         "bookDock": "Library Dock",
         "devices": "Devices",
         "readingIntegrations": "Reading Integrations",
@@ -7030,6 +7030,7 @@
       "AiSettings": "AI settings",
       "Author": "Author",
       "AppSettings": "Application settings",
+      "NotificationChannel": "Notification channel",
       "Genre": "Genre",
       "Tag": "Tag",
       "KoboDevice": "Kobo device",
@@ -7182,7 +7183,16 @@
       "EntityManagerSplit": "Split entity",
       "EntityManagerDismiss": "Dismiss duplicate",
       "EntityManagerUndismiss": "Restore dismissed duplicate",
+      "EntityManagerUndo": "Undid a name merge",
+      "EntityManagerSortName": "Changed an author sort name",
+      "EntityManagerRuleChange": "Changed remembered merges",
+      "EntityManagerGenreBlock": "Changed blocked genres",
       "AppSettingsUpdate": "Update app settings",
+      "NotificationChannelCreate": "Create notification channel",
+      "NotificationChannelUpdate": "Update notification channel",
+      "NotificationChannelDelete": "Delete notification channel",
+      "NotificationChannelOpenToReaders": "Open notification channel to readers",
+      "NotificationChannelCloseToReaders": "Close notification channel to readers",
       "KoboDeviceRegister": "Register Kobo device",
       "KoboDeviceRename": "Rename Kobo device",
       "KoboDeviceRemove": "Remove Kobo device",
@@ -7889,6 +7899,7 @@
       "noFallback": "Books without a language need a language choice.",
       "wordHighlighting": "Word (experimental)",
       "readAloudDetails": "Each book needs one plain EPUB and audiobook tracks. Tracks are used in book order. Books that need a source or language choice, or already have a read-aloud or a job, are skipped.",
+      "syncOnlyDetails": "Each book needs one plain EPUB and audiobook tracks, and no file is added. Tracks are used in book order. Books that need a source or language choice, or already have a read-aloud, saved timings or a job, are skipped.",
       "storyGuideDetails": "Eligible ebook formats are {formats}. The configured AI provider receives the full text of eligible books. Existing guides and active builds are skipped.",
       "previewSkipped": "{count, plural, one {# book is expected to be skipped.} other {# books are expected to be skipped.}}",
       "previewReason": "{count, plural, one {# book} other {# books}} · {reason}",
@@ -7923,6 +7934,7 @@
       },
       "reasons": {
         "already-read-along": "Already has a read-aloud.",
+        "already-aligned": "The timings are already saved.",
         "no_audiobook": "No audiobook tracks on this book.",
         "single_file_library": "This library allows only one file per book.",
         "worker_not_configured": "A read-aloud worker hasn’t been configured.",
@@ -8580,6 +8592,7 @@
         "renamedTo": "Renamed to {name}",
         "fileRenamed": "File renamed",
         "renameFailed": "Rename failed",
+        "copyInFolder": "Files not renamed: another copy of this book uses that folder. Merge them with Duplicate Books if they are one book.",
         "autoWriteAndRenameDisabled": "Auto-write and rename are disabled in library settings. Changes won't sync automatically on future saves.",
         "autoWriteDisabled": "Auto-write is disabled in library settings. Changes won't sync automatically on future saves.",
         "autoRenameDisabled": "Auto-rename is disabled in library settings. Changes won't sync automatically on future saves.",
@@ -8724,7 +8737,8 @@
         },
         "readAloudInvite": {
           "chip": "Read-aloud",
-          "title": "Create a read-aloud from this book's EPUB and audiobook"
+          "title": "Create a read-aloud from this book's EPUB and audiobook",
+          "syncOnlyTitle": "Highlight this book's EPUB while its audiobook plays"
         },
         "finished": "Finished",
         "resetFileProgress": "Reset file progress",
@@ -8754,6 +8768,9 @@
           "loadFailedShort": "Sync check failed",
           "loadFailed": "Could not check read-aloud progress sync.",
           "noneYet": "No read-aloud EPUB yet. Create one to sync positions between the audiobook and the text.",
+          "noneYetSyncOnly": "Nothing links the audiobook and the text yet. Set up a read-aloud to keep one position between them and highlight the text as it is spoken.",
+          "setUp": "Set up read-aloud",
+          "setUpAgain": "Set up again",
           "enabledDescription": "Audiobook, web reader, Kobo, and KOReader positions stay in sync.",
           "disabledDescription": "Each format keeps its own reading position.",
           "epubCopiesDescription": "Web reader, Kobo, and KOReader positions stay in sync across the EPUB copies. Add matching audiobook files to sync the audiobook too.",
@@ -8761,7 +8778,8 @@
             "no_media_overlay_epub": "A read-aloud EPUB with media overlays is required.",
             "no_audio_files": "Matching standalone audiobook files are required.",
             "missing_duration": "Audio duration metadata is incomplete.",
-            "durationMismatch": "Durations do not match closely enough: audiobook {audio}, read-aloud EPUB {overlay}."
+            "durationMismatch": "Durations do not match closely enough: audiobook {audio}, read-aloud EPUB {overlay}.",
+            "source_changed": "The ebook or the audiobook changed after they were matched, so positions are no longer synced. Set it up again to resume."
           },
           "enable": "Enable",
           "disable": "Disable",
@@ -9367,6 +9385,15 @@
           "dialog": {
             "title": "Create a read-aloud",
             "description": "Matches the narration to the ebook text and adds an EPUB that highlights along with the audio.",
+            "descriptionChoice": "Matches the narration to the ebook text.",
+            "output": {
+              "legend": "What to make",
+              "readAlong": "Read-aloud EPUB",
+              "readAlongHint": "Adds an EPUB that highlights along with the narration. Progress syncs too.",
+              "syncOnly": "Read-aloud without a new file",
+              "syncOnlyHint": "Highlights this ebook while its audiobook plays, and keeps one position between them. No file is added.",
+              "syncOnlyDone": "Already set up on {date}. Running it again replaces the saved timings."
+            },
             "sources": "Sources",
             "ebook": "Ebook",
             "ebookHint": "Pick the plain EPUB that matches the narration.",
@@ -9407,6 +9434,7 @@
             "sentenceHint": "Highlights one sentence at a time. Recommended.",
             "word": "Word",
             "wordHint": "Highlights each word. Takes longer and makes a larger file.",
+            "wordHintNoFile": "Highlights each word. Takes longer.",
             "experimental": "Experimental",
             "model": "Speech model: {model}",
             "mmsNote": "MMS handles languages without a QuartzNet15x5 model. It is slower, especially on a CPU, and the first MMS job downloads up to 1.2 GB.",
@@ -9473,7 +9501,21 @@
             "cancelPrompt": "Cancel generation?",
             "keepRunning": "Keep running",
             "warnings": "Warnings",
-            "live": "Read-aloud: {status}"
+            "live": "Read-aloud: {status}",
+            "syncOnly": {
+              "heading": "Read-aloud without a new file",
+              "live": "Read-aloud: {status}",
+              "progress": "Read-aloud setup",
+              "reviewDescription": "{percent} of the text matched the narration. Check the chapters before using the timings.",
+              "reviewDescriptionPlain": "Check the chapters before using the timings.",
+              "completeTitle": "Read-aloud ready",
+              "completeWarningsTitle": "Read-aloud ready, with warnings",
+              "complete": "The ebook is now highlighted while the audiobook plays, and the two share one position.",
+              "failedTitle": "Read-aloud failed",
+              "discardedTitle": "Timings discarded",
+              "nothingAdded": "No timings were saved for this book.",
+              "expiredDescription": "The timings weren't reviewed within 14 days, so they weren't saved."
+            }
           },
           "stageDetail": {
             "file": "File {current} of {total}",
@@ -9491,6 +9533,7 @@
             "validating": "Checking the result",
             "awaiting_review": "Waiting for review",
             "publishing": "Adding the read-aloud to this book",
+            "savingTimings": "Saving the timings",
             "completed": "Done",
             "working": "Working"
           },
@@ -9500,7 +9543,8 @@
             "text": "Text",
             "align": "Align",
             "check": "Check",
-            "publish": "Publish"
+            "publish": "Publish",
+            "save": "Save"
           },
           "review": {
             "heading": "Chapters",
@@ -9538,6 +9582,7 @@
             "pending": "{count, plural, one {# change is not applied yet.} other {# changes are not applied yet.}} Re-sync reruns only the matching step.",
             "resync": "Re-sync",
             "publishAnyway": "Publish anyway",
+            "useAnyway": "Use it anyway",
             "discard": "Discard",
             "discardPrompt": "Discard this output?",
             "keep": "Keep it"
@@ -9579,6 +9624,7 @@
               "file_added": "Saved as a new file",
               "file_replaced": "Replaced the existing read-aloud",
               "file_already_attached": "The book already had this file",
+              "alignment_saved": "Saved the timings",
               "audio_cover_embedded": "Added the audiobook cover to the file",
               "audio_cover_failed": "The audiobook cover could not be added to the file",
               "replace_target_missing": "The read-aloud to replace was gone, so a new file was added",
@@ -9593,7 +9639,11 @@
               "retry_requested": "Retry requested",
               "resync_requested": "Re-sync requested",
               "review_reminder_sent": "Reminder sent: the review expires soon",
-              "review_expired": "Discarded after 14 days without review"
+              "review_expired": "Discarded after 14 days without review",
+              "syncOnly": {
+                "publish_requested": "Saving the timings",
+                "published": "The timings are ready"
+              }
             }
           },
           "warnings": {
@@ -9637,6 +9687,12 @@
               "discarded": "The read-aloud was discarded at review.",
               "cancelled": "The job was cancelled.",
               "unknown": "Something went wrong while creating the read-aloud."
+            },
+            "syncOnlyJob": {
+              "invalid_output": "The timings couldn't be matched to this ebook.",
+              "publication_failed": "The timings couldn't be saved.",
+              "discarded": "The timings were discarded at review.",
+              "unknown": "Something went wrong while setting up the read-aloud."
             }
           }
         },
@@ -10732,8 +10788,8 @@
         "progressListened": "{percentage}% listened",
         "readAloud": {
           "chip": "Read-aloud",
-          "viaIndex": "Available via index",
-          "viaIndexHint": "No read-along EPUB, but the timing index reads along: open the ebook and press Listen to hear the audiobook with the text highlighted.",
+          "followAlong": "Listen with highlighting",
+          "followAlongHint": "Open the ebook and press Listen to hear the audiobook with the text highlighted. No read-aloud EPUB is needed.",
           "notCreated": "Not created yet",
           "create": "Create",
           "moreOptions": "More create options",
@@ -12171,6 +12227,8 @@
     "report": {
       "bookTitle": "Failed Metadata Fetches",
       "authorTitle": "Failed Author Enrichments",
+      "authorScope": "Retrying includes all current failures across all runs and pages.",
+      "authorLoadFailed": "Couldn’t load failed authors.",
       "noFailedItems": "No failed items.",
       "retryAllFailed": "Retry all failed",
       "bookFallback": "Book #{id}",
@@ -12209,6 +12267,9 @@
     "bulkEditAction": "Bulk Edit",
     "applyFetched": "Apply Fetched",
     "retryErrors": "Retry Errors",
+    "fileError": {
+      "stopsServer": "The server stopped every time it read this file, so the file was set aside. It may need more memory than the server has."
+    },
     "discardDialog": {
       "title": "{count, plural, =0 {Discard no files?} one {Discard the selected file?} other {Discard the # selected files?}}",
       "description": "{count, plural, =0 {No files are selected.} one {This permanently deletes the selected file from disk. This action cannot be undone.} other {This permanently deletes the # selected files from disk. This action cannot be undone.}}",
@@ -12592,7 +12653,7 @@
         "failed": "Could not retry the import"
       },
       "noClient": "Picking books needs a client that can skip files: qBittorrent, Transmission or Deluge.",
-      "sent": "Sent {count, plural, one {# book} other {# books}} to {client}. Track them on Requests.",
+      "sent": "Sent {count, plural, one {# book} other {# books}} to {client}. Track them in Book Radar.",
       "sendFailed": "Could not send the books",
       "row": {
         "count": "Batch · {count, plural, one {# book} other {# books}}",
@@ -12614,8 +12675,6 @@
         }
       }
     },
-    "title": "Requests (Beta)",
-    "subtitle": "Ask for books the library does not have yet. This feature is experimental, expect minor bugs.",
     "tabs": {
       "search": "Request a book",
       "mine": "My requests",
@@ -13639,8 +13698,7 @@
       "submittedAudiobook": "Requested. The audiobook will join this book when it arrives",
       "submittedEbook": "Requested. The e-book will join this book when it arrives"
     },
-    "pageTitle": "Requests",
-    "betaTag": "Beta",
+    "featureName": "Book Radar",
     "tagline": "Ask for books the library does not have yet.",
     "tabsShort": {
       "search": "Request",
@@ -15458,7 +15516,30 @@
       "ANNOTATION_IMPORT_EMPTY": "There are no highlights in this file.",
       "ANNOTATION_IMPORT_TOO_MANY_ROWS": "The file holds too many highlights. Split it into smaller files.",
       "STORY_GUIDE_IMPORTS_FULL": "Too many imported story guides are waiting. Decide about some of them first.",
-      "STORY_GUIDE_EXPORT_UNREADABLE": "The book's file can't be read now, so its guide can't be exported."
+      "STORY_GUIDE_EXPORT_UNREADABLE": "The book's file can't be read now, so its guide can't be exported.",
+      "SECRET_REQUIRED": "A saved secret cannot be used for this. Enter it again.",
+      "CHANNEL_INVALID": "The settings of this channel are not complete, or not valid.",
+      "CHANNEL_LIMIT_REACHED": "{limit} channels are the most there can be. Delete one first.",
+      "SERVICE_UNAVAILABLE": "This server cannot send to this service.",
+      "ADDRESS_NOT_ALLOWED": "BookOrbit does not send to this address.",
+      "ADDRESS_NOT_PUBLIC": "Only addresses on the internet can be used here.",
+      "TEST_LIMIT_REACHED": "No more than {limit} in a minute. Wait a minute, then try again.",
+      "ENCRYPTION_KEY_UNUSABLE": "The server cannot store secrets: NOTIFICATION_ENCRYPTION_KEY is not usable, or the file secrets/notification-channels.key in its data folder is damaged or cannot be made.",
+      "LIBRARY_NOT_VISIBLE": "This is about a library that you cannot see.",
+      "DESTINATION_LOCKED": "This channel sends new books of libraries that you cannot see, so you cannot change where it sends to.",
+      "CHANNEL_NOT_ACTIVE": "This channel is off or paused. Start it first.",
+      "SERVICE_NOT_SHAREABLE": "Readers cannot use a channel of this service.",
+      "SHARED_CHANNEL_UNAVAILABLE": "This shared channel is no longer open to readers.",
+      "DESTINATION_TAKEN": "Messages already go there for somebody else. Pick another place.",
+      "CHANNEL_NOT_CONFIRMED": "Confirm this channel first. Until then nothing is sent to it.",
+      "CODE_LIMIT_REACHED": "No more than {limit} in a day. Try again tomorrow.",
+      "CODE_WRONG": "This is not the code.",
+      "CODE_EXPIRED": "This code does not count any more. Send another one.",
+      "BOT_IN_USE": "Another program reads what is written to this bot, so your chat cannot be found. Tell an admin.",
+      "SERVICE_UNREACHABLE": "The service does not answer right now. Try again in a while.",
+      "DEVICE_ALERTS_UNAVAILABLE": "Alerts in a browser need an https address of this server. An admin sets it as APP_URL.",
+      "DEVICE_ADDRESS_OUTDATED": "This browser has to be set up for alerts again. Try once more.",
+      "DEVICE_KEY_UNUSABLE": "The server has no key for alerts: the file secrets/web-push.key in its data folder is damaged or cannot be made."
     }
   },
   "editionSync": {
@@ -15574,7 +15655,8 @@
     "header": {
       "off": "Off",
       "synced": "Synced",
-      "viaWhisper": "Synced via Whisper",
+      "settingUp": "Setting up sync",
+      "notLinked": "Not linked",
       "running": "{stage} · {percent}",
       "cantIndex": "Couldn't index",
       "outOfDate": "Out of date",
@@ -15584,10 +15666,13 @@
         "missingDuration": "No duration",
         "noAudioFiles": "No matching audio",
         "noMediaOverlayEpub": "No read-aloud EPUB",
+        "sourceChanged": "Files changed",
         "unavailable": "Unavailable"
       },
       "detail": {
-        "whisperFallback": "Indexing failed, so the older Whisper alignment is used instead.",
+        "settingUp": "The book is indexed. Its positions start syncing once the timings are saved.",
+        "notLinked": "The ebook and audiobook were indexed but could not be linked, so each keeps its own position.",
+        "notLinkedRetry": "The ebook and audiobook were indexed but could not be linked, so each keeps its own position. You can set it up again, but if the two are different versions of the book the result will be the same.",
         "readAloudUnavailable": "The read-aloud no longer matches this audiobook. Rebuild it to sync again.",
         "queued": "Indexing {when}. Positions stay separate until then.",
         "queuedSoon": "Indexing starts soon. Positions stay separate until then.",
@@ -15688,7 +15773,6 @@
       },
       "values": {
         "attempts": "{count} · last tried {when}",
-        "whisperFallback": "Using the Whisper alignment instead",
         "notAvailable": "Not available until this is indexed",
         "previousIndex": "Uses the previous index until then",
         "queuePlace": "#{position}",
@@ -17369,7 +17453,9 @@
       "viewRequests": "View requests",
       "openLibrary": "Open library",
       "openBook": "Open book",
-      "emailSettings": "Email settings"
+      "viewFailedAuthors": "View failed authors",
+      "emailSettings": "Email settings",
+      "channelSettings": "Open the channel"
     },
     "empty": "No notifications yet",
     "emptyTitle": "You are all caught up",
@@ -17393,6 +17479,14 @@
       "failedTitle": "Read-aloud failed: {title}",
       "reviewExpiringTitle": "Read-aloud review expires soon: {title}",
       "reviewExpiringMessage": "The generated read-aloud will be discarded in a few days unless you review it.",
+      "syncOnly": {
+        "readyTitle": "Read-aloud ready: {title}",
+        "needsReviewTitle": "Read-aloud needs review: {title}",
+        "needsReviewMessage": "Part of the text could not be matched to the audio. Review it before the timings are used.",
+        "failedTitle": "Read-aloud failed: {title}",
+        "reviewExpiringTitle": "Read-aloud review expires soon: {title}",
+        "reviewExpiringMessage": "The timings will be discarded in a few days unless they are reviewed."
+      },
       "untitledBook": "Untitled book"
     },
     "bookDock": {
@@ -17516,6 +17610,10 @@
         "webSerials": {
           "label": "Manga & Light Novels",
           "description": "When a manga or light novel download finishes, finishes with gaps, or fails."
+        },
+        "channels": {
+          "label": "Notification channels",
+          "description": "When a notification channel stops sending because its service keeps failing."
         }
       }
     },
@@ -17617,6 +17715,11 @@
       "discardedTitle": "Book request import discarded",
       "discardedMessage": "\"{title}\": the imported file was discarded during review"
     },
+    "channels": {
+      "pausedTitle": "Notification channel paused: {name}",
+      "pausedTitleUnknown": "Notification channel paused",
+      "pausedMessage": "Nothing is sent until it works again."
+    },
     "review": {
       "held_on_request": "the release was sent to be reviewed before it is filed",
       "below_threshold": "the imported file does not match the request closely enough",
@@ -17626,6 +17729,769 @@
       "multiple_books": "{count, plural, one {this release contains # separate book, so one has to be chosen} other {this release contains # separate books, so one has to be chosen}}",
       "release_too_large": "this release is deeper or larger than BookOrbit reads, so importing it could take only part of the book",
       "no_destination_folder": "the destination library has no folder to file the book into"
+    }
+  },
+  "notificationChannels": {
+    "title": "Notification channels",
+    "navDescription": "Send what happens on this server to ntfy, Discord, email and more.",
+    "tabs": {
+      "channels": "Channels",
+      "log": "Delivery log"
+    },
+    "mine": {
+      "tabs": {
+        "bell": "Under the bell",
+        "channels": "Your channels"
+      },
+      "title": "Your channels",
+      "hint": "Reach you when BookOrbit is closed.",
+      "full": "{count, plural, one {You can have # channel. Delete it to add another.} other {You can have # channels. Delete one to add another.}}",
+      "note": "What you do with requests yourself is not sent to your own channels. Several messages of one kind within 10 minutes arrive as one.",
+      "none": "This server cannot send to any service yet."
+    },
+    "services": {
+      "ntfy": {
+        "name": "ntfy",
+        "about": "Push to phones and computers. Free, or on your own server.",
+        "newTitle": "New ntfy channel",
+        "testHint": "If nothing shows on your phone, check the server and the topic in the ntfy app.",
+        "sharedTestHint": "If nothing shows on your phone, check the topic in the ntfy app, or ask an admin whether it needs a login.",
+        "offered": "{name}. Pick a topic, nothing else to set up.",
+        "app": "In the ntfy app",
+        "install": "Install it and tap +",
+        "mayUse": "{name} is open to them: they pick a topic and never see its password.",
+        "openToReaders": "Let readers use this server",
+        "openToReadersHint": "They pick a topic of their own, and can write to any they know on this server. The address above and the token stay hidden.",
+        "readerServer": "Address for the ntfy app",
+        "readerServerHint": "Readers see this one, because their phone has to subscribe to it. The server has to let phones read their topics: allow it for everyone, or give each reader a login there."
+      },
+      "webhook": {
+        "name": "Webhook",
+        "about": "A signed call to any address: Home Assistant, n8n, your own script.",
+        "aboutPersonal": "A signed call to an address on the internet.",
+        "newTitle": "New webhook"
+      },
+      "telegram": {
+        "name": "Telegram",
+        "about": "A message from your own bot, to a person or a group.",
+        "newTitle": "New Telegram channel",
+        "testHint": "If nothing shows, check that the bot is still in this chat.",
+        "sharedTestHint": "If nothing shows, look for the bot in your list of chats.",
+        "offered": "{name}. Press Start in Telegram, nothing else to set up.",
+        "mayUse": "{name} is open to them: they press Start in Telegram and never see its token.",
+        "openToReaders": "Let readers use this bot",
+        "openToReadersHint": "They press Start in Telegram. The token stays hidden.",
+        "token": "Bot token",
+        "tokenHint": "Send {command} to {bot} in Telegram. It answers with the token.",
+        "chat": "Chat",
+        "chatHint": "Press Start in {bot}, or add it to a group. The chat then appears here.",
+        "chatHintNoBot": "Once the token is entered, the chats of the bot appear here.",
+        "chatHintLong": "Telegram keeps what was written to a bot for a day. If a chat is missing, write something in it.",
+        "privateChat": "Private chat",
+        "channel": "Channel",
+        "group": "Group",
+        "groupOf": "{count, plural, one {Group, # person} other {Group, # people}}",
+        "looking": "Looking for chats",
+        "noChats": "No chat found yet. Already pressed Start? Write something to the bot, then look again.",
+        "waitsForToken": "Enter the token first.",
+        "waitsForRightToken": "The chats show here once the token is right.",
+        "look": "Look for chats",
+        "lookAgain": "Look again",
+        "found": "{count, plural, one {# chat found.} other {# chats found.}}",
+        "linkBefore": "After saving, a link opens the bot in Telegram. Press Start there, and the messages come to that chat.",
+        "linkedTo": "Your chat",
+        "anotherChat": "Use another chat",
+        "confirm": {
+          "title": "Connect your Telegram",
+          "about": "Open the bot and press Start. Then come back here.",
+          "aboutAnother": "Open the bot from the other account and press Start. Until then, messages go to the chat you have.",
+          "open": "Open Telegram",
+          "opening": "Making a link",
+          "check": "I pressed Start",
+          "checking": "Looking for your chat",
+          "notYet": "Nothing arrived yet. Press Start in Telegram, then try again.",
+          "validUntil": "The link works once, until {time}.",
+          "expired": "This link is too old.",
+          "newLink": "Make a new link",
+          "done": "{name} is connected to Telegram."
+        },
+        "errors": {
+          "unauthorized": "Telegram does not know this bot any more. Its token may have been replaced.",
+          "recipient_refused": "The bot may not write to this chat any more. Press Start in it again, or add it back to the group."
+        }
+      },
+      "discord": {
+        "name": "Discord",
+        "about": "A post in a channel, with the cover.",
+        "newTitle": "New Discord channel",
+        "url": "Webhook address",
+        "urlHint": "In Discord: Channel settings > Integrations > Webhooks > Copy webhook URL.",
+        "errors": {
+          "unauthorized": "Discord does not know the end of this address. Copy the whole webhook URL again.",
+          "recipient_refused": "This webhook belongs to a forum. Make one for a text channel, or add ?thread_id= and the number of a thread to the address.",
+          "gone": "The webhook or its thread was deleted in Discord. Make a new one there and enter its address."
+        }
+      },
+      "pushover": {
+        "name": "Pushover",
+        "about": "Push to phones and computers with a Pushover account.",
+        "newTitle": "New Pushover channel",
+        "testHint": "If nothing shows on your phone, check that the Pushover app is signed in to the same account.",
+        "sharedTestHint": "If nothing shows on your phone, check that the Pushover app is signed in to the same account.",
+        "offered": "{name}. Your user key, nothing else to set up.",
+        "mayUse": "{name} is open to them: they fill in their own user key and never see the token.",
+        "openToReaders": "Let readers use this application token",
+        "openToReadersHint": "They only fill in their own user key.",
+        "token": "Application token",
+        "tokenHint": "From pushover.net, under Create an Application.",
+        "userKey": "User or group key",
+        "userKeyHint": "Your user key is on the first page of pushover.net, once you are signed in. A group key reaches everybody in that group.",
+        "ownKey": "Your user key",
+        "ownKeyHint": "It is on the first page of pushover.net, once you are signed in.",
+        "errors": {
+          "unauthorized": "Pushover does not know this application token.",
+          "recipient_refused": "Pushover does not know this user or group key.",
+          "quota_reached": "This application has used up the messages it may send in a month."
+        }
+      },
+      "email": {
+        "name": "Email",
+        "about": "Through the mail server set up under Email.",
+        "newTitle": "New email channel",
+        "testHint": "If nothing arrives, look in the spam folder.",
+        "sharedTestHint": "If nothing arrives, look in the spam folder.",
+        "offered": "To your own address, through this server.",
+        "mayUse": "{name} is open to them: each adds their own address and confirms it with a code.",
+        "openToReaders": "Let readers use this mail server",
+        "openToReadersHint": "They only fill in their own address.",
+        "server": "Mail server",
+        "serverHint": "Mail servers are kept under Settings > Email.",
+        "own": "{name} (the server's own)",
+        "chooseServer": "Choose a mail server",
+        "loadingServers": "Loading the mail servers",
+        "noServer": "There is no mail server yet. Email needs one that is the server's own, or shared with everybody.",
+        "openSettings": "Set one up under Email",
+        "sendTo": "Send to",
+        "sendToHint": "{count, plural, one {Up to # address. Each gets its own message.} other {Up to # addresses. Each gets its own message.}}",
+        "address": "Your email address",
+        "addressHint": "A code goes there when you save. Nothing else is sent before you enter it.",
+        "addressConfirmed": "Confirmed. Another address needs a new code.",
+        "confirm": {
+          "title": "Confirm your address",
+          "about": "Enter the six digits from the mail to {address}.",
+          "code": "Code",
+          "submit": "Confirm",
+          "sending": "Sending a code",
+          "sent": "{count, plural, =0 {A code is on its way. It works until {time}, and is the last one for today.} one {A code is on its way. It works until {time}. # more can be sent today.} other {A code is on its way. It works until {time}. # more can be sent today.}}",
+          "hint": "A code works for 30 minutes, and only the newest one counts.",
+          "another": "Send another code",
+          "missing": "Enter the six digits.",
+          "wrong": "{count, plural, one {This is not the code. # try left.} other {This is not the code. # tries left.}}",
+          "expired": "This code does not count any more. Send another one.",
+          "done": "Your address is confirmed. {name} is on."
+        },
+        "errors": {
+          "unauthorized": "The mail server did not accept its login.",
+          "forbidden": "The mail server does not accept the sender address.",
+          "gone": "The mail server behind this channel was deleted, or is no longer shared.",
+          "recipient_refused": "The mail server does not take mail for this address."
+        }
+      },
+      "apprise": {
+        "name": "Apprise",
+        "about": "Passes messages on to over 100 other services.",
+        "newTitle": "New Apprise channel",
+        "testHint": "If nothing shows, check the services saved under this key in Apprise.",
+        "sharedTestHint": "If nothing shows, check the services saved under this key in Apprise.",
+        "offered": "{name}. Your own configuration key, nothing else to set up.",
+        "mayUse": "{name} is open to them: they pick a configuration key of their own and never see the address.",
+        "openToReaders": "Let readers use this server",
+        "openToReadersHint": "They pick a configuration key of their own, and can write to any they know on this server. The address stays hidden.",
+        "server": "Apprise server",
+        "key": "Configuration key",
+        "keyAgain": "The saved key was for {server}. Enter it again.",
+        "tags": "Tags",
+        "tagsHint": "Which of the services saved in Apprise get the message.",
+        "allTags": "All of them",
+        "login": "This server asks for a login",
+        "username": "User name",
+        "password": "Password",
+        "loginHint": "Only for a server that asks for a login.",
+        "withoutPassword": "No password",
+        "ownKey": "Your configuration key",
+        "ownKeyHint": "Whoever knows a key can send to what is saved under it, so keep it hard to guess.",
+        "errors": {
+          "not_found": "Nothing is saved under this configuration key in Apprise.",
+          "partly_failed": "Not everything behind this key got the message, or nothing there has these tags. The log of Apprise says more."
+        }
+      },
+      "web_push": {
+        "name": "Alerts on a device",
+        "about": "Shown by the browser they are turned on in, also when BookOrbit is closed.",
+        "newTitle": "New device",
+        "unnamed": "Browser",
+        "title": "Alerts on this device",
+        "hint": "Messages show up on this computer, also when BookOrbit is closed.",
+        "hintMobile": "Messages show up on this device, also when BookOrbit is closed.",
+        "turnOn": "Turn on",
+        "turningOn": "Turning alerts on.",
+        "asking": "Your browser asks whether BookOrbit may send notifications. Allow it there.",
+        "turnedOn": "Alerts are on in this browser.",
+        "dismissed": "Nothing was turned on, because the question of the browser was closed. Press Turn on to see it again.",
+        "blocked": "This browser does not let BookOrbit show notifications. Allow them for this page in the settings of the browser. In a private window that is not possible.",
+        "insecure": "Browsers only allow this on a secure address (https). This server is open at {address}.",
+        "openSecure": "Open BookOrbit at {address}",
+        "noAddress": "The server does not know an https address of its own, and browsers ask for one. An admin sets it as APP_URL.",
+        "oldSystem": "This device needs iOS or iPadOS 16.4 or later to show alerts. Update it, then open BookOrbit from the Home Screen again.",
+        "unsupported": "This browser cannot show alerts of a website. Another browser on this device may be able to.",
+        "notReady": "The browser did not finish setting up BookOrbit. Load the page again, then try once more.",
+        "refused": "The browser could not set up alerts. Its settings may block push messages.",
+        "failed": "Alerts could not be turned on.",
+        "homeScreen": {
+          "iphone": "On an iPhone, BookOrbit has to be on the Home Screen first.",
+          "ipad": "On an iPad, BookOrbit has to be on the Home Screen first.",
+          "steps": "Put BookOrbit on the Home Screen",
+          "share": "Tap Share in Safari",
+          "add": "Choose Add to Home Screen",
+          "open": "Open BookOrbit from there, then come back to this page"
+        },
+        "place": {
+          "here": "Alerts in this browser",
+          "hereInstalled": "Alerts from this app",
+          "homeScreen": "Alerts from the Home Screen app",
+          "installed": "Alerts from the installed app",
+          "elsewhere": "Alerts in another browser",
+          "unknown": "Alerts in a browser"
+        },
+        "thisDevice": "This device",
+        "stoppedHere": "Stopped here",
+        "explains": "Alerts show up in the browser they were turned on in, until you sign out there or have not opened BookOrbit there for {days, plural, one {# day} other {# days}}. On a computer, that browser has to be running.",
+        "arrivedHint": "If nothing shows up, check that the device lets this browser show notifications.",
+        "resumesHint": "Alerts start again when you open BookOrbit there.",
+        "testHint": "Send a test. When it arrives, the channel starts again.",
+        "errors": {
+          "signed_out": "You are signed out in that browser.",
+          "secret_unreadable": "The server has a new key for alerts, and that browser still has the old one.",
+          "gone": "That browser takes no alerts at the moment.",
+          "unauthorized": "The push service of the browser did not accept the signature of this server.",
+          "forbidden": "The push service of the browser did not accept the signature of this server."
+        }
+      }
+    },
+    "attention": {
+      "title": "Needs attention",
+      "count": "{count, plural, one {{shown} item} other {{shown} items}}",
+      "paused": "{name} is paused",
+      "pausedAfterDay": "{name} is paused after a day of failures",
+      "undelivered": "{count, plural, one {# message was not delivered.} other {# messages were not delivered.}}",
+      "fix": "Fix it",
+      "fixChannel": "Fix it: {name}"
+    },
+    "list": {
+      "title": "Shared channels",
+      "hint": "What happens to everybody, sent to one place.",
+      "full": "{count, plural, one {This server can have # channel. Delete it to add another.} other {This server can have # channels. Delete one to add another.}}",
+      "add": "Add channel",
+      "columns": {
+        "channel": "Channel",
+        "sends": "Sends",
+        "lastMessage": "Last message"
+      },
+      "emptyTitle": "Nothing leaves BookOrbit yet",
+      "emptyBody": "Add a channel to hear about new requests and failed jobs without opening BookOrbit. It takes a topic, an address or a webhook.",
+      "openToReaders": "Open to readers",
+      "readers": "Readers add channels of their own under Settings > Notifications.",
+      "noLinks": "Messages go out without a link, because BookOrbit does not know the address it is opened at. Set APP_URL on the server to change that.",
+      "test": "Test",
+      "testChannel": "Send a test to {name}",
+      "confirm": "Confirm",
+      "confirmChannel": "Confirm {name}",
+      "editChannel": "Edit {name}",
+      "switch": "Send to {name}",
+      "switchedOn": "{name} is on.",
+      "switchedOff": "{name} is off. Nothing is sent to it.",
+      "since": "since {time}",
+      "added": "added {time}",
+      "waiting": "{count, plural, one {# message waits} other {# messages wait}}",
+      "switchedOnUnconfirmed": "{name} still has to be confirmed. Nothing is sent to it yet."
+    },
+    "sends": {
+      "everything": "Everything",
+      "singly": "Each event by itself",
+      "grouped": "Several in a row arrive as one",
+      "problemsOnly": "Problems only",
+      "nothingElse": "Nothing else",
+      "allBut": "All but {name}",
+      "inSome": "{count, plural, one {In {chosen} of # group} other {In {chosen} of # groups}}",
+      "andMore": "{count, plural, one {{name} and # more} other {{name} and # more}}",
+      "problemsInRest": "Problems in the rest",
+      "problemsInMore": "{count, plural, one {Problems in # more} other {Problems in # more}}",
+      "nothing": "Nothing",
+      "nothingHint": "Choose what it sends",
+      "requests": "Requests",
+      "myRequests": "My requests",
+      "someRequests": "Some requests",
+      "newBooks": "New books",
+      "newBooksIn": "{count, plural, one {New books in # library} other {New books in # libraries}}",
+      "requestsAndNewBooks": "Requests, new books",
+      "myRequestsAndNewBooks": "My requests, new books",
+      "someRequestsAndNewBooks": "Some requests, new books"
+    },
+    "status": {
+      "delivered": "Delivered",
+      "sending": "Sending",
+      "held": "Goes out at {time}",
+      "waiting": "Waiting",
+      "retrying": "Next try {time}",
+      "failed": "Failed",
+      "dropped": "Not sent",
+      "paused": "Paused",
+      "unused": "Nothing sent yet",
+      "unconfirmed": "Not confirmed",
+      "signedOut": "Signed out",
+      "noAlerts": "Takes no alerts"
+    },
+    "log": {
+      "filterLabel": "Show",
+      "all": "All",
+      "problems": "Problems",
+      "waiting": "Waiting",
+      "hint": "Kept for 30 days.",
+      "onlyChannel": "Only {name}",
+      "showAllChannels": "Show the messages of every channel",
+      "columns": {
+        "message": "Message",
+        "channel": "Channel",
+        "status": "Status",
+        "answer": "Answer",
+        "when": "When"
+      },
+      "inOne": "{count, plural, one {# in one} other {# in one}}",
+      "resend": "Resend",
+      "resendMessage": "Resend: {message}",
+      "tryNow": "Try now",
+      "sendNow": "Send now",
+      "sendAgain": "Send again",
+      "openChannel": "Edit the channel",
+      "outOfSight": "New books in a library that you cannot see",
+      "moreActions": "More actions: {message}",
+      "resent": "The message is on its way.",
+      "heldReason": "It is held for a moment, so that several of its kind go out as one message.",
+      "emptyTitle": "Nothing sent yet",
+      "emptyBody": "Every message a channel sends is listed here for 30 days, with the answer it got.",
+      "emptyFilter": "Nothing here right now.",
+      "showing": "Showing {shown} of {total}",
+      "loadMore": "Load more"
+    },
+    "answers": {
+      "unreachable": "No connection",
+      "name_not_found": "Name not found",
+      "timed_out": "Timed out",
+      "tls": "Certificate problem",
+      "unauthorized": "Login needed",
+      "forbidden": "Refused",
+      "not_found": "Not found",
+      "rate_limited": "Too many messages",
+      "quota_reached": "Limit used up",
+      "too_large": "Too large",
+      "bad_request": "Not accepted",
+      "body_unusable": "Not sent",
+      "server_error": "Error of the service",
+      "redirected": "Leads elsewhere",
+      "private_address": "Address not allowed",
+      "partly_failed": "Partly delivered",
+      "secret_unreadable": "Secret unreadable",
+      "base_unavailable": "Channel gone",
+      "signed_out": "Signed out",
+      "gone": "Address gone",
+      "queue_full": "Too many waiting",
+      "switched_off": "Switched off",
+      "recipient_refused": "Not taken for them",
+      "no_https": "No https address"
+    },
+    "sheet": {
+      "pickTitle": "Add a shared channel",
+      "pickOwnTitle": "Add a channel",
+      "description": "Where messages go, and which ones.",
+      "groups": {
+        "phoneAndChat": "Phone and chat",
+        "everythingElse": "Everything else",
+        "sharedByServer": "Shared by this server",
+        "ownAccount": "With your own account"
+      },
+      "change": "Change",
+      "sharedByServer": "{name}, shared by this server",
+      "where": "Where it goes",
+      "receives": "What it receives",
+      "receivesHint": "New fields may be added later. None will be renamed or taken away.",
+      "body": {
+        "label": "The text of the message",
+        "standard": "Standard",
+        "own": "My own",
+        "editor": "Your own text, as JSON",
+        "noSecrets": "Do not put a password or key into this text, because it is not stored as a secret. Use a header for that.",
+        "putIn": "Put in:",
+        "putInVariable": "Put in {variable}",
+        "valid": "Valid JSON. The sample message fits.",
+        "sample": "The sample message, as it is sent:",
+        "empty": "Write what the address receives, or go back to the standard text.",
+        "tooLong": "Use at most {limit} characters.",
+        "unknownVariable": "Line {line}, column {column}: there is no {variable} to put in.",
+        "notQuoted": "Line {line}, column {column}: {variable} has to stand inside quotation marks.",
+        "notJson": "Line {line}, column {column}: from here on, this is not valid JSON.",
+        "leaveTitle": "Go back to the standard text?",
+        "leaveDescription": "Your own text is gone once you save. Until then, \"My own\" brings it back.",
+        "leaveConfirm": "Use the standard text"
+      },
+      "sampleLabel": "Sample of what the address receives",
+      "last": "Last messages",
+      "lastOne": "Last message",
+      "openLog": "Open the delivery log",
+      "skipped": "{count, plural, one {# message was left out, because too many were waiting.} other {# messages were left out, because too many were waiting.}}",
+      "sends": "What it sends",
+      "sendsHint": "This choice is its own. What shows under the bell stays as it is.",
+      "message": "The message",
+      "messageHint": "Everybody who reads the channel sees it.",
+      "readers": "Readers",
+      "saveAnyway": "Save anyway",
+      "saved": "{name} is saved.",
+      "savedAndStarted": "{name} is saved and runs again.",
+      "added": "{name} is added.",
+      "delete": "Delete channel",
+      "deleteQuestion": "Delete {name}?",
+      "deleteConsequence": "Its messages in the delivery log go too.",
+      "deleteOpenConsequence": "Its messages in the delivery log go too, and the channels of readers that use it stop.",
+      "deleteOwnConsequence": "Messages that wait for it are not sent.",
+      "deleted": "{name} is deleted.",
+      "pausedHint": "Correct it below and save. If the service works again, send a test: when the test arrives, the channel starts again.",
+      "sharedPausedHint": "The shared service stopped working. This channel starts again when an admin has the service running, or when a test from here arrives.",
+      "baseGoneHint": "It starts again when an admin opens the shared channel to readers again. If that does not happen, delete this one and add another.",
+      "failingHint": "New messages wait and are sent as soon as it works again.",
+      "lastTried": "last tried {time}",
+      "nextTry": "next try {time}",
+      "failing": "Messages do not get through right now.",
+      "confirmLater": "Not now",
+      "editInstead": "Edit the channel",
+      "unconfirmedLead": "Not confirmed yet.",
+      "unconfirmedHint": "Nothing is sent to it before that.",
+      "confirmNow": "Confirm it"
+    },
+    "events": {
+      "presets": "Start from",
+      "preset": {
+        "requests_and_problems": "Requests and problems",
+        "my_requests_and_problems": "My requests and problems",
+        "problems": "Problems only",
+        "everything": "Everything"
+      },
+      "groups": {
+        "books": "Books",
+        "library": "Library",
+        "files": "Files",
+        "integrations": "Integrations",
+        "started": "What I started",
+        "personal": "Personal"
+      },
+      "requests": "Book requests",
+      "myRequests": "My book requests",
+      "requestCount": "{count, plural, one {{chosen} of # event} other {{chosen} of # events}}",
+      "noRequests": "No events",
+      "newBooks": "New books added",
+      "libraries": {
+        "all": "All libraries",
+        "count": "{count, plural, one {# library} other {# libraries}}",
+        "search": "Find a library",
+        "noMatch": "No library has this name.",
+        "unseen": "{count, plural, one {# library that you cannot see} other {# libraries that you cannot see}}",
+        "onlyLess": "{count, plural, one {While it is checked, no other library can be added.} other {While they are checked, no other library can be added.}}",
+        "loading": "Loading the libraries",
+        "failed": "The libraries could not be loaded."
+      },
+      "requestEvents": {
+        "book_request_submitted": "New request",
+        "book_request_approved": "Approved",
+        "book_request_rejected": "Rejected",
+        "book_request_available": "Available",
+        "book_request_needs_release": "Needs a release",
+        "book_request_needs_review": "Needs review",
+        "book_request_failed": "Failed",
+        "book_request_auto_approved": "Requested, no approval needed"
+      }
+    },
+    "form": {
+      "name": "Name",
+      "server": "Server",
+      "publicServer": "ntfy.sh allows 250 messages a day for this whole BookOrbit server, not for each channel.",
+      "topic": "Topic",
+      "topicHint": "Whoever knows the topic can read along, so keep it hard to guess.",
+      "another": "Another",
+      "anotherTopic": "Suggest another topic",
+      "token": "Access token",
+      "tokenHint": "Only for a protected topic.",
+      "tokenOtherServer": "The saved token was for {server}. For another address, enter it again.",
+      "tokenReplace": "Enter the new token.",
+      "sendWithoutToken": "Send without a token",
+      "withoutToken": "No token",
+      "withoutTokenHint": "Messages go out without a token.",
+      "url": "Address",
+      "urlHint": "Gets one POST for each event. Webhooks are never grouped.",
+      "urlAgain": "The saved secrets belong to the other address. Enter them again below.",
+      "signingSecret": "Signing secret",
+      "signingSecretHint": "Every call is signed with it, so the receiver can check where it came from.",
+      "signingSecretNew": "Every call is signed with it. Copy it to the receiver now: after saving, it is not shown again.",
+      "signingSecretAgain": "The saved one was for the other address. Enter it again, or make a new one.",
+      "newSecret": "Make a new secret",
+      "newSecretMade": "A new secret is filled in. Copy it to the receiver now: after saving, it is not shown again.",
+      "headers": "Headers",
+      "headersAgain": "The saved values were for the other address. Enter them again.",
+      "headerName": "Header name",
+      "headerValue": "Header value",
+      "addHeader": "Add a header",
+      "removeHeader": "Remove the header {name}",
+      "removeNamelessHeader": "Remove this header",
+      "savedSecret": "Saved. It is not shown again.",
+      "replace": "Replace",
+      "replaceField": "Replace: {field}",
+      "keepSaved": "Keep the saved one",
+      "copy": "Copy",
+      "copyField": "Copy: {field}",
+      "copied": "Copied",
+      "copyFailed": "The browser did not allow copying.",
+      "showField": "Show: {field}",
+      "hideField": "Hide: {field}",
+      "language": "Language",
+      "languageHint": "Shared messages have no single reader, so the language is set here.",
+      "hideDetails": "Hide book details",
+      "hideDetailsHint": "Leaves out the title, the author, the cover and who asked.",
+      "hideOwnDetailsHint": "Leaves out the title, the author and the cover.",
+      "hideTextHint": "Leaves out the title, the author and who asked.",
+      "hideOwnTextHint": "Leaves out the title and the author.",
+      "preview": "Preview",
+      "now": "now",
+      "problems": {
+        "nameMissing": "Give the channel a name.",
+        "nameTooLong": "Use at most 100 characters.",
+        "serverMissing": "Enter the address of the ntfy server.",
+        "readerServerMissing": "Enter the address that readers use in the ntfy app.",
+        "addressInvalid": "Enter a full address, starting with http:// or https://.",
+        "addressNotAllowed": "BookOrbit does not send to this address.",
+        "addressNotPublic": "Only addresses on the internet can be used here. For a service in this network, ask an admin to open one to readers.",
+        "destinationLocked": "This channel sends new books of libraries that you cannot see. Leave those out first, or ask a superuser to change this.",
+        "topicMissing": "Enter the topic.",
+        "topicInvalid": "Use only letters without accents, digits, - and _, and at most 64 of them.",
+        "topicTaken": "This topic is taken. Pick another one.",
+        "tokenInvalid": "This is not a valid token.",
+        "tokenRefused": "This topic needs a token, or the token is not allowed to write to it.",
+        "tokenAgain": "Enter the token again, or choose to send without one.",
+        "urlMissing": "Enter the address that gets the messages.",
+        "signingSecretMissing": "Enter the secret, or make a new one.",
+        "signingSecretInvalid": "A signing secret is whsec_ and 24 to 64 bytes in base64.",
+        "secretAgain": "Enter this again. It was saved for another address, or cannot be read any more.",
+        "headerNameMissing": "Give every header a name.",
+        "headerNameInvalid": "A header name has no spaces and no accents.",
+        "headerReserved": "BookOrbit sets this header itself.",
+        "headerTwice": "This header is in the list twice.",
+        "headerValueMissing": "Enter the value of this header.",
+        "headerValueInvalid": "This value has a character that a header cannot carry.",
+        "headersInvalid": "One of the headers is not valid.",
+        "bodyInvalid": "Your own text for the message is not valid yet.",
+        "discordMissing": "Enter the address of the webhook.",
+        "discordInvalid": "This is not the address of a Discord webhook. It starts with https://discord.com/api/webhooks/.",
+        "pushoverTokenMissing": "Enter the application token.",
+        "pushoverKeyMissing": "Enter the user or group key.",
+        "pushoverInvalid": "It has 30 letters and digits.",
+        "pushoverOwnKeyMissing": "Enter your user key.",
+        "botTokenMissing": "Enter the token of the bot.",
+        "botTokenInvalid": "This is not the token of a bot. It is a number, a colon and a row of letters.",
+        "botTokenRefused": "Telegram does not know this token.",
+        "botInUse": "Another program reads what is written to this bot, so its chats cannot be found. Make a bot just for BookOrbit.",
+        "chatMissing": "Pick a chat.",
+        "chatRefused": "The bot is not in this chat any more. Pick another one.",
+        "mailServerMissing": "Pick a mail server.",
+        "addressesMissing": "Enter at least one address.",
+        "addressesInvalid": "One of these is not an email address.",
+        "addressesInvalidNamed": "{address} is not an email address.",
+        "addressesTooMany": "At most 10 addresses.",
+        "emailMissing": "Enter your email address.",
+        "emailInvalid": "This is not an email address.",
+        "keyMissing": "Enter the configuration key.",
+        "keyInvalid": "Use only letters without accents, digits, - and _.",
+        "keyTaken": "This key is taken. Pick another one.",
+        "tagsInvalid": "Use words with letters, digits, - and _, with a space or a comma between them.",
+        "usernameMissing": "A password needs a user name.",
+        "usernameInvalid": "A user name cannot have a colon.",
+        "passwordAgain": "Enter the password again, or leave it out.",
+        "loginRefused": "The server asks for a login, or does not accept this one.",
+        "serverAddressMissing": "Enter the address of the server."
+      }
+    },
+    "test": {
+      "send": "Send a test",
+      "sendShort": "Test",
+      "another": "Send another",
+      "anotherShort": "Again",
+      "again": "Try again",
+      "sending": "Sending a test",
+      "arrivedLead": "Test sent.",
+      "arrived": "{host} answered in {ms} ms.",
+      "sharedArrived": "The service took it in {ms} ms.",
+      "restarted": "The channel runs again.",
+      "saveToStart": "Save to start the channel again.",
+      "failedLead": "The test did not arrive.",
+      "answered": "{host} answered {answer}.",
+      "sharedAnswered": "The service answered {answer}.",
+      "arrivedAt": "Test sent to {name}.",
+      "failedAt": "The test to {name} did not arrive."
+    },
+    "failures": {
+      "load": "The channels could not be loaded.",
+      "loadMine": "Your channels could not be loaded.",
+      "save": "The channel could not be saved.",
+      "delete": "The channel could not be deleted.",
+      "gone": "{name} is gone. Somebody else deleted it.",
+      "goneOwn": "{name} is gone. It was deleted somewhere else.",
+      "test": "The test could not be sent.",
+      "log": "The delivery log could not be loaded.",
+      "resend": "The message could not be sent again.",
+      "messageGone": "This message is no longer in the log.",
+      "switch": "The channel could not be changed.",
+      "unknown": "The message was not delivered.",
+      "code": "The code could not be sent.",
+      "confirm": "The channel could not be confirmed.",
+      "link": "The link could not be made.",
+      "look": "The chats could not be loaded.",
+      "mailServers": "The mail servers could not be loaded."
+    },
+    "messages": {
+      "test": {
+        "title": "Test message from BookOrbit",
+        "text": "This channel works."
+      },
+      "unknown": "Something happened in BookOrbit",
+      "seeWhy": "Open BookOrbit to see why.",
+      "whichOne": "Open BookOrbit to see which one.",
+      "whichOnes": "Open BookOrbit to see which ones.",
+      "pickRelease": "A release has to be picked by hand.",
+      "waitingForApproval": "waiting for approval",
+      "noApprovalNeeded": "no approval needed",
+      "book": "{title}, {author}",
+      "bookFor": "{book} ({name})",
+      "separated": "{first} · {second}",
+      "withName": "{title}: {name}",
+      "requestedBy": "Requested by {name}",
+      "note": "Note: {note}",
+      "more": "{count, plural, one {and # more} other {and # more}}",
+      "requests": {
+        "submitted": {
+          "title": "{name} asked for a book",
+          "plain": "New book request",
+          "summary": "{name} asked for {title}",
+          "many": "{count, plural, one {# new book request} other {# new book requests}}"
+        },
+        "approved": {
+          "title": "{title} was approved",
+          "plain": "A book request was approved",
+          "many": "{count, plural, one {# book request was approved} other {# book requests were approved}}"
+        },
+        "rejected": {
+          "title": "{title} was rejected",
+          "plain": "A book request was rejected",
+          "many": "{count, plural, one {# book request was rejected} other {# book requests were rejected}}"
+        },
+        "available": {
+          "title": "{title} is ready",
+          "plain": "A book is ready",
+          "many": "{count, plural, one {# requested book is ready} other {# requested books are ready}}"
+        },
+        "needsRelease": {
+          "title": "{name}'s request needs a release",
+          "plain": "A book request needs a release",
+          "many": "{count, plural, one {# book request needs a release} other {# book requests need a release}}"
+        },
+        "needsReview": {
+          "title": "{name}'s request needs review",
+          "plain": "A book request needs review",
+          "many": "{count, plural, one {# book request needs review} other {# book requests need review}}"
+        },
+        "failed": {
+          "title": "The request for {title} failed",
+          "plain": "A book request failed",
+          "many": "{count, plural, one {# book request failed} other {# book requests failed}}"
+        },
+        "autoApproved": {
+          "title": "{name} asked for a book",
+          "plain": "New book request",
+          "summary": "{name} asked for {title}",
+          "many": "{count, plural, one {# book request, no approval needed} other {# book requests, no approval needed}}"
+        }
+      },
+      "booksAdded": {
+        "one": "{title} added to {library}",
+        "many": "{count, plural, one {# book added to {library}} other {# books added to {library}}}",
+        "manyPlain": "{count, plural, one {# book added} other {# books added}}",
+        "uncounted": "New books in {library}",
+        "plain": "New books added"
+      },
+      "scanCompleted": "Scan of {library} finished",
+      "scanFailed": "Scan of {library} failed",
+      "scanFailedTimes": "{count, plural, one {Scan of {library} failed # time} other {Scan of {library} failed # times}}",
+      "readAloud": {
+        "ready": "{count, plural, one {# read-aloud is ready} other {# read-alouds are ready}}",
+        "needsReview": "{count, plural, one {# read-aloud needs review} other {# read-alouds need review}}",
+        "failed": "{count, plural, one {# read-aloud failed} other {# read-alouds failed}}",
+        "reviewExpiring": "{count, plural, one {# read-aloud review expires soon} other {# read-aloud reviews expire soon}}"
+      },
+      "storyGuides": {
+        "ready": "{count, plural, one {# story guide is ready} other {# story guides are ready}}",
+        "failed": "{count, plural, one {# story guide failed} other {# story guides failed}}"
+      },
+      "bulkRuns": {
+        "completed": "{count, plural, one {# bulk action finished} other {# bulk actions finished}}",
+        "completedWithErrors": "{count, plural, one {# bulk action finished with errors} other {# bulk actions finished with errors}}",
+        "failed": "{count, plural, one {# bulk action did not finish} other {# bulk actions did not finish}}",
+        "interrupted": "{count, plural, one {# bulk action was interrupted} other {# bulk actions were interrupted}}"
+      },
+      "links": {
+        "app": "Open BookOrbit",
+        "request": "Open the request",
+        "requests": "Open the requests",
+        "release": "Pick a release",
+        "book": "Open the book",
+        "library": "Open the library"
+      }
+    },
+    "errors": {
+      "unreachable": "The service could not be reached.",
+      "name_not_found": "The name of the server was not found.",
+      "timed_out": "The service did not answer in time.",
+      "tls": "The secure connection failed. The certificate may have expired, or may not belong to this address.",
+      "unauthorized": "The service asks for a login or a token.",
+      "forbidden": "The service refused the message.",
+      "not_found": "The service knows nothing at this address.",
+      "rate_limited": "The service asked to send less.",
+      "quota_reached": "The limit of the service is used up.",
+      "too_large": "The message was too large for the service.",
+      "bad_request": "The service did not accept the message.",
+      "body_unusable": "BookOrbit did not send this message. With the values put in, the channel's own text is too large, or not valid JSON.",
+      "server_error": "The service reported an error of its own.",
+      "redirected": "The address leads to another one. Enter the final address.",
+      "private_address": "This address is not allowed.",
+      "partly_failed": "Not everything behind this service got the message.",
+      "secret_unreadable": "The saved secret cannot be read any more. Enter it again.",
+      "base_unavailable": "The shared channel behind this one is no longer available.",
+      "signed_out": "The sign-in in this browser has ended.",
+      "gone": "The address no longer exists.",
+      "queue_full": "Too many messages were waiting, so this one was left out.",
+      "switched_off": "The channel was switched off, or this event was taken away, while the message waited.",
+      "recipient_refused": "The service takes no messages for this recipient.",
+      "no_https": "Alerts in a browser need an https address of this server. An admin sets it as APP_URL."
+    },
+    "mail": {
+      "footer": "A notification channel in BookOrbit has this address. To stop these messages, change the channel there.",
+      "codeSubject": "{code} is your BookOrbit code",
+      "codeText": "Enter this code in BookOrbit to get notifications at this address.",
+      "codeValid": "{minutes, plural, one {It works for # minute.} other {It works for # minutes.}}",
+      "codeFooter": "Did you not ask for it? Then ignore this email. Without the code, nothing else is sent to this address."
     }
   },
   "reader": {
@@ -17736,8 +18602,6 @@
     "toast": {
       "linkedHighlightError": "Could not open the linked highlight position",
       "resumed": "Resumed at {pct}% - {label}",
-      "crossFormatResumed": "Resumed from your audiobook position",
-      "crossFormatUndo": "Undo",
       "newerPositionError": "Could not open your newer place",
       "highlightSaveFailed": "Could not save the highlight",
       "noteSaveFailed": "Could not save the note",
@@ -17770,8 +18634,6 @@
       "listen": "Listen",
       "listenWithNarration": "Listen with narration",
       "listenWithTts": "Listen with TTS",
-      "listenViaTimingIndex": "Listen to the audiobook",
-      "listenViaTimingIndexShort": "Listen (audiobook, read along via index)",
       "footerMode": {
         "pageProgress": "Footer info: page + progress",
         "sessionTimeLeft": "Footer info: reading session + time left",
@@ -17948,8 +18810,15 @@
       "groups": {
         "panels": "Panels",
         "reading": "Reading",
-        "actions": "Actions"
+        "actions": "Actions",
+        "followAlong": "While the audiobook plays"
       },
+      "keys": {
+        "space": "Space"
+      },
+      "playPause": "Play/pause",
+      "prevNextSentence": "Previous/next sentence",
+      "slowerFaster": "Slower/faster",
       "toggleToc": "Toggle table of contents",
       "toggleSearch": "Toggle search",
       "toggleHelp": "Show/hide this help",
@@ -18082,6 +18951,9 @@
     "sheet": {
       "expand": "Expand panel",
       "collapse": "Collapse panel"
+    },
+    "followAlong": {
+      "backToVoice": "Back to the voice"
     },
     "narration": {
       "fallbackTitle": "Narration",
@@ -19876,13 +20748,11 @@
       "findTag": "Find a tag",
       "similarNames": "Similar names",
       "moreSimilar": "+{count} more",
-      "tidyUp": "Tidy up in Entity Manager",
       "manageGenre": "Manage genre",
       "manageTag": "Manage tag",
       "rename": "Rename…",
       "mergeGenreEllipsis": "Merge into another genre…",
       "mergeTagEllipsis": "Merge into another tag…",
-      "openInEntityManager": "Open in Entity Manager",
       "deleteGenre": "Delete genre…",
       "deleteTag": "Delete tag…",
       "mergeGenre": "Merge into another genre",
@@ -19899,16 +20769,17 @@
       "deleteFailed": "The delete did not go through. Try again.",
       "noBooksInLibrary": "No books in this library",
       "noBooksInLibraryHint": "Pick another library, or all of them.",
-      "loadError": "This page could not be loaded."
+      "loadError": "This page could not be loaded.",
+      "openInNameCleanup": "Open in Name Cleanup"
     }
   },
   "tools": {
     "header": {
-      "entityManager": "Entity Manager",
       "bulkRename": "Bulk Rename",
       "duplicateBooks": "Duplicate Books",
       "missingResources": "Missing Resources",
-      "chapterHealth": "Chapter Health"
+      "chapterHealth": "Chapter Health",
+      "nameCleanup": "Name Cleanup"
     },
     "entityTypes": {
       "authors": "Authors",
@@ -20011,6 +20882,9 @@
         "removedExplainer": "The naming pattern has no folder at this level, so {folder} is dropped and its contents move up.",
         "conflictTitle": "Another file already claims this destination.",
         "conflictBody": "Renaming would overwrite it, so this book is held back until the conflict is resolved.",
+        "copyTitle": "Another copy of this book uses that folder.",
+        "copyBody": "It has the same title and first author, and each book needs its own folder, so this book is held back. If they are one book, merge them with Duplicate Books.",
+        "copyOpenOther": "Open the other book",
         "siblings": "{count, plural, one {# more with the same change} other {# more with the same change}}",
         "siblingsMore": "+{count} more"
       },
@@ -20328,124 +21202,18 @@
       }
     },
     "entityManager": {
-      "unknown": "Unknown",
       "bookCount": "{count, plural, =0 {no books} one {# book} other {# books}}",
-      "sortPrefix": "· sort: {sortName}",
       "selectTargetToKeep": "Select target to keep",
-      "writeToFiles": "Write to files",
       "writeChangesToFiles": "Write changes to files",
-      "mergeIntoTarget": "Merge {count} into target",
-      "modes": {
-        "browse": "Browse & Manage",
-        "duplicates": "Find Duplicates"
-      },
       "actions": {
-        "rename": "Rename",
-        "split": "Split",
-        "merge": "Merge"
-      },
-      "duplicates": {
-        "similarity": "Similarity:",
-        "scan": "Scan",
-        "scanning": "Scanning...",
-        "computing": "Computing candidates...",
-        "computedAt": "Candidates computed {date}",
-        "recompute": "Recompute",
-        "noneComputed": "No candidates computed yet.",
-        "computeNow": "Compute now",
-        "emptyTitle": "Find duplicate entities",
-        "emptyDescription": "Adjust the similarity threshold and click Scan to detect potential duplicates.",
-        "noneFoundTitle": "No duplicates found",
-        "noneFoundDescription": "No potential duplicates were detected with the current settings.",
-        "clustersFound": "{count, plural, =0 {no clusters found} one {# cluster found} other {# clusters found}}",
-        "plusOthers": "{count, plural, =0 {+ # other} one {+ # other} other {+ # others}}",
-        "percentSimilar": "{percent}% similar",
-        "pairDetails": "Pair details",
-        "dismissEntityTitle": "Dismiss all pairs for this entity",
-        "dismissPairTitle": "Dismiss this pair",
-        "groupsLabel": "Possible duplicate groups",
-        "keepThisOne": "Keep this one",
-        "mergeAway": "Merge away",
-        "notAMatch": "Not a match",
-        "notAMatchTitle": "Dismiss every pair in this group",
-        "selectPromptTitle": "Select a group to review",
-        "selectPromptDescription": "Choose a group from the list to compare its entities side by side.",
-        "backToList": "Back to groups",
-        "noBookTitles": "No books linked to this record",
-        "thresholdLabel": "Minimum similarity",
-        "thresholdValue": "{percent}%+",
-        "willBeMerged": "{count, plural, one {# entity will be merged and removed} other {# entities will be merged and removed}}",
-        "chooseTargetHint": "Select the entity to keep. Everything else in the group merges into it."
-      },
-      "dismissed": {
-        "loading": "Loading dismissed pairs...",
-        "empty": "No dismissed pairs",
-        "restore": "Restore",
-        "restoreTitle": "Restore this pair",
-        "hidePairs": "Hide dismissed pairs",
-        "showPairs": "Show dismissed pairs"
-      },
-      "browse": {
-        "searchPlaceholder": "Search...",
-        "emptyOnly": "Empty only",
-        "clear": "Clear",
-        "noEntities": "No entities found",
-        "mergeCount": "Merge ({count})",
-        "deleteCount": "Delete ({count})",
-        "totalCount": "{count} total",
-        "sortLabel": "sort: {sortName}",
-        "sort": {
-          "nameAsc": "Name A-Z",
-          "nameDesc": "Name Z-A",
-          "fewestBooks": "Fewest books",
-          "mostBooks": "Most books"
-        },
-        "sortByLabel": "Sort by",
-        "entityTypeLabel": "Entity type",
-        "resultCount": "{count, plural, =0 {no entities} one {# entity} other {# entities}}",
-        "selectedCount": "{count, plural, one {# selected} other {# selected}}",
-        "columns": {
-          "name": "Name",
-          "sortName": "Sort name",
-          "books": "Books",
-          "status": "Status",
-          "actions": "Actions"
-        },
-        "selectAllOnPage": "Select all entities on this page",
-        "selectEntity": "Select {name}",
-        "actionsFor": "Actions for {name}",
-        "status": {
-          "noBooks": "No books"
-        },
-        "filters": {
-          "all": "All",
-          "noBooks": "No books"
-        },
-        "density": {
-          "label": "Row height",
-          "comfortable": "Comfortable",
-          "compact": "Compact"
-        },
-        "rowsPerPage": "Rows per page",
-        "range": "Showing {from}-{to} of {total}",
-        "pagination": "Pagination",
-        "previousPage": "Previous page",
-        "nextPage": "Next page",
-        "goToPage": "Go to page {page}",
-        "morePages": "More pages",
-        "noEntitiesDescription": "Nothing has been added to this entity type yet.",
-        "noMatchesTitle": "No matches",
-        "noMatchesDescription": "No entities match your current search and filters.",
-        "clearFilters": "Clear filters"
+        "rename": "Rename"
       },
       "deleteMode": {
         "label": "Delete mode",
         "softTitle": "Soft delete",
         "softDescription": "Unlink from all books but keep the entity record",
-        "softDescriptionPlural": "Unlink from all books but keep the entity records",
         "hardTitle": "Hard delete",
-        "hardDescription": "Remove entity and all associations permanently",
-        "hardDescriptionPlural": "Remove entities and all associations permanently"
+        "hardDescription": "Remove entity and all associations permanently"
       },
       "renameModal": {
         "title": "Rename Entity",
@@ -20455,22 +21223,6 @@
       "deleteModal": {
         "title": "Delete Entity",
         "confirm": "Are you sure you want to delete {name}?"
-      },
-      "splitModal": {
-        "title": "Split Entity",
-        "splitting": "Splitting",
-        "newNames": "New names (min 2)",
-        "namePlaceholder": "Enter name...",
-        "addAnother": "Add another"
-      },
-      "bulkDeleteModal": {
-        "title": "Bulk Delete",
-        "confirm": "{count, plural, =0 {Are you sure you want to delete # selected entity?} one {Are you sure you want to delete # selected entity?} other {Are you sure you want to delete # selected entities?}}",
-        "deleteButton": "Delete {count}"
-      },
-      "mergeModal": {
-        "title": "Merge Entities",
-        "description": "Select which entity to keep. The others will be merged into it and removed."
       }
     },
     "missingResources": {
@@ -20616,6 +21368,472 @@
         "enqueue": "The lookups could not be queued.",
         "cancel": "The lookups could not be changed.",
         "dismiss": "The review could not be dismissed."
+      }
+    },
+    "names": {
+      "types": "Types",
+      "remembered": "Remembered",
+      "railLabel": "Kinds of names",
+      "show": "Show",
+      "rowsPerPage": "Rows per page",
+      "rowsPerPageValue": "Rows per page: {count}",
+      "clearSearch": "Clear search",
+      "closeSearch": "Close search",
+      "loadFailed": "The names could not be loaded",
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "select": "Select {name}",
+      "moreFor": "More for {name}",
+      "renameName": "Rename {name}",
+      "splitName": "Split {name}",
+      "mergeWithName": "Merge with {name}",
+      "leaveOut": "Leave {name} out",
+      "addName": "Add a name",
+      "suggestions": "Names that match",
+      "updateFiles": "Also update the book files",
+      "rememberIt": "Remember this",
+      "alsoFiles": "{count, plural, one {Also update # book file} other {Also update # book files}}",
+      "deleteAll": "Delete all {count}",
+      "bookCount": "{count, plural, one {# book} other {# books}}",
+      "sections": {
+        "author": "Authors",
+        "genre": "Genres",
+        "tag": "Tags",
+        "narrator": "Narrators",
+        "series": "Series",
+        "publisher": "Publishers",
+        "language": "Languages",
+        "merges": "Merges",
+        "kept-apart": "Kept apart",
+        "blocked-genres": "Blocked genres"
+      },
+      "sectionsLong": {
+        "merges": "Remembered merges",
+        "kept-apart": "Kept apart",
+        "blocked-genres": "Blocked genres"
+      },
+      "kind": {
+        "author": "Author",
+        "genre": "Genre",
+        "tag": "Tag",
+        "narrator": "Narrator",
+        "series": "Series",
+        "publisher": "Publisher",
+        "language": "Language"
+      },
+      "count": {
+        "author": "{count, plural, one {# author} other {# authors}}",
+        "genre": "{count, plural, one {# genre} other {# genres}}",
+        "tag": "{count, plural, one {# tag} other {# tags}}",
+        "narrator": "{count, plural, one {# narrator} other {# narrators}}",
+        "series": "{count, plural, one {# series} other {# series}}",
+        "publisher": "{count, plural, one {# publisher} other {# publishers}}",
+        "language": "{count, plural, one {# language} other {# languages}}"
+      },
+      "search": {
+        "author": "Search authors",
+        "genre": "Search genres",
+        "tag": "Search tags",
+        "narrator": "Search narrators",
+        "series": "Search series",
+        "publisher": "Search publishers",
+        "language": "Search languages",
+        "merges": "Search merges",
+        "kept-apart": "Search names",
+        "blocked-genres": "Search genres"
+      },
+      "filters": {
+        "all": "All",
+        "same": "Same name",
+        "similar": "Look-alikes",
+        "several": "Several names in one",
+        "empty": "No books"
+      },
+      "states": {
+        "same": "Same name",
+        "similar": "Look-alike",
+        "several": "Several names",
+        "empty": "No books"
+      },
+      "columns": {
+        "name": "Name",
+        "sortName": "Sort name",
+        "books": "Books",
+        "status": "Status",
+        "actions": "Actions",
+        "becomes": "Becomes",
+        "keep": "Name to keep",
+        "joins": "Joins it",
+        "looksLike": "Looks like",
+        "arrivesAs": "Arrives as",
+        "kind": "Kind",
+        "since": "Since",
+        "keptApartFrom": "Kept apart from",
+        "neverAdded": "Never added again",
+        "takenOff": "Taken off"
+      },
+      "actions": {
+        "open": "Show details",
+        "rename": "Rename",
+        "sort-name": "Edit sort name",
+        "merge": "Merge into...",
+        "mergeNow": "Merge",
+        "split": "Split",
+        "keep-apart": "Keep apart",
+        "delete": "Delete"
+      },
+      "openPage": {
+        "author": "Open author page",
+        "genre": "Open genre page",
+        "tag": "Open tag page",
+        "narrator": "Show all books",
+        "series": "Open series page",
+        "publisher": "Show all books"
+      },
+      "panel": {
+        "similar": "Similar names",
+        "showBooks": "{count, plural, one {Show the book} other {Show all # books}}"
+      },
+      "sortName": {
+        "notSet": "Not set",
+        "use": "Use \"{sortName}\"",
+        "fieldFor": "Sort name for {name}",
+        "filledIn": "Filled in from the name. Lists sorted by author put {name} under {letter}.",
+        "place": "Lists sorted by author put {name} under {letter}."
+      },
+      "rename": {
+        "fieldFor": "New name for {name}",
+        "title": {
+          "author": "Rename author",
+          "genre": "Rename genre",
+          "tag": "Rename tag",
+          "narrator": "Rename narrator",
+          "series": "Rename series",
+          "publisher": "Rename publisher",
+          "language": "Rename language"
+        },
+        "joins": "{count, plural, =0 {{name} already exists with no books.} one {{name} already exists with # book.} other {{name} already exists with # books.}} {books, plural, =0 {This merges the two.} one {This merges the two, on # book.} other {This merges the two, on # books.}}",
+        "joinsOnSave": "{count, plural, =0 {{name} already exists with no books.} one {{name} already exists with # book.} other {{name} already exists with # books.}} {books, plural, =0 {Saving merges the two.} one {Saving merges the two, on # book.} other {Saving merges the two, on # books.}}"
+      },
+      "merge": {
+        "title": {
+          "author": "{count, plural, one {Merge # author} other {Merge # authors}}",
+          "genre": "{count, plural, one {Merge # genre} other {Merge # genres}}",
+          "tag": "{count, plural, one {Merge # tag} other {Merge # tags}}",
+          "narrator": "{count, plural, one {Merge # narrator} other {Merge # narrators}}",
+          "series": "{count, plural, one {Merge # series} other {Merge # series}}",
+          "publisher": "{count, plural, one {Merge # publisher} other {Merge # publishers}}",
+          "language": "{count, plural, one {Merge # language} other {Merge # languages}}"
+        },
+        "titleOne": "Merge \"{name}\"",
+        "leadOne": "Pick the name it joins.",
+        "lead": "{books, plural, =0 {No book changes.} one {# book gets {name}.} other {# books get {name}.}} {count, plural, one {The other name goes.} other {The other # names go.}}",
+        "leadTyped": "{books, plural, =0 {No book changes.} one {# book gets {name}.} other {# books get {name}.}} {count, plural, one {# name becomes one.} other {All # names become one.}}",
+        "joins": "{count, plural, =0 {{name} already exists with no books.} one {{name} already exists with # book.} other {{name} already exists with # books.}} {names, plural, =2 {Both names become one} one {# name becomes one} other {All # names become one}} {books, plural, =0 {on no book yet.} one {on # book.} other {on # books.}}",
+        "into": "Merge into {name}",
+        "confirmShort": "Merge {count}",
+        "suggested": "Suggested",
+        "another": "Another name",
+        "unknownName": "No name is written like this yet.",
+        "rememberHint": "The next import with one of these names gets the kept one"
+      },
+      "split": {
+        "title": {
+          "author": "{count, plural, one {Split into # author} other {Split into # authors}}",
+          "genre": "{count, plural, one {Split into # genre} other {Split into # genres}}",
+          "tag": "{count, plural, one {Split into # tag} other {Split into # tags}}",
+          "narrator": "{count, plural, one {Split into # narrator} other {Split into # narrators}}"
+        },
+        "titleMany": {
+          "author": "{count, plural, one {Split # author} other {Split # authors}}",
+          "genre": "{count, plural, one {Split # genre} other {Split # genres}}",
+          "tag": "{count, plural, one {Split # tag} other {Split # tags}}",
+          "narrator": "{count, plural, one {Split # narrator} other {Split # narrators}}"
+        },
+        "lead": "{names, plural, =2 {{books, plural, =0 {Both take the place of one long name.} one {The book lists both instead of one long name.} other {The books list both instead of one long name.}}} =3 {{books, plural, =0 {All three take the place of one long name.} one {The book lists all three instead of one long name.} other {The books list all three instead of one long name.}}} one {Each name gets a line of its own.} other {{books, plural, =0 {All of them take the place of one long name.} one {The book lists all of them instead of one long name.} other {The books list all of them instead of one long name.}}}}",
+        "leadMany": {
+          "author": "{count, plural, one {Into # author} other {Into # authors}}, {fresh, plural, =0 {none of them new.} one {# of them new.} other {# of them new.}} {books, plural, =0 {No book changes.} one {# book changes.} other {# books change.}}",
+          "genre": "{count, plural, one {Into # genre} other {Into # genres}}, {fresh, plural, =0 {none of them new.} one {# of them new.} other {# of them new.}} {books, plural, =0 {No book changes.} one {# book changes.} other {# books change.}}",
+          "tag": "{count, plural, one {Into # tag} other {Into # tags}}, {fresh, plural, =0 {none of them new.} one {# of them new.} other {# of them new.}} {books, plural, =0 {No book changes.} one {# book changes.} other {# books change.}}",
+          "narrator": "{count, plural, one {Into # narrator} other {Into # narrators}}, {fresh, plural, =0 {none of them new.} one {# of them new.} other {# of them new.}} {books, plural, =0 {No book changes.} one {# book changes.} other {# books change.}}"
+        },
+        "new": "New",
+        "confirm": "Split into {count}",
+        "shorten": "Shorten to \"{name}\"",
+        "shortenLead": "{count, plural, =0 {It takes the place of the long name.} one {The book lists it instead of the long name.} other {The books list it instead of the long name.}}",
+        "shortenConfirm": "Shorten",
+        "addBack": "Add {name}",
+        "correct": "Correct the names in {name}",
+        "done": "Done",
+        "pick": "Select a name to leave it out",
+        "toggleAll": "Tick every name",
+        "ticked": "{count, plural, one {{ticked} of # ticked} other {{ticked} of # ticked}}",
+        "firstOnes": "These are the first {shown} of {total}. The rest can follow after this.",
+        "rememberHint": "The next import with this name is split the same way",
+        "rememberHintShort": "The next import with this name gets the short one",
+        "rememberHintMany": "The next import with one of these names is split the same way"
+      },
+      "delete": {
+        "title": {
+          "author": "{count, plural, one {Delete # author?} other {Delete # authors?}}",
+          "genre": "{count, plural, one {Delete # genre?} other {Delete # genres?}}",
+          "tag": "{count, plural, one {Delete # tag?} other {Delete # tags?}}",
+          "narrator": "{count, plural, one {Delete # narrator?} other {Delete # narrators?}}",
+          "series": "{count, plural, one {Delete # series?} other {Delete # series?}}",
+          "publisher": "{count, plural, one {Delete # publisher?} other {Delete # publishers?}}",
+          "language": "{count, plural, one {Delete # language?} other {Delete # languages?}}"
+        },
+        "titleOne": "Delete \"{name}\"?",
+        "lead": {
+          "author": "{count, plural, one {{books, plural, one {# book loses this author. The book stays.} other {# books lose this author. The books stay.}}} other {{books, plural, one {# book loses these authors. The book stays.} other {# books lose these authors. The books stay.}}}}",
+          "genre": "{count, plural, one {{books, plural, one {# book loses this genre. The book stays.} other {# books lose this genre. The books stay.}}} other {{books, plural, one {# book loses these genres. The book stays.} other {# books lose these genres. The books stay.}}}}",
+          "tag": "{count, plural, one {{books, plural, one {# book loses this tag. The book stays.} other {# books lose this tag. The books stay.}}} other {{books, plural, one {# book loses these tags. The book stays.} other {# books lose these tags. The books stay.}}}}",
+          "narrator": "{count, plural, one {{books, plural, one {# book loses this narrator. The book stays.} other {# books lose this narrator. The books stay.}}} other {{books, plural, one {# book loses these narrators. The book stays.} other {# books lose these narrators. The books stay.}}}}",
+          "series": "{count, plural, one {{books, plural, one {# book leaves this series. The book stays.} other {# books leave this series. The books stay.}}} other {{books, plural, one {# book leaves these series. The book stays.} other {# books leave these series. The books stay.}}}}",
+          "publisher": "{count, plural, one {{books, plural, one {# book loses this publisher. The book stays.} other {# books lose this publisher. The books stay.}}} other {{books, plural, one {# book loses these publishers. The book stays.} other {# books lose these publishers. The books stay.}}}}",
+          "language": "{count, plural, one {{books, plural, one {# book loses this language. The book stays.} other {# books lose this language. The books stay.}}} other {{books, plural, one {# book loses these languages. The book stays.} other {# books lose these languages. The books stay.}}}}"
+        },
+        "unused": "{count, plural, one {It is on no book, so no book changes.} other {None of them is on a book, so no book changes.}}",
+        "confirmBlock": "Delete and block",
+        "confirmCount": "Delete {count}",
+        "block": "{count, plural, one {Block this genre} other {Block these genres}}",
+        "blockHint": "{count, plural, one {Imports and metadata fetches never add it again} other {Imports and metadata fetches never add them again}}"
+      },
+      "filesHint": {
+        "write": "{count, plural, one {Writes the new name into # file} other {Writes the new name into # files}}",
+        "writeNew": "{count, plural, one {Writes the new names into # file} other {Writes the new names into # files}}",
+        "writeKept": "{count, plural, one {Writes the kept names into # file} other {Writes the kept names into # files}}",
+        "remove": "{names, plural, one {{count, plural, one {Takes it out of # file} other {Takes it out of # files}}} other {{count, plural, one {Takes them out of # file} other {Takes them out of # files}}}}"
+      },
+      "same": {
+        "toggleAll": "Tick all groups",
+        "swap": "Swap the names in {name}",
+        "merge": "{count, plural, one {Merge # group} other {Merge # groups}}",
+        "noneTicked": "No group ticked.",
+        "allTicked": "{count, plural, one {The only group is ticked.} other {All # groups ticked.}}",
+        "someTicked": "{count, plural, one {{ticked} of # group ticked.} other {{ticked} of # groups ticked.}}",
+        "effect": "{names, plural, one {# name goes} other {# names go}}, {books, plural, =0 {no book changes.} one {# book changes.} other {# books change.}}"
+      },
+      "similar": {
+        "selectPair": "Select {first} and {second}",
+        "keepPairApart": "Keep {first} and {second} apart"
+      },
+      "apart": {
+        "keep": "Keep {name} apart",
+        "matchAgain": "Match again",
+        "matchPair": "Match {first} and {second} again"
+      },
+      "rules": {
+        "remember": "Remember new merges",
+        "add": "Add",
+        "addTitle": "Add a merge",
+        "changeTitle": "Change a remembered merge",
+        "lead": "A name that arrives with a book is changed before it is saved.",
+        "change": "Change {name}",
+        "forget": "Forget {name}",
+        "from": "from {name}",
+        "changeAction": "Change",
+        "forgetAction": "Forget"
+      },
+      "blocked": {
+        "addTitle": "Block a genre",
+        "addLead": "Imports and metadata fetches never add it again.",
+        "confirm": "Block",
+        "allow": "Allow again",
+        "allowName": "Allow {name} again",
+        "takenOff": "{count, plural, one {Taken off # book} other {Taken off # books}}",
+        "noBooks": "No books",
+        "onBooks": "{count, plural, one {{name} is on # book. That book loses it.} other {{name} is on # books. They lose it.}}"
+      },
+      "checked": {
+        "today": "Checked today at {time}",
+        "yesterday": "Checked yesterday at {time}",
+        "on": "Checked {date} at {time}"
+      },
+      "selection": {
+        "togglePage": "Select all on this page",
+        "clear": "Clear the selection",
+        "page": "{count, plural, one {# on this page selected} other {# on this page selected}}",
+        "some": "{count, plural, one {# selected} other {# selected}}",
+        "all": "{count, plural, one {The only match is selected} other {All # matches selected}}",
+        "pickMatches": "{count, plural, one {Select the match} other {Select all # matches}}",
+        "pickAll": "{count, plural, one {Select it} other {Select all #}}",
+        "merge": "{count, plural, one {Merge #} other {Merge #}}",
+        "split": "{count, plural, one {Split #} other {Split #}}",
+        "delete": "{count, plural, one {Delete #} other {Delete #}}"
+      },
+      "foot": {
+        "short": "{from} to {to} of {total}",
+        "groups": "{count, plural, one {# group} other {# groups}}",
+        "all": {
+          "page": {
+            "author": "{count, plural, one {{from} to {to} of # author} other {{from} to {to} of # authors}}",
+            "genre": "{count, plural, one {{from} to {to} of # genre} other {{from} to {to} of # genres}}",
+            "tag": "{count, plural, one {{from} to {to} of # tag} other {{from} to {to} of # tags}}",
+            "narrator": "{count, plural, one {{from} to {to} of # narrator} other {{from} to {to} of # narrators}}",
+            "series": "{count, plural, one {{from} to {to} of # series} other {{from} to {to} of # series}}",
+            "publisher": "{count, plural, one {{from} to {to} of # publisher} other {{from} to {to} of # publishers}}",
+            "language": "{count, plural, one {{from} to {to} of # language} other {{from} to {to} of # languages}}"
+          },
+          "whole": {
+            "author": "{count, plural, one {# author} other {# authors}}",
+            "genre": "{count, plural, one {# genre} other {# genres}}",
+            "tag": "{count, plural, one {# tag} other {# tags}}",
+            "narrator": "{count, plural, one {# narrator} other {# narrators}}",
+            "series": "{count, plural, one {# series} other {# series}}",
+            "publisher": "{count, plural, one {# publisher} other {# publishers}}",
+            "language": "{count, plural, one {# language} other {# languages}}"
+          }
+        },
+        "match": {
+          "page": {
+            "author": "{count, plural, one {{from} to {to} of # author that matches \"{search}\"} other {{from} to {to} of # authors that match \"{search}\"}}",
+            "genre": "{count, plural, one {{from} to {to} of # genre that matches \"{search}\"} other {{from} to {to} of # genres that match \"{search}\"}}",
+            "tag": "{count, plural, one {{from} to {to} of # tag that matches \"{search}\"} other {{from} to {to} of # tags that match \"{search}\"}}",
+            "narrator": "{count, plural, one {{from} to {to} of # narrator that matches \"{search}\"} other {{from} to {to} of # narrators that match \"{search}\"}}",
+            "series": "{count, plural, one {{from} to {to} of # series that matches \"{search}\"} other {{from} to {to} of # series that match \"{search}\"}}",
+            "publisher": "{count, plural, one {{from} to {to} of # publisher that matches \"{search}\"} other {{from} to {to} of # publishers that match \"{search}\"}}",
+            "language": "{count, plural, one {{from} to {to} of # language that matches \"{search}\"} other {{from} to {to} of # languages that match \"{search}\"}}"
+          },
+          "whole": {
+            "author": "{count, plural, one {# author matches \"{search}\"} other {# authors match \"{search}\"}}",
+            "genre": "{count, plural, one {# genre matches \"{search}\"} other {# genres match \"{search}\"}}",
+            "tag": "{count, plural, one {# tag matches \"{search}\"} other {# tags match \"{search}\"}}",
+            "narrator": "{count, plural, one {# narrator matches \"{search}\"} other {# narrators match \"{search}\"}}",
+            "series": "{count, plural, one {# series matches \"{search}\"} other {# series match \"{search}\"}}",
+            "publisher": "{count, plural, one {# publisher matches \"{search}\"} other {# publishers match \"{search}\"}}",
+            "language": "{count, plural, one {# language matches \"{search}\"} other {# languages match \"{search}\"}}"
+          }
+        },
+        "empty": {
+          "page": {
+            "author": "{count, plural, one {{from} to {to} of # author with no books} other {{from} to {to} of # authors with no books}}",
+            "genre": "{count, plural, one {{from} to {to} of # genre with no books} other {{from} to {to} of # genres with no books}}",
+            "tag": "{count, plural, one {{from} to {to} of # tag with no books} other {{from} to {to} of # tags with no books}}",
+            "narrator": "{count, plural, one {{from} to {to} of # narrator with no books} other {{from} to {to} of # narrators with no books}}",
+            "series": "{count, plural, one {{from} to {to} of # series with no books} other {{from} to {to} of # series with no books}}",
+            "publisher": "{count, plural, one {{from} to {to} of # publisher with no books} other {{from} to {to} of # publishers with no books}}",
+            "language": "{count, plural, one {{from} to {to} of # language with no books} other {{from} to {to} of # languages with no books}}"
+          },
+          "whole": {
+            "author": "{count, plural, one {# author with no books} other {# authors with no books}}",
+            "genre": "{count, plural, one {# genre with no books} other {# genres with no books}}",
+            "tag": "{count, plural, one {# tag with no books} other {# tags with no books}}",
+            "narrator": "{count, plural, one {# narrator with no books} other {# narrators with no books}}",
+            "series": "{count, plural, one {# series with no books} other {# series with no books}}",
+            "publisher": "{count, plural, one {# publisher with no books} other {# publishers with no books}}",
+            "language": "{count, plural, one {# language with no books} other {# languages with no books}}"
+          }
+        },
+        "several": {
+          "page": {
+            "author": "{count, plural, one {{from} to {to} of # author that holds more than one name} other {{from} to {to} of # authors that hold more than one name}}",
+            "genre": "{count, plural, one {{from} to {to} of # genre that holds more than one name} other {{from} to {to} of # genres that hold more than one name}}",
+            "tag": "{count, plural, one {{from} to {to} of # tag that holds more than one name} other {{from} to {to} of # tags that hold more than one name}}",
+            "narrator": "{count, plural, one {{from} to {to} of # narrator that holds more than one name} other {{from} to {to} of # narrators that hold more than one name}}",
+            "series": "{count, plural, one {{from} to {to} of # series that holds more than one name} other {{from} to {to} of # series that hold more than one name}}",
+            "publisher": "{count, plural, one {{from} to {to} of # publisher that holds more than one name} other {{from} to {to} of # publishers that hold more than one name}}",
+            "language": "{count, plural, one {{from} to {to} of # language that holds more than one name} other {{from} to {to} of # languages that hold more than one name}}"
+          },
+          "whole": {
+            "author": "{count, plural, one {# author holds more than one name} other {# authors hold more than one name}}",
+            "genre": "{count, plural, one {# genre holds more than one name} other {# genres hold more than one name}}",
+            "tag": "{count, plural, one {# tag holds more than one name} other {# tags hold more than one name}}",
+            "narrator": "{count, plural, one {# narrator holds more than one name} other {# narrators hold more than one name}}",
+            "series": "{count, plural, one {# series holds more than one name} other {# series hold more than one name}}",
+            "publisher": "{count, plural, one {# publisher holds more than one name} other {# publishers hold more than one name}}",
+            "language": "{count, plural, one {# language holds more than one name} other {# languages hold more than one name}}"
+          }
+        },
+        "similar": {
+          "page": "{count, plural, one {{from} to {to} of # look-alike} other {{from} to {to} of # look-alikes}}",
+          "whole": "{count, plural, one {# look-alike} other {# look-alikes}}"
+        },
+        "merges": {
+          "page": "{count, plural, one {{from} to {to} of # remembered merge} other {{from} to {to} of # remembered merges}}",
+          "whole": "{count, plural, one {# remembered merge} other {# remembered merges}}"
+        },
+        "kept-apart": {
+          "page": "{count, plural, one {{from} to {to} of # pair} other {{from} to {to} of # pairs}}",
+          "whole": "{count, plural, one {# pair} other {# pairs}}"
+        },
+        "blocked-genres": {
+          "page": "{count, plural, one {{from} to {to} of # blocked genre, the same list as in Metadata settings} other {{from} to {to} of # blocked genres, the same list as in Metadata settings}}",
+          "whole": "{count, plural, one {# blocked genre, the same list as in Metadata settings} other {# blocked genres, the same list as in Metadata settings}}"
+        }
+      },
+      "empty": {
+        "search": "Nothing matches \"{search}\"",
+        "byThemselves": "New ones show up here by themselves.",
+        "all": "No names yet",
+        "allText": "They come in with the books.",
+        "same": {
+          "author": "Every author now has one name",
+          "genre": "Every genre now has one name",
+          "tag": "Every tag now has one name",
+          "narrator": "Every narrator now has one name",
+          "series": "Every series now has one name",
+          "publisher": "Every publisher now has one name",
+          "language": "Every language now has one name"
+        },
+        "similar": "No names look alike",
+        "several": "No name holds more than one",
+        "empty": "Every name is on a book",
+        "seeLookAlikes": "{count, plural, one {See # look-alike} other {See # look-alikes}}",
+        "merges": {
+          "title": "No merges remembered yet",
+          "text": "Merges made on this page are remembered here, and others can be added."
+        },
+        "kept-apart": {
+          "title": "No names kept apart",
+          "text": "Names that look alike but are not the same can be kept apart, and are listed here."
+        },
+        "blocked-genres": {
+          "title": "No blocked genres",
+          "text": "Imports and metadata fetches never add a blocked genre again."
+        }
+      },
+      "notice": {
+        "merged": "{count, plural, one {# group merged} other {# groups merged}}",
+        "mergedInto": "Merged into {name}",
+        "mergeDetail": "{names, plural, one {# name gone} other {# names gone}}, {books, plural, =0 {no book changed} one {# book updated} other {# books updated}}",
+        "booksUpdated": "{count, plural, =0 {No book changed} one {# book updated} other {# books updated}}",
+        "skipped": "{count, plural, one {# name was left alone: it is used in a library or an account filter that cannot be changed from here} other {# names were left alone: they are used in a library or an account filter that cannot be changed from here}}",
+        "undone": "Merge undone",
+        "splitUndone": "Split undone",
+        "restored": "{names, plural, one {# name is back} other {# names are back}}, {books, plural, =0 {no book changed} one {# book updated} other {# books updated}}",
+        "renamed": "Renamed to {name}",
+        "sortNameSet": "Sort name saved",
+        "sortNameCleared": "Sort name removed",
+        "sortNameDetail": "{name} is sorted as {sortName}",
+        "split": "{count, plural, one {Split into # name} other {Split into # names}}",
+        "splitMany": "{count, plural, one {# name split} other {# names split}}",
+        "deleted": "{count, plural, one {# name deleted} other {# names deleted}}",
+        "deletedAndBlocked": "{count, plural, one {# genre deleted and blocked} other {# genres deleted and blocked}}",
+        "keptApart": "Kept apart",
+        "keptApartDetail": "{count, plural, one {These two names no longer show up as the same} other {# pairs no longer show up as the same}}",
+        "matchAgain": "Matched again",
+        "pair": "{first} and {second}",
+        "ruleSaved": "Merge remembered",
+        "ruleForgotten": "Merge forgotten",
+        "ruleDetail": "{from} becomes {to}",
+        "ruleGone": "{from} stays as it arrives from now on",
+        "blocked": "{name} is blocked",
+        "allowed": "{name} is allowed again",
+        "allowedDetail": "Imports and metadata fetches can add it"
+      },
+      "errors": {
+        "unknown": "That did not work. Try again.",
+        "NAME_UNDO_GONE": "This can no longer be undone.",
+        "NAME_USED_ELSEWHERE": "This name is used in a library that cannot be edited with this account.",
+        "NAME_IN_CONTENT_FILTER": "An account uses this in its content filter, so it cannot be deleted.",
+        "NAME_SPLIT_KEEPS_ORIGINAL": "One of the new names is the long name itself.",
+        "NAME_EMPTY": "A name cannot be empty.",
+        "NAME_TOO_LONG": "This name is too long.",
+        "NAME_RULE_EXISTS": "There is already a remembered merge for this name.",
+        "NAME_RULE_SAME": "The two names are the same.",
+        "BLOCKLIST_FULL": "The list of blocked genres is full.",
+        "BLOCKED_GENRE_TOO_LONG": "This name is too long to block."
       }
     }
   },
@@ -21152,6 +22370,12 @@
         "position": "#{position} in read-alouds",
         "completed": "Read-aloud added to the book.",
         "completedWarnings": "Read-aloud added, with warnings.",
+        "completedKinds": {
+          "sync-only": "Read-aloud ready."
+        },
+        "completedWarningsKinds": {
+          "sync-only": "Read-aloud ready, with warnings."
+        },
         "review": "Ready for review on the book page.",
         "reviewUntil": "Ready for review on the book page until {date}."
       },
@@ -21446,19 +22670,6 @@
           "sync-off": "Audiobookshelf refused the API token. Your setup is kept: save a new token in Audiobookshelf settings."
         }
       },
-      "whisper-alignment": {
-        "label": "Whisper alignment",
-        "title": "Whisper alignment",
-        "running": "Aligning ebook and audio",
-        "progress": "{done} of {total} samples",
-        "completed": "Ebook and audio aligned.",
-        "failedDefault": "The alignment stopped on an error.",
-        "reasons": {
-          "error": "The alignment stopped on an error.",
-          "interrupted": "The server restarted before the alignment finished.",
-          "unalignable": "Too little matched to align this ebook with its audio."
-        }
-      },
       "story-guide-import": {
         "label": "Story guide import",
         "title": "Imported story guides",
@@ -21510,7 +22721,6 @@
     "statistics": "Statistics",
     "authors": "Authors",
     "series": "Series",
-    "entityManager": "Entity Manager",
     "bulkRename": "Bulk Rename",
     "duplicateBooks": "Duplicate Books",
     "notFound": "Not Found",
@@ -21577,13 +22787,14 @@
       "server-fonts": "Server Fonts",
       "tts": "Text-to-Speech",
       "ai": "AI",
-      "api-keys": "API Keys"
+      "api-keys": "API Keys",
+      "notification-channels": "Notification channels"
     },
     "system": {
       "file-naming": "File Naming",
       "book-dock": "Library Dock",
       "monitored": "Watchlist",
-      "requests": "Requests",
+      "bookRadar": "Book Radar",
       "maintenance": "Maintenance",
       "audit-log": "Audit Log"
     },
@@ -21597,7 +22808,7 @@
     "smartScopes": "Smart Scopes",
     "collections": "Collections",
     "missingResources": "Missing Resources",
-    "bookRequests": "Requests",
+    "bookRadar": "Book Radar",
     "bookRequestDetail": "Request",
     "bookRequestReleases": "Pick a release",
     "monitored": "Watchlist",
@@ -21613,7 +22824,8 @@
     "importedGuides": "Imported story guides",
     "magazines": "Magazines",
     "magazineItem": "Magazine",
-    "discover": "Discover"
+    "discover": "Discover",
+    "nameCleanup": "Name Cleanup"
   },
   "monitored": {
     "controlsBar": {
@@ -21920,9 +23132,9 @@
       "workStopped": "Removed {title} from your watchlist.",
       "updateFailed": "Failed to update your watchlist.",
       "refreshFailed": "Failed to refresh releases.",
-      "queued": "{title} ({format}) was sent to Requests.",
-      "sendingToRequests": "{title} ({format}) sent to Requests. Searching indexers...",
-      "queueFailed": "Failed to send this release to Requests."
+      "queued": "{title} ({format}) was sent to Book Radar.",
+      "sendingToRequests": "{title} ({format}) sent to Book Radar. Searching indexers...",
+      "queueFailed": "Failed to send this release to Book Radar."
     },
     "review": {
       "badges": {
@@ -22130,7 +23342,7 @@
       "autoDownloadPausedHint": "Auto-download is unavailable while this author is paused.",
       "autoDownloadIdleHint": "Auto-download is on, but nothing will be requested for this book right now.",
       "watchingNotifyHint": "You get a notification once it is released",
-      "requestUnannouncedHint": "No release date known. Requesting searches now; if nothing is found it waits in Requests.",
+      "requestUnannouncedHint": "No release date known. Requesting searches now; if nothing is found it waits in Book Radar.",
       "watchingHint": "Searched automatically",
       "notWatchingHint": "Never searched",
       "notInLibrary": "Not in library",
@@ -22667,8 +23879,8 @@
       "published": {
         "title": "Published volumes",
         "alsoInPrint": "Also published in print: request volumes",
-        "hintLicensed": "This series is licensed in print. Ask for the published volumes through Book Requests.",
-        "hintUnavailable": "None of your sources carry this series. You can ask for the published volumes through Book Requests.",
+        "hintLicensed": "This series is licensed in print. Ask for the published volumes through Book Radar.",
+        "hintUnavailable": "None of your sources carry this series. You can ask for the published volumes through Book Radar.",
         "publishers": "Published by {names}",
         "knownCount": "{count, plural, one {# volume} other {# volumes}}",
         "countLabel": "How many volumes?",
@@ -22699,7 +23911,7 @@
         "grabRelease": "Grab {title}",
         "matching": "Finding the published book",
         "noMatch": "No published match found.",
-        "noMatchSearch": "Search in Book Requests",
+        "noMatchSearch": "Search in Book Radar",
         "requestAnyway": "Request anyway",
         "rematch": "Re-match",
         "rematchFor": "Match volume {volume} to a published book",
@@ -23149,7 +24361,7 @@
       "cancelJob": "Could not cancel this download.",
       "cancelRequest": "Could not cancel your request.",
       "novelSourceAction": "Could not change this novel source.",
-      "requestSourceStatus": "Could not check Book Requests.",
+      "requestSourceStatus": "Could not check Book Radar.",
       "clearFinished": "Could not clear the finished downloads.",
       "installExtension": "Could not install this extension.",
       "loadSettings": "Could not load Manga & Light Novels settings.",
@@ -24526,7 +25738,7 @@
       "links": {
         "indexers": "Sources",
         "clients": "Download clients",
-        "requests": "Requests"
+        "radar": "Book Radar"
       },
       "map": {
         "asked": "Asked for",

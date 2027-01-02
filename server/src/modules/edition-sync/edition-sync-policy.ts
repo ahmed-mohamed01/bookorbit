@@ -1,4 +1,5 @@
 import type {
+  EditionSyncAlignmentStatus,
   EditionSyncBookSyncMode,
   EditionSyncDisabledReason,
   EditionSyncEffectiveReason,
@@ -6,6 +7,9 @@ import type {
   EditionSyncOverride,
   EditionSyncStoredIndexStatus,
 } from '@bookorbit/types';
+
+import { EDITION_SYNC_ALIGNMENT_MAX_ATTEMPTS } from './edition-sync.constants';
+import type { EditionSyncBookIndexRow } from './schema/edition-sync.schema';
 
 export interface EditionSyncPolicySettings {
   effectiveEnabled: boolean;
@@ -44,6 +48,17 @@ export function resolveEditionSyncDecision(input: {
   settings: EditionSyncPolicySettings;
   eligible: boolean;
   override: EditionSyncOverride;
+  /** Upstream's effective read-aloud sync mode: off there is off here. */
+  readAloudMode?: 'auto' | 'disabled';
+}): EditionSyncDecision {
+  const choice = resolveEditionSyncChoice(input);
+  return choice.syncEnabled && input.readAloudMode === 'disabled' ? { syncEnabled: false, effectiveReason: 'excluded' } : choice;
+}
+
+function resolveEditionSyncChoice(input: {
+  settings: EditionSyncPolicySettings;
+  eligible: boolean;
+  override: EditionSyncOverride;
 }): EditionSyncDecision {
   if (!input.settings.effectiveEnabled) {
     return { syncEnabled: false, effectiveReason: input.settings.disabledReason ?? 'user_disabled' };
@@ -76,6 +91,26 @@ export function resolveEditionSyncIndexStatus(input: {
       return 'stale';
     default:
       return input.queueable ? 'queued' : 'none';
+  }
+}
+
+/** Mirrors what `findAlignmentBackfill` still picks up: `failed` only when it will not take this index again. */
+export function resolveEditionSyncAlignmentStatus(
+  row: Pick<EditionSyncBookIndexRow, 'indexedAt' | 'indexPath' | 'provenance' | 'alignmentState' | 'alignmentIndexedAt' | 'alignmentAttempts'>,
+): EditionSyncAlignmentStatus {
+  if (!row.indexedAt || !row.indexPath || !row.provenance) return 'failed';
+  if (row.alignmentIndexedAt?.getTime() !== row.indexedAt.getTime()) return 'pending';
+  switch (row.alignmentState) {
+    case 'saved':
+    case 'kept':
+      return 'saved';
+    case 'no_tracks':
+    case 'unplaceable':
+      return 'failed';
+    case 'failed':
+      return row.alignmentAttempts >= EDITION_SYNC_ALIGNMENT_MAX_ATTEMPTS ? 'failed' : 'pending';
+    default:
+      return 'pending';
   }
 }
 

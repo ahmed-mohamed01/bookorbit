@@ -3,33 +3,6 @@ ARG NODE_IMAGE=node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a83
 FROM ${NODE_IMAGE} AS base
 RUN npm install -g pnpm@12.30.1
 
-# Stage: build the whisper.cpp CLI used for ebook <-> audiobook position alignment.
-# Statically links ggml/whisper (BUILD_SHARED_LIBS=OFF); only libgomp + libstdc++ are
-# needed in the runtime image. The GGML model is NOT bundled - provide it via WHISPER_MODEL.
-# Pinned to a release tag so the shipped binary is reproducible across rebuilds.
-# GGML_NATIVE is OFF because ggml otherwise compiles for the CPU of whichever CI runner
-# builds the image, and the binary then dies with SIGILL on hosts lacking those
-# instructions. On amd64 WHISPER_CPU_BASELINE picks the instruction set instead: "avx2"
-# (default) targets x86-64-v3 (AVX, AVX2, FMA, F16C, plus BMI2 and SSE4.2 which ggml
-# enables by default once native is off); "generic" turns all of them off for older CPUs.
-# arm64 keeps ggml's portable NEON baseline and needs no flags.
-FROM ${NODE_IMAGE} AS whisper-builder
-ARG WHISPER_CPP_REF=v1.9.1
-ARG WHISPER_CPU_BASELINE=avx2
-ARG TARGETARCH
-RUN apk add --no-cache build-base cmake git && \
-    git clone --depth 1 --branch ${WHISPER_CPP_REF} https://github.com/ggerganov/whisper.cpp /whisper && \
-    CPU_FLAGS="" && \
-    if [ "${TARGETARCH}" = "amd64" ]; then \
-      case "${WHISPER_CPU_BASELINE}" in \
-        avx2) CPU_FLAGS="-DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON" ;; \
-        generic) CPU_FLAGS="-DGGML_SSE42=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_BMI2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF" ;; \
-        *) echo "Unsupported WHISPER_CPU_BASELINE: ${WHISPER_CPU_BASELINE} (use avx2 or generic)" >&2; exit 1 ;; \
-      esac; \
-    fi && \
-    cmake -S /whisper -B /whisper/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DGGML_NATIVE=OFF ${CPU_FLAGS} && \
-    cmake --build /whisper/build -j --target whisper-cli
-
 # Stage 1: Build client
 FROM base AS client-builder
 WORKDIR /app
@@ -94,7 +67,6 @@ ARG APP_VERSION=dev
 ENV APP_VERSION=${APP_VERSION}
 ENV KOBO_CLOUDSCRAPER_PYTHON=/opt/bookorbit-python/bin/python
 ENV KOREADER_PLUGIN_PATH=/app/koreader-plugin/bookorbit.koplugin
-ENV WHISPER_PATH=/usr/local/bin/whisper-cli
 
 COPY server/requirements/kobo-cloudscraper.txt /tmp/kobo-cloudscraper-requirements.txt
 
@@ -103,7 +75,7 @@ COPY server/requirements/kobo-cloudscraper.txt /tmp/kobo-cloudscraper-requiremen
 # font-liberation: poppler maps PDF fonts that are not embedded (Helvetica, Times, Courier) to
 # system fonts. With none installed, pdftoppm drops that text, exits 0, and the cover is blank.
 RUN apk upgrade --no-cache && \
-    apk add --no-cache 'libexpat>=2.9.0-r0' 'sqlite-libs>=3.54.1-r1' poppler-utils font-liberation djvulibre util-linux su-exec ffmpeg python3 py3-pip tini tzdata libstdc++ libgomp && \
+    apk add --no-cache 'libexpat>=2.9.0-r0' 'sqlite-libs>=3.54.1-r1' poppler-utils font-liberation djvulibre util-linux su-exec ffmpeg python3 py3-pip tini tzdata && \
     python3 -m venv /opt/bookorbit-python && \
     /opt/bookorbit-python/bin/python -m pip install --no-cache-dir -r /tmp/kobo-cloudscraper-requirements.txt && \
     /opt/bookorbit-python/bin/python -m pip uninstall -y pip && \
@@ -123,7 +95,6 @@ COPY --chown=node:node LICENSE NOTICE ADDITIONAL_TERMS.md ./
 COPY --chown=node:node server/bin/kepubify/ ./bin/kepubify/
 COPY --chown=node:node server/vendor/foliate/ ./vendor/foliate/
 COPY --chown=node:node koreader-plugin/bookorbit.koplugin/ ./koreader-plugin/bookorbit.koplugin/
-COPY --from=whisper-builder /whisper/build/bin/whisper-cli /usr/local/bin/whisper-cli
 
 RUN sed -i 's/\r$//' /app/entrypoint.sh /app/file-env.sh && chmod +x /app/entrypoint.sh /app/bin/kepubify/* && mkdir -p /books /data/covers /data/book-bucket /tmp && chown -R node:node /data /tmp
 

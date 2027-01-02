@@ -240,11 +240,16 @@ overrides:
   uuid@<11.1.1: ^11.1.1
   ws: ^8.23.4
   zod@>=4.0.0 <4.6.6: ^4.6.7
+  '@angular-devkit/core>chokidar:peer': ^5.0.0 || ^6.0.0
+  '@nestjs/platform-fastify>@fastify/static:peer': ^10.1.10 || ^11.0.0
+  '@nestjs/swagger>@fastify/static:peer': ^8.0.0 || ^9.0.0 || ^10.0.0 || ^11.0.0
+  '@swc/cli>chokidar:peer': ^5.0.0 || ^6.0.0
 
 patchedDependencies:
-  '@storyteller/align@0.2.19': 7ea7142bac0b809db0167742e0dd909d01a80672f4087882a0e9ba262ad55c27
+  '@storyteller/align@0.2.19': 7872d39b8054ea6ffceb8d84292eebbb741b982136d14e204a259e1bd1ded4a2
   '@storyteller/ghost-story@0.3.5': 91a1ebe59a4b361b5132765b589a803d2a9de1dff815f4f40ec7c1079d4df4e2
   domutils@4.1.2: b3a4ecd9b22005bd7de5c270703df317e95ca2a1e2fc7497450cf8a24ec54f3c
+  pdf-lib@1.17.1: f258cfeef047cfdc94173e7e3a6127840fc20d36e4f9d32132de380c4f49805f
 
 importers:
 
@@ -633,6 +638,9 @@ importers:
       iconv-lite:
         specifier: ^0.7.3
         version: 0.7.3
+      intl-messageformat:
+        specifier: ^12.2.1
+        version: 12.2.1
       jose:
         specifier: ^6.3.1
         version: 6.3.1
@@ -646,8 +654,8 @@ importers:
         specifier: ^2.1.3
         version: 2.1.3
       music-metadata:
-        specifier: ^13.6.1
-        version: 13.6.1
+        specifier: ^13.9.1
+        version: 13.9.1
       mysql2:
         specifier: ^3.27.0
         version: 3.27.0(@types/node@26.6.12)
@@ -671,7 +679,7 @@ importers:
         version: 4.0.1
       pdf-lib:
         specifier: ^1.17.1
-        version: 1.17.1
+        version: 1.17.1(patch_hash=f258cfeef047cfdc94173e7e3a6127840fc20d36e4f9d32132de380c4f49805f)
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -702,6 +710,9 @@ importers:
       unzipper:
         specifier: ^0.12.5
         version: 0.12.5
+      web-push:
+        specifier: ^4.0.0
+        version: 4.0.0(supports-color@11.0.0)
       wink-eng-lite-web-model:
         specifier: 1.8.1
         version: 1.8.1
@@ -859,7 +870,7 @@ importers:
         version: link:../../packages/types
       '@storyteller/align':
         specifier: 0.2.19
-        version: 0.2.19(patch_hash=7ea7142bac0b809db0167742e0dd909d01a80672f4087882a0e9ba262ad55c27)(@types/node@26.6.12)(supports-color@11.0.0)(ws@8.23.4)
+        version: 0.2.19(patch_hash=7872d39b8054ea6ffceb8d84292eebbb741b982136d14e204a259e1bd1ded4a2)(@types/node@26.6.12)(supports-color@11.0.0)(ws@8.23.4)
       '@storyteller/ghost-story':
         specifier: 0.3.5
         version: 0.3.5(patch_hash=91a1ebe59a4b361b5132765b589a803d2a9de1dff815f4f40ec7c1079d4df4e2)(@types/node@26.6.12)(supports-color@11.0.0)(ws@8.23.4)
@@ -900,7 +911,7 @@ packages:
     resolution: {integrity: sha512-cchZAMsV4d76RDZBlWzPhYxM/Hb6bmq71oUngdrwehMbBbdQu3W9C2tGlvxuPxbRKru9ZlUa14YVXQ0+QnhFtw==}
     engines: {node: ^22.22.3 || ^24.15.0 || >=26.0.0, npm: ^6.11.0 || ^7.5.6 || >=8.0.0, yarn: '>= 1.13.0'}
     peerDependencies:
-      chokidar: ^5.0.0
+      chokidar: ^5.0.0 || ^6.0.0
     peerDependenciesMeta:
       chokidar:
         optional: true
@@ -1561,6 +1572,9 @@ packages:
 
   '@borewit/text-codec@0.2.3':
     resolution: {integrity: sha512-49CycTz1aAZmvFcwkeFyhud1HUmRIB5Tabf7ALV+VA4Iu85MTfz2cUwzPagMFAdVBvrWdkCxG67I30tUwwpKsw==}
+
+  '@borewit/text-codec@1.0.0':
+    resolution: {integrity: sha512-pUdMADLizaWPvHsfdzbbOSjVwUoc6giqbMJlqXKNfWL9BlZ6ylKVDtHyb+AexhtlweGIsbobALKvhaBqbcq7fA==}
 
   '@cacheable/memory@2.2.0':
     resolution: {integrity: sha512-CTLKqLItRCEixEAewD3/j9DB3/o96gpTPD4eJ1v+DGOlxZRZncRQkGYqqnAGCscYd6RNeXfGeiuCphsPtqyIfQ==}
@@ -3054,7 +3068,7 @@ packages:
     resolution: {integrity: sha512-XvepBstRlV2qZOjGBFQ8Plopbecgr4JreTu8dOoxGG/f/QOk/UlfF4ox4yevnFbpQPd9v1E0xU4nR02hZnLQnQ==}
     peerDependencies:
       '@fastify/multipart': ^10.1.0
-      '@fastify/static': ^10.1.10
+      '@fastify/static': ^10.1.10 || ^11.0.0
       '@fastify/view': ^10.0.0 || ^11.0.0 || ^12.0.0
       '@nestjs/common': ^12.0.0
       '@nestjs/core': ^12.0.0
@@ -3095,7 +3109,7 @@ packages:
     resolution: {integrity: sha512-YNzjqbqT/Nta3rRpM19P3wMZm/K9bnMYlLhEA+KtcTODATMZHqMaiHamMsnqrg5MFOnvl+6y4pfraHvBVRATww==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
-      '@fastify/static': ^8.0.0 || ^9.0.0 || ^10.0.0
+      '@fastify/static': ^8.0.0 || ^9.0.0 || ^10.0.0 || ^11.0.0
       '@nestjs/common': ^12.0.0
       '@nestjs/core': ^12.0.0
       class-transformer: '*'
@@ -4020,7 +4034,7 @@ packages:
     hasBin: true
     peerDependencies:
       '@swc/core': ^1.2.66
-      chokidar: ^5.0.0
+      chokidar: ^5.0.0 || ^6.0.0
     peerDependenciesMeta:
       chokidar:
         optional: true
@@ -5082,6 +5096,9 @@ packages:
   asap@2.0.6:
     resolution: {integrity: sha512-BSHWgDSAiKs50o2Re8ppvp3seVHXSRM44cdSsT9FfNEUUZLOGWVCsiWaRPWM1Znn+mqZ1OfVZ3z3DWEzSp7hRA==}
 
+  asn1.js@5.4.1:
+    resolution: {integrity: sha512-+I//4cYPccV8LdmBLiX8CYvf9Sp3vQsrqu2QNXRcrbiWvcx/UdlFiqUJJzxRQxgsZmvhXhn4cSKeSmoFjVdupA==}
+
   asn1js@4.1.0:
     resolution: {integrity: sha512-kcL7adqQpfp+n+18Hh43X5bmN97JSULs26OpJSycfQA6pWXxxPUgMZc+SqfmB3im32zno+u2qxCd7fTJxVai+A==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -5251,6 +5268,9 @@ packages:
 
   bluebird@3.7.2:
     resolution: {integrity: sha512-XpNj6GDQzdfW+r2Wnn7xiSAd7TM3jzkxGXBGTtWKuSXv1xUV+azxAm8jdWZN06QTQk+2N2XB9jRDkvbmQmcRtg==}
+
+  bn.js@4.12.5:
+    resolution: {integrity: sha512-3aRg6/JxfffFD+OlOjOFR3Vo79l39ooBTFucxx+MT3dhCtzn3EmiUPQo+6/OZuI2jbXi3YKgmiTFBgChQMwIRQ==}
 
   boolbase@1.0.0:
     resolution: {integrity: sha512-JZOSA7Mo9sNGB8+UjSgzdLtokWAky1zbztM3WRLCbZ70/3cTANmQmOdR7y2g+J0e2WXywy1yS468tY+IruqEww==}
@@ -6617,6 +6637,10 @@ packages:
     resolution: {integrity: sha512-y5jx4isTOKEC5Hu1lswc+IxytGlqDmwF1qJtk9qIS8l1KVxuHO5g522UfmErt1H2pMcH/xq+KiFQUB8aVWIABA==}
     engines: {node: '>=10.19.0'}
 
+  http_ece@1.2.1:
+    resolution: {integrity: sha512-+tzLoMYgXvicu60sVFoswTiu6BiQ6EX3DORRJQ3W2dNpNWCyZ3tcmRFZZ3jgVyw8ziWUCeUARKCkYDY6JgFx+w==}
+    engines: {node: '>=16'}
+
   https-proxy-agent@4.0.0:
     resolution: {integrity: sha512-zoDhWrkR3of1l9QAL8/scJZyLu8j/gBkcwcaQOZh7Gyh/+uJQzGVETdgT30akuwkpL8HTRfssqI3BZuV18teDg==}
     engines: {node: '>= 6.0.0'}
@@ -7378,6 +7402,9 @@ packages:
     resolution: {integrity: sha512-e5ISH9xMYU0DzrT+jl8q2ze9D6eWBto+I8CNpe+VI+K2J/F/k3PdkdTdz4wvGVH4NTpo+NRYTVIuMQEMMcsLqg==}
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
 
+  minimalistic-assert@1.0.1:
+    resolution: {integrity: sha512-UtJcAD4yEaGtjPezWuO9wC4nwUnVH/8/Im3yEHQP4b67cXlD/Qr9hdITCU1xDbSEXg2XKNaP8jsReV7vQd00/A==}
+
   minimatch@11.0.13:
     resolution: {integrity: sha512-TWcAlkmh2ownNpGJH476QHAIPg4OOf/tp1RsGS6xsvdc9xmrhRvImOZamqTrcW6z22e/DAuMnGwGPS0loIE88w==}
     engines: {node: 20 || >=22}
@@ -7468,8 +7495,8 @@ packages:
     resolution: {integrity: sha512-kB/+YLCZXJP3ippQ1c3NG376og/Qz+pfojyYHKFQYf+2b43HJwGDy9tEY3HQfeAcrwqiuYg/Oe1ICQeNSviDTw==}
     engines: {node: '>=12'}
 
-  music-metadata@13.6.1:
-    resolution: {integrity: sha512-Pg35KiC17n1GftpoG90+nNnrADYL61EaabYcg+RFzRzazAnbbkq8Evk0NcDSML/AhUea85VCCOr1ABmzjmOehQ==}
+  music-metadata@13.9.1:
+    resolution: {integrity: sha512-bN3dB871PXOZwqqjGt+2pNGL2X1Su3T6pnx2hhL3m/9h7Oubob3EU++H0oW3T779BQbpxdqDOnYOXPKlO5cMRw==}
     engines: {node: '>=20'}
 
   mute-stream@3.0.0:
@@ -8891,6 +8918,10 @@ packages:
     resolution: {integrity: sha512-FxXI5//am2o0yQYSKpBU+suNWz6sQOL4Mtx8joVCQ506nnf8V/S/l+9iSH2FwDLK4EyHHf0eVv6U3P6okpKWdw==}
     engines: {node: '>=14.16'}
 
+  token-types@6.2.2:
+    resolution: {integrity: sha512-NKp83p861xYP2DLeZ64ZLr2sAge8ihIGMyt6f1Z5StZO52URrNN094/jATTFRWxJ/sIHnV2hhfitEZ83kgHYdA==}
+    engines: {node: '>=14.16'}
+
   tokenizers@0.23.2:
     resolution: {integrity: sha512-OS99VXTXuGuyUncICcS0hEawgKQlrFVKNU+UlzRsTN03RpOeJiCmcai5nKg3JrdIvUDo7/RC5puVEjlJd2e5oA==}
     engines: {node: '>= 10'}
@@ -9449,6 +9480,11 @@ packages:
   watchpack@2.8.1:
     resolution: {integrity: sha512-mZ6sbis7A4vftGDR/uoFvAveEMnang//rKk2WB0B34GtXt+p6yMS7lx23s7BozLpFRPlvHoLhjgI6CXns7w5Pg==}
     engines: {node: '>=10.13.0'}
+
+  web-push@4.0.0:
+    resolution: {integrity: sha512-iKzGK/q3k+kjoPK+fkbs8ymYvEqu5RJNAypEskW+UAYsC44upqb0f+T8QSYW4naowl9bzjlHRe8CI0NFCBzZeQ==}
+    engines: {node: '>= 16'}
+    hasBin: true
 
   web-streams-polyfill@4.0.0-beta.3:
     resolution: {integrity: sha512-QW95TCTaHmsYfHDybGMwO5IJIM93I/6vTRk+daHTWFPhwh+C8Cg7j7XyKrwrj8Ib6vYXe0ocYNrmzY4xAAN6ug==}
@@ -10708,6 +10744,8 @@ snapshots:
   '@bcoe/v8-coverage@1.0.2': {}
 
   '@borewit/text-codec@0.2.3': {}
+
+  '@borewit/text-codec@1.0.0': {}
 
   '@cacheable/memory@2.2.0':
     dependencies:
@@ -12891,7 +12929,7 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@storyteller/align@0.2.19(patch_hash=7ea7142bac0b809db0167742e0dd909d01a80672f4087882a0e9ba262ad55c27)(@types/node@26.6.12)(supports-color@11.0.0)(ws@8.23.4)':
+  '@storyteller/align@0.2.19(patch_hash=7872d39b8054ea6ffceb8d84292eebbb741b982136d14e204a259e1bd1ded4a2)(@types/node@26.6.12)(supports-color@11.0.0)(ws@8.23.4)':
     dependencies:
       '@echogarden/icu-segmentation-wasm': 0.2.2
       '@echogarden/text-segmentation': 0.4.1(@echogarden/icu-segmentation-wasm@0.2.2)
@@ -14223,6 +14261,13 @@ snapshots:
 
   asap@2.0.6: {}
 
+  asn1.js@5.4.1:
+    dependencies:
+      bn.js: 4.12.5
+      inherits: 2.0.4
+      minimalistic-assert: 1.0.1
+      safer-buffer: 2.1.2
+
   asn1js@4.1.0:
     dependencies:
       '@peculiar/utils': 4.1.1
@@ -14383,6 +14428,8 @@ snapshots:
   birpc@4.2.0: {}
 
   bluebird@3.7.2: {}
+
+  bn.js@4.12.5: {}
 
   boolbase@1.0.0: {}
 
@@ -15854,6 +15901,8 @@ snapshots:
       quick-lru: 5.1.1
       resolve-alpn: 1.2.1
 
+  http_ece@1.2.1: {}
+
   https-proxy-agent@4.0.0(supports-color@11.0.0):
     dependencies:
       agent-base: 5.1.1
@@ -16542,6 +16591,8 @@ snapshots:
 
   mimic-response@4.0.0: {}
 
+  minimalistic-assert@1.0.1: {}
+
   minimatch@11.0.13:
     dependencies:
       '@isaacs/nonrecursive-glob-match': 1.1.0
@@ -16587,14 +16638,13 @@ snapshots:
 
   muggle-string@1.0.6: {}
 
-  music-metadata@13.6.1:
+  music-metadata@13.9.1:
     dependencies:
-      '@borewit/text-codec': 0.2.3
+      '@borewit/text-codec': 1.0.0
       '@tokenizer/token': 1.0.0
       media-typer: 2.0.0
-      obug: 3.0.0
       strtok3: 10.10.1
-      token-types: 6.2.1
+      token-types: 6.2.2
       win-guid: 0.2.1
 
   mute-stream@3.0.0: {}
@@ -16981,7 +17031,7 @@ snapshots:
 
   pause@0.0.1: {}
 
-  pdf-lib@1.17.1:
+  pdf-lib@1.17.1(patch_hash=f258cfeef047cfdc94173e7e3a6127840fc20d36e4f9d32132de380c4f49805f):
     dependencies:
       '@pdf-lib/standard-fonts': 1.0.0
       '@pdf-lib/upng': 1.0.1
@@ -18134,6 +18184,12 @@ snapshots:
       '@tokenizer/token': 1.0.0
       ieee754: 1.2.1
 
+  token-types@6.2.2:
+    dependencies:
+      '@borewit/text-codec': 1.0.0
+      '@tokenizer/token': 1.0.0
+      ieee754: 1.2.1
+
   tokenizers@0.23.2: {}
 
   totalist@3.0.1: {}
@@ -18622,6 +18678,16 @@ snapshots:
   watchpack@2.8.1:
     dependencies:
       graceful-fs: 4.2.12
+
+  web-push@4.0.0(supports-color@11.0.0):
+    dependencies:
+      asn1.js: 5.4.1
+      http_ece: 1.2.1
+      https-proxy-agent: 9.1.0(supports-color@11.0.0)
+      jws: 4.0.1
+    transitivePeerDependencies:
+      - kerberos
+      - supports-color
 
   web-streams-polyfill@4.0.0-beta.3: {}
 

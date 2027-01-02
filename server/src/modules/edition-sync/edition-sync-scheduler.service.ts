@@ -23,6 +23,7 @@ import {
   EDITION_SYNC_SERVER_DISABLED_MESSAGE,
   EDITION_SYNC_UPSTREAM_WAIT_MS,
 } from './edition-sync.constants';
+import { EditionSyncAlignmentService } from './edition-sync-alignment.service';
 import { EditionSyncIndexerService } from './edition-sync-indexer.service';
 import { computeWindowUntil, isWindowOpen } from './edition-sync-policy';
 import { EditionSyncQueueService } from './edition-sync-queue.service';
@@ -71,6 +72,7 @@ export class EditionSyncSchedulerService implements OnApplicationBootstrap, OnMo
     private readonly workerClient: ReadAloudWorkerClientService,
     private readonly upstreamWorker: ReadAloudWorkerService,
     private readonly schedulerRegistry: SchedulerRegistry,
+    private readonly alignment: EditionSyncAlignmentService,
     @Optional() private readonly jobChanges?: JobChangesService,
   ) {}
 
@@ -156,6 +158,8 @@ export class EditionSyncSchedulerService implements OnApplicationBootstrap, OnMo
     try {
       if (!(await this.repo.isServerEnabled())) return;
       await this.recheckFlaggedIndexes();
+      // Not awaited: it needs no worker, and pinned books should not wait behind it.
+      void this.alignment.backfill();
       if (this.run || this.starting) return;
       const pinned = await this.repo.findNextQueuedBook({ pinnedOnly: true });
       if (pinned) {

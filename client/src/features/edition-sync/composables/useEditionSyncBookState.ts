@@ -3,7 +3,13 @@ import { Permission, type EditionSyncBookState } from '@bookorbit/types'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { followJobType } from '@/features/jobs/lib/follow-job-type'
 import { i18n } from '@/i18n'
-import { fetchEditionSyncBookState, retryEditionSyncBook, runEditionSyncBookNow, updateEditionSyncBookState } from '../api/edition-sync.api'
+import {
+  fetchEditionSyncBookState,
+  reindexEditionSyncBook,
+  retryEditionSyncBook,
+  runEditionSyncBookNow,
+  updateEditionSyncBookState,
+} from '../api/edition-sync.api'
 import { useEditionSyncSettings } from './useEditionSyncSettings'
 
 export const EDITION_SYNC_VIEW_REFRESH_MS = 30_000
@@ -167,5 +173,9 @@ export function useEditionSyncBookState(bookId: Ref<number>, filesKey?: () => st
     return act(retryEditionSyncBook, 'editionSync.errors.retryFailed')
   }
 
-  return { state, visible, syncEnabled, editionCount, eligible, busy, saving, acting, error, setSyncEnabled, runNow, retry, refresh }
+  function reindex(): Promise<void> {
+    return act(reindexEditionSyncBook, 'editionSync.errors.reindexFailed')
+  }
+
+  return { state, visible, syncEnabled, editionCount, eligible, busy, saving, acting, error, setSyncEnabled, runNow, retry, reindex, refresh }
 }

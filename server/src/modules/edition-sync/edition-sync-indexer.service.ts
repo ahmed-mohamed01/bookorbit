@@ -31,10 +31,10 @@ import {
 import { JobChangesService } from '../jobs/job-changes.service';
 import { buildEpubMediaOverlayPlaylistFromFile } from '../reader/epub/epub-media-overlay';
 import { EDITION_SYNC_MAX_ATTEMPTS, EDITION_SYNC_PROGRESS_WRITE_MS } from './edition-sync.constants';
+import { EditionSyncAlignmentService } from './edition-sync-alignment.service';
 import { EditionSyncIndexStoreService } from './edition-sync-index-store.service';
 import { EditionSyncSourcesChangedError } from './edition-sync-provenance';
 import { carryProvenHashes } from './edition-sync-read-aloud-hashes';
-import { EditionSyncOverlaySourceService } from './edition-sync-overlay-source.service';
 import { EditionSyncRepository } from './edition-sync.repository';
 import type { EditionSyncClaim, EditionSyncIndexJobOptions, EditionSyncIndexOutcome } from './edition-sync.types';
 
@@ -50,7 +50,7 @@ export class EditionSyncIndexerService {
     private readonly workspace: ReadAloudWorkspace,
     private readonly store: EditionSyncIndexStoreService,
     private readonly playOrder: AudioPlayOrderService,
-    private readonly overlaySource: EditionSyncOverlaySourceService,
+    private readonly alignment: EditionSyncAlignmentService,
     @Inject(readAloudConfig.KEY) private readonly config: ConfigType<typeof readAloudConfig>,
     @Optional() private readonly jobChanges?: JobChangesService,
   ) {}
@@ -134,6 +134,14 @@ export class EditionSyncIndexerService {
         workerVersion: health.health.version,
       });
       const provenance = carryProvenHashes(row?.provenance, captured.provenance);
+      // Saved before the row reads ready, so the backfill never takes the same book meanwhile.
+      const alignmentState = await this.alignment.save({
+        bookId: claim.bookId,
+        alignedEpubPath: this.workspace.outputPath(claim.workerJobId),
+        indexPath: captured.indexPath,
+        sources: { epub: source.epub, audio },
+      });
+      const indexedAt = new Date();
       await this.repo.updateIndexRow(
         claim.bookId,
         {
@@ -147,7 +155,11 @@ export class EditionSyncIndexerService {
           indexBytes: captured.indexBytes,
           provenance,
           workerVersion: captured.provenance.workerVersion,
-          indexedAt: new Date(),
+          indexedAt,
+          alignmentState,
+          alignmentIndexedAt: indexedAt,
+          alignmentAttemptedAt: indexedAt,
+          alignmentAttempts: alignmentState === 'failed' ? 1 : 0,
           invalidatedAt: null,
           invalidatedReason: null,
           errorCode: null,
@@ -158,7 +170,6 @@ export class EditionSyncIndexerService {
         },
         row?.lastAttemptAt ?? new Date(started),
       );
-      this.overlaySource.invalidateBook(claim.bookId);
       if (row?.indexPath && row.indexPath !== captured.indexPath)
         await this.store.removeSupersededIndex(claim.bookId, row.indexPath, captured.indexPath);
       await this.workspace.remove(claim.workerJobId);

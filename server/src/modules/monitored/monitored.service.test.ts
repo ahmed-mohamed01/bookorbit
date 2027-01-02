@@ -15,6 +15,7 @@ import type { MonitoredAuthorConfig, MonitoredFormatRelease, MonitoredWork } fro
 import type { RequestUser } from '../../common/types/request-user';
 import { ProviderThrottleError } from '../metadata-fetch/provider-throttle.error';
 import { MonitoredAutoRequestService } from './monitored-autorequest.service';
+import { NameRuleSet } from '../name-rules/name-rule-set';
 import { MonitoredService } from './monitored.service';
 
 const viewer = { id: 1, isSuperuser: false, active: true, permissions: [Permission.BookRequestAccess] } as RequestUser;
@@ -97,6 +98,7 @@ function audioOnlyEbookRelease(): MonitoredFormatRelease {
 }
 
 type ServiceDeps = {
+  nameRules?: Record<string, unknown>;
   coordinator?: Record<string, unknown>;
   catalog?: Record<string, unknown>;
   authorsRepository?: Record<string, unknown>;
@@ -184,6 +186,7 @@ function service(store: Record<string, unknown>, bookRequests: Record<string, un
       cancel: vi.fn(),
       promoteToRefresh: vi.fn(),
     }) as never,
+    (deps.nameRules ?? { current: vi.fn().mockResolvedValue(new NameRuleSet([], new Set())) }) as never,
   );
 }
 
@@ -2309,6 +2312,54 @@ describe('background fetch entry points', () => {
     const h = entryHarness();
     await h.instance.deleteAuthor('monitor-1', viewer);
     expect(h.coordinator.cancel.mock.invocationCallOrder[0]).toBeLessThan(h.store.removeAuthor.mock.invocationCallOrder[0]);
+  });
+});
+
+describe('a monitor after its library author was merged away', () => {
+  function harness(nameRules = new NameRuleSet([{ kind: 'author', fromKey: 'old name', toNames: ['New Name'] }], new Set())) {
+    const monitor = author({ authorName: 'Old Name', localAuthorId: null });
+    const store = {
+      getMonitorForFetch: vi.fn().mockResolvedValue(monitor),
+      updateAuthorFields: vi.fn().mockResolvedValue(monitor),
+      getCatalog: vi.fn().mockResolvedValue({ works: [work()] }),
+    };
+    const fanOut = vi.fn().mockResolvedValue({ created: 0 });
+    const checkMonitor = vi.fn().mockResolvedValue(undefined);
+    const findIdByNormalizedName = vi.fn().mockResolvedValue(9);
+    const instance = service(
+      store,
+      {},
+      {
+        autoRequests: { fanOut },
+        releaseWatcher: { checkMonitor },
+        authorsRepository: { findIdByNormalizedName, findByIdForEnrichment: vi.fn().mockResolvedValue(null) },
+        nameRules: { current: vi.fn().mockResolvedValue(nameRules) },
+      },
+    );
+    return { instance, store, fanOut, checkMonitor, findIdByNormalizedName };
+  }
+
+  it('links to the author the remembered merge leads to, not a new one under the old name', async () => {
+    const h = harness();
+    await h.instance.runFetchFollowUps('monitor-1', 'sync');
+    expect(h.findIdByNormalizedName).toHaveBeenCalledWith('New Name');
+    expect(h.store.updateAuthorFields).toHaveBeenCalledWith('monitor-1', { localAuthorId: 9 }, viewer);
+  });
+
+  it('requests nothing from a catalog matched without the link, and still checks releases', async () => {
+    const h = harness();
+    const log = vi.spyOn((h.instance as unknown as { logger: { log: (message: string) => void } }).logger, 'log');
+    await h.instance.runFetchFollowUps('monitor-1', 'sync', { lostAuthorLink: true });
+    expect(log.mock.calls.filter(([message]) => message.includes('skipped=true reason=author_link_lost'))).toHaveLength(1);
+    expect(h.store.updateAuthorFields).toHaveBeenCalled();
+    expect(h.fanOut).not.toHaveBeenCalled();
+    expect(h.checkMonitor).toHaveBeenCalled();
+  });
+
+  it('still requests on a first fetch', async () => {
+    const h = harness();
+    await h.instance.runFetchFollowUps('monitor-1', 'create');
+    expect(h.fanOut).toHaveBeenCalled();
   });
 });
 

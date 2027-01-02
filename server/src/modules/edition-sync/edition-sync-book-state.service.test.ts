@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { sql } from 'drizzle-orm';
 import type { RequestUser } from '../../common/types/request-user';
-import { EDITION_SYNC_SERVER_DISABLED_MESSAGE } from './edition-sync.constants';
+import { EDITION_SYNC_ALIGNMENT_MAX_ATTEMPTS, EDITION_SYNC_SERVER_DISABLED_MESSAGE } from './edition-sync.constants';
 import { EditionSyncBookStateService } from './edition-sync-book-state.service';
 
 const user = { id: 7, isSuperuser: false, permissions: ['edition_sync'] } as unknown as RequestUser;
@@ -16,8 +16,6 @@ function setup(
     row?: Record<string, unknown> | null;
     eligible?: boolean;
     readOnly?: boolean;
-    readyAlignment?: boolean;
-    withoutAlignmentStatus?: boolean;
   } = {},
 ) {
   const repo = {
@@ -35,7 +33,7 @@ function setup(
     findOverride: vi.fn().mockResolvedValue(null),
     isWanted: vi.fn().mockResolvedValue(true),
     findIndexRow: vi.fn().mockResolvedValue(options.row ?? null),
-    setOverride: vi.fn().mockResolvedValue(undefined),
+    setSyncChoice: vi.fn().mockResolvedValue(undefined),
     retryFailedBooks: vi.fn().mockResolvedValue(3),
     pinQueuedBook: vi.fn().mockResolvedValue(true),
     reorderPinnedBook: vi.fn().mockResolvedValue(true),
@@ -57,20 +55,16 @@ function setup(
   };
   const queue = { ensureValid: vi.fn().mockResolvedValue(true) };
   const scheduler = { poke: vi.fn(), changed: vi.fn(), nextRunAt: vi.fn().mockReturnValue(new Date('2026-11-02T02:00:00Z')) };
-  const overlaySource = { invalidate: vi.fn(), invalidateBook: vi.fn() };
   const libraryScope = { visibleIdsOrAll: vi.fn().mockResolvedValue([2, 5]) };
-  const alignmentStatus = { hasReadyAlignment: vi.fn().mockResolvedValue(options.readyAlignment ?? false) };
   const service = new EditionSyncBookStateService(
     repo as never,
     books as never,
     settings as never,
     queue as never,
     scheduler as never,
-    overlaySource as never,
     libraryScope as never,
-    options.withoutAlignmentStatus ? undefined : (alignmentStatus as never),
   );
-  return { service, repo, books, queue, scheduler, overlaySource, libraryScope, alignmentStatus };
+  return { service, repo, books, queue, scheduler, libraryScope };
 }
 
 describe('EditionSyncBookStateService.reorderQueuedBook', () => {
@@ -105,12 +99,6 @@ describe('EditionSyncBookStateService.getState', () => {
     expect(await service.getState(user, 10)).toMatchObject({ pinned: true, runActive: true, hasAudio: true, hasReadAlong: false });
   });
 
-  it('suppresses Whisper when upstream sync is disabled', async () => {
-    const { service, repo } = setup({ row: { status: 'failed' }, readyAlignment: true });
-    repo.findReadAloudMode.mockResolvedValue('disabled');
-    expect((await service.getState(user, 10)).index.whisperFallback).toBe(false);
-  });
-
   it('checks book access first', async () => {
     const { service, books, repo } = setup();
     books.verifyBookAccess.mockRejectedValueOnce(new NotFoundException());
@@ -131,12 +119,34 @@ describe('EditionSyncBookStateService.getState', () => {
     [{ status: 'failed', retryRequested: true }, 'failed'],
     [{ status: 'ready', indexFileId: 55 }, 'ready'],
   ] as const)('keeps a read-only book eligible with index row %j and status %s', async (row, status) => {
-    const { service, repo } = setup({ row, readOnly: true, readyAlignment: true });
+    const { service, repo } = setup({ row, readOnly: true });
     const state = await service.getState(user, 10);
     expect(state).toMatchObject({ eligible: true, syncEnabled: true, wanted: true, canRunNow: false, canRetry: false, canReindex: false });
     expect(state.index).toMatchObject({ status, queuePosition: null, nextRunAt: null });
-    expect(state.index.whisperFallback).toBe(status === 'failed');
     expect(repo.findQueuePosition).not.toHaveBeenCalled();
+  });
+
+  const indexedAt = new Date('2026-12-01T02:00:00Z');
+  const ready = { status: 'ready', indexFileId: 55, indexPath: '/b/book.bookorbit-timings', provenance: {}, indexedAt, alignmentAttempts: 0 };
+
+  it.each([
+    ['saved', { alignmentState: 'saved', alignmentIndexedAt: indexedAt }],
+    ['saved', { alignmentState: 'kept', alignmentIndexedAt: indexedAt }],
+    ['pending', { alignmentState: null, alignmentIndexedAt: null }],
+    ['pending', { alignmentState: 'unplaceable', alignmentIndexedAt: new Date('2026-11-01T02:00:00Z') }],
+    ['pending', { alignmentState: 'failed', alignmentIndexedAt: indexedAt, alignmentAttempts: EDITION_SYNC_ALIGNMENT_MAX_ATTEMPTS - 1 }],
+    ['failed', { alignmentState: 'failed', alignmentIndexedAt: indexedAt, alignmentAttempts: EDITION_SYNC_ALIGNMENT_MAX_ATTEMPTS }],
+    ['failed', { alignmentState: 'no_tracks', alignmentIndexedAt: indexedAt }],
+    ['failed', { alignmentState: 'unplaceable', alignmentIndexedAt: indexedAt }],
+    ['failed', { alignmentState: null, alignmentIndexedAt: null, provenance: null }],
+  ])('reports the alignment of a ready index as %s for %j', async (alignment, columns) => {
+    const { service } = setup({ row: { ...ready, ...columns } });
+    expect((await service.getState(user, 10)).index.alignment).toBe(alignment);
+  });
+
+  it('reports no alignment for an index that is not ready', async () => {
+    const { service } = setup({ row: { ...ready, status: 'stale', alignmentState: 'saved', alignmentIndexedAt: indexedAt } });
+    expect((await service.getState(user, 10)).index).not.toHaveProperty('alignment');
   });
 
   it('verifies a ready index and links the scanned file on first read', async () => {
@@ -175,42 +185,11 @@ describe('EditionSyncBookStateService.getState', () => {
     attemptCount: 1,
   };
 
-  it('shows a failed run with a ready Whisper alignment as the fallback, and a retry', async () => {
-    const { service, alignmentStatus } = setup({ row: failedRow, readyAlignment: true });
+  it('shows a failed run with a retry', async () => {
+    const { service } = setup({ row: failedRow });
     const state = await service.getState(user, 10);
-    expect(alignmentStatus.hasReadyAlignment).toHaveBeenCalledWith(10, 7);
-    expect(state.index).toMatchObject({ status: 'failed', whisperFallback: true, errorCode: 'audio_processing_failed' });
+    expect(state.index).toMatchObject({ status: 'failed', errorCode: 'audio_processing_failed' });
     expect(state).toMatchObject({ canRetry: true, canRunNow: false });
-  });
-
-  it('shows a failed run without a ready alignment as no fallback, still with a retry', async () => {
-    const { service } = setup({ row: failedRow, readyAlignment: false });
-    const state = await service.getState(user, 10);
-    expect(state.index).toMatchObject({ status: 'failed', whisperFallback: false });
-    expect(state).toMatchObject({ canRetry: true, canRunNow: false });
-  });
-
-  it('reports no fallback when the alignment status service is not installed', async () => {
-    const { service } = setup({ row: failedRow, withoutAlignmentStatus: true });
-    const state = await service.getState(user, 10);
-    expect(state.index).toMatchObject({ status: 'failed', whisperFallback: false });
-  });
-
-  it('does not ask for an alignment unless the status is failed', async () => {
-    const rows = [null, { bookId: 10, status: 'ready', indexFileId: 3, indexPath: '/x' }, { bookId: 10, status: 'running' }];
-    for (const row of rows) {
-      const { service, alignmentStatus } = setup({ row, readyAlignment: true });
-      const state = await service.getState(user, 10);
-      expect(state.index.whisperFallback).toBe(false);
-      expect(alignmentStatus.hasReadyAlignment).not.toHaveBeenCalled();
-    }
-  });
-
-  it('does not ask for an alignment when the user has sync off for a failed book', async () => {
-    const { service, alignmentStatus } = setup({ row: failedRow, readyAlignment: true, effectiveEnabled: false });
-    const state = await service.getState(user, 10);
-    expect(state.index.whisperFallback).toBe(false);
-    expect(alignmentStatus.hasReadyAlignment).not.toHaveBeenCalled();
   });
 
   it('reports the policy reason when the user has sync off', async () => {
@@ -221,11 +200,16 @@ describe('EditionSyncBookStateService.getState', () => {
 });
 
 describe('EditionSyncBookStateService.setSyncEnabled', () => {
+  it("reads as off, and offers no run, when only upstream's read-aloud sync is off", async () => {
+    const { service, repo } = setup();
+    repo.findReadAloudMode.mockResolvedValue('disabled');
+    await expect(service.getState(user, 10)).resolves.toMatchObject({ syncEnabled: false, effectiveReason: 'excluded', canRunNow: false });
+  });
+
   it('turning a book on with no index stores the override and pins it to start now', async () => {
-    const { service, repo, scheduler, overlaySource } = setup({ mode: 'selected_only' });
+    const { service, repo, scheduler } = setup({ mode: 'selected_only' });
     await service.setSyncEnabled(user, 10, true);
-    expect(repo.setOverride).toHaveBeenCalledWith(7, 10, 'included');
-    expect(overlaySource.invalidate).toHaveBeenCalledWith(7, 10);
+    expect(repo.setSyncChoice).toHaveBeenCalledWith(7, 10, 'included', true);
     expect(repo.pinBook).toHaveBeenCalledWith(10, expect.any(Date), false);
     expect(scheduler.poke).toHaveBeenCalled();
     expect(scheduler.changed).toHaveBeenCalled();
@@ -234,7 +218,7 @@ describe('EditionSyncBookStateService.setSyncEnabled', () => {
   it('enables sync for a read-only book without pinning it', async () => {
     const { service, repo } = setup({ mode: 'selected_only', readOnly: true });
     await service.setSyncEnabled(user, 10, true);
-    expect(repo.setOverride).toHaveBeenCalledWith(7, 10, 'included');
+    expect(repo.setSyncChoice).toHaveBeenCalledWith(7, 10, 'included', true);
     expect(repo.pinBook).not.toHaveBeenCalled();
   });
 
@@ -249,14 +233,14 @@ describe('EditionSyncBookStateService.setSyncEnabled', () => {
   it('turning off excludes the book in all-eligible mode and never pins', async () => {
     const { service, repo } = setup();
     await service.setSyncEnabled(user, 10, false);
-    expect(repo.setOverride).toHaveBeenCalledWith(7, 10, 'excluded');
+    expect(repo.setSyncChoice).toHaveBeenCalledWith(7, 10, 'excluded', false);
     expect(repo.pinBook).not.toHaveBeenCalled();
   });
 
   it('stores the override but does not pin while the user has sync off', async () => {
     const { service, repo } = setup({ effectiveEnabled: false });
     await service.setSyncEnabled(user, 10, true);
-    expect(repo.setOverride).toHaveBeenCalled();
+    expect(repo.setSyncChoice).toHaveBeenCalled();
     expect(repo.pinBook).not.toHaveBeenCalled();
   });
 });
@@ -291,10 +275,9 @@ describe('EditionSyncBookStateService.reindex', () => {
   const ready = { bookId: 10, status: 'ready', indexFileId: 3, indexPath: '/x', indexedAt: new Date() };
 
   it('marks a ready book stale, so the run aligns again, and puts it at the front of the queue', async () => {
-    const { service, repo, scheduler, overlaySource } = setup({ row: ready });
+    const { service, repo, scheduler } = setup({ row: ready });
     await service.reindex(user, 10);
     expect(repo.markStale).toHaveBeenCalledWith(10, 'requested');
-    expect(overlaySource.invalidateBook).toHaveBeenCalledWith(10);
     expect(repo.pinBook).toHaveBeenCalledWith(10, expect.any(Date), false);
     expect(scheduler.poke).toHaveBeenCalled();
     expect(scheduler.changed).toHaveBeenCalled();

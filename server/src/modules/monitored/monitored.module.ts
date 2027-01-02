@@ -12,6 +12,7 @@ import { JobsModule } from '../jobs/jobs.module';
 import { LibraryModule } from '../library/library.module';
 import { MetadataFetchModule } from '../metadata-fetch/metadata-fetch.module';
 import { MetadataPreferencesModule } from '../metadata-preferences/metadata-preferences.module';
+import { NameRulesModule } from '../name-rules/name-rules.module';
 import { NotificationModule } from '../notification/notification.module';
 import { UserModule } from '../user/user.module';
 import { MonitoredBookConsolidationParticipant } from './monitored-book-consolidation.participant';
@@ -59,6 +60,7 @@ import { AmazonProductPageClient } from './release-probe/amazon-product-page.cli
     LibraryModule,
     MetadataFetchModule,
     MetadataPreferencesModule,
+    NameRulesModule,
     NotificationModule,
     UserModule,
   ],

@@ -30,10 +30,9 @@ function setup() {
     remove: vi.fn().mockResolvedValue(undefined),
     inspect: vi.fn().mockResolvedValue(null),
   };
-  const overlaySource = { invalidateBook: vi.fn() };
   const jobChanges = { notify: vi.fn() };
-  const service = new EditionSyncQueueService(repo as never, indexStore as never, workspace as never, overlaySource as never, jobChanges as never);
-  return { service, repo, indexStore, workspace, overlaySource, jobChanges };
+  const service = new EditionSyncQueueService(repo as never, indexStore as never, workspace as never, jobChanges as never);
+  return { service, repo, indexStore, workspace, jobChanges };
 }
 
 describe('EditionSyncQueueService.claimNext', () => {
@@ -59,8 +58,8 @@ describe('EditionSyncQueueService.claimNext', () => {
   });
 
   it('claims without the Jobs area', async () => {
-    const { repo, indexStore, workspace, overlaySource } = setup();
-    const service = new EditionSyncQueueService(repo as never, indexStore as never, workspace as never, overlaySource as never);
+    const { repo, indexStore, workspace } = setup();
+    const service = new EditionSyncQueueService(repo as never, indexStore as never, workspace as never);
     await expect(service.claimNext({ pinnedOnly: true })).resolves.toMatchObject({ bookId: 4 });
   });
 
@@ -112,12 +111,11 @@ describe('EditionSyncQueueService.ensureValid', () => {
   });
 
   it('marks a changed book stale so it is queued again', async () => {
-    const { service, repo, overlaySource, jobChanges } = setup();
+    const { service, repo, jobChanges } = setup();
     repo.findIndexRow.mockResolvedValue({ bookId: 4, status: 'ready', invalidatedAt: null });
     vi.mocked(checkEditionSyncSources).mockResolvedValue({ valid: false, reason: 'audio_changed' });
     await expect(service.ensureValid(4)).resolves.toBe(false);
     expect(repo.markStale).toHaveBeenCalledWith(4, 'audio_changed', undefined);
-    expect(overlaySource.invalidateBook).toHaveBeenCalledWith(4);
     expect(jobChanges.notify).toHaveBeenCalledWith({ type: 'edition-sync', ownerId: null, state: true });
   });
 
@@ -171,11 +169,10 @@ describe('EditionSyncQueueService.clearUnused', () => {
     expect(repo.deleteUnusedIndexRow).toHaveBeenCalledWith(2, { status: 'ready', indexPath: '/b' });
   });
   it('does not count or invalidate a row that was claimed or pinned during deletion', async () => {
-    const { service, repo, indexStore, overlaySource, jobChanges } = setup();
+    const { service, repo, indexStore, jobChanges } = setup();
     repo.findUnused.mockResolvedValueOnce([{ bookId: 1, status: 'ready', indexPath: '/a' }]);
     repo.deleteUnusedIndexRow.mockResolvedValue(false);
     expect(await service.clearUnused()).toEqual({ deleted: 0, freedBytes: 0 });
-    expect(overlaySource.invalidateBook).not.toHaveBeenCalled();
     expect(indexStore.removeIndexFile).toHaveBeenCalledWith(1, '/a', expect.any(Function));
     expect(jobChanges.notify).not.toHaveBeenCalled();
   });

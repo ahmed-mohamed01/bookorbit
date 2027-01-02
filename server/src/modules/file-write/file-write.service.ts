@@ -60,6 +60,7 @@ import {
 } from './write-target-selector';
 
 const FILE_WRITE_EVENT = 'file_write.write';
+const FILE_COUNT_BATCH_SIZE = 1000;
 const FILE_WRITE_SCHEDULE_EVENT = 'file_write.schedule';
 const FILE_WRITE_COVER_EVENT = 'file_write.cover_load';
 const FILE_WRITE_SKIP_LOG_EVENT = 'file_write.skip_log';
@@ -324,6 +325,7 @@ export class FileWriteService implements OnModuleDestroy {
               message: `Updated ${result.fieldsWritten.length} fields`,
               scope: { kind: 'user', userId },
               meta: { bookId, fieldsWritten: result.fieldsWritten },
+              facts: { bookId },
             })
             .catch(() => {});
         }
@@ -694,6 +696,35 @@ export class FileWriteService implements OnModuleDestroy {
     return this.fileWriteRepo.findWriteLog(bookId, limit);
   }
 
+  /**
+   * How many files an automatic write of these books would touch, by the sizes on record. Zero where
+   * write-back is off.
+   */
+  async countWritableFiles(bookIds: readonly number[]): Promise<number> {
+    const configs = new Map<number, Awaited<ReturnType<FileWriteRepository['findLibraryFileWriteConfig']>>>();
+    const unique = [...new Set(bookIds)];
+    let total = 0;
+    for (let offset = 0; offset < unique.length; offset += FILE_COUNT_BATCH_SIZE) {
+      const rows = await this.fileWriteRepo.findFilesOfWritableBooks(unique.slice(offset, offset + FILE_COUNT_BATCH_SIZE));
+      const byBook = new Map<number, typeof rows>();
+      for (const row of rows) {
+        const files = byBook.get(row.bookId);
+        if (files) files.push(row);
+        else byBook.set(row.bookId, [row]);
+      }
+      for (const files of byBook.values()) {
+        const { libraryId, primaryFileId } = files[0]!;
+        if (!configs.has(libraryId)) configs.set(libraryId, await this.fileWriteRepo.findLibraryFileWriteConfig(libraryId));
+        const config = configs.get(libraryId);
+        if (!config || libraryFilePolicy.isReadOnly(libraryId, config.readOnly)) continue;
+        const primaryFile = files.find((file) => file.id === primaryFileId) ?? null;
+        const { targets } = selectWriteTargets({ files, primaryFile, mode: writeTargetModeFor(config), supports: this.supports });
+        total += targets.filter((file) => resolveWriteTargetSkip(file, config, this.supports) === null).length;
+      }
+    }
+    return total;
+  }
+
   resolveBookFileWriteStatus(
     libraryConfig: FileWriteCapabilityLibraryConfig,
     files: readonly FileWriteCapabilityFile[],
@@ -851,6 +882,7 @@ export class FileWriteService implements OnModuleDestroy {
         message: reason.slice(0, 200),
         scope: { kind: 'user', userId },
         meta: { bookId },
+        facts: { bookId },
       })
       .catch(() => {});
   }

@@ -72,7 +72,6 @@ function makeState(status: EditionSyncBookState['index']['status'] = 'ready', ov
       errorCode: null,
       error: null,
       attemptCount: 0,
-      whisperFallback: false,
       workerVersion: null,
     },
     ...overrides,

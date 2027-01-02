@@ -8,7 +8,6 @@ import { JobChangesService } from '../jobs/job-changes.service';
 import { ReadAloudWorkspace } from '../read-aloud/read-aloud-workspace.service';
 import { EDITION_SYNC_CLEAR_BATCH_SIZE, EDITION_SYNC_FILE_CHANGE_REASONS } from './edition-sync.constants';
 import { EditionSyncIndexStoreService } from './edition-sync-index-store.service';
-import { EditionSyncOverlaySourceService } from './edition-sync-overlay-source.service';
 import { refreshReadAloudJobHashes } from './edition-sync-read-aloud-hashes';
 import { checkEditionSyncSources } from './edition-sync-source-check';
 import type { EditionSyncClaim } from './edition-sync.types';
@@ -26,7 +25,6 @@ export class EditionSyncQueueService {
     private readonly repo: EditionSyncRepository,
     private readonly indexStore: EditionSyncIndexStoreService,
     private readonly workspace: ReadAloudWorkspace,
-    private readonly overlaySource: EditionSyncOverlaySourceService,
     @Optional() private readonly jobChanges?: JobChangesService,
   ) {}
 
@@ -60,7 +58,6 @@ export class EditionSyncQueueService {
     const workerJobId = resumable && existing?.workerJobId ? existing.workerJobId : randomUUID();
     const claimed = await this.repo.claimIndexRow(next.bookId, workerJobId, new Date(), existing?.filesChangedAt ?? null, options);
     if (!claimed) return null;
-    this.overlaySource.invalidateBook(next.bookId);
     this.changed();
     return { bookId: next.bookId, workerJobId, pinned: next.pinned };
   }
@@ -79,17 +76,14 @@ export class EditionSyncQueueService {
     if (row.provenance && verification.canCheckContent) {
       if (Date.now() >= budget.deadline) {
         await this.repo.flagRecheck(bookId);
-        this.overlaySource.invalidateBook(bookId);
         return false;
       }
       const outcome = await this.indexStore.checkContent(bookId, row.provenance);
       if (outcome === 'retry') {
         await this.repo.flagRecheck(bookId, true);
-        this.overlaySource.invalidateBook(bookId);
         return false;
       }
       if (outcome === 'metadata_only') {
-        this.overlaySource.invalidateBook(bookId);
         const rereadAt = Date.now();
         const refreshed = await this.repo.findIndexRow(bookId).catch((error: unknown) => {
           this.logger.warn(
@@ -102,7 +96,6 @@ export class EditionSyncQueueService {
       }
     }
     const stale = await this.repo.markStale(bookId, verification.reason, row.provenance ?? undefined);
-    this.overlaySource.invalidateBook(bookId);
     if (stale) this.changed();
     this.logger.log(
       `[edition_sync.invalidate] [end] bookId=${bookId} durationMs=${Date.now() - started} reason=${verification.reason} stale=${stale} - timing index invalidation completed`,
@@ -112,7 +105,7 @@ export class EditionSyncQueueService {
 
   /**
    * Deletes every index no user wants (ready, failed or stale rows; failed rows hold no file but lose
-   * their Whisper fallback). Batches advance by book id, so a row that fails to delete is skipped.
+   * their recorded failure). Batches advance by book id, so a row that fails to delete is skipped.
    */
   async clearUnused(): Promise<EditionSyncClearUnusedResult> {
     const event = 'edition_sync.clear_unused';
@@ -129,9 +122,7 @@ export class EditionSyncQueueService {
           afterBookId = row.bookId;
           try {
             const removeRow = async () => {
-              const removed = await this.repo.deleteUnusedIndexRow(row.bookId, { status: row.status, indexPath: row.indexPath });
-              if (removed) this.overlaySource.invalidateBook(row.bookId);
-              return removed;
+              return this.repo.deleteUnusedIndexRow(row.bookId, { status: row.status, indexPath: row.indexPath });
             };
             const bytes = row.indexPath
               ? await this.indexStore.removeIndexFile(row.bookId, row.indexPath, removeRow)

@@ -82,6 +82,7 @@ import { MonitoredCatalogService, normalizeMonitoredName, type WorkAvailabilityG
 import { MonitoredAutoRequestService, submitThrottledByWork } from './monitored-autorequest.service';
 import { MonitoredProviderConfigService } from './monitored-provider-config.service';
 import { MonitoredReleaseWatcher } from './monitored-release-watcher.service';
+import { NameRulesService } from '../name-rules/name-rules.service';
 import { UserService } from '../user/user.service';
 import { MONITORED_FETCH_REQUESTS, type MonitoredFetchRequests } from './fetch/monitored-fetch-requests';
 import type { MonitoredFetchTrigger } from './fetch/monitored-fetch-job.service';
@@ -220,6 +221,7 @@ export class MonitoredService {
     private readonly releaseDateLookup: MonitoredReleaseDateLookupService,
     private readonly users: UserService,
     @Inject(MONITORED_FETCH_REQUESTS) private readonly coordinator: MonitoredFetchRequests,
+    private readonly nameRules: NameRulesService,
   ) {}
 
   watchedAudiobooks(user: RequestUser, works: readonly { title: string; authors: string[] }[]): Promise<Set<number>> {
@@ -464,7 +466,8 @@ export class MonitoredService {
     return this.toAuthorItem(monitor, aggregates.get(monitorId) ?? this.summarizeWorks(monitor, []), owner, metadata);
   }
 
-  async runFetchFollowUps(monitorId: string, trigger: MonitoredFetchTrigger): Promise<void> {
+  /** `lostAuthorLink` says the catalog was matched without the library author this monitor had before. */
+  async runFetchFollowUps(monitorId: string, trigger: MonitoredFetchTrigger, { lostAuthorLink = false } = {}): Promise<void> {
     const monitor = await this.store.getMonitorForFetch(monitorId);
     if (!monitor) return;
     const owner = await this.users.findByIdWithPermissions(monitor.ownerUserId);
@@ -495,7 +498,15 @@ export class MonitoredService {
     });
     const current = await this.store.getMonitorForFetch(monitorId);
     if (!current || current.paused) return;
+    // A merged or removed library author leaves the monitor unlinked, and a catalog matched like that shows
+    // owned books as missing. The next run, linked again, requests what really is.
     await step('auto_requests', async () => {
+      if (lostAuthorLink) {
+        this.logger.log(
+          `[monitored.author.auto_requests] [end] monitorId=${monitorId} trigger=${trigger} skipped=true reason=author_link_lost - auto requests left for the next run`,
+        );
+        return;
+      }
       const owner = await this.users.findByIdWithPermissions(current.ownerUserId);
       if (!owner || !isEligibleMonitoredUser(owner)) return;
       const catalog = await this.store.getCatalog(monitorId, owner);
@@ -1260,9 +1271,10 @@ export class MonitoredService {
     const startedAt = Date.now();
     try {
       if (monitor.localAuthorId != null) return { id: monitor.localAuthorId, created: false };
-      const existing = await this.authorsRepository.findIdByNormalizedName(monitor.authorName);
+      const authorName = (await this.nameRules.current()).single('author', monitor.authorName);
+      const existing = await this.authorsRepository.findIdByNormalizedName(authorName);
       if (existing != null) return { id: existing, created: false };
-      const created = await this.createAndEnrichLocalAuthor(monitor.authorName);
+      const created = await this.createAndEnrichLocalAuthor(authorName);
       return { id: created, created: created != null };
     } catch (error) {
       const errorClass = error instanceof Error ? error.name : 'Error';

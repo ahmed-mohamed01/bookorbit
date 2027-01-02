@@ -135,7 +135,10 @@ export class MonitoredFetchJobService {
     }
     if (!signal.aborted) {
       try {
-        await this.monitored().runFetchFollowUps(monitorId, trigger);
+        // `monitor` is as claimed, before this fetch: fetched before and unlinked now means the link was lost.
+        await this.monitored().runFetchFollowUps(monitorId, trigger, {
+          lostAuthorLink: monitor.localAuthorId === null && monitor.lastRefreshedAt !== null,
+        });
       } catch (error) {
         this.logger.warn(
           `[monitored.author.fetch_followup] [fail] monitorId=${monitorId} step=followups durationMs=${Date.now() - startedAt} errorClass=${error instanceof Error ? error.name : 'Error'} error="${sanitizeLogValue(error instanceof Error ? error.message : String(error))}" - fetch follow-up failed`,

@@ -122,6 +122,15 @@ describe('EditionSyncReadAloudHooksService', () => {
     expect(since.getTime()).toBeGreaterThanOrEqual(before);
     expect(since.getTime()).toBeLessThanOrEqual(after);
   });
+  it('leaves a sync-only job alone: no rebuild and no capture', async () => {
+    const syncOnly = { ...request, omitAudio: true };
+    expect(await service.prepareRequest(job, syncOnly)).toBe(syncOnly);
+    await service.onOutputValidated(job, syncOnly);
+    expect(store.resolveCaptureSources).not.toHaveBeenCalled();
+    expect(store.copyIndex).not.toHaveBeenCalled();
+    expect(store.capture).not.toHaveBeenCalled();
+    expect(repo.upsertIndexRow).not.toHaveBeenCalled();
+  });
   it('passes source entries to the worker', async () => {
     const sourceEntries = [{ href: 'OPS/image.png', size: 5, crc32: 123 }];
     repo.findIndexRow.mockResolvedValue({ status: 'ready', indexPath: '/index', provenance: { ...provenance, sourceEntries } });

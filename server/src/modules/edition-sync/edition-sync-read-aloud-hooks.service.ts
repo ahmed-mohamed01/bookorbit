@@ -39,6 +39,8 @@ export class EditionSyncReadAloudHooksService implements ReadAloudHooks {
   }
 
   async prepareRequest(job: ReadAloudJobRow, request: ReadAloudWorkerRequest): Promise<ReadAloudWorkerRequest> {
+    // A sync-only run embeds no audio, so its output can neither use nor replace an index.
+    if (request.omitAudio) return request;
     const started = Date.now();
     try {
       this.captureSources.delete(job.id);
@@ -94,6 +96,7 @@ export class EditionSyncReadAloudHooksService implements ReadAloudHooks {
   }
 
   async onOutputValidated(job: ReadAloudJobRow, request: ReadAloudWorkerRequest): Promise<void> {
+    if (request.omitAudio) return;
     const started = Date.now();
     const snapshot = this.captureSources.get(job.id);
     const sources = snapshot?.sources;

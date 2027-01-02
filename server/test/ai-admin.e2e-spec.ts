@@ -221,6 +221,7 @@ describe('AI admin routes (e2e)', { timeout: SCENARIO_TIMEOUT_MS }, () => {
       expect.objectContaining({ id: 'vision-scan', missingSlots: ['vision'], privacy: null }),
       expect.objectContaining({ id: 'reading-help', missingSlots: [], privacy: null }),
       expect.objectContaining({ id: 'book-knowledge', missingSlots: [], privacy: null }),
+      expect.objectContaining({ id: 'discover-opinions', missingSlots: [], privacy: null }),
     ]);
 
     const unchanged = await call(admin, 'PUT', '/admin/ai/settings/slots', { fast: { connectionId, model: 'stub-model-a' } });

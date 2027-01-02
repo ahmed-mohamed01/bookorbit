@@ -43,14 +43,15 @@ import type {
   EditionSyncBookListSettings,
   EditionSyncEligibility,
   EditionSyncIndexSource,
-  EditionSyncResolverInputs,
 } from './edition-sync.types';
 
+import type { ReadAloudSyncDefault } from '../book/fork-read-aloud-sync-default';
 import { EDITION_SYNC_FILE_CHANGE_REASONS, EDITION_SYNC_FILES_SETTLE_MS } from './edition-sync.constants';
 import type { ProvenReadAloudFile } from './edition-sync-read-aloud-hashes';
 
 type Db = NodePgDatabase<typeof schema>;
 type QueueDb = Pick<Db, 'execute' | 'insert'>;
+type OverrideDb = Pick<Db, 'delete' | 'insert'>;
 type QueueClaimOptions = { pinnedOnly: boolean; excludeBookIds?: readonly number[] };
 
 const RECENT_THROUGHPUT_RUNS = 10;
@@ -218,7 +219,7 @@ const FILE_REF_COLUMNS = {
  * queue needs (eligibility, wanted, reading-first order) and a read-only peek at `read_aloud_jobs`.
  */
 @Injectable()
-export class EditionSyncRepository {
+export class EditionSyncRepository implements ReadAloudSyncDefault {
   private serverEnabledCache: { value: boolean; expiresAt: number } | null = null;
 
   constructor(@Inject(DB) private readonly db: Db) {}
@@ -257,15 +258,11 @@ export class EditionSyncRepository {
         CASE WHEN s.status = 'ready' THEN i.index_bytes::float8 END AS "indexBytes",
         CASE WHEN s.status = 'ready' THEN (i.report->'totals'->>'sentences')::int END AS sentences,
         CASE WHEN s.status = 'ready' THEN (i.report->'totals'->>'matchedSentences')::int END AS "matchedSentences",
-        (s.status = 'failed' AND COALESCE(r.mode, 'auto') <> 'disabled' AND EXISTS (
-          SELECT 1 FROM audiobook_alignment a WHERE a.text_book_id = s.id AND a.audio_book_id = s.id AND a.status = 'ready'
-        )) AS "whisperFallback",
         ARRAY(SELECT f.format FROM book_files f WHERE f.book_id = s.id AND f.role = 'content'
           GROUP BY f.format ORDER BY bool_or(f.id = b.primary_file_id) DESC,
           min(CASE WHEN f.format IN (${AUDIO_FORMATS_SQL}) THEN 0 WHEN f.format = 'epub' THEN 1 ELSE 2 END), f.format) AS formats
       FROM page s JOIN books b ON b.id = s.id
       LEFT JOIN edition_sync_book_index i ON i.book_id = s.id
-      LEFT JOIN user_book_read_aloud_sync_settings r ON r.book_id = s.id AND r.user_id = ${user.id}
       ORDER BY ${order}`),
       this.db.execute<Record<EditionSyncBookListFilter, number>>(sql`${base} SELECT ${LIST_FILTER_COUNTS_SQL} FROM states`),
     ]);
@@ -283,12 +280,14 @@ export class EditionSyncRepository {
     const title = sql`COALESCE(m.title, b.folder_path)`;
     return sql`WITH ${ELIGIBLE_FILES_CTE}, scoped AS (
       SELECT b.id, ${title} AS title, o.sync_override,
-        (${settings.effectiveEnabled} AND (o.sync_override = 'included' OR (o.sync_override IS NULL AND ${settings.bookSyncMode} = 'all_eligible'))) IS TRUE AS enabled,
+        (${settings.effectiveEnabled} AND (o.sync_override = 'included' OR (o.sync_override IS NULL AND ${settings.bookSyncMode} = 'all_eligible'))
+          AND COALESCE(r.mode, 'auto') <> 'disabled') IS TRUE AS enabled,
         i.status AS stored_status, i.retry_requested, i.indexed_at
       FROM eligible_files ef JOIN books b ON b.id = ef.book_id
       JOIN libraries l ON l.id = b.library_id
       LEFT JOIN book_metadata m ON m.book_id = b.id
       LEFT JOIN edition_sync_book_overrides o ON o.book_id = b.id AND o.user_id = ${user.id}
+      LEFT JOIN user_book_read_aloud_sync_settings r ON r.book_id = b.id AND r.user_id = ${user.id}
       LEFT JOIN edition_sync_book_index i ON i.book_id = b.id
       WHERE ${BOOK_PLACEMENT_SQL}
         ${libraryFilterSql(libraryIds)}
@@ -325,23 +324,6 @@ export class EditionSyncRepository {
     return applySchemaStatements(this.db, statements);
   }
 
-  // Permission (read-only over upstream tables, for callers that only know a user id)
-
-  async userHasEditionSyncPermission(userId: number): Promise<boolean> {
-    const [row] = await this.db
-      .select({ isSuperuser: schema.users.isSuperuser, permissionName: schema.userPermissions.permissionName })
-      .from(schema.users)
-      .leftJoin(
-        schema.userPermissions,
-        and(eq(schema.userPermissions.userId, schema.users.id), eq(schema.userPermissions.permissionName, Permission.EditionSync)),
-      )
-      .where(and(eq(schema.users.id, userId), eq(schema.users.active, true)))
-      .limit(1);
-    return row?.isSuperuser === true || row?.permissionName === Permission.EditionSync;
-  }
-
-  // Per-user settings and overrides
-
   async findUserSettings(userId: number): Promise<EditionSyncUserSettingsRow | null> {
     const [row] = await this.db.select().from(editionSyncUserSettings).where(eq(editionSyncUserSettings.userId, userId)).limit(1);
     return row ?? null;
@@ -372,40 +354,18 @@ export class EditionSyncRepository {
   }
 
   /** null removes the override. */
-  async setOverride(userId: number, bookId: number, override: EditionSyncOverride): Promise<void> {
+  private async setOverride(userId: number, bookId: number, override: EditionSyncOverride, db: OverrideDb): Promise<void> {
     if (override === null) {
-      await this.db
-        .delete(editionSyncBookOverrides)
-        .where(and(eq(editionSyncBookOverrides.userId, userId), eq(editionSyncBookOverrides.bookId, bookId)));
+      await db.delete(editionSyncBookOverrides).where(and(eq(editionSyncBookOverrides.userId, userId), eq(editionSyncBookOverrides.bookId, bookId)));
       return;
     }
-    await this.db
+    await db
       .insert(editionSyncBookOverrides)
       .values({ userId, bookId, syncOverride: override })
       .onConflictDoUpdate({
         target: [editionSyncBookOverrides.userId, editionSyncBookOverrides.bookId],
         set: { syncOverride: override, updatedAt: new Date() },
       });
-  }
-
-  /** Settings, override and index row for one user and book, for the overlay resolver. */
-  async findResolverInputs(userId: number, bookId: number): Promise<EditionSyncResolverInputs> {
-    const [settings, override, index] = await Promise.all([
-      this.findUserSettings(userId),
-      this.findOverride(userId, bookId),
-      this.db
-        .select({
-          status: editionSyncBookIndex.status,
-          indexFileId: editionSyncBookIndex.indexFileId,
-          indexPath: editionSyncBookIndex.indexPath,
-          provenance: editionSyncBookIndex.provenance,
-          invalidatedAt: editionSyncBookIndex.invalidatedAt,
-        })
-        .from(editionSyncBookIndex)
-        .where(eq(editionSyncBookIndex.bookId, bookId))
-        .limit(1),
-    ]);
-    return { settings, override, index: index[0] ?? null };
   }
 
   // Admin settings (singleton row id = 1, seeded by the bootstrap)
@@ -927,7 +887,8 @@ export class EditionSyncRepository {
   async refreshProvenance(bookId: number, previous: EditionSyncProvenance, provenance: EditionSyncProvenance, started: Date): Promise<boolean> {
     const rows = await this.db
       .update(editionSyncBookIndex)
-      .set({ provenance, invalidatedAt: null, invalidatedReason: null, updatedAt: new Date() })
+      // A file rewritten without new content moved its hash, so the alignment is saved again from the index.
+      .set({ provenance, invalidatedAt: null, invalidatedReason: null, alignmentIndexedAt: null, alignmentAttemptedAt: null, updatedAt: new Date() })
       .where(
         and(
           eq(editionSyncBookIndex.bookId, bookId),
@@ -1145,13 +1106,100 @@ export class EditionSyncRepository {
     await this.updateIndexRow(bookId, { pinnedAt: null });
   }
 
+  /** What upstream's read-aloud sync does for this reader and book: their stored choice, else the default below. */
   async findReadAloudMode(userId: number, bookId: number): Promise<'auto' | 'disabled'> {
     const [row] = await this.db
       .select({ mode: schema.userBookReadAloudSyncSettings.mode })
       .from(schema.userBookReadAloudSyncSettings)
       .where(and(eq(schema.userBookReadAloudSyncSettings.userId, userId), eq(schema.userBookReadAloudSyncSettings.bookId, bookId)))
       .limit(1);
-    return row?.mode ?? 'auto';
+    return row?.mode ?? (await this.defaultReadAloudSyncMode(userId, bookId));
+  }
+
+  /**
+   * Off only for a reader who had turned edition sync off for this book, so that upstream's sync, on for
+   * everyone by default, does not turn it back on. Edition sync never applied to a read-along book.
+   */
+  async defaultReadAloudSyncMode(userId: number, bookId: number): Promise<'auto' | 'disabled'> {
+    const result = await this.db.execute<{ optedOut: number }>(sql`
+      SELECT 1 AS "optedOut"
+      FROM users u
+      LEFT JOIN edition_sync_user_settings s ON s.user_id = u.id
+      LEFT JOIN edition_sync_book_overrides o ON o.user_id = u.id AND o.book_id = ${bookId}
+      WHERE u.id = ${userId}
+        AND (s.enabled = false OR o.sync_override = 'excluded'
+          OR (s.book_sync_mode = 'selected_only' AND o.sync_override IS DISTINCT FROM 'included'))
+        AND NOT EXISTS (
+          SELECT 1 FROM book_files f WHERE f.book_id = ${bookId} AND f.role = 'content' AND f.format = 'epub' AND f.media_overlay_available
+        )
+    `);
+    return result.rows.length > 0 ? 'disabled' : 'auto';
+  }
+
+  /**
+   * One switch for both: edition sync's own choice and upstream's read-aloud sync mode for the book. On
+   * stores no mode, so that the default above decides and a later account-wide change still reaches the book.
+   */
+  async setSyncChoice(userId: number, bookId: number, override: EditionSyncOverride, syncEnabled: boolean): Promise<void> {
+    const modes = schema.userBookReadAloudSyncSettings;
+    await this.db.transaction(async (tx) => {
+      await this.setOverride(userId, bookId, override, tx);
+      if (syncEnabled) {
+        await tx.delete(modes).where(and(eq(modes.userId, userId), eq(modes.bookId, bookId)));
+        return;
+      }
+      await tx
+        .insert(modes)
+        .values({ userId, bookId, mode: 'disabled', updatedAt: new Date() })
+        .onConflictDoUpdate({ target: [modes.userId, modes.bookId], set: { mode: 'disabled', updatedAt: new Date() } });
+    });
+  }
+
+  // Read-aloud alignments saved from indexes
+
+  /**
+   * Ready, unchallenged indexes whose alignment is not settled. An unfinished read-aloud job, one in review
+   * included, saves its own. Runs every tick, so it never reads the provenance: that is large and stored apart.
+   */
+  async findAlignmentBackfill(limit: number, retryBefore: Date, maxAttempts: number): Promise<number[]> {
+    const result = await this.db.execute<{ bookId: number }>(sql`
+      SELECT i.book_id AS "bookId"
+      FROM edition_sync_book_index i
+      WHERE i.status = 'ready' AND i.invalidated_at IS NULL AND i.invalidated_reason IS NULL
+        AND i.indexed_at IS NOT NULL AND i.index_path IS NOT NULL AND i.provenance IS NOT NULL
+        AND (i.alignment_attempted_at IS NULL OR i.alignment_attempted_at < ${retryBefore})
+        AND (i.alignment_indexed_at IS DISTINCT FROM i.indexed_at
+          OR (i.alignment_state = 'failed' AND i.alignment_attempts < ${maxAttempts})
+          OR (i.alignment_state IN ('saved', 'kept') AND NOT EXISTS (
+            SELECT 1 FROM book_files f JOIN read_aloud_alignments a ON a.epub_file_id = f.id WHERE f.book_id = i.book_id
+          )))
+        AND NOT EXISTS (SELECT 1 FROM read_aloud_jobs j WHERE j.book_id = i.book_id AND j.status IN ('queued', 'processing', 'awaiting_review'))
+      ORDER BY i.alignment_attempted_at NULLS FIRST, i.book_id
+      LIMIT ${limit}
+    `);
+    return rowsOf<{ bookId: number }>(result).map((row) => row.bookId);
+  }
+
+  /** Whether a person's read-aloud job made the alignment an EPUB holds now; a nightly one names no job. */
+  async findAlignmentJobId(epubFileId: number): Promise<string | null> {
+    const [row] = await this.db
+      .select({ jobId: schema.readAloudAlignments.jobId })
+      .from(schema.readAloudAlignments)
+      .where(eq(schema.readAloudAlignments.epubFileId, epubFileId))
+      .limit(1);
+    return row?.jobId ?? null;
+  }
+
+  /** Writes nothing when the provenance moved on meanwhile, so the change is picked up again. */
+  async recordAlignment(
+    bookId: number,
+    provenance: EditionSyncProvenance,
+    columns: Pick<NewEditionSyncBookIndexRow, 'alignmentState' | 'alignmentIndexedAt' | 'alignmentAttemptedAt' | 'alignmentAttempts'>,
+  ): Promise<void> {
+    await this.db
+      .update(editionSyncBookIndex)
+      .set(columns)
+      .where(and(eq(editionSyncBookIndex.bookId, bookId), sql`${editionSyncBookIndex.provenance} = ${JSON.stringify(provenance)}::jsonb`));
   }
 
   async widenRun(runId: number, windowUntil: Date | null): Promise<void> {

@@ -1,17 +1,25 @@
-import type { BookFileRef, EditionSyncBookState, ReadAloudProgressSyncMode } from '@bookorbit/types'
+import type { BookFileRef, EditionSyncBookState, ReadAloudProgressSync } from '@bookorbit/types'
 import { bookFormatEntries, isPlainEpubEntry } from '@/features/book/lib/book-formats'
 
-export type EditionSyncToggleKind = 'readAlong' | 'index' | 'none'
+/**
+ * `readAlong`: a read-along EPUB beside audio or another EPUB. `index`: edition sync covers the book.
+ * `alignment`: saved timings link the book, and edition sync does not apply to this user or book.
+ */
+export type EditionSyncToggleKind = 'readAlong' | 'index' | 'alignment' | 'none'
 
-export interface EditionSyncTogglePlan {
-  setIndexOverride: boolean
-  setReadAloudMode: ReadAloudProgressSyncMode | null
+interface ToggleKindInput {
+  /** From `readAlongSyncCount`; null when no read-along syncs this book. */
+  readAlongCount: number | null
+  /** The user has edition sync, and it is on for them and the server. */
+  editionSyncVisible: boolean
+  state: EditionSyncBookState | null
+  sync: ReadAloudProgressSync
 }
 
-export function editionSyncToggleKind(state: EditionSyncBookState | null): EditionSyncToggleKind {
-  if (!state) return 'none'
-  if (state.hasReadAlong && state.hasAudio) return 'readAlong'
-  return state.eligible ? 'index' : 'none'
+export function editionSyncToggleKind({ readAlongCount, editionSyncVisible, state, sync }: ToggleKindInput): EditionSyncToggleKind {
+  if (readAlongCount !== null) return 'readAlong'
+  if (editionSyncVisible && state?.eligible) return 'index'
+  return sync.source === 'alignment' ? 'alignment' : 'none'
 }
 
 /** What upstream's per-book read-aloud sync works with, read from the book's own files. */
@@ -41,17 +49,17 @@ export function readAlongSyncCount(editions: ReadAlongEditions): number | null {
   return 1 + Number(editions.hasAudio) + Number(editions.hasEpubCopy)
 }
 
+/**
+ * Whether positions sync, or will once the book is indexed. Saved timings sync without edition sync's say,
+ * so a book that syncs now reads as on whatever the edition sync choice is.
+ */
 export function editionSyncToggleValue(
   kind: EditionSyncToggleKind,
   state: EditionSyncBookState | null,
-  readAloudMode: ReadAloudProgressSyncMode,
+  sync: ReadAloudProgressSync,
+  syncKnown: boolean,
 ): boolean {
-  if (kind === 'readAlong') return readAloudMode === 'auto'
-  return state?.syncEnabled === true && readAloudMode !== 'disabled'
-}
-
-export function planEditionSyncToggle(kind: EditionSyncToggleKind, value: boolean, readAloudMode: ReadAloudProgressSyncMode): EditionSyncTogglePlan {
-  if (kind === 'readAlong') return { setIndexOverride: false, setReadAloudMode: value ? 'auto' : 'disabled' }
-  if (kind === 'index') return { setIndexOverride: true, setReadAloudMode: value && readAloudMode === 'disabled' ? 'auto' : null }
-  return { setIndexOverride: false, setReadAloudMode: null }
+  if (kind === 'readAlong' || kind === 'alignment') return sync.mode === 'auto'
+  if (kind === 'none') return false
+  return (syncKnown && sync.state === 'enabled') || (state?.syncEnabled === true && sync.mode !== 'disabled')
 }

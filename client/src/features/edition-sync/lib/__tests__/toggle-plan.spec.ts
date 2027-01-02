@@ -1,46 +1,46 @@
 import { describe, expect, it } from 'vitest'
-import type { EditionSyncBookState } from '@bookorbit/types'
-import { editionSyncToggleKind, editionSyncToggleValue, planEditionSyncToggle, readAlongEditions, readAlongSyncCount } from '../toggle-plan'
+import { editionSyncState, readAloudSync } from '@/features/book/lib/__tests__/sync-fixtures'
+import { editionSyncToggleKind, editionSyncToggleValue, readAlongEditions, readAlongSyncCount } from '../toggle-plan'
 
-function state(editionCount: number, eligible: boolean, syncEnabled = false, extra: Partial<EditionSyncBookState> = {}): EditionSyncBookState {
-  return { editionCount, eligible, syncEnabled, hasReadAlong: editionCount >= 3, hasAudio: true, ...extra } as EditionSyncBookState
-}
+const aligned = readAloudSync({ source: 'alignment' })
+const unlinked = readAloudSync({ state: 'unavailable', unavailableReason: 'no_media_overlay_epub', source: null })
 
 describe('edition sync toggle plan', () => {
-  it('classifies read-along, index-eligible and other books', () => {
-    expect(editionSyncToggleKind(state(3, false))).toBe('readAlong')
-    expect(editionSyncToggleKind(state(2, true))).toBe('index')
-    expect(editionSyncToggleKind(state(2, false))).toBe('none')
-    expect(editionSyncToggleKind(null)).toBe('none')
+  it.each([
+    ['a read-along beside audio, whatever edition sync says', { readAlongCount: 2, editionSyncVisible: true }, 'readAlong'],
+    ['a book edition sync covers', { editionSyncVisible: true }, 'index'],
+    ['saved timings without edition sync', { sync: aligned }, 'alignment'],
+    ['outdated timings', { sync: readAloudSync({ source: 'alignment', state: 'unavailable', unavailableReason: 'source_changed' }) }, 'alignment'],
+    ['timings switched off', { sync: readAloudSync({ source: 'alignment', state: 'disabled', mode: 'disabled' }) }, 'alignment'],
+    [
+      'saved timings on a book edition sync does not cover',
+      { editionSyncVisible: true, state: editionSyncState({}, { eligible: false }), sync: aligned },
+      'alignment',
+    ],
+    ['nothing to sync', {}, 'none'],
+    ['edition sync not loaded yet', { editionSyncVisible: true, state: null }, 'none'],
+  ] as const)('%s', (_, input, kind) => {
+    expect(editionSyncToggleKind({ readAlongCount: null, editionSyncVisible: false, state: editionSyncState(), sync: unlinked, ...input })).toBe(kind)
   })
 
-  it('a read-along plus audio is the read-along kind even without a plain EPUB', () => {
-    expect(editionSyncToggleKind(state(2, false, false, { hasReadAlong: true, hasAudio: true }))).toBe('readAlong')
-    expect(editionSyncToggleKind(state(3, false, false, { hasReadAlong: true, hasAudio: false }))).toBe('none')
+  it('read-along and aligned books mirror the read-aloud sync mode', () => {
+    for (const kind of ['readAlong', 'alignment'] as const) {
+      expect(editionSyncToggleValue(kind, null, readAloudSync({ mode: 'auto' }), true)).toBe(true)
+      expect(editionSyncToggleValue(kind, null, readAloudSync({ mode: 'disabled', state: 'disabled' }), true)).toBe(false)
+    }
   })
 
-  it('read-along books mirror and write the read-aloud sync mode', () => {
-    const s = state(3, false)
-    expect(editionSyncToggleValue('readAlong', s, 'auto')).toBe(true)
-    expect(editionSyncToggleValue('readAlong', s, 'disabled')).toBe(false)
-    expect(planEditionSyncToggle('readAlong', true, 'disabled')).toEqual({ setIndexOverride: false, setReadAloudMode: 'auto' })
-    expect(planEditionSyncToggle('readAlong', false, 'auto')).toEqual({ setIndexOverride: false, setReadAloudMode: 'disabled' })
+  it('index books follow the edition sync choice and the read-aloud mode', () => {
+    const on = editionSyncState({}, { syncEnabled: true })
+    expect(editionSyncToggleValue('index', on, unlinked, true)).toBe(true)
+    expect(editionSyncToggleValue('index', on, readAloudSync({ mode: 'disabled', state: 'disabled' }), true)).toBe(false)
+    expect(editionSyncToggleValue('index', editionSyncState({}, { syncEnabled: false }), unlinked, true)).toBe(false)
   })
 
-  it('index books write the override and re-enable a disabled read-aloud mode only when turning on', () => {
-    expect(editionSyncToggleValue('index', state(2, true, true), 'auto')).toBe(true)
-    expect(planEditionSyncToggle('index', true, 'disabled')).toEqual({ setIndexOverride: true, setReadAloudMode: 'auto' })
-    expect(planEditionSyncToggle('index', true, 'auto')).toEqual({ setIndexOverride: true, setReadAloudMode: null })
-    expect(planEditionSyncToggle('index', false, 'disabled')).toEqual({ setIndexOverride: true, setReadAloudMode: null })
-  })
-
-  it('an index book reads as off while upstream read-aloud sync is disabled, so one disable is never overridden', () => {
-    expect(editionSyncToggleValue('index', state(2, true, true), 'disabled')).toBe(false)
-    expect(editionSyncToggleValue('index', state(2, true, false), 'auto')).toBe(false)
-  })
-
-  it('other books do nothing', () => {
-    expect(planEditionSyncToggle('none', true, 'disabled')).toEqual({ setIndexOverride: false, setReadAloudMode: null })
+  it('a book that syncs now never reads as off, but an unchecked answer proves nothing', () => {
+    const off = editionSyncState({}, { syncEnabled: false, effectiveReason: 'not_selected' })
+    expect(editionSyncToggleValue('index', off, aligned, true)).toBe(true)
+    expect(editionSyncToggleValue('index', off, aligned, false)).toBe(false)
   })
 
   describe('read-along editions from the book files', () => {

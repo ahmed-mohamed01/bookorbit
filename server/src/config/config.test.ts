@@ -14,11 +14,6 @@ function resetEnv(): void {
   delete process.env.SWAGGER_ENABLED;
   delete process.env.KOBO_CLOUDSCRAPER_PYTHON;
   delete process.env.KOREADER_PLUGIN_PATH;
-  delete process.env.WHISPER_PATH;
-  delete process.env.WHISPER_MODEL;
-  delete process.env.READING_ALIGNMENT_ENABLED;
-  delete process.env.READING_ALIGNMENT_SAMPLE_INTERVAL_SEC;
-  delete process.env.READING_ALIGNMENT_CLIP_SECONDS;
   delete process.env.METADATA_PROVIDER_DIRECTORY_URL;
   delete process.env.DATABASE_URL;
   delete process.env.JWT_SECRET;
@@ -64,11 +59,6 @@ describe('config', () => {
       swaggerEnabled: false,
       koboCloudscraperPython: undefined,
       koreaderPluginSourcePath: undefined,
-      whisperPath: undefined,
-      whisperModel: 'base.en',
-      readingAlignmentEnabled: false,
-      readingAlignmentSampleIntervalSec: 1200,
-      readingAlignmentClipSeconds: 15,
     });
   });
 
@@ -83,11 +73,6 @@ describe('config', () => {
     process.env.KOREADER_PLUGIN_PATH = '/opt/koreader/bookorbit.koplugin';
     process.env.GITHUB_RELEASES_REPO = 'acme/app';
     process.env.GITHUB_RELEASES_TOKEN = 'ghp_example';
-    process.env.WHISPER_PATH = ' /usr/local/bin/whisper-cli ';
-    process.env.WHISPER_MODEL = ' /models/ggml-base.en.bin ';
-    process.env.READING_ALIGNMENT_ENABLED = 'true';
-    process.env.READING_ALIGNMENT_SAMPLE_INTERVAL_SEC = '600';
-    process.env.READING_ALIGNMENT_CLIP_SECONDS = '20';
     process.env.NATIVE_REDIRECT_URI = 'myfork://oauth2-callback';
     process.env.METADATA_PROVIDER_DIRECTORY_URL = ' OFF ';
 
@@ -104,11 +89,6 @@ describe('config', () => {
       swaggerEnabled: true,
       koboCloudscraperPython: '/opt/bookorbit-python/bin/python',
       koreaderPluginSourcePath: '/opt/koreader/bookorbit.koplugin',
-      whisperPath: '/usr/local/bin/whisper-cli',
-      whisperModel: '/models/ggml-base.en.bin',
-      readingAlignmentEnabled: true,
-      readingAlignmentSampleIntervalSec: 600,
-      readingAlignmentClipSeconds: 20,
     });
   });
 

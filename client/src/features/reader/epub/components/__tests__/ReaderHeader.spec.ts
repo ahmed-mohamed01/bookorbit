@@ -162,7 +162,6 @@ describe('ReaderHeader', () => {
   it.each([
     [{}, 'Listen with TTS'],
     [{ isMediaOverlay: true }, 'Listen with narration'],
-    [{ isMediaOverlay: true, narrationViaIndex: true }, 'Listen to the audiobook'],
   ])('names the listen button for %o', (props, label) => {
     viewport.isCompact = false
     expect(

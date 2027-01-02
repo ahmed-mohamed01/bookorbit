@@ -50,6 +50,7 @@ const {
   isWaitingForAudio,
   isDetached,
   isBackground,
+  isTracked,
   rate,
   currentBook,
   error,
@@ -68,7 +69,7 @@ const sleep = useNarrationSleep()
 const { mode: sleepMode, badge: sleepBadge, isActive: isSleepActive, options: sleepOptions } = sleep
 
 const positionClass = useNarrationDockPosition()
-const { readerLayer } = useNarrationReaderLayer()
+const { openFileId, readerLayer } = useNarrationReaderLayer()
 
 const speedLabel = computed(() => t('reader.narration.speedValue', { speed: rate.value }))
 const toggleLabel = computed(() => {
@@ -119,7 +120,11 @@ function handleOpenBook() {
   const book = currentBook.value
   if (!book) return
   emit('minimise')
-  void router.push({ name: 'reader', params: { bookId: String(book.bookId), fileId: String(book.bookFileId) } })
+  void router.push({
+    name: 'reader',
+    params: { bookId: String(book.bookId), fileId: String(book.bookFileId) },
+    ...(isTracked() ? {} : { query: { mode: 'peek' } }),
+  })
 }
 
 // Long books have hundreds of entries, so the list opens on the chapter being narrated.
@@ -171,7 +176,7 @@ function handleSleepSelect(value: unknown) {
         </div>
         <div class="flex shrink-0 items-center gap-0.5 self-start">
           <button
-            v-if="isBackground"
+            v-if="isBackground && openFileId !== currentBook?.bookFileId"
             type="button"
             class="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
             :aria-label="t('reader.narration.openBook')"

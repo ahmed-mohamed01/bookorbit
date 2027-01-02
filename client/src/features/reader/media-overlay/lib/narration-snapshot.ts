@@ -10,6 +10,8 @@ export interface NarrationSnapshot extends NarrationPosition {
   book: TtsCurrentBook
   rate: number
   trackingEnabled: boolean
+  /** When the sentence was last being spoken; missing from a snapshot an older version left. */
+  heardAt?: number
 }
 
 const SNAPSHOT_KEY = 'bookorbit.narration.background'

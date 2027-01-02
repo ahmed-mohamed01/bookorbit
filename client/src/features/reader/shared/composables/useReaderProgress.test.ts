@@ -419,6 +419,56 @@ describe('useReaderProgress', () => {
         expect(await progress.checkForNewerPosition()).toBeNull()
       })
 
+      it('saves no page the audiobook turned, and does not offer the place its player saved', async () => {
+        const progress = await openAt('epubcfi(/6/4!/4/2/1:0)')
+        progress.onRelocate({ cfi: 'epubcfi(/6/4!/4/8/1:0)', fraction: 0.21, reason: 'page' } as never)
+        progress.cancelScheduledSave()
+        progress.onRelocate({ cfi: 'epubcfi(/6/4!/4/10/1:0)', fraction: 0.22, reason: 'navigation' } as never, 'audiobook')
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(mockApi.mock.calls.some(([, opts]) => (opts as RequestInit | undefined)?.method === 'PUT')).toBe(false)
+        expect(progress.cfi.value).toBe('epubcfi(/6/4!/4/10/1:0)')
+
+        const saved = makeOkResponse({ cfi: 'epubcfi(/6/4!/4/10/1:12)', percentage: 24, textUpdatedAt: LATER })
+        mockApi.mockResolvedValueOnce(saved)
+        expect(await progress.checkForNewerPosition()).not.toBeNull()
+        progress.noteAudiobookSave(Date.parse(LATER))
+        mockApi.mockResolvedValueOnce(saved)
+        expect(await progress.checkForNewerPosition()).toBeNull()
+      })
+
+      it('leaves the page to the audiobook for good once it took over, even when the reader closes', async () => {
+        const progress = await openAt('epubcfi(/6/4!/4/2/1:0)')
+        progress.onRelocate({ cfi: 'epubcfi(/6/4!/4/8/1:0)', fraction: 0.21, reason: 'page' } as never)
+        progress.cancelScheduledSave()
+        progress.onRelocate({ cfi: 'epubcfi(/6/4!/4/10/1:0)', fraction: 0.22, reason: 'navigation' } as never, 'audiobook')
+        progress.flush()
+        await vi.advanceTimersByTimeAsync(20_000)
+        expect(mockApi.mock.calls.some(([, opts]) => (opts as RequestInit | undefined)?.method === 'PUT')).toBe(false)
+      })
+
+      it('saves a page turned by hand again once the audiobook is paused', async () => {
+        const progress = await openAt('epubcfi(/6/4!/4/2/1:0)')
+        progress.onRelocate({ cfi: 'epubcfi(/6/4!/4/10/1:0)', fraction: 0.22, reason: 'navigation' } as never, 'audiobook')
+        mockApi.mockResolvedValue(makeOkResponse({}))
+        progress.onRelocate({ cfi: 'epubcfi(/6/4!/4/12/1:0)', fraction: 0.23, reason: 'page' } as never)
+        await vi.advanceTimersByTimeAsync(2500)
+        const puts = mockApi.mock.calls.filter(([, opts]) => (opts as RequestInit | undefined)?.method === 'PUT')
+        expect(puts).toHaveLength(1)
+        expect(JSON.parse((puts[0]![1] as RequestInit).body as string).writes[0]).toMatchObject({
+          kind: 'text',
+          text: { cfi: 'epubcfi(/6/4!/4/12/1:0)' },
+        })
+      })
+
+      it('does not offer a place again that it was told is known', async () => {
+        const progress = await openAt('epubcfi(/6/4!/4/2/1:0)')
+        const elsewhere = makeOkResponse({ cfi: 'epubcfi(/6/4!/4/90/1:0)', percentage: 31.6, textUpdatedAt: LATER })
+        mockApi.mockResolvedValueOnce(elsewhere)
+        progress.noteNewerPosition((await progress.checkForNewerPosition())!)
+        mockApi.mockResolvedValueOnce(elsewhere)
+        expect(await progress.checkForNewerPosition()).toBeNull()
+      })
+
       it('does not ask while a save is waiting', async () => {
         const progress = await openAt('epubcfi(/6/4!/4/2/1:0)')
         progress.onRelocate({ cfi: 'epubcfi(/6/4!/4/8/1:0)', fraction: 0.21, reason: 'page' } as never)
@@ -1128,9 +1178,10 @@ describe('useReaderProgress', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(mockApi).toHaveBeenCalledTimes(1)
 
+      // The retry first asks whether the book has moved on meanwhile.
       await vi.advanceTimersByTimeAsync(15_000)
-      expect(mockApi).toHaveBeenCalledTimes(2)
-      expect(postedProgressBody(1).mediaOverlayFragment).toBe('OPS/ch1.xhtml#s3')
+      expect(mockApi).toHaveBeenCalledTimes(3)
+      expect(postedProgressBody(2).mediaOverlayFragment).toBe('OPS/ch1.xhtml#s3')
     })
 
     it('retries a failed page save on the retry interval rather than every debounce', async () => {

@@ -271,11 +271,7 @@ describe('Jobs area (e2e)', { timeout: 180_000 }, () => {
     );
     expect(body.counts?.failed).toBe(3);
 
-    // Fork: whisper alignment builds have no owner, so an editor may ask for everyone's jobs but still sees no one else's.
-    const everyone = await list(editor, 'failed', '&scope=everyone');
-    expect(everyone.status).toBe(200);
-    expect(everyone.body.items.map((item) => item.id).sort()).toEqual([...items.keys()].sort());
-    expect((await list(fulfiller, 'failed', '&scope=everyone')).status).toBe(403);
+    expect((await list(editor, 'failed', '&scope=everyone')).status).toBe(403);
   });
 
   it("shows a settings manager everyone's merges, scans and chapter work, but not other accounts' downloads", async () => {
@@ -414,9 +410,8 @@ describe('Jobs area (e2e)', { timeout: 180_000 }, () => {
 
   it('names the types and scopes each viewer has beside the counts', async () => {
     const editorList = (await list(editor, 'queue', '&counts=1')).body;
-    expect(editorList.types).toEqual(['chapter-edit', 'chapter-lookup', 'bulk-run', 'whisper-alignment']);
-    expect(editorList.scopes).toEqual(['mine', 'everyone']);
-    expect((await list(fulfiller, 'queue', '&counts=1')).body.scopes).toEqual(['mine']);
+    expect(editorList.types).toEqual(['chapter-edit', 'chapter-lookup', 'bulk-run']);
+    expect(editorList.scopes).toEqual(['mine']);
     const requests = (await list(requestManager, 'queue', '&counts=1')).body;
     expect(requests.types).toEqual(['request-download', 'watchlist-fetch']);
     expect(requests.scopes).toEqual(['mine', 'everyone']);

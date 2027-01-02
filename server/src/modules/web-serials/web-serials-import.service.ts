@@ -13,6 +13,7 @@ import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { BookDockFinalizeService } from '../book-dock/book-dock-finalize.service';
 import { BookDockRepository } from '../book-dock/book-dock.repository';
 import { LibraryService } from '../library/library.service';
+import { NameRulesService } from '../name-rules/name-rules.service';
 import { PathService } from '../path/path.service';
 import { UserService } from '../user/user.service';
 import type { EngineDownload } from './engines/web-serial-engine';
@@ -81,6 +82,7 @@ export class WebSerialsImportService implements OnApplicationBootstrap {
     private readonly paths: PathService,
     private readonly libraryService: LibraryService,
     private readonly users: UserService,
+    private readonly nameRules: NameRulesService,
   ) {
     this.bookDockPath = config.getOrThrow<string>('storage.bookDockPath');
     this.workRoot = join(config.getOrThrow<string>('storage.appDataPath'), 'tmp', 'web-serials');
@@ -211,7 +213,8 @@ export class WebSerialsImportService implements OnApplicationBootstrap {
         fileSize,
         format: request.download.format,
         status: 'ready',
-        selectedMetadata: request.metadata,
+        // Mapped here: the dock takes selected names as typed by a person and leaves them alone.
+        selectedMetadata: await this.nameRules.apply(request.metadata),
         targetLibraryId: request.targetLibraryId,
         targetFolderId: request.targetFolderId,
         uploadedBy: request.userId,

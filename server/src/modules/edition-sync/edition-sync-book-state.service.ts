@@ -1,6 +1,6 @@
 import type { SQL } from 'drizzle-orm';
 import type { QueueDropOutcome, QueueMove } from '../../common/utils/fork-queue-reorder.utils';
-import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type {
   EditionSyncBookState,
   EditionSyncIndexState,
@@ -14,10 +14,13 @@ import { LibraryScopeService } from '../../common/library-scope/library-scope.se
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import type { RequestUser } from '../../common/types/request-user';
 import { BookService } from '../book/book.service';
-import { ReadingAlignmentStatusService } from '../reading-alignment/reading-alignment-status.service';
 import { EDITION_SYNC_SERVER_DISABLED_MESSAGE } from './edition-sync.constants';
-import { EditionSyncOverlaySourceService } from './edition-sync-overlay-source.service';
-import { resolveEditionSyncDecision, resolveEditionSyncIndexStatus, resolveEditionSyncOverrideForToggle } from './edition-sync-policy';
+import {
+  resolveEditionSyncAlignmentStatus,
+  resolveEditionSyncDecision,
+  resolveEditionSyncIndexStatus,
+  resolveEditionSyncOverrideForToggle,
+} from './edition-sync-policy';
 import { EditionSyncQueueService } from './edition-sync-queue.service';
 import { EditionSyncSchedulerService } from './edition-sync-scheduler.service';
 import { EditionSyncSettingsService } from './edition-sync-settings.service';
@@ -40,9 +43,7 @@ export class EditionSyncBookStateService {
     private readonly settings: EditionSyncSettingsService,
     private readonly queue: EditionSyncQueueService,
     private readonly scheduler: EditionSyncSchedulerService,
-    private readonly overlaySource: EditionSyncOverlaySourceService,
     private readonly libraryScope: LibraryScopeService,
-    @Optional() private readonly alignmentStatus?: ReadingAlignmentStatusService,
   ) {}
 
   async getState(user: RequestUser, bookId: number): Promise<EditionSyncBookState> {
@@ -54,8 +55,7 @@ export class EditionSyncBookStateService {
   async setSyncEnabled(user: RequestUser, bookId: number, syncEnabled: boolean): Promise<EditionSyncBookState> {
     await this.books.verifyBookAccess(bookId, user);
     const settings = await this.settings.getSettings(user);
-    await this.repo.setOverride(user.id, bookId, resolveEditionSyncOverrideForToggle(settings.bookSyncMode, syncEnabled));
-    this.overlaySource.invalidate(user.id, bookId);
+    await this.repo.setSyncChoice(user.id, bookId, resolveEditionSyncOverrideForToggle(settings.bookSyncMode, syncEnabled), syncEnabled);
     this.positionCache.clear();
     this.scheduler.changed();
     if (syncEnabled && settings.effectiveEnabled) {
@@ -84,7 +84,6 @@ export class EditionSyncBookStateService {
     if (state.effectiveReason === 'server_disabled') throw new BadRequestException(EDITION_SYNC_SERVER_DISABLED_MESSAGE);
     if (!state.canReindex) throw new BadRequestException('This book has no index to rebuild');
     if (!(await this.repo.markStale(bookId, 'requested'))) throw new BadRequestException('This book is being indexed now');
-    this.overlaySource.invalidateBook(bookId);
     this.logger.log(`[edition_sync.reindex] [end] bookId=${bookId} userId=${user.id} - re-index requested`);
     await this.pin(bookId, false);
     return this.buildState(user, bookId);
@@ -158,10 +157,11 @@ export class EditionSyncBookStateService {
 
   private async buildState(user: RequestUser, bookId: number): Promise<EditionSyncBookState> {
     const settingsLoad = this.settings.getSettings(user);
-    const [settings, eligibility, override, wanted] = await Promise.all([
+    const [settings, eligibility, override, readAloudMode, wanted] = await Promise.all([
       settingsLoad,
       this.repo.findEligibility(bookId),
       this.repo.findOverride(user.id, bookId),
+      this.repo.findReadAloudMode(user.id, bookId),
       settingsLoad.then((loaded) => loaded.disabledReason !== 'server_disabled' && this.repo.isWanted(bookId)),
     ]);
     if (!eligibility) throw new NotFoundException(`Book ${bookId} not found`);
@@ -170,7 +170,7 @@ export class EditionSyncBookStateService {
     if (row?.status === 'ready' && !(await this.queue.ensureValid(bookId))) row = await this.repo.findIndexRow(bookId);
     if (row?.status === 'ready' && row.indexFileId === null && row.indexPath) row = await this.fillIndexFileId(row, row.indexPath);
 
-    const decision = resolveEditionSyncDecision({ settings, eligible: eligibility.eligible, override });
+    const decision = resolveEditionSyncDecision({ settings, eligible: eligibility.eligible, override, readAloudMode });
     const queueable = eligibility.eligible && !eligibility.readOnly && wanted;
     const status = resolveEditionSyncIndexStatus({
       stored: row?.status ?? null,
@@ -181,11 +181,6 @@ export class EditionSyncBookStateService {
     const waiting = queueable && (status === 'queued' || status === 'stale');
     const queuePosition = waiting ? await this.queuePosition(bookId) : null;
     const nextRunAt = waiting ? (this.scheduler.nextRunAt()?.toISOString() ?? null) : null;
-    const whisperFallback =
-      status === 'failed' &&
-      decision.syncEnabled &&
-      (await this.repo.findReadAloudMode(user.id, bookId)) !== 'disabled' &&
-      (await this.alignmentStatus?.hasReadyAlignment(bookId, user.id)) === true;
 
     const index: EditionSyncIndexState = {
       status,
@@ -202,8 +197,8 @@ export class EditionSyncBookStateService {
       errorCode: (row?.errorCode as ReadAloudErrorCode | null) ?? null,
       error: row?.lastError ?? null,
       attemptCount: row?.attemptCount ?? 0,
-      whisperFallback,
       workerVersion: row?.workerVersion ?? null,
+      ...(row && status === 'ready' ? { alignment: resolveEditionSyncAlignmentStatus(row) } : {}),
     };
 
     return {

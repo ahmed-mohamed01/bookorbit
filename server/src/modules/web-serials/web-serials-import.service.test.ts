@@ -7,6 +7,7 @@ import { Readable } from 'stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DuplicateBookError, ImportStageError, LibraryAccessLostError } from './web-serials-import.errors';
+import { NameRuleSet } from '../name-rules/name-rule-set';
 import { WEB_SERIAL_CHAPTER_SIZE_CAP, WebSerialsImportService, type WebSerialUnitImport } from './web-serials-import.service';
 
 vi.mock('../book-dock/book-dock-finalize.service', () => ({ BookDockFinalizeService: class {} }));
@@ -39,6 +40,7 @@ async function setup(finalize: Record<string, unknown> = { success: true, bookId
   const paths = { beginFileWrites: vi.fn().mockImplementation(() => Promise.resolve(new DisposableStack())) };
   const libraryService = { verifyAccessLevel: vi.fn().mockResolvedValue(undefined) };
   const users = { findByIdWithPermissions: vi.fn().mockResolvedValue({ id: 7, isSuperuser: false }) };
+  const nameRules = { apply: vi.fn(<T>(names: T) => Promise.resolve(names)) };
   const service = new WebSerialsImportService(
     config as never,
     dockRepo as never,
@@ -47,9 +49,10 @@ async function setup(finalize: Record<string, unknown> = { success: true, bookId
     paths as never,
     libraryService as never,
     users as never,
+    nameRules as never,
   );
   await service.onApplicationBootstrap();
-  return { service, dockRepo, dockFinalize, seriesUnits, paths, libraryService, users };
+  return { service, dockRepo, dockFinalize, seriesUnits, paths, libraryService, users, nameRules };
 }
 
 function request(overrides: Partial<WebSerialUnitImport> = {}, body: string | Buffer = 'cbz-bytes'): WebSerialUnitImport {
@@ -67,6 +70,30 @@ function request(overrides: Partial<WebSerialUnitImport> = {}, body: string | Bu
 }
 
 describe('WebSerialsImportService', () => {
+  it('files a unit under the names remembered merges give, since the dock takes selected names as typed', async () => {
+    const { service, dockRepo, nameRules } = await setup();
+    const rules = new NameRuleSet(
+      [
+        { kind: 'author', fromKey: 'old author', toNames: ['New Author'] },
+        { kind: 'genre', fromKey: 'sci fi', toNames: ['Science Fiction'] },
+        { kind: 'tag', fromKey: 'raw', toNames: ['Clean'] },
+        { kind: 'series', fromKey: 'saga', toNames: ['The Saga'] },
+      ],
+      new Set(),
+    );
+    nameRules.apply.mockImplementation(<T>(names: T) => Promise.resolve(rules.apply(names as never) as T));
+
+    await service.importUnit(
+      request({ metadata: { title: 'Ch. 2', authors: ['Old Author'], genres: ['Sci Fi'], tags: ['Raw'], seriesName: 'Saga' } }),
+    );
+
+    expect(dockRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selectedMetadata: { title: 'Ch. 2', authors: ['New Author'], genres: ['Science Fiction'], tags: ['Clean'], seriesName: 'The Saga' },
+      }),
+    );
+  });
+
   it('rejects a read-only destination before reading the download', async () => {
     const { service, dockRepo, paths } = await setup();
     dockRepo.findLibraryFormats.mockResolvedValueOnce({ readOnly: true });

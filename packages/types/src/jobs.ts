@@ -28,7 +28,6 @@ export const JOB_TYPES = [
   "watchlist-fetch",
   "cover-thumbnail-backfill",
   "audiobookshelf-sync",
-  "whisper-alignment",
 ] as const;
 export type JobType = (typeof JOB_TYPES)[number];
 

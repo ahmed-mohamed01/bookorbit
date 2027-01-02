@@ -97,7 +97,7 @@ function makeService(dbOverrides?: Record<string, unknown>) {
     sessionId: 1,
   };
   const sessions = { issue: vi.fn().mockResolvedValue(credentials), refresh: vi.fn().mockResolvedValue(credentials) };
-  const sessionRepo = { list: vi.fn(), findSession: vi.fn(), revoke: vi.fn(), isActive: vi.fn() };
+  const sessionRepo = { list: vi.fn(), findSession: vi.fn(), revoke: vi.fn(), findActive: vi.fn(), findForDeviceAlerts: vi.fn() };
 
   const magicLinkRepo = {
     hasActiveByUserId: vi.fn().mockResolvedValue(true),
@@ -109,8 +109,9 @@ function makeService(dbOverrides?: Record<string, unknown>) {
     isPasswordLoginEnabled: vi.fn().mockReturnValue(true),
   };
 
-  const auth: { publicDemo: boolean; magicLinkTurnstileSiteKey?: string; magicLinkTurnstileSecretKey?: string } = {
+  const auth: { publicDemo: boolean; jwtRefreshExpiresIn: string; magicLinkTurnstileSiteKey?: string; magicLinkTurnstileSecretKey?: string } = {
     publicDemo: false,
+    jwtRefreshExpiresIn: '7d',
   };
   const service = new AuthService(
     userService as never,
@@ -681,7 +682,7 @@ describe('AuthService', () => {
   describe('validateSessionUser', () => {
     it.each(['password', 'legacy'] as const)('rejects disallowed %s authentication for an active session', async (method) => {
       const { service, userService, sessionRepo, authenticationPolicy } = makeService();
-      sessionRepo.isActive.mockResolvedValue(true);
+      sessionRepo.findActive.mockResolvedValue({ deviceLabel: null });
       userService.findByIdWithPermissions.mockResolvedValue(makeFullUser());
       authenticationPolicy.isPasswordLoginEnabled.mockReturnValue(false);
       await expect(service.validateSessionUser(1, 1, method, 5)).rejects.toBeInstanceOf(UnauthorizedException);
@@ -689,17 +690,17 @@ describe('AuthService', () => {
 
     it('starts the session and user reads together', async () => {
       const { service, userService, sessionRepo } = makeService();
-      let resolveActive!: (active: boolean) => void;
-      sessionRepo.isActive.mockImplementation(
+      let resolveActive!: (session: { deviceLabel: string | null }) => void;
+      sessionRepo.findActive.mockImplementation(
         () =>
-          new Promise<boolean>((resolve) => {
+          new Promise<{ deviceLabel: string | null }>((resolve) => {
             resolveActive = resolve;
           }),
       );
       userService.findByIdWithPermissions.mockResolvedValue(makeFullUser());
       const pending = service.validateSessionUser(1, 1, 'password', 5);
       expect(userService.findByIdWithPermissions).toHaveBeenCalledWith(1);
-      resolveActive(true);
+      resolveActive({ deviceLabel: null });
       await expect(pending).resolves.toMatchObject({ id: 1, sessionId: 5, authenticationMethod: 'password' });
     });
 
@@ -710,7 +711,7 @@ describe('AuthService', () => {
       { active: true, user: { tokenVersion: 2 } },
     ])('rejects invalid session or user state: %j', async ({ active, user }) => {
       const { service, userService, sessionRepo } = makeService();
-      sessionRepo.isActive.mockResolvedValue(active);
+      sessionRepo.findActive.mockResolvedValue(active ? { deviceLabel: null } : null);
       userService.findByIdWithPermissions.mockResolvedValue(user === null ? null : makeFullUser(user));
       await expect(service.validateSessionUser(1, 1, 'password', 5)).rejects.toBeInstanceOf(UnauthorizedException);
     });
@@ -718,7 +719,7 @@ describe('AuthService', () => {
 
   it.each(['token', 'session'] as const)('checks token version before shared-link access for %s authentication', async (path) => {
     const { service, userService, sessionRepo, magicLinkRepo } = makeService();
-    sessionRepo.isActive.mockResolvedValue(true);
+    sessionRepo.findActive.mockResolvedValue({ deviceLabel: null });
     userService.findByIdWithPermissions.mockResolvedValue(makeFullUser({ tokenVersion: 2, provisioningMethod: 'shared' }));
     const call = () => (path === 'session' ? service.validateSessionUser(1, 1, 'password', 5) : service.validateUser(1, 1, 'password'));
     await expect(call()).rejects.toBeInstanceOf(UnauthorizedException);
@@ -848,6 +849,51 @@ describe('AuthService', () => {
       userService.findByIdWithPermissions.mockResolvedValue(user);
 
       await expect(service.findActingUser(1)).resolves.toEqual(user);
+    });
+  });
+
+  describe('findSessionsForDeviceAlerts', () => {
+    const live = [
+      { id: 5, authenticationMethod: 'password' },
+      { id: 6, authenticationMethod: 'oidc' },
+    ];
+
+    it('goes by the token version the account has now, so a new password ends all of them', async () => {
+      const { service, userService, sessionRepo } = makeService();
+      userService.findByIdWithPermissions.mockResolvedValue(makeFullUser({ tokenVersion: 9 }));
+      sessionRepo.findForDeviceAlerts.mockResolvedValue(live);
+
+      await expect(service.findSessionsForDeviceAlerts(1, [5, 6, 7])).resolves.toEqual(new Set([5, 6]));
+      expect(sessionRepo.findForDeviceAlerts).toHaveBeenCalledWith([5, 6, 7], 1, 9, expect.any(Date));
+    });
+
+    it('counts one that ran out until 90 days after it was last used', async () => {
+      vi.useFakeTimers({ now: new Date('2027-04-01T12:00:00Z'), toFake: ['Date'] });
+      const { service, userService, sessionRepo } = makeService();
+      userService.findByIdWithPermissions.mockResolvedValue(makeFullUser({}));
+      sessionRepo.findForDeviceAlerts.mockResolvedValue(live);
+      await service.findSessionsForDeviceAlerts(1, [5]).finally(() => vi.useRealTimers());
+      // The sign-ins of this test last a week.
+      expect(sessionRepo.findForDeviceAlerts.mock.lastCall?.[3]).toEqual(new Date('2027-01-08T12:00:00Z'));
+    });
+
+    it('leaves out those by password once that is switched off', async () => {
+      const { service, userService, sessionRepo, authenticationPolicy } = makeService();
+      userService.findByIdWithPermissions.mockResolvedValue(makeFullUser({}));
+      sessionRepo.findForDeviceAlerts.mockResolvedValue(live);
+      authenticationPolicy.isPasswordLoginEnabled.mockReturnValue(false);
+
+      await expect(service.findSessionsForDeviceAlerts(1, [5, 6])).resolves.toEqual(new Set([6]));
+    });
+
+    it('has none for an account that cannot sign in, and asks nothing without a session', async () => {
+      const { service, userService, sessionRepo } = makeService();
+      userService.findByIdWithPermissions.mockResolvedValue(makeFullUser({ active: false }));
+
+      await expect(service.findSessionsForDeviceAlerts(1, [5])).resolves.toEqual(new Set());
+      await expect(service.findSessionsForDeviceAlerts(1, [])).resolves.toEqual(new Set());
+      expect(userService.findByIdWithPermissions).toHaveBeenCalledOnce();
+      expect(sessionRepo.findForDeviceAlerts).not.toHaveBeenCalled();
     });
   });
 

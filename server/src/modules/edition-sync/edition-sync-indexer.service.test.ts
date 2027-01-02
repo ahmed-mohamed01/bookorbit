@@ -6,10 +6,10 @@ import { AudioPlayOrderService } from '../audiobook-chapters/audio-play-order.se
 import { ReadAloudWorkerClientService, WorkerJobNotFoundError, WorkerUnreachableError } from '../read-aloud/read-aloud-worker-client.service';
 import { JobChangesService } from '../jobs/job-changes.service';
 import { ReadAloudWorkspace } from '../read-aloud/read-aloud-workspace.service';
+import { EditionSyncAlignmentService } from './edition-sync-alignment.service';
 import { EditionSyncIndexStoreService } from './edition-sync-index-store.service';
 import { EditionSyncIndexerService } from './edition-sync-indexer.service';
 import { EditionSyncSourcesChangedError } from './edition-sync-provenance';
-import { EditionSyncOverlaySourceService } from './edition-sync-overlay-source.service';
 import { EditionSyncRepository } from './edition-sync.repository';
 
 vi.mock('node:timers/promises', () => ({
@@ -24,12 +24,12 @@ vi.mock('../reader/epub/epub-media-overlay', () => ({ buildEpubMediaOverlayPlayl
 describe('EditionSyncIndexerService', () => {
   let service: EditionSyncIndexerService;
   const repo = { findIndexSource: vi.fn(), findIndexRow: vi.fn(), updateIndexRow: vi.fn(), markRunningStale: vi.fn() };
-  const overlaySource = { invalidateBook: vi.fn() };
   const worker = { healthState: vi.fn(), start: vi.fn(), status: vi.fn(), cancel: vi.fn() };
   const workspace = { ensure: vi.fn(), dir: vi.fn(), outputPath: vi.fn(), remove: vi.fn() };
   const store = { capture: vi.fn(), removeSupersededIndex: vi.fn() };
   const playOrder = { resolveAudioPlayOrder: vi.fn() };
   const jobChanges = { notify: vi.fn() };
+  const alignment = { save: vi.fn() };
   const claim = { bookId: 7, workerJobId: 'job-id', pinned: false };
   const running = { status: 'running', stage: 'aligning', progress: 60, events: [] };
   const completed = { ...running, status: 'completed' };
@@ -49,6 +49,7 @@ describe('EditionSyncIndexerService', () => {
     worker.healthState.mockResolvedValue({ state: 'ok', health: { libraryRoots: ['/books'], version: 'test' } });
     worker.start.mockResolvedValue(completed);
     worker.cancel.mockResolvedValue({ status: 'cancelled' });
+    alignment.save.mockResolvedValue('saved');
     workspace.dir.mockReturnValue('/work/job-id');
     workspace.outputPath.mockReturnValue('/work/job-id/output.epub');
     store.capture.mockResolvedValue({
@@ -60,12 +61,12 @@ describe('EditionSyncIndexerService', () => {
     const module = await Test.createTestingModule({
       providers: [
         EditionSyncIndexerService,
-        { provide: EditionSyncOverlaySourceService, useValue: overlaySource },
         { provide: EditionSyncRepository, useValue: repo },
         { provide: ReadAloudWorkerClientService, useValue: worker },
         { provide: ReadAloudWorkspace, useValue: workspace },
         { provide: EditionSyncIndexStoreService, useValue: store },
         { provide: AudioPlayOrderService, useValue: playOrder },
+        { provide: EditionSyncAlignmentService, useValue: alignment },
         { provide: readAloudConfig.KEY, useValue: { maxOutputBytes: 10000 } },
         { provide: JobChangesService, useValue: jobChanges },
       ],
@@ -80,6 +81,20 @@ describe('EditionSyncIndexerService', () => {
     await vi.runAllTimersAsync();
     return promise;
   }
+  it('saves the alignment from the worker output before removing it, and stays ready when that fails', async () => {
+    alignment.save.mockResolvedValue('failed');
+    expect(await run()).toMatchObject({ status: 'ready' });
+    expect(alignment.save).toHaveBeenCalledWith({
+      bookId: 7,
+      alignedEpubPath: '/work/job-id/output.epub',
+      indexPath: '/books/book.bookorbit-timings',
+      sources: expect.objectContaining({ audio: [expect.objectContaining({ id: 3 }), expect.objectContaining({ id: 2 })] }),
+    });
+    expect(alignment.save.mock.invocationCallOrder[0]).toBeLessThan(workspace.remove.mock.invocationCallOrder[0]!);
+    const ready = repo.updateIndexRow.mock.calls.map(([, columns]) => columns).find((columns) => columns.status === 'ready');
+    expect(ready).toMatchObject({ alignmentState: 'failed', alignmentAttempts: 1, alignmentIndexedAt: ready.indexedAt });
+  });
+
   it('submits upstream options in audio play order, captures and removes successful work', async () => {
     const result = await run();
     expect(result.status, result.error ?? '').toBe('ready');
@@ -94,7 +109,6 @@ describe('EditionSyncIndexerService', () => {
       }),
     );
     expect(workspace.remove).toHaveBeenCalledWith('job-id');
-    expect(overlaySource.invalidateBook).toHaveBeenCalledWith(7);
     expect(repo.updateIndexRow).toHaveBeenLastCalledWith(
       7,
       expect.objectContaining({ status: 'ready', pinnedAt: null, attemptCount: 0 }),

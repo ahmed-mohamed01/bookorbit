@@ -5,6 +5,8 @@ import type { BookDetail, ReadAloudProgressSync } from '@bookorbit/types'
 import { editionSyncState, readAloudSync } from '@/features/book/lib/__tests__/sync-fixtures'
 import EditionSyncHeaderStatus from '../EditionSyncHeaderStatus.vue'
 
+const UNLINKED: Partial<ReadAloudProgressSync> = { state: 'unavailable', unavailableReason: 'no_media_overlay_epub', source: null }
+
 type Props = InstanceType<typeof EditionSyncHeaderStatus>['$props']
 
 function book(sync: Partial<ReadAloudProgressSync> = {}, formats: string[] = ['m4b', 'epub']): BookDetail {
@@ -56,12 +58,28 @@ describe('EditionSyncHeaderStatus', () => {
 
   it('shows the read-only reason when there is no index', () => {
     const wrapper = mountStatus({
-      book: { ...book(), libraryReadOnly: true },
+      book: { ...book(UNLINKED), libraryReadOnly: true },
       state: editionSyncState({ status: 'none' }, { runActive: true, canRunNow: false }),
     })
     const text = wrapper.get('[data-testid="edition-sync-header-text"]')
     expect(text.text()).toBe('Files in this library are read-only.')
     expect(text.classes()).toContain('text-muted-foreground')
+  })
+
+  it.each<[string, Partial<Props> & { readOnly?: boolean }, string]>([
+    ['indexes again', { canSetUp: true }, 'reindex'],
+    ['opens the set-up dialog in a read-only library', { canSetUp: true, readOnly: true }, 'setUp'],
+    ['opens the set-up dialog without edition sync', { canSetUp: true, kind: 'alignment', state: null }, 'setUp'],
+  ])('Set up again %s', async (_, { readOnly, ...props }, event) => {
+    const changed = book({ state: 'unavailable', unavailableReason: 'source_changed', source: 'alignment' })
+    const wrapper = mountStatus({ state: editionSyncState({}, { canReindex: true }), ...props, book: { ...changed, libraryReadOnly: readOnly } })
+    expect(wrapper.get('[data-testid="edition-sync-header-text"]').text()).toBe('Files changed')
+    await wrapper.get('[data-testid="sync-issue-trigger"]').trigger('click')
+    await flushPromises()
+    expect(dropdown()?.textContent).toContain('The ebook or the audiobook changed after they were matched')
+    dropdown()?.querySelector<HTMLButtonElement>('[data-action="setUpAgain"]')?.click()
+    await flushPromises()
+    expect(wrapper.emitted(event)).toHaveLength(1)
   })
 
   it('still shows Synced for a ready index in a read-only library', () => {
@@ -71,7 +89,7 @@ describe('EditionSyncHeaderStatus', () => {
 
   it('omits Starting soon for a queued index in a read-only library', () => {
     const wrapper = mountStatus({
-      book: { ...book(), libraryReadOnly: true },
+      book: { ...book(UNLINKED), libraryReadOnly: true },
       state: editionSyncState({ status: 'queued', queuePosition: 2 }, { pinned: true, canRunNow: false }),
     })
     expect(wrapper.get('[data-testid="edition-sync-header-text"]').text()).toBe('Queued #2')
@@ -84,7 +102,10 @@ describe('EditionSyncHeaderStatus', () => {
   })
 
   it('shows a failure as its text followed by an icon whose dropdown retries indexing', async () => {
-    const wrapper = mountStatus({ state: editionSyncState({ status: 'failed', error: 'No audio stream found in chapter 12.' }) })
+    const wrapper = mountStatus({
+      book: book(UNLINKED),
+      state: editionSyncState({ status: 'failed', error: 'No audio stream found in chapter 12.' }),
+    })
     const text = wrapper.get('[data-testid="edition-sync-header-text"]')
     expect(text.text()).toBe("Couldn't index")
     expect(text.classes()).toContain('text-destructive')
@@ -100,7 +121,7 @@ describe('EditionSyncHeaderStatus', () => {
   })
 
   it('keeps the queued text beside a clock whose dropdown runs now', async () => {
-    const wrapper = mountStatus({ state: editionSyncState({ status: 'queued', queuePosition: 2 }) })
+    const wrapper = mountStatus({ book: book(UNLINKED), state: editionSyncState({ status: 'queued', queuePosition: 2 }) })
     expect(wrapper.get('[data-testid="edition-sync-header-text"]').text()).toBe('Queued #2')
     await wrapper.get('[data-testid="sync-issue-trigger"]').trigger('click')
     await flushPromises()
@@ -175,10 +196,10 @@ describe('EditionSyncHeaderStatus', () => {
   it('always puts the describing id on the text, never on the icon', () => {
     const text = mountStatus({ describedById: 'status-x' })
     expect(text.get('[data-testid="edition-sync-header-text"]').attributes('id')).toBe('status-x')
-    const icon = mountStatus({ describedById: 'status-y', state: editionSyncState({ status: 'failed', error: 'x' }) })
+    const icon = mountStatus({ describedById: 'status-y', book: book(UNLINKED), state: editionSyncState({ status: 'failed', error: 'x' }) })
     expect(icon.get('[data-testid="edition-sync-header-text"]').attributes('id')).toBe('status-y')
     expect(icon.get('[data-testid="sync-issue-trigger"]').attributes('id')).toBeUndefined()
-    const clock = mountStatus({ describedById: 'status-z', state: editionSyncState({ status: 'queued', queuePosition: 2 }) })
+    const clock = mountStatus({ describedById: 'status-z', book: book(UNLINKED), state: editionSyncState({ status: 'queued', queuePosition: 2 }) })
     expect(clock.get('[data-testid="edition-sync-header-text"]').attributes('id')).toBe('status-z')
     expect(clock.get('[data-testid="sync-issue-trigger"]').attributes('id')).toBeUndefined()
   })

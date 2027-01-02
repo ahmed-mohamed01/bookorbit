@@ -10,7 +10,6 @@ import {
 import { PermissionService } from '../../common/services/permission.service';
 import type { RequestUser } from '../../common/types/request-user';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
-import { EditionSyncOverlaySourceService } from './edition-sync-overlay-source.service';
 import { resolveEditionSyncSettings } from './edition-sync-policy';
 import { EditionSyncSchedulerService } from './edition-sync-scheduler.service';
 import { EditionSyncRepository } from './edition-sync.repository';
@@ -25,7 +24,6 @@ export class EditionSyncSettingsService {
     private readonly repo: EditionSyncRepository,
     private readonly permissions: PermissionService,
     private readonly scheduler: EditionSyncSchedulerService,
-    private readonly overlaySource: EditionSyncOverlaySourceService,
   ) {}
 
   async getSettings(user: RequestUser): Promise<EditionSyncSettings> {
@@ -34,7 +32,6 @@ export class EditionSyncSettingsService {
 
   async upsertSettings(user: RequestUser, payload: UpsertEditionSyncSettingsPayload): Promise<EditionSyncSettings> {
     const row = await this.repo.upsertUserSettings(user.id, { enabled: payload.enabled, bookSyncMode: payload.bookSyncMode });
-    this.overlaySource.invalidate(user.id);
     this.scheduler.changed();
     return this.toSettings(user, row);
   }
@@ -56,7 +53,6 @@ export class EditionSyncSettingsService {
         user.id,
       );
       const enabledChanged = previous.enabled !== row.enabled;
-      if (enabledChanged) this.overlaySource.invalidate();
       const registered = this.scheduler.syncSchedule(row.cronExpression, row.enabled);
       if (enabledChanged && !row.enabled) await this.scheduler.stop();
       if (enabledChanged) this.scheduler.changed();

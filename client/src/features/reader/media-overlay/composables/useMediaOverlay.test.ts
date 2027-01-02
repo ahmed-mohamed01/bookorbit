@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { useMediaOverlay } from './useMediaOverlay'
+import { registerAudioFocusOwner, releaseAudioFocusOwner, requestAudioFocus } from '@/lib/audio-focus'
 import type { FoliateMediaOverlay } from '@/features/reader/epub/composables/useFoliate'
 import type { TtsCurrentBook } from '@/features/tts/lib/tts-state'
 
@@ -48,6 +49,24 @@ describe('useMediaOverlay', () => {
     useMediaOverlay().stop()
     sessionStorage.clear()
     openHeadlessNarration.mockReset()
+  })
+
+  it('never speaks over the audiobook: starting either one pauses the other', () => {
+    const pauseAudiobook = vi.fn<() => void>()
+    registerAudioFocusOwner('audiobook', pauseAudiobook)
+    const mo = makeFakeMediaOverlay()
+    const player = useMediaOverlay()
+
+    player.start(mo, vi.fn<() => void>(), book)
+    expect(pauseAudiobook).toHaveBeenCalledOnce()
+
+    requestAudioFocus('audiobook')
+    expect(mo.pause).toHaveBeenCalledOnce()
+    expect(player.isPlaying.value).toBe(false)
+
+    player.resume()
+    expect(pauseAudiobook).toHaveBeenCalledTimes(2)
+    releaseAudioFocusOwner('audiobook')
   })
 
   it('start activates playback, applies rate/volume and invokes the start fn', () => {
@@ -324,7 +343,14 @@ describe('useMediaOverlay', () => {
       expect(player.takeOver(book.bookFileId + 1)).toBeNull()
       expect(player.isActive.value).toBe(true)
 
-      expect(player.takeOver(book.bookFileId)).toEqual({ fragment: 'c2.xhtml#s9', sectionIndex: 2, wasPlaying: true, hasEngine: true })
+      expect(player.takeOver(book.bookFileId)).toEqual({
+        fragment: 'c2.xhtml#s9',
+        sectionIndex: 2,
+        wasPlaying: true,
+        hasEngine: true,
+        heardAt: expect.any(Number),
+        trackingEnabled: true,
+      })
       expect(player.isActive.value).toBe(true)
       expect(mo.stop).not.toHaveBeenCalled()
 
@@ -384,7 +410,15 @@ describe('useMediaOverlay', () => {
     it('writes a snapshot once narration moves to the background', () => {
       const { player } = backgroundNarration()
 
-      expect(stored()).toEqual({ userId: 7, book, fragment: 'c2.xhtml#s9', sectionIndex: 2, rate: player.rate.value, trackingEnabled: true })
+      expect(stored()).toEqual({
+        userId: 7,
+        book,
+        fragment: 'c2.xhtml#s9',
+        sectionIndex: 2,
+        rate: player.rate.value,
+        trackingEnabled: true,
+        heardAt: expect.any(Number),
+      })
     })
 
     it('writes a snapshot while a reader owns the narration', () => {
@@ -394,7 +428,15 @@ describe('useMediaOverlay', () => {
       player.start(mo, vi.fn<() => void>(), book)
       mo.dispatchEvent(new CustomEvent('highlight', { detail: { text: 'c1.xhtml#s1', sectionIndex: 1 } }))
 
-      expect(stored()).toEqual({ userId: 7, book, fragment: 'c1.xhtml#s1', sectionIndex: 1, rate: player.rate.value, trackingEnabled: true })
+      expect(stored()).toEqual({
+        userId: 7,
+        book,
+        fragment: 'c1.xhtml#s1',
+        sectionIndex: 1,
+        rate: player.rate.value,
+        trackingEnabled: true,
+        heardAt: expect.any(Number),
+      })
       expect(player.isBackground.value).toBe(false)
     })
 
@@ -407,7 +449,14 @@ describe('useMediaOverlay', () => {
       const player = useMediaOverlay()
       expect(player.isActive.value).toBe(false)
 
-      expect(player.takeOver(book.bookFileId)).toEqual({ fragment: 'c2.xhtml#s9', sectionIndex: 2, wasPlaying: false, hasEngine: false })
+      expect(player.takeOver(book.bookFileId)).toEqual({
+        fragment: 'c2.xhtml#s9',
+        sectionIndex: 2,
+        wasPlaying: false,
+        hasEngine: false,
+        heardAt: 0,
+        trackingEnabled: true,
+      })
       expect(player.rate.value).toBe(1.5)
     })
 
@@ -422,7 +471,15 @@ describe('useMediaOverlay', () => {
       expect(player.isBackground.value).toBe(false)
       expect(player.isPlaying.value).toBe(false)
       expect(player.isAwaitingPlay.value).toBe(true)
-      expect(stored()).toEqual({ userId: 7, book, fragment: 'c2.xhtml#s9', sectionIndex: 2, rate: player.rate.value, trackingEnabled: true })
+      expect(stored()).toEqual({
+        userId: 7,
+        book,
+        fragment: 'c2.xhtml#s9',
+        sectionIndex: 2,
+        rate: player.rate.value,
+        trackingEnabled: true,
+        heardAt: expect.any(Number),
+      })
 
       player.toggle()
       await Promise.resolve()
@@ -525,7 +582,14 @@ describe('useMediaOverlay', () => {
       const player = useMediaOverlay()
       player.restoreBackground(7)
 
-      expect(player.takeOver(book.bookFileId)).toEqual({ fragment: 'c2.xhtml#s9', sectionIndex: 2, wasPlaying: false, hasEngine: false })
+      expect(player.takeOver(book.bookFileId)).toEqual({
+        fragment: 'c2.xhtml#s9',
+        sectionIndex: 2,
+        wasPlaying: false,
+        hasEngine: false,
+        heardAt: 0,
+        trackingEnabled: true,
+      })
       expect(player.isActive.value).toBe(true)
 
       player.stopBackground()

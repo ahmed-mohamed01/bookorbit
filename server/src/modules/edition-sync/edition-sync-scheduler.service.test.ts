@@ -78,6 +78,7 @@ function setup(options: { runHours?: number; cron?: string | null; onFilesChange
   const upstreamWorker = { currentJobId: null as string | null };
   const registry = new SchedulerRegistry();
   const jobChanges = { notify: vi.fn() };
+  const alignment = { backfill: vi.fn().mockResolvedValue(undefined) };
   const service = new EditionSyncSchedulerService(
     repo as never,
     queue as never,
@@ -85,10 +86,11 @@ function setup(options: { runHours?: number; cron?: string | null; onFilesChange
     workerClient as never,
     upstreamWorker as never,
     registry,
+    alignment as never,
     jobChanges as never,
   );
   const finished = () => vi.waitFor(() => expect(repo.finishRun).toHaveBeenCalled());
-  return { service, repo, queue, indexer, workerClient, upstreamWorker, registry, jobChanges, finished };
+  return { service, repo, queue, indexer, workerClient, upstreamWorker, registry, jobChanges, alignment, finished };
 }
 
 describe('EditionSyncSchedulerService', () => {
@@ -190,6 +192,16 @@ describe('EditionSyncSchedulerService', () => {
     expect(queue.claimNext).toHaveBeenCalledWith({ pinnedOnly: true, excludeBookIds: [] });
     expect(indexer.indexBook).toHaveBeenCalledWith(claimFor(3, true), expect.anything());
     expect(repo.finishRun).toHaveBeenCalledWith(5, expect.objectContaining({ stopReason: 'empty', booksIndexed: 1 }));
+  });
+
+  it('saves alignments on each tick without the worker, and not while the server is off', async () => {
+    const { service, repo, alignment, workerClient } = setup();
+    await service.tick();
+    expect(alignment.backfill).toHaveBeenCalledTimes(1);
+    expect(workerClient.healthState).not.toHaveBeenCalled();
+    repo.isServerEnabled.mockResolvedValue(false);
+    await service.tick();
+    expect(alignment.backfill).toHaveBeenCalledTimes(1);
   });
 
   it('does not start a toggle run when nothing is pinned', async () => {
@@ -327,7 +339,15 @@ describe('EditionSyncSchedulerService', () => {
   });
 
   it('works without the Jobs area', () => {
-    const service = new EditionSyncSchedulerService({} as never, {} as never, {} as never, {} as never, {} as never, new SchedulerRegistry());
+    const service = new EditionSyncSchedulerService(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      new SchedulerRegistry(),
+      {} as never,
+    );
     expect(() => service.changed()).not.toThrow();
   });
 

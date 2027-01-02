@@ -19,6 +19,7 @@ import { MetadataScoreModule } from '../metadata-score/metadata-score.module';
 import { NarratorModule } from '../narrator/narrator.module';
 import { UserBookNoteModule } from '../user-book-note/user-book-note.module';
 import { PositionConverterModule } from '../position-converter/position-converter.module';
+import { ReadAloudAlignmentModule } from '../read-aloud-alignment/read-aloud-alignment.module';
 import { UserBookStatusModule } from '../user-book-status/user-book-status.module';
 import { UserPreferencesModule } from '../user-preferences/user-preferences.module';
 import { AudiobookEbookProgressSyncService } from './audiobook-ebook-progress-sync.service';
@@ -45,6 +46,8 @@ import { BookAuthorSortKeyBackfillService } from './book-author-sort-key-backfil
 import { BookSortTitleBackfillService } from './book-sort-title-backfill.service';
 import { EpubMediaOverlayBackfillService } from './epub-media-overlay-backfill.service';
 import { JumpBucketsCache } from './jump-buckets-cache.service';
+import { NarrationTimingsController } from './narration-timings/narration-timings.controller';
+import { NarrationTimingsService } from './narration-timings/narration-timings.service';
 import { ReadingAttemptController } from './reading-attempt.controller';
 import { ReadingProgressController } from './reading-progress.controller';
 import { ReadingProgressService } from './reading-progress.service';
@@ -71,9 +74,10 @@ import { ReadingProgressService } from './reading-progress.service';
     UserBookStatusModule,
     AchievementModule,
     PositionConverterModule,
+    ReadAloudAlignmentModule,
     UserPreferencesModule,
   ],
-  controllers: [BookController, ReadingAttemptController, ReadingProgressController],
+  controllers: [BookController, NarrationTimingsController, ReadingAttemptController, ReadingProgressController],
   providers: [
     BookService,
     BookRefreshMetadataBulkHandler,
@@ -91,6 +95,7 @@ import { ReadingProgressService } from './reading-progress.service';
     BookSortBuilder,
     BookQueryBuilder,
     JumpBucketsCache,
+    NarrationTimingsService,
     BookAuthorSortKeyBackfillService,
     BookSortTitleBackfillService,
     EpubMediaOverlayBackfillService,

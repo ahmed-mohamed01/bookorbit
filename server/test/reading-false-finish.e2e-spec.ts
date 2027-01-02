@@ -20,7 +20,6 @@ import { AudiobookService } from '../src/modules/audiobook/audiobook.service';
 import { PutAudiobookPlaybackStateDto } from '../src/modules/audiobook/dto/put-audiobook-playback-state.dto';
 import { BookRepository } from '../src/modules/book/book.repository';
 import { KoreaderRepository } from '../src/modules/koreader/koreader.repository';
-import { ReadingAlignmentRepository } from '../src/modules/reading-alignment/reading-alignment.repository';
 import { ReadingSessionService } from '../src/modules/reading-session/reading-session.service';
 import { AudiobookshelfReadingAttemptService } from '../src/modules/user-book-status/audiobookshelf-reading-attempt.service';
 import { ReadingAttemptService } from '../src/modules/user-book-status/reading-attempt.service';
@@ -181,6 +180,8 @@ describe('Finishes nobody made (e2e)', { timeout: 60_000 }, () => {
 
   beforeAll(async () => {
     ctx = await createE2EContext();
+    // Existing databases keep this column and its rows from the removed alignment builds.
+    await ctx.db.execute(sql`alter table reading_progress add column if not exists alignment_projected_at timestamptz`);
     sessions = ctx.app.get(ReadingSessionService, { strict: false });
     sync = ctx.app.get(AudiobookshelfSyncService, { strict: false });
     vi.spyOn(ctx.app.get(AudiobookshelfRepository, { strict: false }), 'findEnabledConfiguredUsers').mockResolvedValue([]);
@@ -791,6 +792,15 @@ describe('Finishes nobody made (e2e)', { timeout: 60_000 }, () => {
   const ebook = async (fileId: number) =>
     (await ctx.db.select().from(schema.readingProgress).where(eq(schema.readingProgress.bookFileId, fileId)))[0]!;
 
+  const projectEnd = async (fileId: number, percentage: number, projectedAt: Date) => {
+    const stamp = projectedAt.toISOString();
+    await ctx.db.execute(
+      sql`insert into reading_progress (user_id, book_file_id, percentage, updated_at, last_read_at, alignment_projected_at)
+        values (${userId}, ${fileId}, ${percentage}, ${stamp}::timestamptz, ${stamp}::timestamptz, ${stamp}::timestamptz)
+        on conflict (book_file_id, user_id) do update set percentage = excluded.percentage, alignment_projected_at = excluded.alignment_projected_at`,
+    );
+  };
+
   it.each([
     ['last one first', [1, 0]],
     ['first one first', [0, 1]],
@@ -860,12 +870,11 @@ describe('Finishes nobody made (e2e)', { timeout: 60_000 }, () => {
     const night = await seedNight();
     const fresh = await seedNight();
     const saved = at('2026-10-05', '23:45');
-    const alignment = ctx.app.get(ReadingAlignmentRepository, { strict: false });
     await ctx.db
       .insert(schema.readingProgress)
       .values({ userId, bookFileId: night.epub, percentage: 30, cfi: 'epubcfi(/6/8)', updatedAt: saved, lastReadAt: saved, textUpdatedAt: saved });
     for (const { epub } of [night, fresh]) {
-      expect(await alignment.projectReadingProgress(userId, epub, 100, at('2026-10-06', '00:30'))).toBe(true);
+      await projectEnd(epub, 100, at('2026-10-06', '00:30'));
     }
 
     for (const group of groups) {
@@ -898,7 +907,7 @@ describe('Finishes nobody made (e2e)', { timeout: 60_000 }, () => {
     expect((await ebook(night.epub)).percentage).toBe(80);
     const since = new Date(Date.now() + 1000);
     await ctx.app.get(BookRepository, { strict: false }).upsertAudioProgress(userId, night.bookId, night.second, 250, 85, since);
-    expect(await ctx.app.get(ReadingAlignmentRepository, { strict: false }).projectReadingProgress(userId, night.epub, 85, since)).toBe(true);
+    await projectEnd(night.epub, 85, since);
 
     await sessions.deleteSessions(night.bookId, [night.asleep[0]!], user);
 

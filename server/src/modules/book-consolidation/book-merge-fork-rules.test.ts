@@ -14,13 +14,11 @@ import { EditionSyncBookConsolidationParticipant } from '../edition-sync/edition
 import { EditionSyncModule } from '../edition-sync/edition-sync.module';
 import { MonitoredBookConsolidationParticipant } from '../monitored/monitored-book-consolidation.participant';
 import { MonitoredModule } from '../monitored/monitored.module';
-import { ReadingAlignmentBookConsolidationParticipant } from '../reading-alignment/reading-alignment-book-consolidation.participant';
-import { ReadingAlignmentModule } from '../reading-alignment/reading-alignment.module';
 import { WebSerialsBookConsolidationParticipant } from '../web-serials/web-serials-book-consolidation.participant';
 import { WebSerialsModule } from '../web-serials/web-serials.module';
 import { BookConsolidationModule } from './book-consolidation.module';
 
-type ForkMergeRule = 'drop-derived' | 'repoint' | 'repoint-kept-wins' | 'repoint-pair' | 'repoint-kept-wins-stale' | 'follows-cover-slot';
+type ForkMergeRule = 'drop-derived' | 'repoint' | 'repoint-kept-wins' | 'repoint-kept-wins-stale' | 'follows-cover-slot';
 
 /**
  * Fork tables sit outside the db/schema barrel, so upstream's registry test never sees them. A new
@@ -30,8 +28,6 @@ type ForkMergeRule = 'drop-derived' | 'repoint' | 'repoint-kept-wins' | 'repoint
 const FORK_BOOK_MERGE_RULES: Record<string, ForkMergeRule> = {
   'audio_convert_jobs.book_id': 'repoint',
   'audio_convert_watch.book_id': 'repoint-kept-wins',
-  'audiobook_alignment.audio_book_id': 'repoint-pair',
-  'audiobook_alignment.text_book_id': 'repoint-pair',
   'audiobookshelf_book_state.book_id': 'repoint',
   'author_catalog_works.matched_audio_book_id': 'repoint',
   'author_catalog_works.matched_book_id': 'repoint',
@@ -98,7 +94,6 @@ describe('fork book merge rules', () => {
   it.each([
     ['monitored', MonitoredModule, MonitoredBookConsolidationParticipant],
     ['audiobookshelf', AudiobookshelfModule, AudiobookshelfBookConsolidationParticipant],
-    ['reading alignment', ReadingAlignmentModule, ReadingAlignmentBookConsolidationParticipant],
     ['book knowledge', BookKnowledgeModule, BookKnowledgeBookConsolidationParticipant],
     ['edition sync', EditionSyncModule, EditionSyncBookConsolidationParticipant],
     ['web serials', WebSerialsModule, WebSerialsBookConsolidationParticipant],

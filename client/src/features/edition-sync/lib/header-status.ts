@@ -1,4 +1,10 @@
-import type { EditionSyncIndexStatus, ReadAloudProgressSync, ReadAloudWorkerStage } from '@bookorbit/types'
+import type {
+  EditionSyncAlignmentStatus,
+  EditionSyncBookState,
+  EditionSyncIndexStatus,
+  ReadAloudProgressSync,
+  ReadAloudWorkerStage,
+} from '@bookorbit/types'
 import { clampPercent, syncIssue, syncStatus, type SyncIssueAction, type SyncStatus, type Translate } from '@/lib/sync-issue'
 import { stageLabelKey } from '@/features/read-aloud/lib/read-aloud'
 import { formatPercent } from '@/i18n/formatters'
@@ -9,7 +15,7 @@ import type { EditionSyncToggleKind } from './toggle-plan'
  * an icon with a dropdown when there is a problem or a run that can start now. Also words the settings books list.
  */
 
-export type EditionSyncStatusActionId = 'run' | 'retry' | 'recheck'
+export type EditionSyncStatusActionId = 'run' | 'retry' | 'recheck' | 'setUpAgain'
 type HeaderStatus = SyncStatus<EditionSyncStatusActionId>
 type HeaderAction = SyncIssueAction<EditionSyncStatusActionId>
 
@@ -20,7 +26,8 @@ export interface IndexStatusView {
   progress: number | null
   queuePosition: number | null
   error: string | null
-  whisperFallback: boolean
+  /** Whether a ready index's timings reached position sync; absent from older servers and the settings list. */
+  alignment?: EditionSyncAlignmentStatus
   canRunNow: boolean
   canRetry: boolean
   /** A run is already starting for it: pinned or picked up by the active run. */
@@ -47,8 +54,22 @@ export interface HeaderStatusInput {
   libraryReadOnly: boolean
   index: IndexStatusView | null
   readAlong: ReadAlongStatusView
+  /** How this user can match changed files again, or null when they cannot. */
+  setUp: SetUpRoute | null
   /** A run-now or retry request is in flight. */
   acting: boolean
+}
+
+/** `reindex`, `run` and `retry` go through edition sync; `dialog` opens upstream's own set-up on the Files tab. */
+export type SetUpRoute = 'reindex' | 'run' | 'retry' | 'dialog'
+
+export function setUpRoute(state: EditionSyncBookState | null, libraryReadOnly: boolean, canUseDialog: boolean): SetUpRoute | null {
+  if (state && !libraryReadOnly) {
+    if (state.canReindex) return 'reindex'
+    if (state.canRunNow) return 'run'
+    if (state.canRetry) return 'retry'
+  }
+  return canUseDialog ? 'dialog' : null
 }
 
 const STATUS = 'editionSync.status.'
@@ -60,6 +81,7 @@ const SHORT_REASON_KEY: Record<NonNullable<ReadAloudProgressSync['unavailableRea
   missing_duration: 'reason.missingDuration',
   no_audio_files: 'reason.noAudioFiles',
   no_media_overlay_epub: 'reason.noMediaOverlayEpub',
+  source_changed: 'reason.sourceChanged',
 }
 
 function present(...actions: (HeaderAction | null)[]): HeaderAction[] {
@@ -102,8 +124,7 @@ export function indexStatus(view: IndexStatusView, acting: boolean, t: Translate
     case 'off':
       return syncStatus(t(`${HEADER}off`), 'muted')
     case 'ready':
-      if (!view.whisperFallback) return syncStatus(t(`${HEADER}synced`), 'success')
-      break
+      return syncStatus(t(`${HEADER}synced`), 'success')
     case 'running':
       return syncStatus(runningText(view.stage, view.progress, t), 'info', null, true)
     case 'queued':
@@ -127,35 +148,25 @@ export function indexStatus(view: IndexStatusView, acting: boolean, t: Translate
         }),
       )
     }
-    case 'failed':
-      if (!view.whisperFallback) {
-        const text = t(`${HEADER}cantIndex`)
-        return syncStatus(
-          text,
-          'destructive',
-          syncIssue({
-            tone: 'destructive',
-            icon: 'alert',
-            title: text,
-            detail: view.error || t(`${HEADER}detail.failed`),
-            actions: present(retryAction(view, acting, t)),
-          }),
-        )
-      }
-      break
+    case 'failed': {
+      const text = t(`${HEADER}cantIndex`)
+      return syncStatus(
+        text,
+        'destructive',
+        syncIssue({
+          tone: 'destructive',
+          icon: 'alert',
+          title: text,
+          detail: view.error || t(`${HEADER}detail.failed`),
+          actions: present(retryAction(view, acting, t)),
+        }),
+      )
+    }
   }
-  const text = t(`${HEADER}viaWhisper`)
-  return syncStatus(
-    text,
-    'warning',
-    syncIssue({
-      tone: 'warning',
-      icon: 'alert',
-      title: text,
-      detail: t(`${HEADER}detail.whisperFallback`),
-      actions: present(retryAction(view, acting, t)),
-    }),
-  )
+}
+
+function setUpAgainAction(route: SetUpRoute | null, acting: boolean, t: Translate): HeaderAction | null {
+  return route ? { id: 'setUpAgain', label: t(`${READ_ALOUD_SYNC}setUpAgain`), disabled: acting } : null
 }
 
 function readAloudReasonText(view: ReadAlongStatusView, t: Translate): string {
@@ -169,11 +180,16 @@ function readAloudReasonText(view: ReadAlongStatusView, t: Translate): string {
 
 /** Upstream's "EPUB copies only": the audiobook half is unavailable, but the EPUB copies still sync. */
 function syncsEpubCopiesOnly(view: ReadAlongStatusView): boolean {
-  return view.sync.state === 'unavailable' && view.sync.unavailableReason !== 'no_media_overlay_epub' && view.hasEpubCopy
+  return (
+    view.sync.state === 'unavailable' &&
+    view.sync.unavailableReason !== 'no_media_overlay_epub' &&
+    view.sync.source !== 'alignment' &&
+    view.hasEpubCopy
+  )
 }
 
-/** Upstream's read-aloud sync for a book with a read-along and audio. */
-function readAlongStatus(view: ReadAlongStatusView, checked: boolean, t: Translate): HeaderStatus {
+/** What upstream's read-aloud sync says, from a read-along EPUB or from saved timings. */
+function readAlongStatus({ readAlong: view, checked, setUp, acting }: HeaderStatusInput, t: Translate): HeaderStatus {
   if (!checked || view.sync.state === 'disabled') return syncStatus(t(`${HEADER}off`), 'muted')
   if (view.loadState === 'loading') return syncStatus(t(`${READ_ALOUD_SYNC}checking`), 'muted', null, true)
   if (view.loadState === 'failed') {
@@ -208,12 +224,46 @@ function readAlongStatus(view: ReadAlongStatusView, checked: boolean, t: Transla
     )
   }
   const text = t(HEADER + (view.sync.unavailableReason ? SHORT_REASON_KEY[view.sync.unavailableReason] : 'reason.unavailable'))
-  return syncStatus(text, 'warning', syncIssue({ tone: 'warning', icon: 'alert', title: text, detail: reason }))
+  const actions = view.sync.unavailableReason === 'source_changed' ? present(setUpAgainAction(setUp, acting, t)) : []
+  return syncStatus(text, 'warning', syncIssue({ tone: 'warning', icon: 'alert', title: text, detail: reason, actions }))
+}
+
+/** Indexed, but the server gave up on saving its timings. Indexing again can end the same way, so the text promises nothing. */
+function notLinkedStatus({ setUp, acting }: HeaderStatusInput, t: Translate): HeaderStatus {
+  const text = t(`${HEADER}notLinked`)
+  const again = setUp === 'reindex' ? setUpAgainAction(setUp, acting, t) : null
+  const detail = t(again ? `${HEADER}detail.notLinkedRetry` : `${HEADER}detail.notLinked`)
+  return syncStatus(text, 'warning', syncIssue({ tone: 'warning', icon: 'alert', title: text, detail, actions: present(again) }))
+}
+
+/** No saved timings link the book, and nothing else is wrong with it. */
+export function lacksTimings(sync: ReadAloudProgressSync): boolean {
+  return sync.state !== 'enabled' && sync.source !== 'alignment' && (!sync.unavailableReason || sync.unavailableReason === 'no_media_overlay_epub')
+}
+
+/** Edition sync's status: its index while that is moving or broken, and the read-aloud sync once it is ready or already works. */
+function editionSyncStatus(input: HeaderStatusInput, index: IndexStatusView, t: Translate): HeaderStatus {
+  const { sync, loadState } = input.readAlong
+  if (!input.checked) return indexStatus({ ...index, status: 'off' }, input.acting, t)
+  const known = !loadState
+  if (index.status === 'running') return indexStatus(index, input.acting, t)
+  if (known && sync.state === 'enabled') return readAlongStatus(input, t)
+  if (index.status === 'ready') {
+    if (!known || !lacksTimings(sync)) return readAlongStatus(input, t)
+    if (index.alignment === 'failed') return notLinkedStatus(input, t)
+    const text = t(`${HEADER}settingUp`)
+    return syncStatus(text, 'info', syncIssue({ tone: 'info', icon: 'clock', title: text, detail: t(`${HEADER}detail.settingUp`) }))
+  }
+  if (input.libraryReadOnly && index.status === 'none') {
+    return sync.source === 'alignment' ? readAlongStatus(input, t) : syncStatus(t('library.readOnly.reason'), 'muted')
+  }
+  const status = indexStatus(index, input.acting, t)
+  if (index.status !== 'stale' || index.startingSoon || !known || sync.unavailableReason !== 'source_changed' || !status.issue) return status
+  return { ...status, issue: { ...status.issue, actions: present(setUpAgainAction(input.setUp, input.acting, t)) } }
 }
 
 export function headerStatus(input: HeaderStatusInput, t: Translate): HeaderStatus | null {
-  if (input.kind === 'readAlong') return readAlongStatus(input.readAlong, input.checked, t)
+  if (input.kind === 'readAlong' || input.kind === 'alignment') return readAlongStatus(input, t)
   if (input.kind !== 'index' || !input.index) return null
-  if (input.libraryReadOnly && input.checked && input.index.status === 'none') return syncStatus(t('library.readOnly.reason'), 'muted')
-  return indexStatus(input.checked ? input.index : { ...input.index, status: 'off' }, input.acting, t)
+  return editionSyncStatus(input, input.index, t)
 }

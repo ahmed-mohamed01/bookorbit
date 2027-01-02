@@ -57,7 +57,7 @@ function failedDetails(item: EditionSyncBookListItem, t: Translate): BookRowDeta
     ? t(`${BOOKS}values.attempts`, { count: formatNumber(item.attemptCount), when: formatDate(new Date(item.lastAttemptAt), DATE_TIME) })
     : formatNumber(item.attemptCount)
   rows.push(detail('attempts', attempts, t))
-  rows.push(detail('positionSync', t(item.whisperFallback ? `${BOOKS}values.whisperFallback` : `${BOOKS}values.notAvailable`), t))
+  rows.push(detail('positionSync', t(`${BOOKS}values.notAvailable`), t))
   return rows
 }
 
@@ -187,7 +187,6 @@ export function bookRowView(item: EditionSyncBookListItem, context: BookRowViewC
       progress: item.progress,
       queuePosition: context.onQueueTab ? null : item.queuePosition,
       error: item.error,
-      whisperFallback: item.whisperFallback,
       canRunNow: item.canRunNow,
       canRetry: item.canRetry,
       startingSoon: false,

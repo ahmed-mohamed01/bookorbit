@@ -22,8 +22,24 @@ const TEXT_SAVE_DEBOUNCE_MS = 2_000
 // Narration moves the position every sentence. Saving that often competes with the
 // streamed audio for bandwidth on a weak link, so it is saved on an interval instead.
 const NARRATION_SAVE_INTERVAL_MS = 15_000
+/** How long after a voice pauses its own last save may still land. */
+export const OWN_SAVE_GRACE_MS = 5_000
 const SAVE_TIMEOUT_MS = 10_000
 const SAVE_RETRY_MS = 15_000
+
+export function serverTime(value: unknown): number | null {
+  if (typeof value !== 'string') return null
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+/** When the row's positions last moved, on the server's clock; the row's own stamp before the split. */
+export function positionStamp(data: Record<string, unknown>): number {
+  const text = serverTime(data.textUpdatedAt)
+  const narration = serverTime(data.narrationUpdatedAt)
+  if (text === null && narration === null) return serverTime(data.updatedAt) ?? 0
+  return Math.max(text ?? 0, narration ?? 0)
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -115,6 +131,9 @@ export function createProgressSaver({ fileId, isEnabled, buildRecord, source, be
   let dirty = false
   let saving = false
   let lastNarrationAt = 0
+  // Counts what was given up, so a save under way then is not retried once it fails.
+  let discards = 0
+  let failed = false
 
   function isNarrating() {
     return lastNarrationAt > 0 && Date.now() - lastNarrationAt < NARRATION_SAVE_INTERVAL_MS
@@ -141,6 +160,7 @@ export function createProgressSaver({ fileId, isEnabled, buildRecord, source, be
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = null
     dirty = false
+    discards++
   }
 
   function isBusy() {
@@ -166,6 +186,13 @@ export function createProgressSaver({ fileId, isEnabled, buildRecord, source, be
     void save()
   }
 
+  // A place that could not be saved when it was heard may be an old one by the time it can.
+  async function isOutdated(): Promise<boolean> {
+    if (source() !== 'narration') return false
+    const data = await fetchFileProgress(fileId)
+    return data !== null && positionStamp(data) > lastNarrationAt + OWN_SAVE_GRACE_MS
+  }
+
   // One save runs at a time; a change made meanwhile is saved once it finishes. A failed
   // save stays dirty and is retried later instead of surfacing an error.
   async function save() {
@@ -176,7 +203,12 @@ export function createProgressSaver({ fileId, isEnabled, buildRecord, source, be
     }
     saving = true
     dirty = false
+    const discardsBefore = discards
     try {
+      if (failed && (await isOutdated())) {
+        failed = false
+        return
+      }
       const proceed = beforeSave?.()
       if (proceed !== undefined && proceed !== true && !(await proceed)) return
       const record = buildRecord()
@@ -186,10 +218,12 @@ export function createProgressSaver({ fileId, isEnabled, buildRecord, source, be
         body: JSON.stringify({ writes: [toProgressWrite(fileId, source(), record)] }),
         signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
       })
-      if (!res.ok && (res.status >= 500 || res.status === 429)) dirty = true
+      failed = !res.ok && (res.status >= 500 || res.status === 429)
+      if (failed) dirty ||= discards === discardsBefore
       else if (res.ok) onSaved?.(res, record)
     } catch {
-      dirty = true
+      failed = true
+      dirty ||= discards === discardsBefore
     } finally {
       saving = false
       if (dirty && !saveTimer) startSaveTimer(SAVE_RETRY_MS)
@@ -203,6 +237,7 @@ export interface NarrationProgressWriter {
   load: () => Promise<void>
   setMediaOverlayProgress: (fragment: string, sectionIndex: number) => void
   flush: () => void
+  discard: () => void
 }
 
 // Writes narration progress for a file with no reader open. The whole record is saved, so the
@@ -227,5 +262,6 @@ export function createNarrationProgressWriter(fileId: number, trackingEnabled: b
       saver.schedule()
     },
     flush: saver.flush,
+    discard: saver.discardPending,
   }
 }

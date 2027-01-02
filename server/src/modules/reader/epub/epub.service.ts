@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { stat } from 'fs/promises';
 import { Readable } from 'stream';
 import * as unzipper from 'unzipper';
@@ -14,7 +14,6 @@ import { parseEpubPackage } from './epub-package';
 import { openEpubZipEntryRange } from './epub-zip-entry-stream';
 import type { ByteRange } from './epub-zip-range';
 import { EpubMediaStreamService } from './epub-media-stream.service';
-import { EpubIndexNarrationService } from './epub-index-narration.service';
 
 const CONTENT_TYPES: Record<string, string> = {
   '.xhtml': 'application/xhtml+xml',
@@ -161,26 +160,6 @@ function guessContentType(path: string): string {
   const dot = path.lastIndexOf('.');
   if (dot < 0) return 'application/octet-stream';
   return CONTENT_TYPES[path.slice(dot).toLowerCase()] ?? 'application/octet-stream';
-}
-
-function extractVisibleText(value: unknown, parentKey?: string): string[] {
-  if (parentKey === 'script' || parentKey === 'style' || parentKey === 'noscript') return [];
-  if (typeof value === 'string') {
-    return [
-      value.replace(/&#(x[\da-f]+|\d+);/gi, (_match, entity: string) => {
-        const codePoint = entity[0]?.toLowerCase() === 'x' ? Number.parseInt(entity.slice(1), 16) : Number.parseInt(entity, 10);
-        return Number.isFinite(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : '';
-      }),
-    ];
-  }
-  if (typeof value === 'number') return [String(value)];
-  if (Array.isArray(value)) return value.flatMap((item) => extractVisibleText(item, parentKey));
-  if (value == null || typeof value !== 'object') return [];
-
-  return Object.entries(value as Record<string, unknown>).flatMap(([key, child]) => {
-    if (key.startsWith('@_')) return [];
-    return extractVisibleText(child, key);
-  });
 }
 
 function parseNcxNavPoints(parent: Record<string, unknown>, basePath: string): EpubTocItem[] {
@@ -351,40 +330,11 @@ export class EpubService {
     private readonly bookReadService: BookReadService,
     private readonly libraryService: LibraryService,
     private readonly mediaStream: EpubMediaStreamService,
-    // Fork: read along for a plain EPUB from its book's timing index.
-    @Optional() private readonly indexNarration?: EpubIndexNarrationService,
   ) {}
 
   async getBookInfo(bookId: number, fileId: number | undefined, user: RequestUser): Promise<EpubBookInfo> {
-    const resolved = await this.resolveEpubFile(bookId, fileId, user);
-    const cached = await this.getCachedEntry(resolved.readerPath);
-    // Fork: a plain EPUB the book's timing index reads along says so, without touching the shared copy.
-    if (await this.indexNarration?.readsAlong({ bookId, fileId: resolved.fileId, epub: cached, user }))
-      return { ...cached.info, timingIndexNarration: true };
-    return cached.info;
-  }
-
-  async extractSpineText(bookId: number, fileId: number | undefined, user: RequestUser): Promise<Array<{ spineIndex: number; text: string }>> {
     const epubPath = await this.resolveEpubPath(bookId, fileId, user);
-    const cached = await this.getCachedEntry(epubPath);
-    const zip = await unzipper.Open.file(epubPath);
-    const result: Array<{ spineIndex: number; text: string }> = [];
-
-    for (const [spineIndex, item] of cached.info.spine.entries()) {
-      const entry = findEpubZipEntry(zip.files, item.href);
-      if (!entry) {
-        result.push({ spineIndex, text: '' });
-        continue;
-      }
-
-      const document = xmlParser.parse(await entry.buffer()) as Record<string, unknown>;
-      const html = (document['html'] ?? document) as Record<string, unknown>;
-      const body = html['body'] ?? html;
-      const text = extractVisibleText(body).join(' ').replace(/\s+/g, ' ').trim();
-      result.push({ spineIndex, text });
-    }
-
-    return result;
+    return (await this.getCachedEntry(epubPath)).info;
   }
 
   /** The contents title for a chapter file of a book file the caller already resolved, or null when it cannot be read. */
@@ -396,18 +346,10 @@ export class EpubService {
     }
   }
 
-  async getMediaOverlayPlaylist(
-    bookId: number,
-    fileId: number | undefined,
-    user: RequestUser,
-    options: { narrationFallback?: boolean } = {},
-  ): Promise<EpubMediaOverlayPlaylist> {
+  async getMediaOverlayPlaylist(bookId: number, fileId: number | undefined, user: RequestUser): Promise<EpubMediaOverlayPlaylist> {
     const resolved = await this.resolveEpubFile(bookId, fileId, user);
     const cached = await this.getCachedEntry(resolved.absolutePath);
-    const own = await this.cachedPlaylist(cached, resolved.absolutePath, bookId, resolved.fileId);
-    if (own.items.length > 0 || !options.narrationFallback) return own;
-    // Fork: for the reader, a plain EPUB with no narration of its own reads along from the book's timing index.
-    return (await this.indexNarration?.playlist({ bookId, fileId: resolved.fileId, epub: cached, user })) ?? own;
+    return this.cachedPlaylist(cached, resolved.absolutePath, bookId, resolved.fileId);
   }
 
   /**
@@ -448,12 +390,6 @@ export class EpubService {
     const resolved = await this.resolveEpubFile(bookId, fileId, user);
     const cached = await this.getCachedEntry(resolved.absolutePath);
     const playlist = await this.cachedPlaylist(cached, resolved.absolutePath, bookId, resolved.fileId);
-    // Fork: a timing index's narration plays the book's audiobook files.
-    if (playlist.items.length === 0 && this.indexNarration) {
-      const request = { bookId, fileId: resolved.fileId, epub: cached, user };
-      const indexAudio = await this.indexNarration.streamMediaOverlayFile(request, requestedPath, rangeHeader, (h, size) => this.parseRange(h, size));
-      if (indexAudio) return indexAudio;
-    }
     const resource = playlist.resources.find((item) => item.href === requestedPath);
     if (!resource) throw new NotFoundException(`Media-overlay resource not in playlist: ${requestedPath}`);
     if (resource.size === 0) throw new NotFoundException(`Media-overlay resource has no audio data: ${requestedPath}`);
@@ -499,17 +435,12 @@ export class EpubService {
     const decodedPath = normalizeZipPath(filePath);
     if (!decodedPath) throw new ForbiddenException('Invalid path');
 
-    const resolved = await this.resolveEpubFile(bookId, fileId, user);
-    const epubPath = resolved.readerPath;
+    const epubPath = await this.resolveEpubPath(bookId, fileId, user);
     const cached = await this.getCachedEntry(epubPath);
-    // The router has already unwrapped the manifest href. Decoding %40 again can select a different declared file.
-    const escapedAtPath = routerPath?.includes('%40') ? normalizeZipPath(routerPath) : null;
-    const normalizedPath = escapedAtPath && cached.validPaths.has(escapedAtPath) ? escapedAtPath : decodedPath;
+    // The router already unwrapped the manifest href. Decoding it again can select a different declared file.
+    const manifestPath = routerPath?.includes('%') ? normalizeZipPath(routerPath) : null;
+    const normalizedPath = manifestPath && cached.validPaths.has(manifestPath) ? manifestPath : decodedPath;
     if (!cached.validPaths.has(normalizedPath)) {
-      // Fork: narration streams its audio through this route, and a timing index's is the audiobook.
-      const request = { bookId, fileId: resolved.fileId, epub: cached, user };
-      const indexAudio = await this.indexNarration?.streamFile(request, normalizedPath, conditions, (h, size) => this.parseRange(h, size));
-      if (indexAudio) return indexAudio;
       throw new NotFoundException(`Entry not in archive: ${normalizedPath}`);
     }
     const manifestItem = cached.info.manifest.find((m) => m.href === normalizedPath);

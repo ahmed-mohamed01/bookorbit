@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { fakeT as t, readAloudSync } from '@/features/book/lib/__tests__/sync-fixtures'
-import { headerStatus, indexStatus, type IndexStatusView, type ReadAlongStatusView } from '../header-status'
+import { editionSyncState, fakeT as t, readAloudSync } from '@/features/book/lib/__tests__/sync-fixtures'
+import { headerStatus, indexStatus, setUpRoute, type HeaderStatusInput, type IndexStatusView, type ReadAlongStatusView } from '../header-status'
 
 const H = 'editionSync.header.'
 const S = 'editionSync.status.'
@@ -13,7 +13,6 @@ function view(overrides: Partial<IndexStatusView> = {}): IndexStatusView {
     progress: null,
     queuePosition: null,
     error: null,
-    whisperFallback: false,
     canRunNow: true,
     canRetry: true,
     startingSoon: false,
@@ -84,20 +83,11 @@ describe('indexStatus', () => {
     })
     expect(indexStatus(view({ status: 'failed', canRetry: false }), false, t).issue).toMatchObject({ detail: `${H}detail.failed`, actions: [] })
   })
-
-  it('reads a Whisper fallback as synced with a warning, from a failed or ready index', () => {
-    for (const status of ['failed', 'ready'] as const) {
-      const whisper = indexStatus(view({ status, whisperFallback: true }), false, t)
-      expect(whisper.text).toBe(`${H}viaWhisper`)
-      expect(whisper.issue).toMatchObject({ tone: 'warning', icon: 'alert', detail: `${H}detail.whisperFallback` })
-      expect(whisper.issue?.actions.map((a) => a.id)).toEqual(['retry'])
-    }
-  })
 })
 
 describe('read-along status', () => {
   function readAlongStatus(readAlong: ReadAlongStatusView, checked: boolean, translate: typeof t) {
-    return headerStatus({ kind: 'readAlong', checked, libraryReadOnly: false, index: null, readAlong, acting: false }, translate)!
+    return headerStatus({ kind: 'readAlong', checked, libraryReadOnly: false, index: null, readAlong, setUp: null, acting: false }, translate)!
   }
 
   it('reads the mode and an enabled pair as plain text', () => {
@@ -151,12 +141,95 @@ describe('read-along status', () => {
 })
 
 describe('headerStatus', () => {
+  function input(overrides: Partial<HeaderStatusInput> = {}): HeaderStatusInput {
+    return { kind: 'index', checked: true, libraryReadOnly: false, index: view(), readAlong: readAlong(), setUp: null, acting: false, ...overrides }
+  }
+  const plainPair = { state: 'unavailable', unavailableReason: 'no_media_overlay_epub', source: null } as const
+  const outdated = { state: 'unavailable', unavailableReason: 'source_changed', source: 'alignment' } as const
+
   it('follows the toggle kind and the switch', () => {
-    const input = { checked: true, libraryReadOnly: false, index: view(), readAlong: readAlong(), acting: false }
-    expect(headerStatus({ ...input, kind: 'none' }, t)).toBeNull()
-    expect(headerStatus({ ...input, kind: 'index', index: null }, t)).toBeNull()
-    expect(headerStatus({ ...input, kind: 'index' }, t)?.text).toBe(`${H}synced`)
-    expect(headerStatus({ ...input, kind: 'index', checked: false }, t)?.text).toBe(`${H}off`)
-    expect(headerStatus({ ...input, kind: 'readAlong' }, t)?.text).toBe(`${H}synced`)
+    expect(headerStatus(input({ kind: 'none' }), t)).toBeNull()
+    expect(headerStatus(input({ index: null }), t)).toBeNull()
+    expect(headerStatus(input(), t)?.text).toBe(`${H}synced`)
+    expect(headerStatus(input({ checked: false }), t)?.text).toBe(`${H}off`)
+    expect(headerStatus(input({ kind: 'readAlong' }), t)?.text).toBe(`${H}synced`)
+    expect(headerStatus(input({ kind: 'alignment', index: null }), t)?.text).toBe(`${H}synced`)
+  })
+
+  it('says a ready index is being set up, not that it syncs, until its timings are saved', () => {
+    const status = headerStatus(input({ readAlong: readAlong(plainPair) }), t)
+    expect(status).toMatchObject({ text: `${H}settingUp`, tone: 'info', issue: { icon: 'clock', detail: `${H}detail.settingUp`, actions: [] } })
+  })
+
+  it('says the editions are not linked once the server gave up, without promising that setting up again helps', () => {
+    const at = (overrides: Partial<HeaderStatusInput>, alignment: IndexStatusView['alignment'] = 'failed') =>
+      headerStatus(input({ index: view({ alignment }), readAlong: readAlong(plainPair), ...overrides }), t)
+    expect(at({ setUp: 'reindex' })).toMatchObject({
+      text: `${H}notLinked`,
+      tone: 'warning',
+      issue: { icon: 'alert', detail: `${H}detail.notLinkedRetry`, actions: [{ id: 'setUpAgain' }] },
+    })
+    for (const setUp of ['dialog', null] as const) {
+      expect(at({ setUp })?.issue).toMatchObject({ detail: `${H}detail.notLinked`, actions: [] })
+    }
+    expect(at({}, 'pending')?.text).toBe(`${H}settingUp`)
+    expect(at({ readAlong: readAlong({ source: 'alignment' }) })?.text).toBe(`${H}synced`)
+  })
+
+  it('claims nothing for a ready index while the sync check runs or has failed', () => {
+    const at = (loadState: 'loading' | 'failed') => headerStatus(input({ readAlong: { ...readAlong(plainPair), loadState } }), t)
+    expect(at('loading')?.text).toBe(`${R}checking`)
+    expect(at('failed')?.issue?.actions.map((a) => a.id)).toEqual(['recheck'])
+  })
+
+  it.each(['queued', 'none', 'failed', 'stale'] as const)('reads synced over a %s index when saved timings already sync the book', (status) => {
+    const synced = readAlong({ source: 'alignment' })
+    expect(headerStatus(input({ index: view({ status }), readAlong: synced }), t)?.text).toBe(`${H}synced`)
+  })
+
+  it('keeps showing the run while it re-indexes a book that syncs', () => {
+    const running = view({ status: 'running', stage: 'aligning', progress: 10 })
+    expect(headerStatus(input({ index: running, readAlong: readAlong({ source: 'alignment' }) }), t)?.spinner).toBe(true)
+  })
+
+  it('offers to set changed files up again, only to someone who can', () => {
+    for (const kind of ['index', 'alignment'] as const) {
+      const status = headerStatus(input({ kind, readAlong: readAlong(outdated), setUp: 'dialog' }), t)
+      expect(status).toMatchObject({ text: `${H}reason.sourceChanged`, tone: 'warning', issue: { detail: `${R}reason.source_changed` } })
+      expect(status?.issue?.actions).toEqual([{ id: 'setUpAgain', label: `${R}setUpAgain`, disabled: false }])
+      expect(headerStatus(input({ kind, readAlong: readAlong(outdated) }), t)?.issue?.actions).toEqual([])
+    }
+  })
+
+  it('never says the EPUB copies sync when it is the saved timings that are outdated', () => {
+    expect(headerStatus(input({ kind: 'alignment', readAlong: readAlong(outdated, true) }), t)?.text).toBe(`${H}reason.sourceChanged`)
+  })
+
+  it('keeps when a stale index runs again beside Set up again', () => {
+    const stale = view({ status: 'stale', when: 'tonight 02:00' })
+    const status = headerStatus(input({ index: stale, readAlong: readAlong(outdated), setUp: 'run' }), t)
+    expect(status?.issue).toMatchObject({ detail: `${H}detail.staleAt{"when":"tonight 02:00"}`, actions: [{ id: 'setUpAgain' }] })
+  })
+
+  it('says a read-only library has no index unless saved timings already link the book', () => {
+    const none = view({ status: 'none', canRunNow: false })
+    expect(headerStatus(input({ libraryReadOnly: true, index: none, readAlong: readAlong(plainPair) }), t)?.text).toBe('library.readOnly.reason')
+    expect(headerStatus(input({ libraryReadOnly: true, index: none, readAlong: readAlong(outdated) }), t)?.text).toBe(`${H}reason.sourceChanged`)
+  })
+})
+
+describe('setUpRoute', () => {
+  const allowed = { canReindex: false, canRunNow: false, canRetry: false }
+
+  it('indexes again through edition sync where it can', () => {
+    expect(setUpRoute(editionSyncState({}, { ...allowed, canReindex: true }), false, true)).toBe('reindex')
+    expect(setUpRoute(editionSyncState({}, { ...allowed, canRunNow: true }), false, true)).toBe('run')
+    expect(setUpRoute(editionSyncState({}, { ...allowed, canRetry: true }), false, true)).toBe('retry')
+  })
+
+  it('falls back to the Files tab dialog for a read-only library or without edition sync', () => {
+    expect(setUpRoute(editionSyncState({}, { canReindex: true }), true, true)).toBe('dialog')
+    expect(setUpRoute(null, false, true)).toBe('dialog')
+    expect(setUpRoute(null, false, false)).toBeNull()
   })
 })

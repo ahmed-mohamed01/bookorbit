@@ -1,4 +1,4 @@
-import { NotificationType } from '@bookorbit/types'
+import { NotificationType, channelErrorKeys } from '@bookorbit/types'
 
 import { formatConjunctionList } from '@/i18n/formatters'
 import { redditLookupNotificationCopy } from './reddit-lookup-notification-copy'
@@ -101,6 +101,14 @@ export function systemNotificationCopy(
     case NotificationType.BookDockFinalized:
     case NotificationType.BookDockFinalizedWithErrors:
       return dockFinalized(meta, t)
+    case NotificationType.NotificationChannelPaused: {
+      const name = text(meta, 'channelName')
+      const reasonKey = channelErrorKeys(text(meta, 'service') ?? '', text(meta, 'code') ?? '').find((key) => te(key))
+      return {
+        title: name ? t(`${KEY}.channels.pausedTitle`, { name }) : t(`${KEY}.channels.pausedTitleUnknown`),
+        message: reasonKey ? t(reasonKey) : t(`${KEY}.channels.pausedMessage`),
+      }
+    }
     case NotificationType.RedditLookupsFailing:
       return redditLookupNotificationCopy(meta, t, te)
     default:

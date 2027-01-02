@@ -1,16 +1,11 @@
-import { narratedPieces } from './index-narration'
-
 type MediaOverlayItem = { text: string }
 
-// The elements a SMIL <text> reference narrates, looked up the way foliate's
+// The element a SMIL <text> reference narrates, looked up the way foliate's
 // resolveHref does, so starting and highlighting agree on the element.
-// Fork: every piece of a sentence read along from a timing index.
-function narratedElements(doc: Document, text: string): Element[] {
+function narratedElement(doc: Document, text: string): Element | null {
   const id = text.split('#')[1]
-  if (!id) return []
-  const pieces = narratedPieces(doc, id)
-  const named = doc.getElementsByName(id)[0]
-  return pieces.length || !named ? pieces : [named]
+  if (!id) return null
+  return doc.getElementById(id) ?? doc.getElementsByName(id)[0] ?? null
 }
 
 // Accepts the SMIL entries whose narrated element overlaps `range`, so
@@ -24,8 +19,10 @@ function narratedElements(doc: Document, text: string): Element[] {
 export function mediaOverlayEntriesOverlapping(range: Range): (item: MediaOverlayItem) => boolean {
   const doc = range.startContainer.ownerDocument ?? (range.startContainer as Document)
   return (item) => {
+    const element = narratedElement(doc, item.text)
+    if (!element) return false
     try {
-      return narratedElements(doc, item.text).some((element) => range.intersectsNode(element))
+      return range.intersectsNode(element)
     } catch {
       return false
     }
