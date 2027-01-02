@@ -653,6 +653,37 @@ describe('RecommendationsController', () => {
     expect(latest.markOpened).toHaveBeenCalledExactlyOnceWith(otherUser, 'made:more_like:abc');
   });
 
+  it.each(['new', '', 'Critics', 'x'.repeat(5000)])('browses as if no group or award was given for the value "%.20s"', async (value) => {
+    browse.browse.mockReset().mockResolvedValue({ rows: [] });
+    for (const name of ['group', 'award', 'group[]', 'award[]']) {
+      const response = await app.inject({ method: 'GET', url: `/recommendations/browse?sort=oldest&${encodeURIComponent(name)}=${value}` });
+      expect(response.statusCode).toBe(200);
+      const query = browse.browse.mock.lastCall?.[1] as { sort: string; group?: string; award?: string };
+      expect([query.sort, query.group, query.award]).toEqual(['oldest', undefined, undefined]);
+    }
+  });
+
+  it.each(['group=critics&group=awards', 'award=hugo_novel&award=hugo_novel', 'group[]=critics', 'group%5B%5D=critics&group%5B%5D=awards'])(
+    'browses as if no group or award was given for %s',
+    async (search) => {
+      browse.browse.mockReset().mockResolvedValue({ rows: [] });
+      expect((await app.inject({ method: 'GET', url: `/recommendations/browse?${search}` })).statusCode).toBe(200);
+      const query = browse.browse.mock.lastCall?.[1] as { group?: string; award?: string };
+      expect([query.group, query.award]).toEqual([undefined, undefined]);
+    },
+  );
+
+  it('keeps a known group, and still rejects other invalid browse parameters', async () => {
+    browse.browse.mockReset().mockResolvedValue({ rows: [] });
+    expect((await app.inject({ method: 'GET', url: '/recommendations/browse?group=critics' })).statusCode).toBe(200);
+    expect(browse.browse.mock.lastCall?.[1]).toMatchObject({ group: 'critics' });
+    browse.browse.mockClear();
+    for (const search of ['sort=bogus', 'byYear=2', 'page=0', 'unknown=1', 'library%5B%5D=1', 'sort%5B%5D=newest']) {
+      expect((await app.inject({ method: 'GET', url: `/recommendations/browse?group=new&${search}` })).statusCode).toBe(400);
+    }
+    expect(browse.browse).not.toHaveBeenCalled();
+  });
+
   it('validates the preview query on Latest and Saved without changing the default calls', async () => {
     latest.latest.mockResolvedValue({ cards: [], opened: [] });
     expect((await app.inject({ method: 'GET', url: '/recommendations/latest?books=1' })).statusCode).toBe(200);

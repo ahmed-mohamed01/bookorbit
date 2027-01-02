@@ -2634,8 +2634,10 @@ still holds the row (up to 125 minutes after the last attempt). Re-enabling a st
 makes it due and serves fresh saved sections if present. `generatedAt` reports the last good
 build, or null. A completed build without seeds returns `needs_seeds`. The GET hides all dismissed
 picks immediately. A supplied series name also hides works by the same author in that series.
-Author-less dismissals use both the saved work key and one made from the saved title so dismissals from
-before a key change still hold. `restricted` is true for an account with content filters. For you needs
+Every dismissal hides its work key, and an author-less one also the key made from its saved title, so dismissals from
+before a key change still hold. A series is also matched with the phone app's looser author and series tokens
+(`pipeline/dismissed-work.ts`), so the server leaves out whatever the app would. `/browse` reads an unknown `group` or
+`award` as not given. `restricted` is true for an account with content filters. For you needs
 four picks after filters, Because needs five, genre needs six, and curated lists need four.
 A dismissed work stops supplying reading seeds, anchors and Because rows at once. It stays known
 and counts as a dislike in the taste pool. The build excludes ordinary candidates after the 24-hour

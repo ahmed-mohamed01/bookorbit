@@ -8,6 +8,11 @@ const sorts = ['newest', 'oldest', 'source'] as const satisfies readonly Discove
 const groups = ['readers', 'critics', 'awards'] as const satisfies readonly DiscoverBrowseGroup[];
 const awardIds = AWARDS.map(({ id }) => id);
 
+/** A group or award this server does not know must not cost the client the whole page. */
+function knownOrAbsent(known: readonly string[]) {
+  return ({ value }: { value: unknown }): unknown => (typeof value === 'string' && known.includes(value) ? value : undefined);
+}
+
 function integerQuery({ value }: { value: unknown }): unknown {
   return typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
 }
@@ -50,10 +55,19 @@ export class DiscoverBrowseQueryDto extends DiscoverHeaderQueryDto {
   collider?: '1';
 
   @IsOptional()
-  @IsIn(groups)
+  @Transform(knownOrAbsent(groups))
   group?: DiscoverBrowseGroup;
 
   @IsOptional()
-  @IsIn(awardIds)
+  @Transform(knownOrAbsent(awardIds))
   award?: AwardId;
+
+  /** An array written with brackets arrives under its own name, which would otherwise be refused as unknown. */
+  @IsOptional()
+  @Transform(() => undefined)
+  'group[]'?: undefined;
+
+  @IsOptional()
+  @Transform(() => undefined)
+  'award[]'?: undefined;
 }

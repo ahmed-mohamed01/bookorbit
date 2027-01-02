@@ -177,7 +177,9 @@ export class RecommendationsService {
         (title.series.length && series?.index !== FIRST_SERIES_INDEX && !series?.opens && !continuationKeys.has(item.workKey))
       )
         return undefined;
-      return { ...toBuiltItem(title, item.reason, item), ...(item.signals ? { signals: item.signals } : {}) };
+      const built = { ...toBuiltItem(title, item.reason, item), ...(item.signals ? { signals: item.signals } : {}) };
+      // The catalogue can name other authors than the list, and clients match a dismissal against the book as served.
+      return listDismissed(built, dismissal, series?.name) ? undefined : built;
     });
 
     const annotated = await this.annotated(

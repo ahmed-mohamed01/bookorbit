@@ -33,6 +33,40 @@ describe('dismissalFilter', () => {
     expect(hidden({ title: 'Saga (Volume 2)', authors: [], workKey: workKey({ title: 'Saga (Volume 2)', authors: [] }) })).toBe(false);
   });
 
+  // Lectern drops every character that is not a letter or a decimal digit from an author, and keeps numbers in a series name.
+  it.each([
+    ['a trademark sign in the series', 'Red Rising', 'Red Rising™', 'Pierce Brown', 'Pierce Brown'],
+    ['a numero sign in the series', 'Red Rising №', 'Red Rising', 'Pierce Brown', 'Pierce Brown'],
+    ['a trademark sign in the author', 'Red Rising', 'Red Rising', 'Pierce Brown', 'Pierce Brown™'],
+    ['a Roman numeral character in the author', 'Crown', 'Crown', 'Henry Ⅱ', 'Henry'],
+    ['a separate voicing mark in the author', 'Crown', 'Crown', 'か\u3099', 'か'],
+  ])('hides the rest of a series as the phone app matches it: %s', (_, series, otherSeries, author, otherAuthor) => {
+    for (const [from, to] of [
+      [
+        { title: 'One', authors: [author], seriesName: series },
+        { title: 'Two', authors: [otherAuthor], seriesName: otherSeries },
+      ],
+      [
+        { title: 'Two', authors: [otherAuthor], seriesName: otherSeries },
+        { title: 'One', authors: [author], seriesName: series },
+      ],
+    ]) {
+      expect(dismissalFilter([from])(to)).toBe(true);
+    }
+  });
+
+  it('hides no other author’s series over an odd character', () => {
+    const hidden = dismissalFilter([{ title: 'One', authors: ['Henry Ⅱ'], seriesName: 'Crown™' }]);
+    expect(hidden({ title: 'Two', authors: ['Someone Else'], seriesName: 'Crown' })).toBe(false);
+    expect(hidden({ title: 'Two', authors: ['Henry'], seriesName: 'Other Crown' })).toBe(false);
+  });
+
+  it('hides a work with the key of a dismissed one, which is all the phone app compares for a title without letters', () => {
+    const dismissed = { title: '???', authors: ['A. Writer'] };
+    expect(dismissalFilter([dismissed])({ ...dismissed })).toBe(true);
+    expect(dismissalFilter([{ ...dismissed, workKey: 'a'.repeat(32) }])({ title: 'Renamed', authors: ['B'], workKey: 'a'.repeat(32) })).toBe(true);
+  });
+
   it('hides nothing with no dismissals', () => {
     expect(dismissalFilter([])({ title: 'Anything', authors: ['Anyone'], seriesName: 'Any' })).toBe(false);
   });

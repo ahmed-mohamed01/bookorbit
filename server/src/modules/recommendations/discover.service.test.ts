@@ -19,6 +19,7 @@ import type { DiscoverOwnershipService } from './discover-ownership.service';
 import { DiscoverStoreRepository, type DiscoverUserState } from './discover-store.repository';
 import type { BrowseHeaderDraft } from './browse/browse-header';
 import { RecommendationsService, VISIBILITY_TTL_MS } from './discover.service';
+import { listTitle, rawItem } from './lists/list-ranking';
 import type { ListStoreRepository, StoredList } from './lists/list-store.repository';
 import type { PermissionService } from '../../common/services/permission.service';
 import type { BuiltItem, BuiltSection } from './pipeline/pick-scoring';
@@ -785,6 +786,49 @@ describe('RecommendationsService with learning and lists', () => {
     expect(sections.find(({ kind }) => kind === 'award')?.items[0].moods).toEqual(['dark']);
     expect(feel.profiles).toHaveBeenCalledOnce();
     expect(feel.rankingEnabled).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['another book of its series by a catalogue author', { title: 'One', authors: ['Ann Bee'], seriesName: 'Saga Name' }],
+    ['the same book by a catalogue author', { title: 'Two', authors: ['Ann Bee'] }],
+  ])('leaves out a list book served with the catalogue’s authors after the reader turned down %s', async (_, dismissed) => {
+    const listed = ['Two', ...Array.from({ length: 12 }, (_, index) => `Filler ${index}`)];
+    const books = listed.map((title) => ({
+      title,
+      authors: [title === 'Two' ? 'Cy Dee' : `Author of ${title}`],
+      seriesName: null,
+      seriesIndex: null,
+    }));
+    const list: StoredList = {
+      listId: 'npr:2025:sff',
+      source: 'npr',
+      title: 'NPR',
+      lane: 'nonfiction',
+      url: 'https://apps.npr.org/best-books/',
+      year: 2025,
+      publishedAt: null,
+      refreshedAt: new Date(),
+      books,
+      details: [],
+    };
+    const details = books.map((book, index) => {
+      const detail = rawItem(list, book, index);
+      const saga = book.title === 'Two';
+      const catalog = {
+        ...listTitle(detail),
+        language: 'en',
+        ...(saga ? { authors: ['Ann Bee', 'Cy Dee'], series: [{ asin: null, name: 'Saga Name', index: '1' }] } : {}),
+      };
+      return { ...detail, catalog };
+    });
+    const { service, lists, store } = withLearning();
+    lists.current.mockResolvedValue([{ ...list, details }]);
+    const served = async () => (await service.get(user)).sections.flatMap(({ items }) => items.map(({ title }) => title));
+    expect(await served()).toContain('Two');
+    store.dismissals.mockResolvedValue([{ ...dismissed, createdAt: new Date() }]);
+    const after = await served();
+    expect(after).toContain('Filler 0');
+    expect(after).not.toContain('Two');
   });
 
   it('renames a saved For you row so it does not repeat the view name', async () => {
