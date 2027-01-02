@@ -380,12 +380,12 @@ describe('DiscoverOwnershipRepository.savedSiteData', () => {
   it('reads the ids and site ratings of the given books only, in one query', async () => {
     const query = vi
       .fn<(config: { text: string }, params: unknown[]) => Promise<{ rows: unknown[] }>>()
-      .mockResolvedValue({ rows: [[7, 'Legion', null, '55', 'goodreads', 4.1, 12]] });
+      .mockResolvedValue({ rows: [[7, 'Legion', null, '55', 'B012345678', 'goodreads', 4.1, 12]] });
     const repository = new DiscoverOwnershipRepository(drizzle({ client: { query } as never }));
     expect(await repository.savedSiteData([])).toEqual([]);
     expect(query).not.toHaveBeenCalled();
     expect(await repository.savedSiteData([7, 9])).toEqual([
-      { bookId: 7, title: 'Legion', audibleId: null, goodreadsId: '55', provider: 'goodreads', rating: 4.1, count: 12 },
+      { bookId: 7, title: 'Legion', audibleId: null, goodreadsId: '55', amazonId: 'B012345678', provider: 'goodreads', rating: 4.1, count: 12 },
     ]);
     expect(query).toHaveBeenCalledOnce();
     expect(query.mock.calls[0][0].text).toContain('where "book_metadata"."book_id" in ($4, $5)');

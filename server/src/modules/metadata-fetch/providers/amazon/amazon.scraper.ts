@@ -3,8 +3,10 @@ import type { CheerioAPI } from 'cheerio';
 
 import { parsePublishedDateKey, parsePublishedYear, publishedYearFromDateKey } from '../../../../common/utils/published-date.utils';
 import { normalizeSeriesTotalBooks } from '../../../../common/utils/series-total-books.utils';
+import { extractReviewSummary } from './amazon-review-summary';
 
 export interface AmazonBookData {
+  reviewSummary?: string;
   title?: string;
   subtitle?: string;
   authors?: string[];
@@ -52,6 +54,7 @@ export function parseBookPage(html: string): AmazonBookData {
     tags: extractCategories($),
     communityRating: extractCommunityRating($),
     communityRatingCount: extractCommunityRatingCount($),
+    reviewSummary: extractReviewSummary($),
   };
 }
 

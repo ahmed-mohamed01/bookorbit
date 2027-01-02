@@ -8,14 +8,17 @@ interface SearchSettings {
   settings(): Promise<Pick<WebListsSettings, 'searchUrl'>>;
 }
 
-/** The critic sites' switches, and whether the search server they need is set. */
-export async function criticSettings(pages: Pick<CriticPagesService, 'switches'>, webLists: SearchSettings): Promise<DiscoverCriticSettings> {
-  const [switches, { searchUrl }] = await Promise.all([pages.switches(), webLists.settings()]);
-  return { ...switches, searchReady: !!searchUrl };
+/** The critic sites' switches, since when one fails, and whether the search server they need is set. */
+export async function criticSettings(
+  pages: Pick<CriticPagesService, 'switches' | 'failingSince'>,
+  webLists: SearchSettings,
+): Promise<DiscoverCriticSettings> {
+  const [switches, failingSince, { searchUrl }] = await Promise.all([pages.switches(), pages.failingSince(), webLists.settings()]);
+  return { ...switches, failingSince, searchReady: !!searchUrl };
 }
 
 export async function saveCriticSite(
-  pages: Pick<CriticPagesService, 'switches' | 'setSwitch'>,
+  pages: Pick<CriticPagesService, 'switches' | 'failingSince' | 'setSwitch'>,
   webLists: SearchSettings,
   { site, enabled }: { site: CriticSite; enabled: boolean },
 ): Promise<DiscoverCriticSettings> {

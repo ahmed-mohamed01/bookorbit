@@ -24,6 +24,10 @@ const audibleAnswer: AudibleOpinions = {
 };
 const nothing: SavedBookReviews = { hardcover: [], goodreads: [], siteRatings: [], comments: [], alsoLiked: [] };
 const review = (id: string) => ({ id, text: `Written by ${id}`, rating: 4, likes: 2 });
+const longReview = (id: string) => ({
+  ...review(id),
+  text: `${review(id).text}, and a good many more words about how the whole of the book truly reads.`,
+});
 const comment = (id: string) => ({ id, text: `Said by ${id}`, score: 3 });
 const old = { points: ['Plot: Old.'], audibleReviews: 1, criticReviews: 0, criticTones: {} };
 const fresh = ['Plot: Brisk.', 'Narration: Warm.'];
@@ -50,7 +54,7 @@ function setup({ audible = audibleAnswer as AudibleOpinions | null, saved = noth
   const set = vi.spyOn(cache, 'set');
   const redditOpen = vi.fn();
   const goodreadsOpen = vi.fn();
-  const openStatus = vi.fn<() => Promise<'queued' | 'unavailable' | undefined>>().mockResolvedValue(undefined);
+  const openStatus = vi.fn<() => Promise<'queued' | 'unavailable' | 'later' | undefined>>().mockResolvedValue(undefined);
   const service = new DiscoverOpinionsService(
     { get: audibleGet } as never,
     guardian as never,
@@ -130,6 +134,38 @@ describe('the reviews of every source', () => {
     expect(await service.get(book, 1, true, reader)).not.toHaveProperty('goodreads');
   });
 
+  it('carries saved Goodreads reviews and their state in a recheck, and asks for nothing', async () => {
+    const { service, forBook, goodreadsOpen, openStatus, redditOpen, complete } = setup({ saved: { ...nothing, ownGoodreadsIds: ['55'] } });
+    openStatus.mockResolvedValueOnce('queued').mockResolvedValueOnce('later').mockResolvedValue(undefined);
+    expect(await service.recheckCritics(book, reader)).toMatchObject({ siteReviews: [], goodreads: 'queued' });
+    expect(openStatus).toHaveBeenCalledExactlyOnceWith(book, ['55']);
+    const later = await service.recheckCritics(book, reader);
+    expect(later).toMatchObject({ goodreadsLater: true });
+    expect(later).not.toHaveProperty('goodreads');
+    expect(await service.recheckCritics(book, reader)).not.toHaveProperty('goodreadsLater');
+    forBook.mockResolvedValue({ ...nothing, goodreads: [review('g1')] });
+    expect((await service.recheckCritics(book, reader)).siteReviews).toMatchObject([{ source: 'goodreads', id: 'g1' }]);
+    expect(forBook).toHaveBeenLastCalledWith(book, reader, expect.any(String));
+    for (const call of [goodreadsOpen, redditOpen, complete]) expect(call).not.toHaveBeenCalled();
+  });
+
+  it('never takes a failed read of the Goodreads state for no reviews', async () => {
+    const { service, openStatus } = setup();
+    openStatus.mockRejectedValue(new Error('down'));
+    expect(await service.get(book, 1, true, reader)).toMatchObject({ goodreadsLater: true });
+    const checked = await service.recheckCritics(book, reader);
+    expect(checked).toMatchObject({ goodreads: 'queued' });
+    expect(checked).not.toHaveProperty('goodreadsLater');
+  });
+
+  it('says on an open that Goodreads is not in yet', async () => {
+    const { service, openStatus } = setup();
+    openStatus.mockResolvedValue('later');
+    const answer = await service.get(book, 1, true, reader);
+    expect(answer).toMatchObject({ goodreadsLater: true });
+    expect(answer).not.toHaveProperty('goodreads');
+  });
+
   it('starts the Reddit lookup on a reader’s open and keeps the warm path quiet', async () => {
     const { service, redditOpen, forBook } = setup();
     await service.warm(book, false);
@@ -166,12 +202,45 @@ describe('the reviews of every source', () => {
     expect(full.siteRatings).toEqual([{ source: 'amazon', rating: 4.1, count: null }]);
   });
 
+  it("gives Amazon's summary apart from the reviews, with its address only on a known Amazon site", async () => {
+    const answer = (url: string) =>
+      setup({ saved: { ...nothing, amazonSummary: { text: 'Readers like it.', url } } }).service.get(book, 1, true, reader);
+    expect(await setup().service.get(book, 1, true, reader)).not.toHaveProperty('siteSummaries');
+    const known = await answer('https://www.amazon.co.uk/dp/B000000001');
+    expect(known.siteSummaries).toEqual([{ source: 'amazon', text: 'Readers like it.', url: 'https://www.amazon.co.uk/dp/B000000001' }]);
+    expect(known.siteReviews).toEqual([]);
+    for (const url of ['http://www.amazon.com/dp/B000000001', 'https://amazon.test/dp/B000000001', 'javascript:alert(1)', 'not an address']) {
+      expect((await answer(url)).siteSummaries).toEqual([{ source: 'amazon', text: 'Readers like it.', url: null }]);
+    }
+  });
+
+  it("shows Amazon's summary without control or direction characters", async () => {
+    const amazonSummary = { text: 'Readers\u0007 like \u202eit.', url: 'https://www.amazon.com/dp/B000000001' };
+    const answer = await setup({ saved: { ...nothing, amazonSummary } }).service.get(book, 1, true, reader);
+    expect(answer.siteSummaries?.[0].text).toBe('Readers like it.');
+  });
+
+  it("never sends Amazon's summary to the AI", async () => {
+    const { service, sent } = setup({
+      saved: {
+        ...nothing,
+        hardcover: [longReview('h')],
+        amazonSummary: { text: 'Invented Amazon words', url: 'https://www.amazon.com/dp/B000000001' },
+      },
+    });
+    await service.get(book, 1, false, reader);
+    expect(JSON.stringify(sent())).not.toContain('Invented Amazon words');
+  });
+
   it('writes one summary from all of them, narration last, with three sentences on Reddit', async () => {
     const alsoLiked = [{ book: { workKey: 'w' } as DiscoverItem, threads: 2 }];
-    const { service, complete, forBook, sent } = setup({ saved: { ...nothing, hardcover: [review('h')], comments: [comment('c')], alsoLiked } });
+    const { service, complete, forBook, sent } = setup({ saved: { ...nothing, hardcover: [longReview('h')], comments: [comment('c')], alsoLiked } });
     const answer = await service.get(book, 1, false, reader);
     expect(complete).toHaveBeenCalledOnce();
-    expect(sent().payload).toMatchObject({ hardcover: ['Rated 4 out of 5\nWritten by h'], reddit: ['Said by c'] });
+    expect(sent().payload).toMatchObject({
+      hardcover: ['Rated 4 out of 5\nWritten by h, and a good many more words about how the whole of the book truly reads.'],
+      reddit: ['Said by c'],
+    });
     expect(sent().system).toContain('Hardcover reader reviews (hardcover), Reddit comments (reddit). Mention no other source.');
     expect(sent().system).toContain('leave out, from everything you write, a comment that is not about this book');
     expect(sent().schema).toMatchObject({ required: ['points', 'critics', 'reddit'] });
@@ -363,7 +432,7 @@ describe('a summary saved before every source was read', () => {
 
 describe('a current summary when a source has its first text', () => {
   const site = {
-    hardcover: { ...nothing, hardcover: [review('h')] },
+    hardcover: { ...nothing, hardcover: [longReview('h')] },
     goodreads: { ...nothing, goodreads: [review('g')] },
     reddit: { ...nothing, comments: [comment('c')] },
   };
@@ -468,9 +537,9 @@ it('writes a new summary for the first text of a source, not for one more review
   }
   expect(complete).toHaveBeenCalledTimes(2);
   // The comments are gone when Hardcover joins, and are no new source when they are back.
-  forBook.mockResolvedValue({ ...nothing, hardcover: [review('h')] });
+  forBook.mockResolvedValue({ ...nothing, hardcover: [longReview('h')] });
   await service.get(book, 1, false, reader);
-  forBook.mockResolvedValue({ ...nothing, hardcover: [review('h')], comments: [comment('1')] });
+  forBook.mockResolvedValue({ ...nothing, hardcover: [longReview('h')], comments: [comment('1')] });
   await service.get(book, 1, false, reader);
   await service.get(book, 1, false, reader);
   expect(complete).toHaveBeenCalledTimes(3);

@@ -106,6 +106,92 @@ describe('Discover review order (e2e)', { timeout: 60_000 }, () => {
     );
   }
 
+  it('pages critic works by reader turn, with recent finishes before additions', async () => {
+    await seedBooks([
+      { id: 1, title: 'Fixture Reading One' },
+      { id: 2, title: 'Fixture Reading Two' },
+      { id: 3, title: 'Fixture Rated' },
+      { id: 4, title: 'Fixture Finished', addedAt: daysAgo(1) },
+      { id: 5, title: 'Fixture Added', addedAt: daysAgo(2), libraryId: 2 },
+      { id: 6, title: 'Fixture Recent Among Old', addedAt: daysAgo(92) },
+      { id: 7, title: 'Fixture Oldest', addedAt: daysAgo(200) },
+      { id: 8, title: 'Fixture Serial Chapter 12', addedAt: daysAgo(1) },
+      { id: 9, title: 'Fixture Missing', status: 'missing' },
+      { id: 10, title: 'Fixture Authorless', addedAt: daysAgo(1) },
+      { id: 11, title: 'Fixture Reading Three' },
+    ]);
+    await db.insert(schema.authors).values({ id: 1, name: 'A. Fixture' });
+    await db.insert(schema.bookAuthors).values([1, 2, 3, 4, 5, 6, 7, 8, 9, 11].map((bookId) => ({ bookId, authorId: 1 })));
+    await db.insert(schema.users).values([
+      { id: 1, username: 'fixture-one', name: 'Fixture Reader One', passwordHash: 'not-used' },
+      { id: 2, username: 'fixture-two', name: 'Fixture Reader Two', passwordHash: 'not-used' },
+    ]);
+    await db.insert(schema.userBookStatus).values([
+      { bookId: 1, userId: 1, status: 'reading', updatedAt: daysAgo(1) },
+      { bookId: 11, userId: 1, status: 'reading', updatedAt: daysAgo(2) },
+      { bookId: 2, userId: 2, status: 'reading', updatedAt: daysAgo(3) },
+      { bookId: 4, userId: 1, status: 'read', finishedAt: daysAgo(89) },
+      { bookId: 6, userId: 1, status: 'read', finishedAt: daysAgo(90) },
+    ]);
+    await db.insert(schema.userBookRatings).values({ bookId: 3, userId: 2, rating: 4 });
+
+    expect(order(await wanted.criticPage(3, new Set(), now))).toEqual([
+      [1, 2],
+      [2, 2],
+      [11, 2],
+    ]);
+    expect(order(await wanted.criticPage(3, new Set([1, 2, 11]), now))).toEqual([
+      [3, 3],
+      [4, 4],
+      [5, 5],
+    ]);
+    expect(order(await wanted.criticPage(3, new Set([1, 2, 11, 3, 4, 5]), now))).toEqual([
+      [6, 6],
+      [7, 6],
+    ]);
+    expect(order(await wanted.redditPage(20, 0, now))).toContainEqual([4, 4]);
+  });
+
+  it('gives a critic book its new place when it is added, rated, started or finished during a walk', async () => {
+    const ids = Array.from({ length: 12 }, (_, index) => index + 1);
+    await seedBooks(ids.map((id) => ({ id, title: `Fixture Walk ${id}`, addedAt: daysAgo(100 + id) })));
+    await db.insert(schema.authors).values({ id: 1, name: 'A. Fixture' });
+    await db.insert(schema.bookAuthors).values(ids.map((bookId) => ({ bookId, authorId: 1 })));
+    await db.insert(schema.users).values({ id: 1, username: 'fixture-one', name: 'Fixture Reader One', passwordHash: 'not-used' });
+    const seen = new Set([1, 2, 3]);
+    expect(order(await wanted.criticPage(2, seen, now))).toEqual([
+      [4, 6],
+      [5, 6],
+    ]);
+
+    await db
+      .update(schema.books)
+      .set({ addedAt: daysAgo(0) })
+      .where(eq(schema.books.id, 9));
+    await db.insert(schema.userBookRatings).values({ bookId: 10, userId: 1, rating: 4 });
+    await db.insert(schema.userBookStatus).values([
+      { bookId: 11, userId: 1, status: 'reading', updatedAt: now },
+      { bookId: 12, userId: 1, status: 'read', finishedAt: now },
+    ]);
+    // An answered book that moves to the front, and one that leaves, shift nothing.
+    await db
+      .update(schema.books)
+      .set({ addedAt: daysAgo(0) })
+      .where(eq(schema.books.id, 2));
+    await db.update(schema.books).set({ status: 'missing' }).where(eq(schema.books.id, 1));
+    expect(order(await wanted.criticPage(20, seen, now))).toEqual([
+      [11, 2],
+      [10, 3],
+      [12, 4],
+      [9, 5],
+      [4, 6],
+      [5, 6],
+      [6, 6],
+      [7, 6],
+      [8, 6],
+    ]);
+  });
+
   it('ranks each book once, rotates readers, enforces the 90-day cutoffs and fills Goodreads from the remaining library', async () => {
     await seedBooks([
       { id: 1, title: 'Compass of Salt Moss', addedAt: daysAgo(1) },
@@ -288,6 +374,13 @@ describe('Discover review order (e2e)', { timeout: 60_000 }, () => {
     ];
     expect(order(await wanted.redditPage(200, 0, now))).toEqual(reddit);
     expect(order(await wanted.redditPage(6, 3, now))).toEqual(reddit.slice(3, 9));
+    // Only what changed since then; book 1 was also rated, but keeps its best group and that group's date.
+    expect(order(await wanted.redditPage(200, 0, now, daysAgo(1.5)))).toEqual([
+      [2, 2],
+      [6, 3],
+      [10, 4],
+      [14, 5],
+    ]);
     expect(order(await wanted.goodreadsNext(30, now))).toEqual([
       [22, 2],
       [23, 2],
@@ -315,6 +408,37 @@ describe('Discover review order (e2e)', { timeout: 60_000 }, () => {
       [24, 6],
       [21, 6],
     ]);
+  });
+
+  it('pages every older present book for Reddit, newest first, without skipping any of one import', async () => {
+    const imported = new Date('2026-03-01T10:00:00.000Z');
+    const ids = Array.from({ length: 450 }, (_, index) => index + 1);
+    await seedBooks(
+      ids.map((id): BookFixture => {
+        const book = { id, title: `The Basalt Kite, Volume ${id}`, addedAt: imported };
+        if (id === 449) return { ...book, addedAt: daysAgo(90) };
+        if (id === 3) return { ...book, status: 'missing' };
+        if (id === 4) return { ...book, title: 'The Nickel Vines Ch. 5' };
+        if (id === 450) return { ...book, addedAt: daysAgo(1) };
+        return book;
+      }),
+    );
+    await db.insert(schema.authors).values({ id: 1, name: 'Dara Flint' });
+    await db.insert(schema.bookAuthors).values(ids.filter((id) => id !== 5).map((id) => ({ bookId: id, authorId: 1 })));
+    // JavaScript dates drop the microseconds, and a place without them would skip or repeat books.
+    await db.execute(sql`update books set added_at = added_at + interval '123 microseconds' where id < 449`);
+
+    const found: number[] = [];
+    let after: Awaited<ReturnType<typeof wanted.redditLibraryPage>>['next'];
+    let pages = 0;
+    do {
+      const page = await wanted.redditLibraryPage(200, now, after);
+      found.push(...page.books.map(({ bookId }) => bookId));
+      after = page.next;
+      pages++;
+    } while (after);
+    expect(pages).toBe(3);
+    expect(found).toEqual([449, ...ids.slice(0, 448).filter((id) => ![3, 4, 5].includes(id))]);
   });
 
   it('atomically leaves the final 100 review reads available to opens across connections', async () => {

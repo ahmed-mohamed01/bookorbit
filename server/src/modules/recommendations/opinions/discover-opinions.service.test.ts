@@ -55,7 +55,7 @@ describe('DiscoverOpinionsService', () => {
   const guardian = { enabled: false, reviews: vi.fn<() => Promise<unknown[]>>() };
   const npr = { detail: vi.fn<NprClient['detail']>() };
   let writeups: NprWriteupsService;
-  const criticPages = { open: vi.fn(), forBook: vi.fn<CriticPagesService['forBook']>() };
+  const criticPages = { open: vi.fn(), openStatus: vi.fn(), forBook: vi.fn<CriticPagesService['forBook']>() };
   const enableAi = (feature: object = {}) =>
     settings.snapshot.mockResolvedValue({
       slots: { fast: { connectionId: 1, model: 'fast' } },
@@ -94,6 +94,33 @@ describe('DiscoverOpinionsService', () => {
     const listeners = module.get(AudibleOpinionsService);
     loadAudible = listeners.get.bind(listeners);
     audible = { get: vi.spyOn(listeners, 'get').mockResolvedValue(audibleAnswer) };
+  });
+
+  it('rechecks only saved critic reviews', async () => {
+    const open = vi.fn();
+    Object.assign(service, { redditReviews: { open } });
+    const result = await service.recheckCritics({ title: 'Spindles in Fog', author: 'A. Fixture' }, null);
+    expect(criticPages.open).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(audible.get).not.toHaveBeenCalled();
+    expect(guardian.reviews).not.toHaveBeenCalled();
+    expect(ai.complete).not.toHaveBeenCalled();
+    expect(result.critics).toEqual([]);
+  });
+
+  it('says in a recheck whether Hardcover has answered, with the saved site reviews', async () => {
+    const review = (id: string) => ({ id, text: `Review ${id}`, rating: 4, likes: 0 });
+    const saved = { hardcover: [] as unknown[], goodreads: [review('g')], siteRatings: [], comments: [], alsoLiked: [] };
+    const open = vi.fn().mockResolvedValueOnce('queued').mockResolvedValue(undefined);
+    Object.assign(service, { hardcoverOpen: { open }, savedReviews: { forBook: vi.fn(() => Promise.resolve(saved)) } });
+    expect(await service.recheckCritics(book, null)).toMatchObject({ siteReviews: [{ id: 'g' }], hardcover: 'queued' });
+    expect(await service.recheckCritics(book, null)).not.toHaveProperty('hardcover');
+    saved.hardcover = [review('h')];
+    expect((await service.recheckCritics(book, null)).siteReviews).toMatchObject([
+      { source: 'hardcover', id: 'h' },
+      { source: 'goodreads', id: 'g' },
+    ]);
+    expect(ai.complete).not.toHaveBeenCalled();
   });
 
   it("puts a book a reader opens first in line for its critic pages, and never the warm-up's", async () => {
@@ -1104,17 +1131,26 @@ it('contains no legacy feature source, locale keys or environment configuration'
     path.startsWith('server/src/modules/recommendations/') ||
     path.startsWith('client/src/features/recommendations/') ||
     path === 'server/test/recommendations-review-order.e2e-spec.ts' ||
+    path === `server/test/recommendations-${token}-threads.e2e-spec.ts` ||
     path === 'client/src/locales/en.json' ||
     path === 'packages/types/src/recommendations.ts' ||
     path === 'server/src/scripts/replay-discover-feel.ts' ||
-    path === `server/src/scripts/seed-${token}-reads.ts`;
+    path === `server/src/scripts/seed-${token}-reads.ts` ||
+    // The alert for failing lookups: its notification type and the client's words for it.
+    path === `client/src/features/notifications/lib/${token}-lookup-notification-copy.ts` ||
+    path === 'client/src/features/notifications/composables/useNotificationPresentation.test.ts' ||
+    path === 'client/src/features/notifications/lib/system-notification-copy.ts' ||
+    path === 'client/src/features/notifications/lib/system-notification-copy.test.ts' ||
+    path === 'packages/types/src/notification.ts' ||
+    path === 'packages/types/src/notification-channel.fork.ts';
   const currentEnv = new RegExp(`^${token.toUpperCase()}APIS_(?:KEY|MONTHLY_READS)=.*$`, 'gmu');
   const matches = [...new Set(files)].filter((path) => {
     if (threadsSource(path)) return false;
     const absolute = resolve(root, path);
     if (!existsSync(absolute)) return false;
     const contents = readFileSync(absolute, 'utf8');
-    const legacy = /(?:^|\/)\.env(?:\.|$)/u.test(path) ? contents.replace(currentEnv, '') : contents;
+    let legacy = /(?:^|\/)\.env(?:\.|$)/u.test(path) ? contents.replace(currentEnv, '') : contents;
+    if (path === 'scripts/e2e/fork-suites.mjs') legacy = legacy.replace(`"server/test/recommendations-${token}-threads.e2e-spec.ts",`, '');
     return path.toLowerCase().includes(token) || legacy.toLowerCase().includes(token);
   });
   expect(matches).toEqual([]);

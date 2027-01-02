@@ -1,5 +1,6 @@
 import { extractJson } from '../../ai/ai-json';
 import { asRecord } from '../providers/discover-source';
+import { commentTurns } from './comment-turns';
 import type { RedditComment, RedditThread } from './reddit-data';
 import type { reviewBook } from './reddit-review-book';
 import { compareReviewComments } from './reddit-review-sampling';
@@ -9,6 +10,7 @@ import type { NamedComment } from './thread-words';
 export type ReviewThread = { post: Pick<RedditThread, 'id' | 'title' | 'body' | 'subreddit' | 'score'>; comments: RedditComment[] };
 
 const MAX_REVIEW_COMMENTS = 40;
+const MANY_POST_CHARACTERS = 3_000;
 const MAX_SERIES_COMMENTS = 3;
 const LABEL_TOKENS = 55;
 const ANSWER_OVERHEAD_TOKENS = 40;
@@ -25,10 +27,7 @@ export const REVIEW_PROMPT = [
 
 export function sampleReviewComments(threads: ReviewThread[], outputTokens: number) {
   const count = Math.min(MAX_REVIEW_COMMENTS, Math.max(1, Math.floor((outputTokens - ANSWER_OVERHEAD_TOKENS) / LABEL_TOKENS)));
-  const shown = threads
-    .flatMap(({ post, comments }) => showComments(post, comments, MAX_THREAD_CHARACTERS))
-    .sort((a, b) => compareReviewComments(a.original, b.original))
-    .slice(0, count);
+  const shown = pickComments(trimPostBodies(threads), count);
   return new Map(shown.map((source, index) => [`c${index + 1}`, source]));
 }
 
@@ -36,6 +35,7 @@ export function reviewWords(
   text: string,
   shown: ReturnType<typeof sampleReviewComments>,
   match: ReturnType<typeof reviewBook>,
+  bookOnly = false,
 ): NamedComment[] | null {
   const parsed = extractJson(text);
   const comments = parsed.ok && asRecord(parsed.value)?.comments;
@@ -43,7 +43,7 @@ export function reviewWords(
   const labeled = new Set<string>();
   const book: NamedComment[] = [];
   const series: NamedComment[] = [];
-  const allowSeries = match.volume === null || match.volume === '1';
+  const allowSeries = !bookOnly && (match.volume === null || match.volume === '1');
   for (const item of comments as unknown[]) {
     const label = asRecord(item);
     if (!label) continue;
@@ -66,20 +66,36 @@ export function reviewWords(
 }
 
 export function reviewExcerpts(threads: ReviewThread[]): ReviewThread[] {
+  const trimmed = trimPostBodies(threads);
+  const picked = new Map<string, RedditComment[]>();
+  for (const { thread, original } of pickComments(trimmed, MAX_REVIEW_COMMENTS)) {
+    const group = picked.get(thread.id) ?? [];
+    if (!picked.has(thread.id)) picked.set(thread.id, group);
+    group.push(original);
+  }
+  return trimmed.map(({ post }) => ({ post, comments: picked.get(post.id) ?? [] }));
+}
+
+function trimPostBodies(threads: ReviewThread[]): ReviewThread[] {
+  const limit = threads.length > 2 ? Math.floor(MANY_POST_CHARACTERS / threads.length) : MAX_POST_CHARACTERS;
+  return threads.map(({ post, comments }) => ({ post: { ...post, body: post.body.slice(0, limit) }, comments }));
+}
+
+function pickComments(threads: ReviewThread[], count: number) {
+  const groups = threads
+    .filter(({ comments }) => comments.length)
+    .map(({ post, comments }) => showComments(post, [...comments].sort(compareReviewComments), Infinity))
+    .sort((a, b) => compareReviewComments(a[0].original, b[0].original));
+  let available = MAX_THREAD_CHARACTERS - threads.reduce((used, { post }) => used + post.title.length + post.body.length, 0);
   const seen = new Set<string>();
-  const ordered = threads.map(({ post: { id, title, body, subreddit, score }, comments }) => ({
-    post: { id, title, body: body.slice(0, MAX_POST_CHARACTERS), subreddit, score },
-    comments: comments.filter(({ id }) => !seen.has(id) && seen.add(id)).sort(compareReviewComments),
-  }));
-  const available = MAX_THREAD_CHARACTERS - ordered.reduce((used, { post }) => used + post.title.length + post.body.length, 0);
-  const share = Math.floor(available / threads.length);
-  const excerpts = ordered.map(({ post, comments }) => showComments(post, comments, share));
-  const length = (shown: ReturnType<typeof showComments>) => shown.reduce((sum, { excerpt }) => sum + excerpt.text.length, 0);
-  const sizes = excerpts.map(length);
-  let unused = available - sizes.reduce((sum, size) => sum + size, 0);
-  return ordered.map(({ post, comments }, index) => {
-    const shown = unused > 0 ? showComments(post, comments, sizes[index] + unused) : excerpts[index];
-    unused += sizes[index] - length(shown);
-    return { post, comments: shown.map(({ original }) => original) };
-  });
+  const shown: ReturnType<typeof showComments> = [];
+  for (const candidate of commentTurns(groups)) {
+    const { excerpt } = candidate;
+    if (seen.has(excerpt.id) || excerpt.text.length > available) continue;
+    seen.add(excerpt.id);
+    shown.push(candidate);
+    available -= excerpt.text.length;
+    if (shown.length === count) break;
+  }
+  return shown;
 }

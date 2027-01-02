@@ -1,5 +1,11 @@
 import { DAY_MS, DISCOVER_CACHE_TTL_MS, DISCOVER_EMPTY_CACHE_TTL_MS, DISCOVER_READER_TITLE_TTL_MS } from './discover.constants';
 
+export interface LongTextField {
+  list: string;
+  field: string;
+  minLength: number;
+}
+
 export type DiscoverCacheKind =
   | 'match'
   | 'similar'
@@ -79,6 +85,7 @@ export function cacheTtlMs(kind: DiscoverCacheKind, value: unknown): number {
 
 export class MemoryDiscoverCache implements DiscoverCache {
   private readonly entries = new Map<string, { value: unknown; expiresAt: number }>();
+  private readonly due = new Map<string, { domain: string; key: string; value: unknown; at: number }>();
 
   get<T>(kind: DiscoverCacheKind, domain: string, key: string): Promise<T | undefined> {
     const id = JSON.stringify([kind, domain, key]);
@@ -115,6 +122,23 @@ export class MemoryDiscoverCache implements DiscoverCache {
     return new Set([...found].flatMap(([key, value]) => (paths.some((path) => at(value, path) !== undefined) ? [key] : [])));
   }
 
+  /** As DiscoverStoreRepository.keysWithLongText, for tests. */
+  async keysWithLongText(kind: DiscoverCacheKind, domain: string, keys: string[], { list, field, minLength }: LongTextField): Promise<Set<string>> {
+    const found = await this.getMany<Record<string, unknown> | null>(kind, domain, keys);
+    const matching = new Set<string>();
+    for (const [key, row] of found) {
+      const items = row?.[list];
+      if (!Array.isArray(items)) continue;
+      const hasLongText = items.some((item: unknown) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+        const text = (item as Record<string, unknown>)[field];
+        return typeof text === 'string' && text.length >= minLength;
+      });
+      if (hasLongText) matching.add(key);
+    }
+    return matching;
+  }
+
   /** As DiscoverStoreRepository.keysAfter, for tests. */
   keysAfter(kind: DiscoverCacheKind, domain: string, after: string, limit: number): Promise<string[]> {
     return Promise.resolve(
@@ -128,6 +152,35 @@ export class MemoryDiscoverCache implements DiscoverCache {
   /** As DiscoverStoreRepository.countKeys, for tests. */
   countKeys(kind: DiscoverCacheKind, domain: string): Promise<number> {
     return Promise.resolve(this.keysOf(kind, domain).length);
+  }
+
+  /** As DiscoverStoreRepository.addDue, for tests. */
+  addDue(kind: DiscoverCacheKind, domain: string, key: string, value: unknown, at: Date): Promise<void> {
+    const id = JSON.stringify([kind, domain, key]);
+    if (!this.due.has(id)) this.due.set(id, { domain: `${kind}:${domain}`, key, value, at: at.getTime() });
+    return Promise.resolve();
+  }
+
+  /** As DiscoverStoreRepository.nextDue, for tests. */
+  nextDue<T>(kind: DiscoverCacheKind, domain: string, now: Date): Promise<{ key: string; value: T } | undefined> {
+    let next: { key: string; value: unknown; at: number } | undefined;
+    for (const row of this.due.values()) {
+      if (row.domain === `${kind}:${domain}` && row.at <= now.getTime() && (!next || row.at < next.at)) next = row;
+    }
+    return Promise.resolve(next && { key: next.key, value: next.value as T });
+  }
+
+  /** As DiscoverStoreRepository.putOffDue, for tests. */
+  putOffDue(kind: DiscoverCacheKind, domain: string, key: string, value: unknown, at: Date): Promise<void> {
+    const row = this.due.get(JSON.stringify([kind, domain, key]));
+    if (row) Object.assign(row, { value, at: at.getTime() });
+    return Promise.resolve();
+  }
+
+  /** As DiscoverStoreRepository.removeDue, for tests. */
+  removeDue(kind: DiscoverCacheKind, domain: string, key: string): Promise<void> {
+    this.due.delete(JSON.stringify([kind, domain, key]));
+    return Promise.resolve();
   }
 
   private keysOf(kind: DiscoverCacheKind, domain: string): string[] {

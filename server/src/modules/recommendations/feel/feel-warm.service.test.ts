@@ -16,6 +16,7 @@ function service(fill: ReturnType<typeof vi.fn>) {
   const feel = {
     next: vi.fn(() => Promise.resolve({ book, saved })),
     nextUnanswered: vi.fn(() => Promise.resolve(null)),
+    fillNextReviews: vi.fn(() => Promise.resolve(false)),
     fill,
     matching: vi.fn(() => Promise.resolve(true)),
   };
@@ -28,12 +29,50 @@ function service(fill: ReturnType<typeof vi.fn>) {
   return { warm: new FeelWarmService(feel as never, cache as never, { nodeEnv: 'development' } as never), feel, cache };
 }
 
+describe('FeelWarmService and reviews that are due', () => {
+  it('fetches them once no book is due for more, before the answers', async () => {
+    const { warm, feel } = service(vi.fn(() => Promise.resolve({ aiCalled: false })));
+    await warm.warmNext();
+    expect(feel.fillNextReviews).not.toHaveBeenCalled();
+    feel.next.mockResolvedValue(null as never);
+    feel.fillNextReviews.mockResolvedValueOnce(true);
+    expect(await warm.warmNext()).toBe('hardcover');
+    expect(feel.nextUnanswered).not.toHaveBeenCalled();
+    expect(await warm.warmNext()).toBeNull();
+    expect(feel.nextUnanswered).toHaveBeenCalledOnce();
+  });
+
+  it.each(['idle', 'fifth'])('ends an %s turn when the next of them cannot be read, and logs it once', async (when) => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { warm, feel } = service(vi.fn(() => Promise.resolve({ aiCalled: false })));
+    if (when === 'fifth') for (let turn = 0; turn < 4; turn++) await warm.warmNext();
+    else feel.next.mockResolvedValue(null as never);
+    feel.fillNextReviews.mockRejectedValue(new Error('query timeout'));
+    expect(await warm.warmNext()).toBeNull();
+    expect(feel.fillNextReviews).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('[discover.feel_warm] [fail] operation=reviews '));
+  });
+
+  it('gives them one turn in five while books are due for more, and that turn to a book when none waits', async () => {
+    const fill = vi.fn(() => Promise.resolve({ aiCalled: true }));
+    const { warm, feel } = service(fill);
+    feel.fillNextReviews.mockResolvedValue(true);
+    const turns: unknown[] = [];
+    for (let turn = 0; turn < 10; turn++) turns.push(await warm.warmNext());
+    expect(turns).toEqual(['ai', 'ai', 'ai', 'ai', 'hardcover', 'ai', 'ai', 'ai', 'ai', 'hardcover']);
+    feel.fillNextReviews.mockResolvedValue(false);
+    for (let turn = 0; turn < 5; turn++) expect(await warm.warmNext()).toBe('ai');
+    expect(fill).toHaveBeenCalledTimes(13);
+  });
+});
+
 describe('FeelWarmService and waiting Goodreads pages', () => {
   function withReviews(nodeEnv = 'development') {
     vi.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
     const feel = {
       next: vi.fn(() => Promise.resolve(null)),
       nextUnanswered: vi.fn(() => Promise.resolve(null)),
+      fillNextReviews: vi.fn(() => Promise.resolve(false)),
       queue: vi.fn(() => Promise.resolve(1)),
       matching: vi.fn(() => Promise.resolve(true)),
     };
@@ -258,6 +297,7 @@ describe('FeelWarmService reader answers', () => {
     const waiting: { title: string }[] = [];
     const feel = {
       next: vi.fn<() => Promise<unknown>>(() => Promise.resolve(null)),
+      fillNextReviews: vi.fn(() => Promise.resolve(false)),
       nextUnanswered: vi.fn(() => Promise.resolve(waiting.shift() ?? null)),
       aiReady: vi.fn(() => Promise.resolve(true)),
       matching: vi.fn(() => Promise.resolve(true)),

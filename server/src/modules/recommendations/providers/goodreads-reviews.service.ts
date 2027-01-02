@@ -163,24 +163,29 @@ export class GoodreadsReviewsService {
       .finally(() => this.opening.delete(key));
   }
 
-  async openStatus(book: OpinionBook, ownIds: string[]): Promise<'queued' | 'unavailable' | undefined> {
-    const state = await this.state();
-    if (
-      !(await this.options.enabled()) ||
-      state.off ||
-      Math.max(state.stopUntil, state.restUntil) > Date.now() ||
-      this.throttle.isThrottled(PROVIDER)
-    )
-      return;
+  /** Saved data only. "later" is a page not read yet that nothing will be asked for now; undefined is a page that was read. */
+  async openStatus(book: OpinionBook, ownIds: string[]): Promise<'queued' | 'unavailable' | 'later' | undefined> {
     const key = workKey({ title: book.title, authors: [book.author] });
-    const [waiting, resolved] = await Promise.all([this.waiting.list(), this.cache.get<GoodreadsOpen>('feel', RESOLVED, key)]);
-    if (
-      waiting.some(
-        (book) => book.goodreadsId && workKey(book) === key && (ownIds.includes(book.goodreadsId) || resolved?.goodreadsId === book.goodreadsId),
-      )
-    )
-      return 'queued';
-    if (!ownIds.some((id) => BOOK_ID.test(id)) && resolved?.goodreadsId === null && resolved.at + 30 * DAY_MS > Date.now()) return 'unavailable';
+    const opening = this.opening.has(key);
+    const [state, enabled, waiting, resolved] = await Promise.all([
+      this.state(),
+      this.options.enabled(),
+      this.waiting.list(),
+      this.cache.get<GoodreadsOpen>('feel', RESOLVED, key),
+    ]);
+    const ids = [...ownIds, resolved?.goodreadsId].filter((id) => typeof id === 'string' && BOOK_ID.test(id)) as string[];
+    if (ids.length && (await bookPagesPresent(this.cache, ids)).size) return;
+    // Only a missing page, another book's or one robots.txt forbids is put off for longer than a day.
+    const failed = await this.cache.getMany<{ failedAt: number; until: number }>('feel', FAILED, ids);
+    const isGone = (id: string) => {
+      const row = failed.get(id);
+      return !!row && row.until > Date.now() && row.until - row.failedAt > DAY_MS;
+    };
+    if (ids.length && ids.every(isGone)) return 'unavailable';
+    const paused = !enabled || state.off || Math.max(state.stopUntil, state.restUntil) > Date.now() || this.throttle.isThrottled(PROVIDER);
+    if (!ids.length && resolved && resolved.at + 30 * DAY_MS > Date.now()) return paused ? undefined : 'unavailable';
+    if (paused) return 'later';
+    return opening || waiting.some((book) => workKey(book) === key && ids.includes(book.goodreadsId ?? '')) ? 'queued' : 'later';
   }
 
   resume(onSaved?: OnSaved): void {

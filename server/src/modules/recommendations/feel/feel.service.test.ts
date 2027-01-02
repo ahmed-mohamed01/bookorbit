@@ -1,10 +1,11 @@
 import { queuedBook } from '../candidates/candidate-fill.service';
 import { Logger } from '@nestjs/common';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AiError } from '../../ai/ai-client.types';
 import { HardcoverRequestError } from '../../metadata-fetch/providers/hardcover/hardcover.errors';
 import { ProviderThrottleError } from '../../metadata-fetch/provider-throttle.error';
+import { MemoryDiscoverCache } from '../discover-cache';
 import { opinionKey, type OpinionWarmResult } from '../opinions/discover-opinions.service';
 import type { AudibleReview, OpinionBook, OpinionSources } from '../opinions/opinion-sources';
 import { mergeTags, RECORD_VERSION, type BookRecord } from '../pipeline/book-record';
@@ -13,18 +14,10 @@ import type { ReaderAnswers } from '../pipeline/reader-answers';
 import { workKey } from '../pipeline/work-identity';
 import { DiscoverSourceError } from '../providers/discover-source';
 import { utcDay } from './feel-ai.service';
-import {
-  FeelReadError,
-  FeelService,
-  HARDCOVER_DOWN_REST_MS,
-  OWN_SOURCES_DAILY_CAP,
-  OWN_SOURCES_REST_MS,
-  recordDue,
-  REFUSED_REST_MS,
-  type SavedFeel,
-} from './feel.service';
-import type { HardcoverFeelAnswer } from './hardcover-feel.client';
-import type { ReaderReview, RecordSource } from './reader-reviews';
+import { FeelReadError, FeelService, OWN_SOURCES_DAILY_CAP, OWN_SOURCES_REST_MS, recordDue, type SavedFeel } from './feel.service';
+import { HardcoverFeelClient, type HardcoverFeelAnswer } from './hardcover-feel.client';
+import { HardcoverRestingError, REFUSED_REST_MS } from './hardcover-rest';
+import { HARDCOVER_DUE, SAVED_REVIEWS_VERSION, type ReaderReview, type RecordSource } from './reader-reviews';
 import { RecordSourcesService } from './record-sources.service';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -65,6 +58,10 @@ interface Options {
   asked?: number;
   /** A model is chosen to compare books. 'unreadable': the setting cannot be read. */
   model?: boolean | 'unreadable';
+  /** Answers Hardcover's requests through the real client. */
+  post?: (op: string) => Promise<unknown>;
+  /** What an earlier process saved. */
+  from?: { store: Map<string, unknown>; waiting: MemoryDiscoverCache };
 }
 
 function service(
@@ -83,9 +80,12 @@ function service(
     refreshFails = false,
     asked = 0,
     model = true,
+    post,
+    from,
   }: Options = {},
 ) {
-  const store = new Map<string, unknown>(saved ? [[profileKey, saved]] : []);
+  const store = from?.store ?? new Map<string, unknown>(saved ? [[profileKey, saved]] : []);
+  const waiting = from?.waiting ?? new MemoryDiscoverCache();
   if (asked) store.set(`feel:own-sources:${utcDay(Date.now())}`, { asked });
   const cache = {
     get: vi.fn((kind: string, domain: string, key: string) => Promise.resolve(store.get(`${kind}:${domain}:${key}`))),
@@ -98,9 +98,14 @@ function service(
     }),
     claimLease: vi.fn(() => Promise.resolve(leaseFree)),
     releaseLease: vi.fn(() => Promise.resolve()),
+    addDue: vi.fn(waiting.addDue.bind(waiting)),
+    nextDue: vi.fn(waiting.nextDue.bind(waiting)),
+    putOffDue: waiting.putOffDue.bind(waiting),
+    removeDue: waiting.removeDue.bind(waiting),
   };
   const hardcover = {
     apiKey: vi.fn(() => Promise.resolve(apiKey)),
+    restingUntil: vi.fn(() => Promise.resolve(0)),
     feel: vi.fn<() => Promise<HardcoverFeelAnswer | null>>(() => Promise.resolve({ feel: profile, rating: { rating: 4.4, count: 900 }, tags: [] })),
   };
   const ai = {
@@ -129,8 +134,10 @@ function service(
       model === 'unreadable' ? Promise.reject(new Error('down')) : Promise.resolve(model ? { connectionId: 2, model: 'match' } : null),
     ),
   };
-  const feel = new FeelService(cache as never, hardcover as never, ai as never, opinions as never, recordSources, tastes);
-  return { feel, hardcover, ai, opinions, cache, store, recordSources, tastes };
+  const providers = { getConfig: () => Promise.resolve({ hardcover: { enabled: true, apiKey: 'key' } }) };
+  const client = post && new HardcoverFeelClient({ post } as never, providers as never, cache as never);
+  const feel = new FeelService(cache as never, (client ?? hardcover) as never, ai as never, opinions as never, recordSources, tastes);
+  return { waiting, feel, client, hardcover, ai, opinions, cache, store, recordSources, tastes };
 }
 
 /** What a queued book says, without the mark of having been queued while the engine was on. */
@@ -917,9 +924,10 @@ describe("FeelService own books' reviews", () => {
 describe("FeelService Hardcover readers' reviews", () => {
   const own = { ...book, own: true as const };
   const reviewsKey = `feel:hardcover-reviews:${workKey(book)}`;
+  const told = (name: string) => `${name}, and a good many more words about how the whole of the book reads.`;
   const reviews: ReaderReview[] = [
-    { id: '1', text: 'Loved the colony building', rating: 4.5, likes: 9 },
-    { id: '2', text: 'Too many stat screens', rating: 2, likes: 1 },
+    { id: '1', text: told('Loved the colony building'), rating: 4.5, likes: 9 },
+    { id: '2', text: told('Too many stat screens'), rating: 2, likes: 1 },
   ];
   const answer: HardcoverFeelAnswer = { feel: profile, rating: { rating: 4.4, count: 900 }, tags: [] };
   const sentText = (ai: { profile: { mock: { calls: unknown[][] } } }) => ai.profile.mock.calls[0][1];
@@ -928,7 +936,7 @@ describe("FeelService Hardcover readers' reviews", () => {
     const { feel, hardcover, ai, store } = service(undefined, { aiOn: true, record });
     hardcover.feel.mockResolvedValueOnce({ ...answer, reviews });
     await feel.fill(own, true);
-    expect(store.get(reviewsKey)).toEqual({ savedAt: expect.any(Number), reviews });
+    expect(store.get(reviewsKey)).toEqual({ savedAt: expect.any(Number), reviews, version: SAVED_REVIEWS_VERSION });
     expect(sentText(ai)).toMatchObject({
       helpful: [expect.stringContaining('Loved the colony building')],
       critical: [expect.stringContaining('Too many stat screens')],
@@ -994,7 +1002,9 @@ describe("FeelService Hardcover readers' reviews", () => {
 
 describe('FeelService text saved after a record was written', () => {
   const own = { ...book, own: true as const, goodreadsId: '7' };
-  const reviews: ReaderReview[] = [{ id: '1', text: 'Loved the colony building', rating: 5, likes: 9 }];
+  const reviews: ReaderReview[] = [
+    { id: '1', text: 'Loved the colony building, and a good many more words about how the whole of the book reads.', rating: 5, likes: 9 },
+  ];
   const written: SavedFeel = {
     profile: aiProfile,
     savedAt: NOW - 2 * DAY,
@@ -1606,33 +1616,62 @@ describe('FeelService while a site takes no requests', () => {
   };
   const candidate = { ...book, audibleId: 'B0CANDIDAT', candidate: true as const };
 
+  it('holds the books that need Hardcover while it rests, and hands out those that do not', async () => {
+    const { feel, hardcover, store } = service(undefined, { aiOn: true });
+    const asked = { ...book, title: 'Asked' };
+    const waiting = { ...book, title: 'Waiting' };
+    store.set(`feel:v1:${workKey(asked)}`, {
+      profile,
+      savedAt: Date.now(),
+      hardcoverAsked: true,
+      rating: null,
+      aiPending: 'cap',
+      hardcover: { feel: null, tags: [] },
+    });
+    await feel.queue([waiting, asked]);
+    hardcover.restingUntil.mockResolvedValue(Date.now() + 60_000);
+    expect((await feel.next())?.book.title).toBe('Asked');
+    expect(await feel.next()).toBeNull();
+    expect(unmarked(store.get('feel:queue:next'))).toEqual([waiting]);
+    hardcover.restingUntil.mockResolvedValue(0);
+    expect((await feel.next())?.book.title).toBe('Waiting');
+  });
+
+  const waiting = { ...book, title: 'Waiting' };
+  const queuedTitles = (store: Map<string, unknown>) => (store.get('feel:queue:next') as { title: string }[]).map(({ title }) => title);
+
   it.each([
-    ['refuses', new ProviderThrottleError('hardcover'), REFUSED_REST_MS],
-    ['refuses the key', new HardcoverRequestError('feel', 401), REFUSED_REST_MS],
-    ['is down', new HardcoverRequestError('feel', null), HARDCOVER_DOWN_REST_MS],
-  ])('holds the books that need Hardcover when it %s, and hands out those that do not', (_, error, rest) =>
-    at(async () => {
-      const { feel, hardcover, store } = service(undefined, { aiOn: true });
-      const asked = { ...book, title: 'Asked' };
-      const waiting = { ...book, title: 'Waiting' };
-      store.set(`feel:v1:${workKey(asked)}`, {
-        profile,
-        savedAt: Date.now(),
-        hardcoverAsked: true,
-        rating: null,
-        aiPending: 'cap',
-        hardcover: { feel: null, tags: [] },
-      });
-      await feel.queue([waiting, asked]);
+    ['throttles it', new ProviderThrottleError(60)],
+    ['refuses the key', new HardcoverRequestError('feel', 401)],
+    ['rests before it is asked', new HardcoverRestingError()],
+  ])('puts a book behind the others each time Hardcover %s', async (_, error) => {
+    const { feel, hardcover, store } = service(undefined);
+    await feel.queue([book, waiting]);
+    for (let time = 0; time < 3; time++) {
+      const taken = await feel.next();
       hardcover.feel.mockRejectedValueOnce(error);
-      await expect(feel.fill(book, true)).rejects.toBe(error);
-      expect((await feel.next())?.book.title).toBe('Asked');
-      expect(await feel.next()).toBeNull();
-      expect(unmarked(store.get('feel:queue:next'))).toEqual([waiting]);
-      vi.advanceTimersByTime(rest);
-      expect((await feel.next())?.book.title).toBe('Waiting');
-    }),
-  );
+      await expect(feel.fill(taken!.book, true, taken!.saved)).rejects.toBe(error);
+    }
+    expect(queuedTitles(store)).toEqual(['Waiting', 'Chrysalis']);
+  });
+
+  it('asks once more, behind the others, about a book whose own request failed, then sets it aside', async () => {
+    const { feel, hardcover, store } = service(undefined);
+    await feel.queue([book, waiting]);
+    const error = new HardcoverRequestError('feel', 200);
+    await feel.next();
+    hardcover.feel.mockRejectedValueOnce(error);
+    await expect(feel.fill(book, true)).rejects.toBe(error);
+    expect(queuedTitles(store)).toEqual(['Waiting', 'Chrysalis']);
+
+    await feel.next();
+    await feel.fill(waiting, true);
+    expect((await feel.next())?.book.title).toBe('Chrysalis');
+    hardcover.feel.mockRejectedValueOnce(error);
+    await expect(feel.fill(book, true)).rejects.toBe(error);
+    expect(queuedTitles(store)).toEqual([]);
+    expect(await feel.queue([book])).toBe(0);
+  });
 
   it('sets aside for a day the one book Hardcover fails for twice in a row', () =>
     at(async () => {
@@ -1663,6 +1702,363 @@ describe('FeelService while a site takes no requests', () => {
       expect(store.get(profileKey)).toMatchObject({ record });
       warn.mockRestore();
     }));
+});
+
+describe('FeelService and a review query Hardcover does not answer', () => {
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const text = 'A long and thoughtful opinion about the people, the place and the slow middle of this very long book.';
+  const titled = (title: string) => ({ ...book, title });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    for (const level of ['warn', 'log', 'debug'] as const) vi.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** A Hardcover that holds every book asked for. `state.error` is how its review query fails; it may choose by call. */
+  function world(options: Options = {}) {
+    const state: { error?: unknown; next: unknown[]; missing?: boolean; hang?: () => void } = { next: [] };
+    const ops: string[] = [];
+    const post = (op: string, _query?: string, variables?: { q?: string }) => {
+      ops.push(op);
+      const title = (variables?.q ?? '').replace(/ RinoZ$/, '');
+      if (op === 'discover-feel-search' && state.missing) return Promise.resolve({ data: { search: { results: { hits: [] } } } });
+      if (op === 'discover-feel-search')
+        return Promise.resolve({ data: { search: { results: { hits: [{ document: { id: '7', title, author_names: ['RinoZ'] } }] } } } });
+      if (op === 'discover-feel-tags') return Promise.resolve({ data: { books: [{ id: 7, cached_tags: { Mood: [{ tag: 'dark', count: 20 }] } }] } });
+      if (state.hang) {
+        state.hang();
+        return new Promise<never>(() => undefined);
+      }
+      const error = state.next.length ? state.next.shift() : state.error;
+      if (error) return Promise.reject(error as Error);
+      return Promise.resolve({ data: { liked: [{ id: 1, rating: 5, likes_count: 2, review_raw: text }], disliked: [] } });
+    };
+    const made = service(undefined, { aiOn: true, record, ...options, post });
+    const marked = () => made.waiting.nextDue('feel', HARDCOVER_DUE, new Date(Date.now() + 365 * DAY));
+    const count = (op: string) => ops.filter((asked) => asked === `discover-${op}`).length;
+    const reviewsOf = (title: string) => made.store.get(`feel:hardcover-reviews:${workKey(titled(title))}`);
+    const profileOf = (title: string) => made.store.get(`feel:v1:${workKey(titled(title))}`) as SavedFeel | undefined;
+    /** As the warm-up does: the books due, then the reviews that are. */
+    const turn = async () => {
+      for (;;) {
+        const next = await made.feel.next();
+        if (!next) break;
+        if (!(await made.feel.fill(next.book, true, next.saved).catch(() => null))) return;
+      }
+      while (await made.feel.fillNextReviews());
+    };
+    const turns = async (ms: number) => {
+      for (let passed = 0; passed < ms; passed += MINUTE) {
+        await turn();
+        vi.advanceTimersByTime(MINUTE);
+      }
+    };
+    return { ...made, state, marked, count, reviewsOf, profileOf, turn, turns };
+  }
+
+  it.each([
+    ['throttled', () => new ProviderThrottleError()],
+    ['answered with a 503', () => new HardcoverRequestError('op', 503)],
+  ])('never saves a book without its reviews because the query was %s, however often', async (_, error) => {
+    const { feel, state, turns, profileOf, reviewsOf } = world();
+    state.error = error();
+    await feel.queue([book]);
+    await turns(5 * HOUR);
+    expect(profileOf(book.title)).toBeUndefined();
+    state.error = undefined;
+    await turns(HOUR + MINUTE);
+    expect(reviewsOf(book.title)).toMatchObject({ reviews: [{ text }] });
+    expect(profileOf(book.title)).toBeDefined();
+  });
+
+  it('saves a book whose reviews fail by themselves at once, and fetches them without its moods again', async () => {
+    const { feel, state, turn, count, reviewsOf, profileOf } = world();
+    state.next = [new HardcoverRequestError('op', 200)];
+    await feel.queue([book]);
+    await turn();
+    expect(profileOf(book.title)).toMatchObject({ hardcoverAsked: true, record });
+    expect(reviewsOf(book.title)).toMatchObject({ reviews: [{ text }] });
+    expect([count('feel-search'), count('feel-tags'), count('reader-reviews')]).toEqual([1, 1, 2]);
+  });
+
+  it('fetches the reviews of the books filled while only the review query rested, with one request each', async () => {
+    const { feel, cache, state, marked, turn, count, reviewsOf, profileOf } = world();
+    state.next = [new HardcoverRequestError('op', 403)];
+    const titles = ['One', 'Two', 'Three'];
+    await feel.queue(titles.map(titled));
+    await turn();
+    expect([count('feel-search'), count('feel-tags'), count('reader-reviews')]).toEqual([3, 3, 1]);
+
+    vi.advanceTimersByTime(HOUR - 1);
+    cache.nextDue.mockClear();
+    expect(await feel.fillNextReviews()).toBe(false);
+    expect(cache.nextDue).not.toHaveBeenCalled();
+    expect(count('reader-reviews')).toBe(1);
+    vi.advanceTimersByTime(1);
+    await turn();
+    for (const title of titles) {
+      expect(reviewsOf(title)).toMatchObject({ reviews: [{ text }] });
+      expect(profileOf(title)).toMatchObject({ hardcoverAsked: true, record });
+    }
+    expect([count('feel-search'), count('feel-tags'), count('reader-reviews')]).toEqual([3, 3, 4]);
+    expect(await marked()).toBeUndefined();
+  });
+
+  it('fills 1,100 books during a refusal and then brings the reviews of each', async () => {
+    const { feel, state, turn, turns, reviewsOf } = world();
+    state.error = new HardcoverRequestError('op', 403);
+    const titles = Array.from({ length: 1_100 }, (_, index) => `Volume ${index}`);
+    for (let start = 0; start < titles.length; start += 100) {
+      await feel.queue(titles.slice(start, start + 100).map(titled));
+      await turn();
+    }
+    await turns(DAY);
+    state.error = undefined;
+    await turns(HOUR + MINUTE);
+    expect(titles.filter((title) => !reviewsOf(title))).toEqual([]);
+  });
+
+  it('serves 10,000 waiting books, the oldest first, with one request each', async () => {
+    const { feel, cache, marked, count, reviewsOf } = world();
+    const titles = Array.from({ length: 10_000 }, (_, index) => `Volume ${index}`);
+    const start = Date.now();
+    for (const [index, title] of titles.entries())
+      await cache.addDue('feel', HARDCOVER_DUE, workKey(titled(title)), { book: { title, authors: book.authors }, id: 7 }, new Date(start - index));
+    await feel.fillNextReviews();
+    expect(reviewsOf('Volume 9999')).toBeDefined();
+    while (await feel.fillNextReviews());
+    expect(titles.filter((title) => !reviewsOf(title))).toEqual([]);
+    expect(count('reader-reviews')).toBe(10_000);
+    expect(await marked()).toBeUndefined();
+  }, 60_000);
+
+  it.each([
+    ['is unreachable', null],
+    ['answers 500', 500],
+  ])('loses no book while the review query %s for 70 minutes, and asks once in 5', async (_, status) => {
+    const { feel, state, turns, count, reviewsOf } = world();
+    state.error = new HardcoverRequestError('op', status);
+    const titles = Array.from({ length: 10 }, (_value, index) => `Volume ${index}`);
+    await feel.queue(titles.map(titled));
+    await turns(70 * MINUTE);
+    expect(count('feel-tags')).toBe(10);
+    expect(count('reader-reviews')).toBe(14);
+    state.error = undefined;
+    await turns(6 * MINUTE);
+    expect(titles.filter((title) => !reviewsOf(title))).toEqual([]);
+  });
+
+  it('asks about a book that fails by itself later each time, up to once a week, and never ends it', async () => {
+    const { feel, state, marked, turns, count, reviewsOf } = world();
+    state.error = new HardcoverRequestError('op', 200);
+    await feel.queue([book]);
+    const asked: number[] = [];
+    for (let hour = 0; hour < 40 * 24; hour++) {
+      const before = count('reader-reviews');
+      await turns(MINUTE);
+      if (count('reader-reviews') > before && !reviewsOf(book.title)) asked.push(hour);
+      vi.advanceTimersByTime(HOUR - MINUTE);
+    }
+    expect(asked.slice(1).map((hour, index) => hour - asked[index])).toEqual([1, 4, 16, 64, 168, 168, 168, 168, 168]);
+    expect(reviewsOf(book.title)).toBeUndefined();
+    expect(await marked()).toBeDefined();
+    state.error = undefined;
+    vi.advanceTimersByTime(7 * DAY);
+    await turns(MINUTE);
+    expect(reviewsOf(book.title)).toMatchObject({ reviews: [{ text }] });
+  });
+
+  it('puts a book it met an outage with behind the others', async () => {
+    const { cache, feel, state, reviewsOf } = world();
+    for (const [index, title] of ['First', 'Second'].entries())
+      await cache.addDue('feel', HARDCOVER_DUE, workKey(titled(title)), { book: { title, authors: book.authors }, id: 7 }, new Date(index));
+    state.next = [new HardcoverRequestError('op', null)];
+    expect(await feel.fillNextReviews()).toBe(true);
+    vi.advanceTimersByTime(5 * MINUTE);
+    await feel.fillNextReviews();
+    expect([reviewsOf('First'), reviewsOf('Second')]).toEqual([undefined, expect.anything()]);
+  });
+
+  it.each([
+    ['answered', undefined],
+    ['not had', undefined],
+    ['failed', new HardcoverRequestError('op', 200)],
+    ['met with an outage', new HardcoverRequestError('op', null)],
+  ])('does not ask twice for a %s book whose row has the key of older title rules', async (how, error) => {
+    const { cache, feel, state, marked, count, reviewsOf } = world();
+    const old = { id: 'old', text, rating: 4, likes: 1 };
+    await cache.addDue(
+      'feel',
+      HARDCOVER_DUE,
+      'older rules',
+      { book: { title: 'First', authors: book.authors }, id: how === 'not had' ? undefined : 7 },
+      new Date(0),
+    );
+    await cache.addDue('feel', HARDCOVER_DUE, workKey(titled('Second')), { book: { title: 'Second', authors: book.authors }, id: 7 }, new Date(1));
+    if (how === 'not had') {
+      await cache.set('feel', 'hardcover-reviews', workKey(titled('First')), { savedAt: 1, reviews: [old] });
+      state.missing = true;
+    }
+    state.next = [error];
+    expect(await feel.fillNextReviews()).toBe(true);
+    if (how === 'not had') expect(reviewsOf('First')).toMatchObject({ reviews: [old] });
+    vi.advanceTimersByTime(5 * MINUTE);
+    expect(await feel.fillNextReviews()).toBe(true);
+    expect(reviewsOf('Second')).toBeDefined();
+    if (how !== 'not had') expect(count('reader-reviews')).toBe(2);
+    if (error) expect((await marked())?.key).toBe('older rules');
+    else expect(await marked()).toBeUndefined();
+  });
+
+  it('puts off also the row under the current key', async () => {
+    const { cache, feel, state } = world();
+    const row = { book: { title: 'First', authors: book.authors }, id: 7 };
+    await cache.addDue('feel', HARDCOVER_DUE, 'older rules', row, new Date(0));
+    await cache.addDue('feel', HARDCOVER_DUE, workKey(titled('First')), row, new Date(1));
+    state.next = [new HardcoverRequestError('op', 200)];
+    await feel.fillNextReviews();
+    expect(await feel.fillNextReviews()).toBe(false);
+  });
+
+  /** Hours between the requests for a book whose review query times out each time, while `others` a day are answered. */
+  async function gaps(others: boolean) {
+    const { cache, feel, state, marked } = world();
+    await cache.addDue('feel', HARDCOVER_DUE, workKey(book), { book: { title: book.title, authors: book.authors }, id: 7 }, new Date());
+    const asked: number[] = [];
+    for (let minute = 0; minute < 30 * 24 * 60; minute += 5) {
+      state.next = [new HardcoverRequestError('op', null)];
+      if (await feel.fillNextReviews()) asked.push(minute);
+      vi.advanceTimersByTime(5 * MINUTE);
+      state.next = [];
+      if (others) await feel.fill(titled(`Other ${minute}`), false);
+    }
+    expect(await marked()).toBeDefined();
+    return asked.slice(1).map((minute, index) => minute - asked[index]);
+  }
+
+  it('asks later each time for a book that times out a fifth time while others are answered, and never ends it', async () => {
+    const week = 7 * 24 * 60;
+    expect(await gaps(true)).toEqual([5, 5, 5, 5, 60, 240, 960, 3840, week, week, week]);
+  });
+
+  it('does not count an outage in which nothing is answered', async () => {
+    expect(new Set(await gaps(false))).toEqual(new Set([5]));
+  });
+
+  it('does not let a book that fails by itself hold up the others', async () => {
+    const { cache, feel, state, turn, reviewsOf } = world();
+    for (const [index, title] of ['Bad', 'Good'].entries())
+      await cache.addDue('feel', HARDCOVER_DUE, workKey(titled(title)), { book: { title, authors: book.authors }, id: 7 }, new Date(index));
+    state.next = [new HardcoverRequestError('op', 200)];
+    await turn();
+    expect(reviewsOf('Good')).toBeDefined();
+    expect(reviewsOf('Bad')).toBeUndefined();
+    vi.advanceTimersByTime(HOUR);
+    await feel.fillNextReviews();
+    expect(reviewsOf('Bad')).toBeDefined();
+  });
+
+  it('brings the reviews after the server stopped in the middle of their request', async () => {
+    const before = world();
+    before.state.next = [new HardcoverRequestError('op', 403)];
+    await before.feel.queue([book]);
+    await before.turn();
+    vi.advanceTimersByTime(HOUR);
+    let asking = false;
+    before.state.hang = () => (asking = true);
+    void before.feel.fillNextReviews();
+    await vi.waitFor(() => expect(asking).toBe(true));
+
+    const after = world({ from: before });
+    await after.turn();
+    expect(after.reviewsOf(book.title)).toMatchObject({ reviews: [{ text }] });
+    expect([after.count('feel-search'), after.count('reader-reviews')]).toEqual([0, 1]);
+  });
+
+  it('marks the book before its moods are saved, so that a stop or a busy queue between the two loses nothing', async () => {
+    const { feel, cache, store, state, marked } = world({ leaseFree: false });
+    state.next = [new HardcoverRequestError('op', 403)];
+    cache.set.mockImplementation((kind, domain, key, value) => {
+      if (domain === 'v1') return Promise.reject(new Error('stopped'));
+      store.set(`${kind}:${domain}:${key}`, value);
+      return Promise.resolve();
+    });
+    await expect(feel.fill(book, true)).rejects.toThrow('stopped');
+    expect(await marked()).toMatchObject({ value: { id: 7 } });
+  });
+
+  it('makes one test request an hour for a key that may never read reviews, and fills every book', async () => {
+    const { feel, state, turns, count, profileOf } = world();
+    state.error = new HardcoverRequestError('op', 403);
+    const titles = Array.from({ length: 40 }, (_, index) => `Volume ${index}`);
+    await feel.queue(titles.slice(0, 20).map(titled));
+    await turns(5 * HOUR);
+    await feel.queue(titles.slice(20).map(titled));
+    await turns(5 * HOUR);
+    expect(titles.every((title) => profileOf(title)?.hardcoverAsked)).toBe(true);
+    expect([count('feel-search'), count('feel-tags')]).toEqual([40, 40]);
+    expect(count('reader-reviews')).toBeLessThanOrEqual(10);
+    expect(count('reader-reviews')).toBeGreaterThanOrEqual(9);
+  });
+
+  it('asks for no reviews that an open has saved meanwhile', async () => {
+    const { feel, state, marked, turn, count, recordSources } = world();
+    state.next = [new HardcoverRequestError('op', 403)];
+    await feel.queue([book]);
+    await turn();
+    await recordSources.saveHardcover(book, []);
+    expect(await marked()).toBeUndefined();
+    vi.advanceTimersByTime(HOUR);
+    await turn();
+    expect(count('reader-reviews')).toBe(1);
+  });
+
+  it('searches for a waiting book without an ID, and ends the wait of one Hardcover does not have, keeping its saved reviews', async () => {
+    const { feel, cache, state, store, marked, count, reviewsOf } = world();
+    const key = workKey(book);
+    store.set(`feel:hardcover-reviews:${key}`, { savedAt: 1, reviews: [{ id: 'old', text, rating: 4, likes: 1 }] });
+    await cache.addDue('feel', HARDCOVER_DUE, key, { book: { title: book.title, authors: book.authors } }, new Date());
+    state.missing = true;
+    expect(await feel.fillNextReviews()).toBe(true);
+    expect(reviewsOf(book.title)).toMatchObject({ savedAt: Date.now(), reviews: [{ id: 'old' }] });
+    expect([count('feel-search'), count('reader-reviews')]).toEqual([1, 0]);
+    expect(await marked()).toBeUndefined();
+  });
+
+  it('ends the wait of a book the fill learns Hardcover does not have', async () => {
+    const { feel, cache, state, marked } = world();
+    await cache.addDue('feel', HARDCOVER_DUE, workKey(book), { book: { title: book.title, authors: book.authors } }, new Date());
+    state.missing = true;
+    await feel.fill(book, true);
+    expect(await marked()).toBeUndefined();
+  });
+
+  it('keeps the wait when the reviews could not be saved', async () => {
+    const { feel, cache, marked } = world();
+    await cache.addDue('feel', HARDCOVER_DUE, workKey(book), { book: { title: book.title, authors: book.authors }, id: 7 }, new Date());
+    cache.set.mockRejectedValueOnce(new Error('full'));
+    expect(await feel.fillNextReviews()).toBe(true);
+    expect(await marked()).toBeDefined();
+  });
+
+  it('asks Hardcover for nothing again once the AI can read a marked book', async () => {
+    const { feel, ai, state, marked, turn, count, profileOf } = world({ charge: false });
+    state.error = new HardcoverRequestError('op', 403);
+    await feel.queue([book]);
+    await turn();
+    expect(profileOf(book.title)).toMatchObject({ aiPending: 'cap' });
+    ai.charge.mockResolvedValue(true);
+    await feel.queue([book]);
+    await turn();
+    expect(profileOf(book.title)).toMatchObject({ record });
+    expect(await marked()).toBeDefined();
+    expect([count('feel-search'), count('feel-tags'), count('reader-reviews')]).toEqual([1, 1, 1]);
+  });
 });
 
 describe('FeelService progress', () => {

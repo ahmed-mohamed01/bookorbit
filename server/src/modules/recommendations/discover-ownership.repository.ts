@@ -35,6 +35,7 @@ export interface SavedSiteData {
   title: string | null;
   audibleId: string | null;
   goodreadsId: string | null;
+  amazonId: string | null;
   provider: string | null;
   rating: number | null;
   count: number | null;
@@ -55,10 +56,10 @@ export class DiscoverOwnershipRepository {
   /** Only for books already checked against what the reader may open: nothing here looks at access. */
   async savedSiteData(bookIds: number[]): Promise<SavedSiteData[]> {
     if (bookIds.length === 0) return [];
-    const { bookId, title, audibleId, goodreadsId } = bookMetadata;
+    const { bookId, title, audibleId, goodreadsId, amazonId } = bookMetadata;
     const ratings = bookCommunityRatings;
     return this.db
-      .select({ bookId, title, audibleId, goodreadsId, provider: ratings.provider, rating: ratings.rating, count: ratings.ratingCount })
+      .select({ bookId, title, audibleId, goodreadsId, amazonId, provider: ratings.provider, rating: ratings.rating, count: ratings.ratingCount })
       .from(bookMetadata)
       .leftJoin(bookCommunityRatings, and(eq(ratings.bookId, bookId), inArray(ratings.provider, RATING_SITES)))
       .where(inArray(bookId, bookIds))

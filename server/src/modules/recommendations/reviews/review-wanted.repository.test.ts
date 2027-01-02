@@ -77,6 +77,48 @@ describe('review order', () => {
     expect(query(1).sql).toMatch(/select "books"\."id", 0, 4, false, "books"\."added_at"/);
   });
 
+  it('limits a Reddit page to what changed since a date, after choosing the best group of each book', async () => {
+    const { wanted, query } = setup();
+    await wanted.redditPage(10, 0, now);
+    await wanted.redditPage(10, 0, now, new Date('2026-12-30T00:00:00Z'));
+    expect(query().sql).not.toMatch(/and evidence\.activity >/);
+    expect(query(1).sql).toMatch(/priority = best_priority[\s\S]*and evidence\.activity > \$\d+::timestamptz/);
+    expect(query(1).params).toContain('2026-12-30T00:00:00.000Z');
+  });
+
+  it('pages the whole library for Reddit by date from a place, 200 at most, and reads details for that page only', async () => {
+    const row = (bookId: number, change = {}) => ({
+      bookId,
+      title: 'The Slate Compass',
+      author: 'Ada Winmoor',
+      seriesName: null,
+      addedAt: '2026-01-01 00:00:00.123456+00',
+      eligible: true,
+      ...change,
+    });
+    const { wanted, query } = setup([[row(4), row(5, { eligible: false }), row(6, { author: null })], [row(7)]]);
+    expect(await wanted.redditLibraryPage(3, now)).toEqual({
+      books: [{ bookId: 4, title: 'The Slate Compass', author: 'Ada Winmoor', seriesName: null }],
+      next: { addedAt: '2026-01-01 00:00:00.123456+00', bookId: 6 },
+    });
+    expect(query().sql).toMatch(/with page as materialized \([\s\S]*order by "books"\."added_at" desc, "books"\."id" limit \$\d+\s*\)/);
+    expect(query().sql).toContain('"book_metadata"."title" !~*');
+    expect(query().params).toEqual(expect.arrayContaining(['2026-10-01T12:00:00.000Z', 0]));
+    expect(await wanted.redditLibraryPage(500, now, { addedAt: '2026-01-01 00:00:00.123456+00', bookId: 6 })).not.toHaveProperty('next');
+    expect(query(1).sql).toMatch(/"added_at" < \$\d+::timestamptz or \("books"\."added_at" = \$\d+::timestamptz and "books"\."id" > \$\d+\)/);
+    expect(query(1).params).toEqual(expect.arrayContaining(['2026-01-01 00:00:00.123456+00', 6, 200]));
+  });
+
+  it('pages the whole library for critics in its own order, 200 at most', async () => {
+    const { wanted, query } = setup();
+    await wanted.criticPage(500, new Set([7, 9]), now);
+    expect(query().sql).toMatch(/-"books"\."library_id", 5, false/);
+    expect(query().sql).toMatch(/"user_book_status"\."user_id", 4, false/);
+    expect(query().sql).toMatch(/union all select "books"\."id", 0, 6, false, "books"\."added_at" from "books"/);
+    expect(query().sql).toMatch(/unnest\(\$\d+::int\[\]\) as seen/);
+    expect(query().params.slice(-3)).toEqual(['{7,9}', 200, 0]);
+  });
+
   it('puts books with lapsed marks last', async () => {
     const lapsed = { bookId: 1, group: 2, lapsed: true };
     const clean = { bookId: 2, group: 6, lapsed: false };

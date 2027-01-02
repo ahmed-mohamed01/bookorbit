@@ -45,14 +45,25 @@ const oneDecimal = (value: number) => formatNumber(value, { minimumFractionDigit
 const sourceName = (source: string) => t(`recommendations.opinions.sources.${source}`)
 
 const cards = computed(() => reviewCards(props.reviews, props.siteReviews))
+/** Reviews that came while others were on screen: nothing goes above those until the reader sorts or filters. */
+const late = shallowRef<ReadonlySet<string>>(new Set())
+const redditLate = shallowRef(false)
+watch([cards, () => Boolean(props.reddit)], ([now, hasReddit], [before, hadReddit]) => {
+  const known = new Set(before.map(({ key }) => key))
+  // What is on screen stays where it is; the Reddit block counts as much as a review. The panel is keyed by book.
+  const sameBook = hadReddit || now.some(({ key }) => known.has(key))
+  late.value = new Set(sameBook ? now.flatMap(({ key }) => (!known.has(key) || late.value.has(key) ? [key] : [])) : [])
+  redditLate.value = sameBook && hasReddit && (redditLate.value || !hadReddit)
+})
+const settled = computed(() => cards.value.filter(({ key }) => !late.value.has(key)))
 const ratings = computed(() => {
   const all = new Map<string, number>(props.siteRatings.map(({ source, rating }) => [source, rating]))
   if (props.audibleRating !== null) all.set('audible', props.audibleRating)
   return all
 })
-const present = computed(() => REVIEW_SOURCES.filter((source) => cards.value.some((card) => card.source === source)))
+const present = computed(() => REVIEW_SOURCES.filter((source) => settled.value.some((card) => card.source === source)))
 const filters = computed(() => {
-  const { reddit } = props
+  const reddit = redditLate.value ? null : props.reddit
   if (present.value.length + (reddit ? 1 : 0) < 2) return []
   const options: { value: ReviewFilter; label: string; note: string; star: boolean }[] = [
     { value: 'all', label: t('recommendations.sentiment.all'), note: formatNumber(cards.value.length + (reddit?.commentCount ?? 0)), star: false },
@@ -95,7 +106,8 @@ const ratingLine = computed(() => {
 const sorts = computed(() => REVIEW_SORTS.filter((value) => value !== 'critical' || cards.value.some(isCritical)))
 const pool = computed(() => {
   if (filter.value === 'reddit') return []
-  return sortReviews(filter.value === 'all' ? cards.value : cards.value.filter((card) => card.source === filter.value), sort.value)
+  const from = (list: ReviewCard[]) => sortReviews(filter.value === 'all' ? list : list.filter((card) => card.source === filter.value), sort.value)
+  return [...from(settled.value), ...from(cards.value.filter(({ key }) => late.value.has(key)))]
 })
 const shown = computed(() => pool.value.slice(0, count.value))
 const hidden = computed(() => pool.value.length - shown.value.length)
@@ -116,15 +128,22 @@ function holdPlace() {
   held.value = Math.max(0, list.value.offsetHeight + 1 - below)
 }
 
+function placeLate() {
+  late.value = new Set()
+  redditLate.value = false
+}
+
 function pick(value: ReviewFilter) {
   if (value === filter.value) return
   holdPlace()
+  placeLate()
   filter.value = value
   count.value = FIRST_SHOWN
 }
 
 function pickSort(value: unknown) {
   holdPlace()
+  placeLate()
   sort.value = value as ReviewSort
   count.value = FIRST_SHOWN
 }
@@ -197,7 +216,13 @@ function openBook(book: DiscoverItem) {
       </button>
     </div>
     <p v-if="ratingLine && filter === 'all'" data-rating-only class="px-0.5 text-xs text-muted-foreground">{{ ratingLine }}</p>
-    <DiscoverOpinionsReddit v-if="reddit" v-show="filter === 'all' || filter === 'reddit'" :reddit="reddit" :pending="pending" @open="openBook" />
+    <DiscoverOpinionsReddit
+      v-if="reddit && !redditLate"
+      v-show="filter === 'all' || filter === 'reddit'"
+      :reddit="reddit"
+      :pending="pending"
+      @open="openBook"
+    />
     <article v-for="card in shown" :key="card.key" :data-review="card.source" class="space-y-1.5 rounded-lg border border-border bg-card px-3.5 py-3">
       <div class="flex items-center justify-between gap-3">
         <PersonalRatingStars :rating="card.rating" :size="14" history />
@@ -219,5 +244,6 @@ function openBook(book: DiscoverItem) {
     >
       {{ hidden ? t('recommendations.opinions.showMoreReviews', { count: hidden }) : t('recommendations.sentiment.fewerReviews') }}
     </button>
+    <DiscoverOpinionsReddit v-if="reddit && redditLate" v-show="filter === 'all'" :reddit="reddit" :pending="pending" @open="openBook" />
   </section>
 </template>

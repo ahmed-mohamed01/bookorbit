@@ -1,4 +1,4 @@
-import type { DiscoverCriticReview, DiscoverOpinionsResponse, DiscoverReaderReview, DiscoverReaderSentiment } from '@bookorbit/types';
+import type { DiscoverCriticReview, DiscoverItem, DiscoverOpinionsResponse, DiscoverReaderReview, DiscoverReaderSentiment } from '@bookorbit/types';
 
 import { normalizeTitleText } from '../../../common/text-match/title-match';
 import { parseAuthors } from '../lists/list-authors';
@@ -25,6 +25,12 @@ export interface OpinionBook {
   title: string;
   author: string;
   audibleId?: string;
+}
+
+/** The book a card's item names, as the clients ask for its opinions: the first author, and the ASIN when known. */
+export function opinionBook(item: Pick<DiscoverItem, 'title' | 'authors' | 'audibleId'>): OpinionBook {
+  const audibleId = item.audibleId?.trim().toUpperCase();
+  return { title: item.title, author: item.authors[0] ?? '', ...(audibleId ? { audibleId } : {}) };
 }
 
 export interface AudibleReview {

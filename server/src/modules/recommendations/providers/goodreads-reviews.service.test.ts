@@ -245,9 +245,60 @@ describe('Goodreads reader review fill', () => {
     service.open(opened, ['17']);
     await vi.advanceTimersByTimeAsync(0);
     expect(await service.openStatus(opened, ['17'])).toBe('queued');
-    expect(await service.openStatus(opened, [])).toBeUndefined();
+    expect(await service.openStatus(opened, [])).toBe('later');
     throttle.record(MetadataProviderKey.GOODREADS, 60);
+    expect(await service.openStatus(opened, ['17'])).toBe('later');
+  });
+
+  it('tells a page that is not read yet from one that was read, in every state', async () => {
+    const { service, cache, options } = setup();
+    options.metadataBusy.mockResolvedValue(true);
+    service.open(opened, ['17']);
+    expect(await service.openStatus(opened, ['17'])).toBe('queued');
+    await vi.advanceTimersByTimeAsync(0);
+    options.enabled.mockResolvedValue(false);
+    expect(await service.openStatus(opened, ['17'])).toBe('later');
+    options.enabled.mockResolvedValue(true);
+    for (const state of [{ off: true }, { stopUntil: Date.now() + 1_000 }, { restUntil: Date.now() + 1_000 }]) {
+      await cache.set('feel', 'goodreads-fill', 'state', state);
+      expect(await service.openStatus(opened, ['17'])).toBe('later');
+    }
+    await bookPage.saveBookPage(cache, '17', { workId: null, genres: [], reviews: [] });
     expect(await service.openStatus(opened, ['17'])).toBeUndefined();
+    await cache.set('feel', 'goodreads-open', key, { at: Date.now(), goodreadsId: null, reason: 'no_id' });
+    expect(await service.openStatus(opened, [])).toBeUndefined();
+    await cache.set('feel', 'goodreads-fill', 'state', {});
+    expect(await service.openStatus(opened, [])).toBe('unavailable');
+  });
+
+  it.each([404, 410, 200])('says a gone or mismatched page is unavailable until it may be asked again (%i)', async (status) => {
+    const { service, next, options, replies } = setup();
+    options.background.mockResolvedValue(false);
+    replies.push(new Response('User-agent: *\nAllow: /'), status === 200 ? page(99) : new Response('', { status }));
+    options.metadataBusy.mockResolvedValue(true);
+    service.open(opened, ['17']);
+    await vi.advanceTimersByTimeAsync(0);
+    options.metadataBusy.mockResolvedValue(false);
+    expect(await next()).toMatchObject({ goodreadsId: '17', outcome: 'gone' });
+    expect(await service.openStatus(opened, ['17'])).toBe('unavailable');
+    options.enabled.mockResolvedValue(false);
+    expect(await service.openStatus(opened, ['17'])).toBe('unavailable');
+    vi.setSystemTime(Date.now() + 30 * DAY);
+    expect(await service.openStatus(opened, ['17'])).toBe('later');
+  });
+
+  it('says so only when every Goodreads ID of the book is gone, and never for a page that only failed', async () => {
+    const { service, cache } = setup();
+    const putOff = (id: string, days: number) =>
+      cache.set('feel', 'goodreads-page-failed', id, { failedAt: Date.now(), until: Date.now() + days * DAY });
+    await putOff('17', 30);
+    expect(await service.openStatus(opened, ['17', '18'])).toBe('later');
+    await putOff('18', 1);
+    expect(await service.openStatus(opened, ['17', '18'])).toBe('later');
+    await putOff('18', 30);
+    expect(await service.openStatus(opened, ['17', '18'])).toBe('unavailable');
+    await bookPage.saveBookPage(cache, '18', { workId: null, genres: [], reviews: [] });
+    expect(await service.openStatus(opened, ['17', '18'])).toBeUndefined();
   });
 
   it('rechecks the opened list after pacing the robots request', async () => {

@@ -173,7 +173,7 @@ describe('LibraryListsService', () => {
     expect(await saved(list)).toBeUndefined();
   });
 
-  it('puts books beside liked ones first, then those on several lists, and in each the ones with saved reader reviews', async () => {
+  it('puts books beside liked ones first, then those on several lists, and in each the ones whose saved reader reviews an AI may read', async () => {
     const good = (title: string) => readingRow(title, { authors: [AUTHOR], status: 'read', rating: 5, ratedAt: NOW, finishedAt: NOW });
     const of = (...titles: string[]) => titles.map((title) => storeTitle(title));
     const { service, lookAll, memory } = setup({
@@ -188,10 +188,16 @@ describe('LibraryListsService', () => {
       },
     });
     const wanted = await lookAll();
-    for (const title of ['Reviewed', 'Several reviewed']) await memory.set('feel', HARDCOVER_REVIEWS, keyOf(title), { reviews: [] });
+    const saved = (text: string) => ({ reviews: [{ id: '1', text, rating: 5, likes: 0 }] });
+    const long = 'A long and thoughtful opinion about the people, the place and the pace of this book.';
+    for (const title of ['Reviewed', 'Several reviewed']) await memory.set('feel', HARDCOVER_REVIEWS, keyOf(title), saved(long));
+    for (const title of ['Once', 'Several']) await memory.set('feel', HARDCOVER_REVIEWS, keyOf(title), saved('Loved it.'));
+    await memory.set('feel', HARDCOVER_REVIEWS, keyOf('Twice'), saved(''));
+    const checkPresence = vi.spyOn(memory, 'keysWithAny');
     const found: string[] = [];
     for await (const page of service.worthARecord(wanted)) found.push(...page.map(({ title }) => title.title));
     expect(found).toEqual(['Reviewed', 'Twice', 'Once', 'Several reviewed', 'Several']);
+    expect(checkPresence).not.toHaveBeenCalled();
   });
 
   it('keys the library once for all readers and gives other work a turn between them', async () => {

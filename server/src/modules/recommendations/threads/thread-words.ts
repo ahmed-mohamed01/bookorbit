@@ -4,12 +4,14 @@ import { htmlToPlainText } from '../../../common/utils/html-to-text.utils';
 import type { DiscoverCache } from '../discover-cache';
 import type { DiscoverStoreRepository } from '../discover-store.repository';
 import { storable } from '../feel/reader-reviews';
+import { commentTurns } from './comment-turns';
 import type { RedditComment, RedditThread } from './reddit-data';
 
 const THREAD_WORDS = 'thread-words';
 const WRITE_LEASE = 'reddit-write-lease';
 const WRITE_LEASE_MS = 10_000;
-const MAX_COMMENTS = 6;
+const MAX_COMMENTS = 15;
+const MAX_COMMENTS_PER_THREAD = 6;
 const MAX_CHARACTERS = 1_000;
 const MAX_TITLE_CHARACTERS = 300;
 /** Reddit's own spoiler marks. A comment cut short can lack the end mark. */
@@ -86,7 +88,14 @@ async function mergeThreadWords(cache: WordWriter, found: ReadonlyMap<string, Th
         if (preserveExisting && previous) continue;
         byId.set(word.id, { ...previous, ...word });
       }
-      return [key, { comments: [...byId.values()].sort((a, b) => b.score - a.score).slice(0, MAX_COMMENTS) }];
+      const groups = new Map<string | undefined, ThreadWords[]>();
+      for (const word of [...byId.values()].sort((a, b) => b.score - a.score)) {
+        const id = word.thread?.id;
+        const group = groups.get(id) ?? [];
+        if (!groups.has(id)) groups.set(id, group);
+        if (group.length < MAX_COMMENTS_PER_THREAD) group.push(word);
+      }
+      return [key, { comments: [...commentTurns([...groups.values()])].slice(0, MAX_COMMENTS) }];
     });
     await cache.setMany('feel', THREAD_WORDS, new Map(merged));
   });

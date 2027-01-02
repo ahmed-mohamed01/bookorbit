@@ -16,6 +16,7 @@ import { ReaderStateService } from './reader-state/reader-state.service';
 import { LatestFeedService } from './latest/latest-feed.service';
 import { MyReviewsService } from './my-reviews/my-reviews.service';
 import { ReaderTastesService } from './tastes/reader-tastes.service';
+import { TasteModelsService } from './tastes/taste-models.service';
 import { TasteSettingsService } from './tastes/taste-settings.service';
 import { WebListsService } from './web/web-lists.service';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
@@ -33,7 +34,7 @@ describe('RecommendationsController', () => {
       return normalized;
     }),
   };
-  const opinions = { get: vi.fn() };
+  const opinions = { get: vi.fn(), recheckCritics: vi.fn() };
   const libraryAwards = { get: vi.fn() };
   const latest = { latest: vi.fn(), card: vi.fn(), markOpened: vi.fn() };
   const webLists = {
@@ -51,6 +52,7 @@ describe('RecommendationsController', () => {
   };
   const criticPages = {
     switches: vi.fn(() => Promise.resolve({ kirkus: true, bookmarks: false, offReason: {} })),
+    failingSince: vi.fn(() => Promise.resolve({})),
     setSwitch: vi.fn(() => Promise.resolve()),
   };
   const mine = '0b7f3c52-6c1e-4d0f-9b63-0a4d5a9f1c11';
@@ -72,6 +74,10 @@ describe('RecommendationsController', () => {
   const tasteSettings = {
     get: vi.fn(() => Promise.resolve({ enabled: false, connectionId: null, model: null })),
     set: vi.fn((change: object) => Promise.resolve({ enabled: false, connectionId: null, model: null, ...change })),
+  };
+  const tasteModels = {
+    models: vi.fn(() => Promise.resolve({ suggested: { connectionId: 3, model: 'vendor/qwen3-embedding-8b' }, connections: [] })),
+    save: vi.fn((change: object) => Promise.resolve({ enabled: false, connectionId: null, model: null, ...change })),
   };
   const browse = { browse: vi.fn(), header: vi.fn(), listCatalog: vi.fn(), getSettings: settings.get, saveSettings: settings.save };
   const readerState = {
@@ -108,6 +114,7 @@ describe('RecommendationsController', () => {
         { provide: CriticPagesService, useValue: criticPages },
         { provide: ReaderStateService, useValue: readerState },
         { provide: TasteSettingsService, useValue: tasteSettings },
+        { provide: TasteModelsService, useValue: tasteModels },
         { provide: ReaderTastesService, useValue: tastes },
         { provide: MyReviewsService, useValue: myReviews },
         {
@@ -433,10 +440,28 @@ describe('RecommendationsController', () => {
     '?title=Title&author=Author&audibleId=invalid',
     '?title=Title&author=Author&audibleId=B08G9PRS1K&audibleId=B08G9PRS1K',
     '?title=Title&author=Author&summary=later',
+    '?title=Title&author=Author&recheck=all',
   ])('rejects an invalid opinions query %s', async (query) => {
     opinions.get.mockClear();
     const response = await app.inject({ method: 'GET', url: `/recommendations/opinions${query}` });
     expect(response.statusCode).toBe(400);
+    expect(opinions.get).not.toHaveBeenCalled();
+  });
+
+  it('routes a critic recheck without opening any source', async () => {
+    const result = { audible: null, critics: [], summary: null, summaryState: 'nothing' };
+    opinions.recheckCritics.mockResolvedValue(result);
+    opinions.get.mockClear();
+    const response = await app.inject({
+      method: 'GET',
+      url: '/recommendations/opinions?title=Fixture%20Spindles&author=A.%20Fixture&recheck=critics',
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(result);
+    expect(opinions.recheckCritics).toHaveBeenCalledWith(
+      { title: 'Fixture Spindles', author: 'A. Fixture' },
+      expect.objectContaining({ id: expect.any(Number) }),
+    );
     expect(opinions.get).not.toHaveBeenCalled();
   });
 
@@ -531,22 +556,26 @@ describe('RecommendationsController', () => {
     expect((await hide({})).statusCode).toBe(400);
   });
 
-  it('gives the taste ranking, saves a change and validates it', async () => {
+  it('gives the taste ranking, its matching models, saves a change and validates it', async () => {
     const url = '/recommendations/taste-ranking';
     expect((await app.inject({ method: 'GET', url })).json()).toEqual({ enabled: false, connectionId: null, model: null });
+    expect((await app.inject({ method: 'GET', url: `${url}/models` })).json()).toEqual({
+      suggested: { connectionId: 3, model: 'vendor/qwen3-embedding-8b' },
+      connections: [],
+    });
     const saved = await app.inject({ method: 'PUT', url, payload: { connectionId: 3, model: ' vendor/embed ' } });
     expect(saved.statusCode).toBe(200);
-    expect(tasteSettings.set).toHaveBeenCalledExactlyOnceWith({ connectionId: 3, model: 'vendor/embed' });
+    expect(tasteModels.save).toHaveBeenCalledExactlyOnceWith({ connectionId: 3, model: 'vendor/embed' });
     expect((await app.inject({ method: 'PUT', url, payload: { connectionId: null, model: null } })).statusCode).toBe(200);
-    tasteSettings.set.mockClear();
+    tasteModels.save.mockClear();
     for (const payload of [{ enabled: 'yes' }, { connectionId: 0 }, { connectionId: 1.5 }, { model: 7 }, { model: 'm'.repeat(201) }, { other: 1 }]) {
       expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(400);
     }
-    expect(tasteSettings.set).not.toHaveBeenCalled();
+    expect(tasteModels.save).not.toHaveBeenCalled();
   });
 
   it('keeps the taste ranking routes for admins who manage app settings', () => {
-    for (const route of ['tasteRanking', 'setTasteRanking'] as const) {
+    for (const route of ['tasteRanking', 'tasteRankingModels', 'setTasteRanking'] as const) {
       expect(Reflect.getMetadata(PERMISSION_KEY, RecommendationsController.prototype[route])).toBe(Permission.ManageAppSettings);
     }
   });
@@ -586,7 +615,7 @@ describe('RecommendationsController', () => {
   it('gives the critic sites, saves one switch and validates it', async () => {
     webLists.settings.mockResolvedValue({ searchUrl: null });
     const url = '/recommendations/critic-sites/settings';
-    const state = { kirkus: true, bookmarks: false, offReason: {}, searchReady: false };
+    const state = { kirkus: true, bookmarks: false, offReason: {}, failingSince: {}, searchReady: false };
     expect((await app.inject({ method: 'GET', url })).json()).toEqual(state);
     const saved = await app.inject({ method: 'PUT', url, payload: { site: 'kirkus', enabled: true } });
     expect(saved.statusCode).toBe(200);
@@ -622,6 +651,37 @@ describe('RecommendationsController', () => {
     });
     expect(opened.statusCode).toBe(204);
     expect(latest.markOpened).toHaveBeenCalledExactlyOnceWith(otherUser, 'made:more_like:abc');
+  });
+
+  it.each(['new', '', 'Critics', 'x'.repeat(5000)])('browses as if no group or award was given for the value "%.20s"', async (value) => {
+    browse.browse.mockReset().mockResolvedValue({ rows: [] });
+    for (const name of ['group', 'award', 'group[]', 'award[]']) {
+      const response = await app.inject({ method: 'GET', url: `/recommendations/browse?sort=oldest&${encodeURIComponent(name)}=${value}` });
+      expect(response.statusCode).toBe(200);
+      const query = browse.browse.mock.lastCall?.[1] as { sort: string; group?: string; award?: string };
+      expect([query.sort, query.group, query.award]).toEqual(['oldest', undefined, undefined]);
+    }
+  });
+
+  it.each(['group=critics&group=awards', 'award=hugo_novel&award=hugo_novel', 'group[]=critics', 'group%5B%5D=critics&group%5B%5D=awards'])(
+    'browses as if no group or award was given for %s',
+    async (search) => {
+      browse.browse.mockReset().mockResolvedValue({ rows: [] });
+      expect((await app.inject({ method: 'GET', url: `/recommendations/browse?${search}` })).statusCode).toBe(200);
+      const query = browse.browse.mock.lastCall?.[1] as { group?: string; award?: string };
+      expect([query.group, query.award]).toEqual([undefined, undefined]);
+    },
+  );
+
+  it('keeps a known group, and still rejects other invalid browse parameters', async () => {
+    browse.browse.mockReset().mockResolvedValue({ rows: [] });
+    expect((await app.inject({ method: 'GET', url: '/recommendations/browse?group=critics' })).statusCode).toBe(200);
+    expect(browse.browse.mock.lastCall?.[1]).toMatchObject({ group: 'critics' });
+    browse.browse.mockClear();
+    for (const search of ['sort=bogus', 'byYear=2', 'page=0', 'unknown=1', 'library%5B%5D=1', 'sort%5B%5D=newest']) {
+      expect((await app.inject({ method: 'GET', url: `/recommendations/browse?group=new&${search}` })).statusCode).toBe(400);
+    }
+    expect(browse.browse).not.toHaveBeenCalled();
   });
 
   it('validates the preview query on Latest and Saved without changing the default calls', async () => {

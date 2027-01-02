@@ -13,6 +13,8 @@ const props = defineProps<{
   saving?: boolean
   /** Set while another part of the form is invalid, so Save cannot send a bad value. */
   blocked?: boolean
+  /** Why Save is blocked, where the page can name the value to fix. */
+  blockedReason?: string
 }>()
 
 const canSave = computed(() => props.dirty && !props.saving && !props.blocked)
@@ -37,6 +39,7 @@ function discard() {
       {{ t('settings.metadata.fieldRules.save.unsaved', { count: unsavedCount, scope: scopeName }) }}
     </p>
     <p v-else class="text-sm text-muted-foreground" role="status">{{ t('settings.metadata.fieldRules.save.upToDate') }}</p>
+    <p v-if="dirty && blocked && blockedReason" role="alert" class="text-xs text-destructive">{{ blockedReason }}</p>
 
     <div class="ml-auto flex items-center gap-2">
       <Button variant="ghost" size="sm" type="button" :disabled="!dirty || saving" @click="discard">

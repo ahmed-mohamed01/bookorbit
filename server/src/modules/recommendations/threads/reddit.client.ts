@@ -36,7 +36,13 @@ export interface RedditReadRun {
   unavailable?: boolean;
   canSend?: () => Promise<boolean>;
   queuePaused?: boolean;
+  failure?: RedditReadFailure;
+  retryAfterMs?: number;
+  /** Of the last answer; absent when there was none. */
+  status?: number;
 }
+
+export type RedditReadFailure = 'timeout' | 'server_error' | 'rate_limit' | 'other';
 
 export interface RedditReadStatus {
   enabled: boolean;
@@ -174,6 +180,7 @@ export class RedditClient {
       if (blocked(month)) return {};
       const startedAt = Date.now();
       let status: number | 'unknown' = 'unknown';
+      run.status = run.retryAfterMs = undefined;
       try {
         if (run.canSend) {
           const allowed = await run.canSend().catch(() => null);
@@ -190,7 +197,8 @@ export class RedditClient {
           redirect: 'error',
           signal: AbortSignal.timeout(LIST_TIMEOUT_MS),
         });
-        status = response.status;
+        status = run.status = response.status;
+        run.failure = status === 429 ? 'rate_limit' : status >= 500 ? 'server_error' : 'other';
         if (response.ok) return { json: asRecord(JSON.parse(await readBoundedText(response, MAX_BYTES)) as unknown) };
 
         void response.body?.cancel().catch(() => undefined);
@@ -203,11 +211,13 @@ export class RedditClient {
           }
           await this.reads.stopForCredit(month);
         }
+        run.retryAfterMs = retryAfterMs(response.headers.get('retry-after'));
         if (status === 429) run.rateLimited = true;
-        return { retry: status >= 500, gone: status === 404 || status === 410 };
+        return { retry: status >= 500 && run.retryAfterMs === undefined, gone: status === 404 || status === 410 };
       } catch (error) {
         if (run.reviews && !run.firstReadSent) run.unavailable = true;
         const name = error instanceof Error ? error.name : '';
+        run.failure = name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'other';
         const errorClass = /^[\w.-]+$/.test(name) && !name.includes(key) ? name : 'UnknownError';
         const query = url.searchParams.get('q');
         const message = error instanceof Error && status === 'unknown' ? error.message.replaceAll(key, '[redacted]') : '';
@@ -253,6 +263,13 @@ export class RedditClient {
       `[discover.reddit_read] [fail] month=${month} durationMs=${Date.now() - startedAt} status=${status} errorClass=${errorClass} error="${sanitizeLogValue(detail)}" - reddit read failed`,
     );
   }
+}
+
+function retryAfterMs(header: string | null): number | undefined {
+  const value = header?.trim();
+  if (!value) return;
+  const wait = /^\d+$/.test(value) ? Number(value) * 1_000 : Date.parse(value) - Date.now();
+  return wait > 0 ? wait : undefined;
 }
 
 function reviewCap(monthlyCap: number): number {

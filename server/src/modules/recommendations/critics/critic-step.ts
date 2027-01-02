@@ -13,21 +13,21 @@ export interface Openings {
   pageAt: number;
   /** When the next search may be sent. */
   searchAt: number;
-  /** Searches rest after an outage, or are spent for the day. */
+  /** Searches rest after an outage. */
   searchesClosedUntil: number;
   /** When a book that is not ready yet will be. */
   due: number;
 }
 
-export type Step =
-  | { kind: 'guess'; ready: ReadyBook; url: string }
-  | { kind: 'search'; ready: ReadyBook }
+export type Step<T extends ReadyBook = ReadyBook> =
+  | { kind: 'guess'; ready: T; url: string }
+  | { kind: 'search'; ready: T }
   | { kind: 'wait'; until: number }
   /** Only searches are left to do, and those are closed. */
   | { kind: 'closed'; until: number };
 
 /** The first book in line whose next request may go out now. Pages and searches wait apart, so neither holds up the other. */
-export function nextStep(books: ReadyBook[], { now, pageAt, searchAt, searchesClosedUntil, due }: Openings): Step {
+export function nextStep<T extends ReadyBook>(books: T[], { now, pageAt, searchAt, searchesClosedUntil, due }: Openings): Step<T> {
   const nextSearchAt = Math.max(searchAt, searchesClosedUntil);
   const ready = books.find(({ guess }) => (guess ? pageAt : nextSearchAt) <= now);
   if (ready) return ready.guess ? { kind: 'guess', ready, url: ready.guess } : { kind: 'search', ready };

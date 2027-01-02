@@ -95,4 +95,30 @@ describe('TasteSettingsService', () => {
     await expect(settings.set({ connectionId: 2, model: 'm' })).rejects.toThrow(BadRequestException);
     expect(await settings.get()).toEqual(OFF);
   });
+
+  it('lets a saved ranking be turned off after its connection was deleted', async () => {
+    const { memory, settings } = setup();
+    await memory.set(...TASTE_SETTINGS_KEY, { enabled: true, connectionId: 2, model: 'm' });
+
+    expect(await settings.set({ enabled: false })).toEqual({ enabled: false, connectionId: 2, model: 'm' });
+  });
+
+  it('checks the connection when turning on, even if its id did not change', async () => {
+    const { memory, settings } = setup();
+    await memory.set(...TASTE_SETTINGS_KEY, { enabled: false, connectionId: 2, model: 'm' });
+
+    const error = await settings.set({ enabled: true }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as Error).message).toBe('This AI connection does not exist');
+    expect(await settings.get()).toEqual({ enabled: false, connectionId: 2, model: 'm' });
+  });
+
+  it('checks a changed connection even while the ranking stays off', async () => {
+    const { memory, settings } = setup();
+    await memory.set(...TASTE_SETTINGS_KEY, { enabled: false, connectionId: 1, model: 'm' });
+
+    const error = await settings.set({ connectionId: 2, model: 'm' }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as Error).message).toBe('This AI connection does not exist');
+  });
 });

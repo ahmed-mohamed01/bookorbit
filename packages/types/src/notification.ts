@@ -51,6 +51,9 @@ export const NotificationType = {
   BulkRunInterrupted: "bulk_run_interrupted",
   /** A notification channel stopped sending after failures; `meta` holds `{ channelId, channelName, service, shared, code }`. */
   NotificationChannelPaused: "notification_channel_paused",
+  /** Many Reddit review lookups failed in a day; `meta` holds `{ count, reason, reads, cap }`,
+   * or `{ outage, reason, reads, cap }` when whole searches or discussions failed. */
+  RedditLookupsFailing: "reddit_lookups_failing",
 } as const;
 
 export type NotificationType = (typeof NotificationType)[keyof typeof NotificationType];
@@ -148,6 +151,7 @@ export const NOTIFICATION_TYPE_META: Record<NotificationType, NotificationTypeMe
   [NotificationType.BulkRunFailed]: { category: "bulkActions", severity: "error" },
   [NotificationType.BulkRunInterrupted]: { category: "bulkActions", severity: "warning" },
   [NotificationType.NotificationChannelPaused]: { category: "channels", severity: "error" },
+  [NotificationType.RedditLookupsFailing]: { category: "metadata", severity: "warning" },
 };
 
 export const NOTIFICATION_CATEGORIES: Record<NotificationCategory, readonly NotificationType[]> = NOTIFICATION_CATEGORY_IDS.reduce(

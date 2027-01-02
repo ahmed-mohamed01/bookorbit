@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RequestUser } from '../../../common/types/request-user';
 import { MemoryDiscoverCache } from '../discover-cache';
 import type { SavedSiteData } from '../discover-ownership.repository';
-import type { OwnedDiscoverItem } from '../discover-ownership.service';
+import { DiscoverOwnershipService, type OwnedDiscoverItem } from '../discover-ownership.service';
 import type { ListDetail } from '../lists/list-store.repository';
 import type { BuiltItem } from '../pipeline/pick-scoring';
 import { workHash, workKey } from '../pipeline/work-identity';
@@ -92,6 +92,7 @@ describe('SavedReviewsService', () => {
       title: book.title,
       audibleId: null,
       goodreadsId: '55',
+      amazonId: null,
       provider: null,
       rating: null,
       count: null,
@@ -146,6 +147,98 @@ describe('SavedReviewsService', () => {
       expect(ownership.annotate).not.toHaveBeenCalled();
       expect(library.savedSiteData).not.toHaveBeenCalled();
       expect(lists.saved).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Amazon's summary", () => {
+    const url = 'https://www.amazon.com/dp/B000000001';
+    const saveSummary = (cache: MemoryDiscoverCache, asin: string, text: string, savedAt: number) =>
+      cache.set('feel', 'amazon-summary', asin, { text, url, savedAt });
+    const row = (bookId: number, amazonId: string | null, extra: Partial<SavedSiteData> = {}): SavedSiteData => ({
+      bookId,
+      title: book.title,
+      audibleId: null,
+      goodreadsId: null,
+      amazonId,
+      provider: 'amazon',
+      rating: 4.5,
+      count: 10,
+      ...extra,
+    });
+
+    it('gives the summary of a copy the reader can open, and of no other book', async () => {
+      const { service, cache, library } = setup({ owned: { ebook: 3, audiobook: 4 } });
+      await saveSummary(cache, 'B000000001', 'This book', 1);
+      await saveSummary(cache, 'B000000002', 'Another book', 2);
+      library.savedSiteData.mockResolvedValue([row(3, 'b000000001'), row(4, 'B000000002', { title: 'A First Volume' })]);
+      expect((await service.forBook(book, reader, 'com')).amazonSummary).toEqual({ text: 'This book', url });
+    });
+
+    it('takes the most recently saved of several copies, in one read', async () => {
+      const { service, cache, library } = setup({ owned: { ebook: 3, audiobook: 4 } });
+      await saveSummary(cache, 'B000000001', 'Older', 1);
+      await saveSummary(cache, 'B000000002', 'Newer', 2);
+      library.savedSiteData.mockResolvedValue([row(3, 'B000000001'), row(4, 'B000000002')]);
+      const getMany = vi.spyOn(cache, 'getMany');
+      expect((await service.forBook(book, reader, 'com')).amazonSummary?.text).toBe('Newer');
+      expect(getMany.mock.calls.filter(([, domain]) => domain === 'amazon-summary')).toHaveLength(1);
+    });
+
+    it('gives none for a book the reader cannot see or without a reader', async () => {
+      for (const [owned, asking] of [
+        [none, reader],
+        [{ ebook: 3, audiobook: null }, null],
+      ] as const) {
+        const { service, cache, library } = setup({ owned });
+        await saveSummary(cache, 'B000000001', 'Hidden', 1);
+        library.savedSiteData.mockResolvedValue([row(3, 'B000000001')]);
+        expect(await service.forBook(book, asking, 'com')).not.toHaveProperty('amazonSummary');
+      }
+    });
+
+    it('gives a content-filtered reader none of a book the filters hide', async () => {
+      const { cache, library, lists } = setup();
+      await saveSummary(cache, 'B000000001', 'Hidden', 1);
+      library.savedSiteData.mockResolvedValue([row(3, 'B000000001')]);
+      const copy = { bookId: 3, status: 'present', title: book.title, authors: [book.author], audibleId: null, formats: ['epub'] };
+      // The database applies the reader's content filters to this lookup: here they hide the only copy.
+      const repository = {
+        candidates: vi.fn((_works: unknown, _libraryIds: unknown, filters: RequestUser['contentFilters']) =>
+          Promise.resolve(filters.excludeTagIds.length ? [] : [copy]),
+        ),
+      };
+      const ownership = new DiscoverOwnershipService(
+        repository as never,
+        { findAccessibleLibraryIds: () => Promise.resolve([1]) },
+        { checkAvailability: () => Promise.resolve([]) },
+        { userHas: () => false } as never,
+      );
+      const service = new SavedReviewsService(
+        Object.assign(cache, { likes: () => Promise.resolve([]) }) as never,
+        ownership,
+        library,
+        lists as never,
+        { lookup: () => Promise.resolve(() => []) } as never,
+      );
+      const filtered = { ...reader, contentFilters: { ...EMPTY_CONTENT_FILTER_RULES, excludeTagIds: [5] } };
+
+      expect((await service.forBook(book, reader, 'com')).amazonSummary?.text).toBe('Hidden');
+      expect(await service.forBook(book, filtered, 'com')).not.toHaveProperty('amazonSummary');
+    });
+
+    it('keeps the ratings and reviews when the summaries cannot be read', async () => {
+      const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const { service, cache, library } = setup({ owned: { ebook: 3, audiobook: null } });
+      await cache.set('feel', 'goodreads-page', '55', { savedAt: 1, genres: [], reviews: [review('g1')] });
+      library.savedSiteData.mockResolvedValue([row(3, 'B000000001', { goodreadsId: '55' })]);
+      const getMany = cache.getMany.bind(cache);
+      vi.spyOn(cache, 'getMany').mockImplementation((kind, domain, ids) =>
+        domain === 'amazon-summary' ? Promise.reject(new RangeError('Summary text')) : getMany(kind, domain, ids),
+      );
+      const saved = await service.forBook(book, reader, 'com');
+      expect(saved).toMatchObject({ goodreads: [review('g1')], siteRatings: [{ source: 'amazon', rating: 4.5, count: 10 }] });
+      expect(saved).not.toHaveProperty('amazonSummary');
+      expect(warn.mock.calls.map(([line]) => String(line))).toEqual([expect.stringContaining('source=amazon_summary')]);
     });
   });
 

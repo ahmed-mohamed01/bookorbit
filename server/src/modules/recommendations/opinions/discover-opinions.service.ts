@@ -5,25 +5,27 @@ import { createHash } from 'node:crypto';
 import { normalizeTitleText } from '../../../common/text-match/title-match';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import type { RequestUser } from '../../../common/types/request-user';
-import { normalizeAudibleDomain } from '../../../common/utils/metadata-provider-hosts.utils';
+import { amazonOrigin, normalizeAudibleDomain } from '../../../common/utils/metadata-provider-hosts.utils';
 import { isAiError, type AiSlotChoice } from '../../ai/ai-client.types';
 import type { AiSettingsSnapshot } from '../../ai/ai-settings.service';
 import { ProviderConfigService } from '../../metadata-preferences/provider-config.service';
-import { CriticPagesService } from '../critics/critic-pages.service';
+import { CriticPagesService, type CriticOpenStatus } from '../critics/critic-pages.service';
 import { withoutRepeatedQuotes } from '../critics/critic-site';
 import type { DiscoverCacheKind } from '../discover-cache';
 import { DiscoverStoreRepository } from '../discover-store.repository';
+import { aiReviews } from '../feel/reader-reviews';
 import { GuardianClient } from '../lists/guardian.client';
 import { redditThreads } from '../reviews/reddit-view';
 import { RedditBookReviewsService } from '../threads/reddit-book-reviews.service';
 import { GoodreadsReviewsService } from '../providers/goodreads-reviews.service';
+import { HardcoverOpenService } from '../reviews/hardcover-open.service';
 import { SavedReviewsService, type SavedBookReviews } from '../reviews/saved-reviews.service';
 import { shownText } from '../reviews/shown-text';
 import { AudibleOpinionsService } from './audible-opinions.service';
 import { guardianOpinions, withoutPassingMentions } from './guardian-opinions';
 import { guardianReviewQuery } from './guardian-query';
 import { NprWriteupsService } from './npr-writeups.service';
-import { awaitsIdCheck, type AudibleOpinions, type GuardianOpinion, type OpinionBook, type OpinionSources } from './opinion-sources';
+import { awaitsIdCheck, opinionBook, type AudibleOpinions, type GuardianOpinion, type OpinionBook, type OpinionSources } from './opinion-sources';
 import { criticLean, itemSentiment, readersWithCounts, toneCounts, type SavedSentiment } from './opinion-sentiment';
 import { OpinionsSummaryService, type OpinionsSummary, type SavedOpinionsSummary } from './opinions-summary.service';
 import { NO_SITE_TEXT, textKinds, type SiteText, type TextKind } from './summary-sample';
@@ -195,15 +197,27 @@ function hasUnreadSource({ read }: SavedOpinionsSummary, kinds: TextKind[]): boo
   return !read || kinds.some((kind) => !read.includes(kind));
 }
 
+function amazonSummaries(saved: SavedBookReviews['amazonSummary']): Pick<DiscoverOpinionsResponse, 'siteSummaries'> {
+  const text = saved && shownText(saved.text, MAX_SITE_REVIEW_CHARACTERS);
+  return text ? { siteSummaries: [{ source: 'amazon', text, url: amazonPage(saved.url) }] } : {};
+}
+
+function amazonPage(address: string): string | null {
+  const url = URL.parse(address);
+  // `amazonOrigin` gives amazon.com for a domain it does not know, so the origins then differ.
+  return url && amazonOrigin(url.hostname.replace(/^www\./, '')) === url.origin ? url.href : null;
+}
+
 function siteFields(
   saved: SavedBookReviews,
   summary: SavedOpinionsSummary | undefined,
-): Pick<DiscoverOpinionsResponse, 'siteReviews' | 'siteRatings' | 'reddit'> {
+): Pick<DiscoverOpinionsResponse, 'siteReviews' | 'siteRatings' | 'siteSummaries' | 'reddit'> {
   const reviews = (source: 'hardcover' | 'goodreads') =>
     saved[source].map(({ id, text, rating, likes }) => ({ source, id, body: shownText(text, MAX_SITE_REVIEW_CHARACTERS), rating, likes }));
   return {
     siteReviews: [...reviews('hardcover'), ...reviews('goodreads')],
     siteRatings: saved.siteRatings,
+    ...amazonSummaries(saved.amazonSummary),
     reddit:
       saved.comments.length || saved.alsoLiked.length
         ? { summary: (saved.comments.length && summary?.reddit) || null, ...redditThreads(saved.comments), alsoLiked: saved.alsoLiked }
@@ -230,12 +244,6 @@ export function opinionKey(book: OpinionBook): string {
   return hash([normalizeTitleText(book.title), normalizeTitleText(book.author), book.audibleId ?? null]);
 }
 
-/** The book a card's item names, as the clients ask for its opinions: the first author, and the ASIN when known. */
-export function opinionBook(item: Pick<DiscoverItem, 'title' | 'authors' | 'audibleId'>): OpinionBook {
-  const audibleId = item.audibleId?.trim().toUpperCase();
-  return { title: item.title, author: item.authors[0] ?? '', ...(audibleId ? { audibleId } : {}) };
-}
-
 @Injectable()
 export class DiscoverOpinionsService {
   private readonly logger = new Logger(DiscoverOpinionsService.name);
@@ -256,6 +264,7 @@ export class DiscoverOpinionsService {
     @Optional() private readonly savedReviews?: SavedReviewsService,
     @Optional() private readonly redditReviews?: RedditBookReviewsService,
     @Optional() private readonly goodreadsReviews?: GoodreadsReviewsService,
+    @Optional() private readonly hardcoverOpen?: HardcoverOpenService,
   ) {}
 
   /**
@@ -264,9 +273,58 @@ export class DiscoverOpinionsService {
    * `reader` the answer leaves out what depends on the libraries they can open.
    */
   async get(book: OpinionBook, userId: number, skipSummary = false, reader: RequestUser | null = null): Promise<DiscoverOpinionsResponse> {
+    const pending = this.criticPages?.openStatus(book);
     this.criticPages?.open(book);
     this.redditReviews?.open(book);
-    return (await this.answer(book, { userId }, skipSummary, false, reader)).response;
+    const opened = this.hardcoverOpen?.open(book);
+    const fields = this.criticStatus(await pending);
+    return { ...(await this.answer(book, { userId }, skipSummary, false, reader, opened)).response, ...fields };
+  }
+
+  /** What came late for an open book: critic pages, Hardcover and Goodreads reviews, never a summary. */
+  async recheckCritics(book: OpinionBook, reader: RequestUser | null): Promise<DiscoverOpinionsResponse> {
+    const fields = this.criticStatus(await this.criticPages?.openStatus(book, false));
+    const [sites, saved, npr, siteFound] = await Promise.all([
+      this.criticPages?.forBook(book),
+      this.savedSources(book),
+      this.npr.forBook(book),
+      this.recheckSites(book, reader),
+    ]);
+    const other = [...(saved?.critics ?? []), ...npr];
+    const critics = withoutRepeatedQuotes([...other, ...(sites ?? [])])
+      .slice(other.length)
+      .map(({ review }) => review);
+    return { audible: null, critics, ...noSummary('nothing'), ...siteFound, ...fields };
+  }
+
+  private async recheckSites(
+    book: OpinionBook,
+    reader: RequestUser | null,
+  ): Promise<Pick<DiscoverOpinionsResponse, 'siteReviews' | 'hardcover' | 'goodreads' | 'goodreadsLater'>> {
+    if (!this.savedReviews) return {};
+    // Asks for nothing new while the book waits, and remembers it again after a restart.
+    const status = await this.hardcoverOpen?.open(book);
+    const saved = await this.savedReviews.forBook(book, reader, (await this.scope()).region);
+    return {
+      siteReviews: siteFields(saved, undefined).siteReviews,
+      ...(status === 'queued' && !saved.hardcover.length ? { hardcover: 'queued' as const } : {}),
+      ...(saved.goodreads.length ? {} : await this.goodreadsStatus(book, saved.ownGoodreadsIds, 'queued')),
+    };
+  }
+
+  /** A failed read says nothing of the reviews: an open answers "later", a check "queued", so that the page asks again. */
+  private async goodreadsStatus(
+    book: OpinionBook,
+    ownIds: string[] = [],
+    unread: 'later' | 'queued' = 'later',
+  ): Promise<Pick<DiscoverOpinionsResponse, 'goodreads' | 'goodreadsLater'>> {
+    const status = await this.goodreadsReviews?.openStatus(book, ownIds).catch(() => unread);
+    return status === 'later' ? { goodreadsLater: true } : status ? { goodreads: status } : {};
+  }
+
+  private criticStatus(status: CriticOpenStatus | undefined): Pick<DiscoverOpinionsResponse, 'criticReviews' | 'criticReviewsComplete'> {
+    if (status === 'queued') return { criticReviews: 'queued' };
+    return status === undefined ? {} : { criticReviewsComplete: status === 'complete' };
   }
 
   /**
@@ -383,6 +441,7 @@ export class DiscoverOpinionsService {
     skipSummary: boolean,
     waitForRefresh: boolean,
     reader: RequestUser | null,
+    opened?: Promise<'queued' | undefined>,
   ): Promise<{ response: DiscoverOpinionsResponse; summaryCalled: boolean } & Omit<LoadedSources, 'sources'>> {
     const identity = [normalizeTitleText(book.title), normalizeTitleText(book.author)];
     const key = opinionKey(book);
@@ -392,21 +451,25 @@ export class DiscoverOpinionsService {
       this.npr.forBook(book),
       this.readCache<SavedSentiment>('opinion-sentiment', scope.region, key),
       this.criticPages?.forBook(book),
-      this.savedReviews?.forBook(book, reader, scope.region),
+      // A reader's open fetches Hardcover first, so its saved reviews include what the lookup just found.
+      this.savedReviews && opened
+        ? opened.then(() => this.savedReviews!.forBook(book, reader, scope.region))
+        : this.savedReviews?.forBook(book, reader, scope.region),
     ]);
+    const hardcoverQueued = (await opened) === 'queued' && !saved?.hardcover.length;
     // NPR write-ups are read from what the background refresh saved, so they join the answer here, not its cache.
     const sources = { ...loaded.sources, critics: [...loaded.sources.critics, ...npr] };
     const reviews = [...(sources.audible?.helpful ?? []), ...(sources.audible?.critical ?? [])];
     const allCritics = withoutRepeatedQuotes([...sources.critics, ...sites]);
     const sitePages = allCritics.slice(sources.critics.length);
     const site: SiteText = saved
-      ? { hardcover: saved.hardcover, goodreads: saved.goodreads, reddit: saved.comments.map(({ text }) => text) }
+      ? { hardcover: aiReviews(saved.hardcover), goodreads: saved.goodreads, reddit: saved.comments.map(({ text }) => text) }
       : NO_SITE_TEXT;
-    let goodreads: DiscoverOpinionsResponse['goodreads'];
+    let goodreads: Pick<DiscoverOpinionsResponse, 'goodreads' | 'goodreadsLater'> = {};
     if (!waitForRefresh && this.goodreadsReviews && !site.goodreads.length) {
       const ownGoodreadsIds = saved?.ownGoodreadsIds ?? [];
       this.goodreadsReviews.open(book, ownGoodreadsIds);
-      goodreads = await this.goodreadsReviews.openStatus(book, ownGoodreadsIds).catch(() => undefined);
+      goodreads = await this.goodreadsStatus(book, ownGoodreadsIds);
     }
     const material: SummaryMaterial = {
       book,
@@ -461,7 +524,8 @@ export class DiscoverOpinionsService {
         readers,
         criticTone,
         ...(saved ? siteFields(saved, outcome.saved) : {}),
-        ...(goodreads ? { goodreads } : {}),
+        ...(hardcoverQueued ? { hardcover: 'queued' as const } : {}),
+        ...goodreads,
         ...outcome.result,
       },
       guardianAsked: loaded.guardianAsked,

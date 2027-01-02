@@ -3,12 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GuardianOpinion } from '../opinions/opinion-sources';
 import { workKey } from '../pipeline/work-identity';
-import { NO_MORE_TEXT, type ReaderReview } from './reader-reviews';
+import { NO_MORE_TEXT, SAVED_REVIEWS_VERSION, type ReaderReview } from './reader-reviews';
 import { RecordSourcesService } from './record-sources.service';
 import { recordText } from './record-text';
 
 const book = { title: 'Chrysalis', authors: ['RinoZ'], description: null, genres: [], audibleId: null };
-const reviews: ReaderReview[] = [{ id: '7', text: 'A secret opinion', rating: 4.5, likes: 3 }];
+const reviews: ReaderReview[] = [
+  { id: '7', text: 'A secret opinion about the people, the place and the long slow middle of this book.', rating: 4.5, likes: 3 },
+];
 
 function service() {
   const store = new Map<string, unknown>();
@@ -18,6 +20,7 @@ function service() {
       store.set(`${kind}:${domain}:${key}`, value);
       return Promise.resolve();
     }),
+    removeDue: vi.fn(() => Promise.resolve()),
   };
   const getMany = vi.fn((kind: string, domain: string, keys: string[]) =>
     Promise.resolve(new Map(keys.flatMap((key) => (store.has(`${kind}:${domain}:${key}`) ? [[key, store.get(`${kind}:${domain}:${key}`)]] : [])))),
@@ -31,8 +34,12 @@ afterEach(() => vi.restoreAllMocks());
 describe('RecordSourcesService', () => {
   it('gives back the Hardcover reviews it saved for a book', async () => {
     const { sources, store } = service();
-    await sources.saveHardcover(book, reviews);
-    expect(store.get(`feel:hardcover-reviews:${workKey(book)}`)).toEqual({ savedAt: expect.any(Number), reviews });
+    expect(await sources.saveHardcover(book, reviews)).toBe(true);
+    expect(store.get(`feel:hardcover-reviews:${workKey(book)}`)).toEqual({
+      savedAt: expect.any(Number),
+      reviews,
+      version: SAVED_REVIEWS_VERSION,
+    });
     expect(await sources.forBook(book)).toEqual({ ...NO_MORE_TEXT, hardcover: reviews });
   });
 
@@ -44,7 +51,29 @@ describe('RecordSourcesService', () => {
     const { sources, store } = service();
     await sources.saveHardcover(book, reviews);
     await sources.saveHardcover(book, []);
-    expect(store.get(`feel:hardcover-reviews:${workKey(book)}`)).toEqual({ savedAt: expect.any(Number), reviews: [] });
+    expect(store.get(`feel:hardcover-reviews:${workKey(book)}`)).toEqual({
+      savedAt: expect.any(Number),
+      reviews: [],
+      version: SAVED_REVIEWS_VERSION,
+    });
+  });
+
+  it('keeps short Hardcover reviews for the page but gives the AI the same text without them', async () => {
+    const { sources } = service();
+    const short: ReaderReview = { id: '8', text: 'Loved it.', rating: 5, likes: 1 };
+    await sources.saveHardcover(book, reviews);
+    const longOnly = await sources.forBook(book);
+    await sources.saveHardcover(book, [...reviews, short]);
+    const withShort = await sources.forBook(book);
+    expect(withShort).toEqual(longOnly);
+    expect(recordText(book.description, undefined, withShort)).toEqual(recordText(book.description, undefined, longOnly));
+  });
+
+  it('gives a book with only short Hardcover reviews no Hardcover text for its record', async () => {
+    const { sources } = service();
+    await sources.saveHardcover(book, [{ id: '8', text: 'Loved it.', rating: 5, likes: 1 }]);
+    expect((await sources.forBook(book)).hardcover).toEqual([]);
+    expect(await sources.withText([book])).toEqual(new Map());
   });
 
   it('gives a source nothing and warns once, without its text, when its read fails', async () => {
@@ -60,11 +89,11 @@ describe('RecordSourcesService', () => {
     expect(warn.mock.calls[0][0]).not.toContain('secret opinion');
   });
 
-  it('logs a failed save without the review text, and does not throw', async () => {
+  it('logs a failed save without the review text, and says it did not save', async () => {
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const { sources, cache } = service();
     cache.set.mockRejectedValue(Object.assign(new Error('Failed query, params: A secret opinion'), { name: 'DrizzleQueryError' }));
-    await expect(sources.saveHardcover(book, reviews)).resolves.toBeUndefined();
+    await expect(sources.saveHardcover(book, reviews)).resolves.toBe(false);
     expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('errorClass=DrizzleQueryError'));
     expect(warn.mock.calls[0][0]).not.toContain('secret opinion');
   });

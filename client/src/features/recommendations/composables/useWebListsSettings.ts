@@ -1,4 +1,4 @@
-// Fork: the web lists and Ollama settings shown on Settings › Library › Discovery.
+// Fork: the web lists and Ollama settings shown on Settings › Fork settings › Discovery.
 import { computed, ref, watch } from 'vue'
 import {
   fetchWebListsSettings,

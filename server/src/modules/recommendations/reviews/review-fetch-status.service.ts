@@ -8,6 +8,7 @@ import { GoodreadsReviewsService } from '../providers/goodreads-reviews.service'
 import { RedditBookReviewsService } from '../threads/reddit-book-reviews.service';
 import { RedditReadsRepository } from '../threads/reddit-reads.repository';
 import { RedditClient, redditReadsKeptForOpens } from '../threads/reddit.client';
+import { RedditLookupFailuresService } from './reddit-lookup-failures.service';
 import { ReviewFetchSettingsService } from './review-fetch-settings.service';
 import { ReviewWantedRepository } from './review-wanted.repository';
 
@@ -21,6 +22,7 @@ export class ReviewFetchStatusService {
     private readonly reddit: RedditClient,
     private readonly redditReviews: RedditBookReviewsService,
     private readonly reads: RedditReadsRepository,
+    private readonly failures: RedditLookupFailuresService,
     private readonly goodreads: GoodreadsReviewsService,
     private readonly wanted: ReviewWantedRepository,
     @Inject(discoverListsConfig.KEY) private readonly config: Pick<ConfigType<typeof discoverListsConfig>, 'redditMonthlyReads'>,
@@ -41,12 +43,13 @@ export class ReviewFetchStatusService {
   private async status(settings: Settings | Promise<Settings>): Promise<DiscoverReviewFetching> {
     const saved = await settings;
     const day = new Date().toISOString().slice(0, 10);
-    const [providers, { lastStop, off }, booksWithReviews, usage, books] = await Promise.all([
+    const [providers, { lastStop, off }, booksWithReviews, usage, books, failures] = await Promise.all([
       this.providers.getConfig(),
       this.goodreads.stopStatus(),
       this.wanted.booksWithReviews(),
       this.reddit.status(saved),
       this.reads.get(`books:${day}`),
+      this.failures.recent(),
     ]);
     const background = await this.redditReviews.backgroundStatus(saved, usage, books.reads);
     return {
@@ -68,6 +71,7 @@ export class ReviewFetchStatusService {
         booksToday: books.reads,
         stopped: usage.stopped,
         background,
+        ...(failures && { failures }),
       },
     };
   }

@@ -8,6 +8,28 @@ const copy = (type: string, meta: Record<string, unknown> | null, message: strin
   systemNotificationCopy({ type, meta, message }, i18n.global.t, i18n.global.te)
 
 describe('systemNotificationCopy', () => {
+  it('words the Reddit lookup failure alert', () => {
+    const meta = { count: 51, reason: 'timeout', reads: 265, cap: 1000 }
+    expect(copy(NotificationType.RedditLookupsFailing, meta)).toEqual({
+      title: 'Reddit lookups are failing',
+      message: '51 Reddit lookups failed in the last 24 hours. Latest: Reddit did not answer in time. 265 of 1000 paid Reddit reads used this month.',
+    })
+    expect(copy(NotificationType.RedditLookupsFailing, { ...meta, reason: 'unknown-code' })).toBeNull()
+    expect(copy(NotificationType.RedditLookupsFailing, null)).toBeNull()
+  })
+
+  it.each([
+    ['searches', 'Searches are failing, so no new discussions are read.'],
+    ['discussions', 'Reading discussions is failing.'],
+    ['both', 'Searches and reading discussions are failing.'],
+  ])('words the 24-hour Reddit alert for %s', (outage, part) => {
+    expect(copy(NotificationType.RedditLookupsFailing, { outage, reason: 'timeout', reads: 265, cap: 1000 })).toEqual({
+      title: 'Reddit reads have failed for 24 hours',
+      message: `${part} Latest: Reddit did not answer in time. 265 of 1000 paid Reddit reads used this month.`,
+    })
+    expect(copy(NotificationType.RedditLookupsFailing, { outage: 'unknown', reason: 'timeout', reads: 265, cap: 1000 })).toBeNull()
+  })
+
   it('sums up a full scan and what the file watcher saw', () => {
     expect(copy(NotificationType.ScanCompleted, { addedCount: 1, updatedCount: 3, missingCount: 0 })).toEqual({
       title: 'Library scan completed',

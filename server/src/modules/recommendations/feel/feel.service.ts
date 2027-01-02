@@ -5,11 +5,9 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { queryFailureReason } from '../../../common/utils/db-error.utils';
 import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import type { AiSlotChoice } from '../../ai/ai-client.types';
-import { HardcoverRequestError } from '../../metadata-fetch/providers/hardcover/hardcover.errors';
-import { ProviderThrottleError } from '../../metadata-fetch/provider-throttle.error';
 import { DiscoverStoreRepository } from '../discover-store.repository';
-import { DiscoverOpinionsService, opinionBook, opinionKey } from '../opinions/discover-opinions.service';
-import type { OpinionBook } from '../opinions/opinion-sources';
+import { DiscoverOpinionsService, opinionKey } from '../opinions/discover-opinions.service';
+import { opinionBook, type OpinionBook } from '../opinions/opinion-sources';
 import { mergeTags, RECORD_VERSION, type BookRecord } from '../pipeline/book-record';
 import { FEEL_AXES, FEEL_PROFILES, FEEL_VERSION, confirmFeel, underAiLead, type FeelProfile } from '../pipeline/feel';
 import type { ReaderAnswers } from '../pipeline/reader-answers';
@@ -18,7 +16,8 @@ import { DiscoverSourceError } from '../providers/discover-source';
 import { TasteSettingsService } from '../tastes/taste-settings.service';
 import { FeelAiService, isAiOutage, isBudgetSpent, utcDay, type FeelBook, type FeelRead } from './feel-ai.service';
 import { HardcoverFeelClient, type HardcoverFeelAnswer, type HardcoverRating } from './hardcover-feel.client';
-import { RECORD_SOURCES, type RecordSource } from './reader-reviews';
+import { REFUSED_REST_MS, hardcoverFailure } from './hardcover-rest';
+import { HARDCOVER_DUE, HARDCOVER_REVIEWS, RECORD_SOURCES, type DueReviews, type RecordSource, type SavedReviews } from './reader-reviews';
 import { RecordSourcesService } from './record-sources.service';
 import { recordText, reviewsRead, type RecordText } from './record-text';
 
@@ -29,6 +28,10 @@ const QUEUE_KEY = 'next';
 /** Books whose record only lacks the reader's answers, taken once nothing else is due. */
 const ANSWERS_KEY = 'answers';
 const MAX_QUEUED = 1_000;
+const FIRST_REVIEWS_RETRY_MS = 60 * 60_000;
+/** Breakdowns over one book after the first, each with an answer for another before it, that count as its own failure. */
+const DOWNS_OF_ITS_OWN = 4;
+const LONGEST_REVIEWS_RETRY_MS = 7 * 24 * 60 * 60_000;
 const QUEUE_PROBE_SIZE = 32;
 const LEASE = 'lease';
 /** Builds and the warm-up both rewrite the queue row, so each holds this lease for its read and write. */
@@ -50,12 +53,6 @@ const OWN_SOURCES = 'own-sources';
 export const OWN_SOURCES_DAILY_CAP = 300;
 /** How long own-book fetches rest after one fails: the Guardian client's own pause after a refused request. */
 export const OWN_SOURCES_REST_MS = 60 * 60_000;
-
-/** After Hardcover refused a request, or Audible one for a candidate's reviews: nothing more is asked of it in this time. */
-export const REFUSED_REST_MS = 60 * 60_000;
-/** After Hardcover could not be reached. */
-export const HARDCOVER_DOWN_REST_MS = 5 * 60_000;
-const REFUSED_STATUSES = new Set<number | null>([401, 403, 429]);
 
 export interface QueuedFeelBook extends FeelBook {
   audibleId: string | null;
@@ -127,9 +124,10 @@ export class FeelService {
   private readonly pausedRecords = new Map<string, number>();
   private readonly pausedAnswers = new Map<string, number>();
   private aiRestUntil = 0;
-  private hardcoverRestUntil = 0;
   /** The last book Hardcover could not be asked about: a second time in a row it is set aside. */
   private hardcoverFailed: string | null = null;
+  /** Books whose own Hardcover request failed once: they are asked about once more, behind the others. */
+  private readonly hardcoverRetried = new Set<string>();
   private listenersRestUntil = 0;
   private progress: FeelProgress = { hardcover: 0, records: 0, answers: 0 };
   private ownSourcesRestUntil = 0;
@@ -337,6 +335,7 @@ export class FeelService {
       const ratingsOn = await this.ratingsOn();
       const aiReady = await this.aiReady();
       const matching = await this.matching();
+      const hardcoverRests = ratingsOn && (await this.hardcover.restingUntil()) > 0;
       const held: QueuedFeelBook[] = [];
       let sourcesLeft: boolean | undefined;
       for (let start = 0; start < queued.length; start += QUEUE_PROBE_SIZE) {
@@ -354,7 +353,7 @@ export class FeelService {
           }
           const due = isDue(saved.get(key), now, ratingsOn, aiReady, this.recordPaused(key, now), book.own && moreText?.has(key));
           if (due === null || (due === 'record' && !matching)) continue;
-          if (ratingsOn && now < this.hardcoverRestUntil && needsHardcover(saved.get(key))) {
+          if (hardcoverRests && needsHardcover(saved.get(key))) {
             held.push(book);
             continue;
           }
@@ -408,6 +407,40 @@ export class FeelService {
       return null;
     });
     return taken ?? null;
+  }
+
+  /**
+   * Asks for the reviews of the book that has waited longest for them. False when none is due or Hardcover rests. The book
+   * waits until Hardcover has answered for it: a refusal, throttle or outage puts it behind the others, and a failure of
+   * its own, which is logged too, puts it off for longer each time. Throws when the waiting books cannot be read or written.
+   */
+  async fillNextReviews(): Promise<boolean> {
+    const apiKey = await this.hardcover.apiKey();
+    if (!apiKey || (await this.hardcover.reviewsRestingUntil(apiKey))) return false;
+    const due = await this.cache.nextDue<DueReviews>('feel', HARDCOVER_DUE, new Date());
+    if (!due) return false;
+    const { key, value } = due;
+    // They differ once the title rules have changed since the row was written.
+    const current = workKey(value.book);
+    const startedAt = Date.now();
+    try {
+      const answer = await this.hardcover.reviewsForOpen(value.book, apiKey, value.id);
+      if (answer === undefined) return false;
+      const reviews = answer ?? (await this.cache.get<SavedReviews>('feel', HARDCOVER_REVIEWS, current))?.reviews ?? [];
+      if (!(await this.recordSources.saveHardcover(value.book, reviews))) throw namedError('ReviewsNotSaved', 'Hardcover reviews could not be saved');
+      if (key !== current) await this.cache.removeDue('feel', HARDCOVER_DUE, key);
+    } catch (error) {
+      this.logFailure(
+        'discover.reviews_fill',
+        `key="${sanitizeLogValue(key)}"`,
+        startedAt,
+        error,
+        "Could not fetch a waiting book's Hardcover reviews",
+      );
+      const { row, at } = putOffReviews(value, error, this.hardcover.reviewsAnsweredAt);
+      for (const waiting of new Set([key, current])) await this.cache.putOffDue('feel', HARDCOVER_DUE, waiting, row, new Date(at));
+    }
+    return true;
   }
 
   /**
@@ -495,8 +528,12 @@ export class FeelService {
       await this.cache.set('feel', FEEL_PROFILES, key, { ...current, rating: answer?.rating ?? null });
       return { hardcoverAsked: true, aiCalled: false, aiPending: null, profile: current.profile };
     }
-    const answer = apiKey ? (answerKept(current) ?? (await this.askHardcover(book, apiKey, { withReviews: matching }))) : undefined;
+    const savedAnswer = answerKept(current);
+    const answer = apiKey ? (savedAnswer ?? (await this.askHardcover(book, apiKey, { withReviews: matching }))) : undefined;
     if (answer?.reviews) await this.recordSources.saveHardcover(book, answer.reviews);
+    // Before the profile is saved, which makes the book no longer due: a stop between the two then loses nothing.
+    if (answer?.reviewsDue) await this.cache.addDue('feel', HARDCOVER_DUE, key, dueReviews(book, answer.reviewsDue), new Date(now));
+    if (answer === null) await this.cache.removeDue('feel', HARDCOVER_DUE, key);
     const hardcoverAsked = apiKey !== null;
 
     // The AI reads every axis itself: Hardcover's moods only confirm what it reads. A profile the AI read while
@@ -572,7 +609,11 @@ export class FeelService {
     }
   }
 
-  /** Asks Hardcover unless its answer is kept. A refusal or an outage rests it; a book it cannot answer for is set aside. */
+  /**
+   * Asks Hardcover. A book that got no whole answer goes behind the others that wait and is asked about again: once for a
+   * failure of its own, each time after a refusal or throttle. One that fails again, or is twice in a row the one
+   * Hardcover is down for, is set aside for a day. Reviews that could not be read wait by themselves.
+   */
   private async askHardcover(
     book: QueuedFeelBook,
     apiKey: string,
@@ -586,18 +627,23 @@ export class FeelService {
           ? this.hardcover.feel(book, apiKey)
           : this.hardcover.feel(book, apiKey, true, false));
       this.hardcoverFailed = null;
+      this.hardcoverRetried.delete(key);
       this.progress.hardcover++;
       return answer;
     } catch (error) {
-      const now = Date.now();
-      const status = error instanceof HardcoverRequestError ? error.status : undefined;
-      const refused = error instanceof ProviderThrottleError || (status !== undefined && REFUSED_STATUSES.has(status));
-      const down = status === null || (status !== undefined && status >= 500);
-      if (refused || down) this.hardcoverRestUntil = now + (refused ? REFUSED_REST_MS : HARDCOVER_DOWN_REST_MS);
-      if (!refused && (!down || this.hardcoverFailed === key)) this.pauseRecord(key, now);
-      this.hardcoverFailed = key;
+      const kind = hardcoverFailure(error)?.kind;
+      const again = kind === 'down' ? this.hardcoverFailed !== key : kind !== undefined || !this.hardcoverRetried.delete(key);
+      if (kind === undefined && again) this.retryOnce(key);
+      if (kind === 'down') this.hardcoverFailed = key;
+      if (again) await this.queue([book], { last: true });
+      else this.pauseRecord(key, Date.now());
       throw error;
     }
+  }
+
+  private retryOnce(key: string): void {
+    if (this.hardcoverRetried.size >= MAX_QUEUED) this.hardcoverRetried.clear();
+    this.hardcoverRetried.add(key);
   }
 
   /**
@@ -808,14 +854,41 @@ function answerKept(saved: SavedFeel | undefined): HardcoverFeelAnswer | undefin
 }
 
 function keptAnswer(answer: HardcoverFeelAnswer | null | undefined): Pick<SavedFeel, 'hardcover'> {
-  // One whose reviews could not be read is asked for again with them.
-  if (answer === undefined || (answer && !answer.reviews)) return {};
+  // One saved before its reviews were asked for is asked again with them; those that could not be read wait by themselves.
+  if (answer === undefined || (answer && !answer.reviews && !answer.reviewsDue)) return {};
   return { hardcover: { feel: answer?.feel ?? null, tags: answer?.tags ?? [] } };
 }
 
 /** Whether filling this book sends Hardcover a request. */
 function needsHardcover(saved: SavedFeel | undefined): boolean {
   return !answerKept(saved);
+}
+
+/**
+ * When a book whose reviews could not be read is asked for again. An outage is not its own failure, unless Hardcover keeps
+ * breaking down over this book while it answers for others: each time rests the review query for every book.
+ */
+function putOffReviews(row: DueReviews, error: unknown, answeredAt: number): { row: DueReviews; at: number } {
+  const now = Date.now();
+  const kind = hardcoverFailure(error)?.kind;
+  if (kind === undefined) {
+    const failures = row.failures ?? 0;
+    return { row: { ...row, failures: failures + 1 }, at: now + reviewsRetryMs(failures) };
+  }
+  if (kind !== 'down') return { row, at: now };
+  const counts = row.downAt !== undefined && answeredAt > row.downAt;
+  const downs = (row.downs ?? 0) + (counts ? 1 : 0);
+  const own = counts && downs >= DOWNS_OF_ITS_OWN;
+  return { row: { ...row, downAt: now, downs }, at: own ? now + reviewsRetryMs(downs - DOWNS_OF_ITS_OWN) : now };
+}
+
+/** 1, 4, 16 and 64 hours, then a week each time. */
+function reviewsRetryMs(failures: number): number {
+  return Math.min(FIRST_REVIEWS_RETRY_MS * 4 ** failures, LONGEST_REVIEWS_RETRY_MS);
+}
+
+function dueReviews({ title, authors }: WorkRef, id: number): DueReviews {
+  return { book: { title, authors }, id };
 }
 
 function namedError(name: string, message: string): Error {

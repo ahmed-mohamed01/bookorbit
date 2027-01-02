@@ -791,7 +791,7 @@ export class DiscoverBuilderService {
     };
   }
 
-  /** Critic pages are fetched in the background: the reader's own books, then Highly recommended, then the personal rows. */
+  /** The critic fill remembers own books for AI records and queues the recommendations after the library. */
   private async warmCriticPages(userId: number, own: QueuedFeelBook[], sections: BuiltSection[], now: Date): Promise<void> {
     const { criticPages, feel, listStore } = this;
     if (!criticPages || !feel) return;

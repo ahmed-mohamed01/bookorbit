@@ -15,11 +15,14 @@ import { BookRequestService } from '../book-request/book-request.service';
 import { LibraryModule } from '../library/library.module';
 import { LibraryService } from '../library/library.service';
 import { ProviderThrottleTracker } from '../metadata-fetch/provider-throttle.tracker';
+import { AmazonProvider } from '../metadata-fetch/providers/amazon/amazon.provider';
 import { GoodreadsProvider } from '../metadata-fetch/providers/goodreads/goodreads.provider';
 import { HardcoverClient } from '../metadata-fetch/providers/hardcover/hardcover.client';
 import { AudibleDiscoveryService } from '../metadata-fetch/audible-discovery.service';
 import { MonitoredModule } from '../monitored/monitored.module';
 import { MonitoredService } from '../monitored/monitored.service';
+import { NotificationModule } from '../notification/notification.module';
+import { NotificationService } from '../notification/notification.service';
 import { MetadataFetchModule } from '../metadata-fetch/metadata-fetch.module';
 import { MetadataFetchService } from '../metadata-fetch/metadata-fetch.service';
 import { MetadataHttpProviderService } from '../metadata-http-provider/metadata-http-provider.service';
@@ -37,6 +40,8 @@ import { RecommendationsModule } from './discover.module';
 import { TasteSettingsService } from './tastes/taste-settings.service';
 import { CriticPagesService } from './critics/critic-pages.service';
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
+import { RedditBookReviewsService } from './threads/reddit-book-reviews.service';
+import { HardcoverOpenService } from './reviews/hardcover-open.service';
 import { SavedReviewsService } from './reviews/saved-reviews.service';
 import { CandidateFillService } from './candidates/candidate-fill.service';
 import { FeelWarmService } from './feel/feel-warm.service';
@@ -63,13 +68,17 @@ class StubLibraryModule {}
   providers: [
     { provide: MetadataFetchService, useValue: { search: vi.fn() } },
     { provide: GoodreadsProvider, useValue: {} },
+    { provide: AmazonProvider, useValue: {} },
     ProviderThrottleTracker,
     { provide: HardcoverClient, useValue: {} },
     { provide: AudibleDiscoveryService, useValue: {} },
   ],
-  exports: [MetadataFetchService, GoodreadsProvider, ProviderThrottleTracker, HardcoverClient, AudibleDiscoveryService],
+  exports: [MetadataFetchService, AmazonProvider, GoodreadsProvider, ProviderThrottleTracker, HardcoverClient, AudibleDiscoveryService],
 })
 class StubMetadataFetchModule {}
+
+@Module({ providers: [{ provide: NotificationService, useValue: {} }], exports: [NotificationService] })
+class StubNotificationModule {}
 
 @Module({ providers: [{ provide: MonitoredService, useValue: {} }], exports: [MonitoredService] })
 class StubMonitoredModule {}
@@ -93,6 +102,8 @@ describe('RecommendationsModule', () => {
       .useModule(StubMetadataFetchModule)
       .overrideModule(MonitoredModule)
       .useModule(StubMonitoredModule)
+      .overrideModule(NotificationModule)
+      .useModule(StubNotificationModule)
       .overrideProvider(DB)
       .useValue({ execute, transaction })
       .compile();
@@ -103,10 +114,13 @@ describe('RecommendationsModule', () => {
       vi.spyOn(module.get(AiConnectionService), 'onApplicationBootstrap').mockResolvedValue(undefined);
       await module.init();
       expect(module.get(GoodreadsProvider)).toHaveProperty('onBookPage', expect.any(Function));
+      expect(module.get(RedditBookReviewsService)).toHaveProperty('onLookupFailed', expect.any(Function));
+      expect(module.get(AmazonProvider)).toHaveProperty('onReviewSummary', expect.any(Function));
       expect(module.get(ComingSoonService)).toBeInstanceOf(ComingSoonService);
       expect(module.get(DiscoverOpinionsService)).toBeInstanceOf(DiscoverOpinionsService);
       expect(module.get(SavedReviewsService)).toBeInstanceOf(SavedReviewsService);
       expect((module.get(DiscoverOpinionsService) as unknown as { savedReviews?: unknown }).savedReviews).toBeInstanceOf(SavedReviewsService);
+      expect((module.get(DiscoverOpinionsService) as unknown as { hardcoverOpen?: unknown }).hardcoverOpen).toBeInstanceOf(HardcoverOpenService);
       expect(module.get(DiscoverBuilderService)).toBeInstanceOf(DiscoverBuilderService);
       expect((module.get(DiscoverBuilderService) as unknown as { tastes?: unknown }).tastes).toBeInstanceOf(ReaderTastesService);
       expect((module.get(DiscoverBuilderService) as unknown as { tastePicks?: unknown }).tastePicks).toBeInstanceOf(TastePicksService);

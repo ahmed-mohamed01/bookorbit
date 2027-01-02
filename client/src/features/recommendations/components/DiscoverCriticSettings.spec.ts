@@ -1,5 +1,5 @@
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
-import type { DiscoverCriticSettings as Settings } from '@bookorbit/types'
+import { DEFAULT_DISCOVERY_CONFIG, type DiscoverCriticSettings as Settings } from '@bookorbit/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { REVIEW_FETCHING_FIXTURE } from './review-fetching.fixture'
@@ -11,6 +11,10 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn<(message: string) => void>(),
   permissions: new Set<string>(),
 }))
+vi.mock('@/lib/api', () => ({
+  api: async (path: string) => (path.endsWith('/discover/config') ? Response.json(DEFAULT_DISCOVERY_CONFIG) : new Response(null, { status: 404 })),
+  NetworkError: class NetworkError extends Error {},
+}))
 vi.mock('../api/review-fetching', () => ({ fetchReviewFetching: async () => REVIEW_FETCHING_FIXTURE }))
 vi.mock('@/features/auth/composables/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: (permission: string) => mocks.permissions.has(permission) }),
@@ -21,15 +25,35 @@ vi.mock('vue-router', async (original) => ({ ...(await original<object>()), onBe
 // The taste ranking shares the page; its own specs cover it.
 vi.mock('../api/tastes', () => ({
   fetchTasteRanking: async () => ({ enabled: false, connectionId: null, model: null }),
+  fetchTasteRankingModels: async () => ({ suggested: null, connections: [] }),
   saveTasteRanking: vi.fn<() => void>(),
 }))
-vi.mock('@/features/ai/api/ai.api', () => ({ listConnections: async () => [], listModels: vi.fn<() => void>() }))
+vi.mock('../api/web-lists', () => ({
+  LOCAL_AI_JOBS: ['reviews', 'lists', 'threads', 'feel'],
+  fetchWebListsSettings: async () => ({
+    enabled: true,
+    searchUrl: null,
+    modelUrl: null,
+    model: '',
+    localJobs: [],
+    localTimeoutSeconds: 60,
+    collider: false,
+  }),
+  fetchWebListsStatus: async () => ({ running: false, nextRunAt: null, last: null }),
+  saveWebListsSettings: async (settings: object) => settings,
+  runWebLists: async () => ({ started: true }),
+}))
+vi.mock('@/features/ai/api/ai.api', () => ({
+  getSettings: async () => ({ features: [{ id: 'discover-opinions', settings: { enabled: true } }] }),
+  listConnections: async () => [],
+  listModels: vi.fn<() => void>(),
+}))
 
 import DiscoveryEngineSettings from '../settings/DiscoveryEngineSettings.vue'
 
 const SAVED: Settings = { kirkus: false, bookmarks: true, offReason: {}, searchReady: true }
 const BLOCKED = 'Turned off: the site refused BookOrbit'
-const FAILING = 'Turned off: the site gave no page BookOrbit could read, three days in a row'
+const FAILING = 'No page BookOrbit could read since Dec 28, 2026. It is asked once an hour until it works again.'
 
 async function open(settings: Partial<Settings> = {}) {
   mocks.load.mockResolvedValue({ ...SAVED, ...settings })
@@ -54,7 +78,7 @@ describe('DiscoverCriticSettings', () => {
     const { wrapper, on } = await open()
     expect(wrapper.text()).toContain('Kirkus Reviews')
     expect(wrapper.text()).toContain('Book Marks')
-    expect(wrapper.text()).toContain('at most 30 pages a day')
+    expect(wrapper.text()).toContain('checks likely review pages')
     expect([on('kirkus'), on('bookmarks')]).toEqual([false, true])
     expect(wrapper.text()).not.toContain(BLOCKED)
     expect(wrapper.find('[data-testid="discover-critic-search"]').exists()).toBe(false)
@@ -68,7 +92,7 @@ describe('DiscoverCriticSettings', () => {
     expect(on('kirkus')).toBe(true)
     expect(mocks.save).not.toHaveBeenCalled()
 
-    mocks.save.mockResolvedValue({ ...SAVED, kirkus: false, offReason: { kirkus: 'failing' } })
+    mocks.save.mockResolvedValue({ ...SAVED, kirkus: false, offReason: { kirkus: 'blocked' } })
     await save()
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith('kirkus', true)
     expect(on('kirkus')).toBe(true)
@@ -106,36 +130,34 @@ describe('DiscoverCriticSettings', () => {
   })
 
   it.each([
-    ['blocked', BLOCKED],
-    ['failing', FAILING],
-  ] as const)('describes a switch turned off as %s by the reason first, then the help', async (reason, text) => {
-    const { wrapper } = await open({ offReason: { kirkus: reason } })
+    ['a site turned off because it refused', { offReason: { kirkus: 'blocked' } }, BLOCKED],
+    ['a site that is on and fails', { kirkus: true, failingSince: { kirkus: '2026-12-28T12:00:00.000Z' } }, FAILING],
+  ] as const)('describes the switch of %s by that first, then the help', async (_, settings, text) => {
+    const { wrapper } = await open(settings)
     const described = (site: string) =>
       wrapper
         .get(`#discover-critic-${site}`)
         .attributes('aria-describedby')!
         .split(' ')
         .map((id) => wrapper.get(`#${id}`).text())
-    expect(described('kirkus')).toEqual([text, expect.stringContaining('at most 30 pages a day')])
-    expect(described('bookmarks')).toEqual([expect.stringContaining('at most 30 pages a day')])
+    expect(described('kirkus')).toEqual([text, expect.stringContaining('checks likely review pages')])
+    expect(described('bookmarks')).toEqual([expect.stringContaining('checks likely review pages')])
   })
 
-  it('says a search server is needed, and links to where it is set', async () => {
-    mocks.permissions.add('manage_metadata_config')
-    const { wrapper } = await open({ searchReady: false })
-    expect(wrapper.get('[data-testid="discover-critic-search"]').text()).toContain('Settings > Library > Discovery')
-    expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({ name: 'settings-discovery' })
+  it('says nothing of a failing site that is off', async () => {
+    const { wrapper } = await open({ kirkus: false, failingSince: { kirkus: '2026-12-28T12:00:00.000Z' } })
+    expect(wrapper.text()).not.toContain('since Dec')
   })
 
-  it('only names that page for an admin who may not open it', async () => {
+  it('says the search server is below, without a link to the old page', async () => {
     const { wrapper } = await open({ searchReady: false })
-    expect(wrapper.get('[data-testid="discover-critic-search"]').text()).toContain('Settings > Library > Discovery')
-    expect(wrapper.findComponent(RouterLinkStub).exists()).toBe(false)
+    expect(wrapper.get('[data-testid="discover-critic-search"]').text()).toBe('These need a search server. Set the search server below.')
+    expect(wrapper.findAllComponents(RouterLinkStub).map((link) => link.props('to'))).not.toContainEqual({ name: 'settings-discovery' })
   })
 
   it('offers a retry when the settings do not load', async () => {
     mocks.load.mockRejectedValueOnce(new Error('down'))
-    const wrapper = mount(DiscoveryEngineSettings)
+    const wrapper = mount(DiscoveryEngineSettings, { global: { stubs: { RouterLink: RouterLinkStub } } })
     await flushPromises()
     expect(wrapper.find('#discover-critic-kirkus').exists()).toBe(false)
     mocks.load.mockResolvedValue(SAVED)

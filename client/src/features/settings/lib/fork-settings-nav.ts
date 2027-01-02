@@ -58,8 +58,9 @@ export const forkSettingsNav: SettingsNavItem = {
       labelKey: 'forkSettings.discovery.title',
       descriptionKey: 'forkSettings.discovery.description',
       icon: WandSparkles,
-      keywords: 'fork discovery discover tastes picks matching model critic reviews kirkus book marks ai recommendations',
-      isVisible: canManage,
+      keywords:
+        'fork discovery discover audible goodreads beyond your library recommendations suggestions marketplace sources tastes picks matching model critic reviews kirkus book marks ai ollama searxng search book lists web',
+      isVisible: allowed(Permission.ManageMetadataConfig, Permission.ManageAppSettings),
     },
     {
       id: 'audio-conversion',

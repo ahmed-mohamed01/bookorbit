@@ -101,6 +101,7 @@ const {
   restricted: () => session.value?.restricted.value === true,
 })
 const canManageSettings = computed(() => hasPermission(Permission.ManageMetadataConfig))
+const canOpenDiscoverySettings = computed(() => canManageSettings.value || hasPermission(Permission.ManageAppSettings))
 const canRequest = computed(() => enabled.value && !session.value?.restricted.value)
 const { libraries, fetchLibraries } = useLibraries()
 onMounted(fetchLibraries)
@@ -755,7 +756,7 @@ watch(
         @search="setSearch"
         @toggle-source="handleSource"
         @toggle-award="handleAward"
-        :show-settings="canManageSettings"
+        :show-settings="canOpenDiscoverySettings"
         :picks="picksControls"
         :reserve-picks="picksPlace && picksReserved"
         @toggle-reviews="toggleReviews"

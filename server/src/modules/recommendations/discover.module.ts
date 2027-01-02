@@ -59,6 +59,7 @@ import { DiscoverTitlesService } from './discover-titles.service';
 import { RecommendationsController } from './discover.controller';
 import { RecommendationsService } from './discover.service';
 import { AudibleSimilarClient } from './providers/audible-similar.client';
+import { AmazonSummarySaverService } from './providers/amazon-summary-saver.service';
 import { GoodreadsPageSaverService } from './providers/goodreads-page-saver.service';
 import { GoodreadsReaderListsService } from './providers/goodreads-reader-lists.service';
 import { GoodreadsReviewsService } from './providers/goodreads-reviews.service';
@@ -70,6 +71,7 @@ import { NprWriteupsService } from './opinions/npr-writeups.service';
 import { OpinionWarmRepository } from './opinions/opinion-warm.repository';
 import { OpinionWarmService } from './opinions/opinion-warm.service';
 import { SavedReviewsService } from './reviews/saved-reviews.service';
+import { HardcoverOpenService } from './reviews/hardcover-open.service';
 import { DiscoverSchemaBootstrap } from './schema/discover-schema-bootstrap';
 import { DiscoverAiClient } from './discover-ai.client';
 import { FeelAiService } from './feel/feel-ai.service';
@@ -93,8 +95,11 @@ import { CandidateTitles } from './candidates/candidate-titles.service';
 import { TasteNamesService } from './tastes/taste-names.service';
 import { TasteStoreRepository } from './tastes/taste-store.repository';
 import { ReviewFetchSettingsService } from './reviews/review-fetch-settings.service';
+import { RedditLookupFailuresService } from './reviews/reddit-lookup-failures.service';
+import { NotificationModule } from '../notification/notification.module';
 import { ReviewFetchStatusService } from './reviews/review-fetch-status.service';
 import { ReviewWantedRepository } from './reviews/review-wanted.repository';
+import { TasteModelsService } from './tastes/taste-models.service';
 import { TasteSettingsService } from './tastes/taste-settings.service';
 import { RedditBookReviewsService } from './threads/reddit-book-reviews.service';
 import { RedditReadsRepository } from './threads/reddit-reads.repository';
@@ -120,6 +125,7 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     UserModule,
     MetadataFetchModule,
     MetadataPreferencesModule,
+    NotificationModule,
   ],
   controllers: [RecommendationsController, TierAdminController],
   providers: [
@@ -143,6 +149,7 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     CriticPagesService,
     DiscoverAiClient,
     GoodreadsPageSaverService,
+    AmazonSummarySaverService,
     SavedReviewsService,
     DiscoverOpinionsService,
     OpinionsSummaryService,
@@ -159,6 +166,7 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     HardcoverFeelClient,
     FeelAiService,
     RecordSourcesService,
+    HardcoverOpenService,
     FeelService,
     FeelWarmService,
     CandidateTitles,
@@ -170,8 +178,10 @@ import { RedditThreadsService } from './threads/reddit-threads.service';
     LibraryListsService,
     ReadyBuildsService,
     TasteSettingsService,
+    TasteModelsService,
     ReviewFetchSettingsService,
     ReviewFetchStatusService,
+    RedditLookupFailuresService,
     ReviewWantedRepository,
     AiHttpService,
     MatchModelClient,

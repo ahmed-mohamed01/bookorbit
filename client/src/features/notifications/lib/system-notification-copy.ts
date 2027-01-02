@@ -1,6 +1,7 @@
 import { NotificationType, channelErrorKeys } from '@bookorbit/types'
 
 import { formatConjunctionList } from '@/i18n/formatters'
+import { redditLookupNotificationCopy } from './reddit-lookup-notification-copy'
 
 const KEY = 'notifications'
 
@@ -108,6 +109,8 @@ export function systemNotificationCopy(
         message: reasonKey ? t(reasonKey) : t(`${KEY}.channels.pausedMessage`),
       }
     }
+    case NotificationType.RedditLookupsFailing:
+      return redditLookupNotificationCopy(meta, t, te)
     default:
       return null
   }

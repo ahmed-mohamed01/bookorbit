@@ -303,6 +303,14 @@ export interface DiscoverTasteRanking {
   model: string | null;
 }
 
+/** The models that can compare books, by connection. */
+export interface DiscoverMatchModels {
+  /** The model BookOrbit picks by itself. Null when no connection lists one it was tuned on. */
+  suggested: { connectionId: number; model: string } | null;
+  /** `models` is null when the connection could not list them. */
+  connections: { id: number; name: string; models: string[] | null }[];
+}
+
 export interface DiscoverTasteBook {
   workKey: string;
   title: string;
@@ -334,8 +342,8 @@ export interface DiscoverTastesResponse {
   builtAt: string | null;
 }
 
-/** The site refused BookOrbit, or gave it no readable page for days. */
-export type DiscoverCriticOffReason = "blocked" | "failing";
+/** The site refused BookOrbit. */
+export type DiscoverCriticOffReason = "blocked";
 
 /** GET and PUT /recommendations/critic-sites/settings answer this: the critic sites an admin can turn on. */
 export interface DiscoverCriticSettings {
@@ -346,6 +354,8 @@ export interface DiscoverCriticSettings {
     kirkus?: DiscoverCriticOffReason;
     bookmarks?: DiscoverCriticOffReason;
   };
+  /** Since when a site has given no readable page, once that has lasted for days. Absent from older servers. */
+  failingSince?: { kirkus?: string; bookmarks?: string };
   /** Whether Discover's search server is set; no review can be found without one. */
   searchReady: boolean;
 }
@@ -444,8 +454,17 @@ export interface DiscoverOpinionsResponse {
   /** Hardcover's and Goodreads' reviews. Absent from older servers. */
   siteReviews?: DiscoverSiteReview[];
   goodreads?: "queued" | "unavailable";
+  /** Goodreads' page for this book is not read yet, and will not be for now: Goodreads is off or paused. Absent from older servers. */
+  goodreadsLater?: true;
+  /** Hardcover's reviews are being fetched for this open; absent from older servers. */
+  hardcover?: "queued";
+  criticReviews?: "queued";
+  /** Whether every enabled critic site has answered for this work, when the server supplies critic lookup status. */
+  criticReviewsComplete?: boolean;
   /** A site's own overall rating, when one is saved. Absent from older servers. */
   siteRatings?: { source: "hardcover" | "goodreads" | "amazon"; rating: number; count: number | null }[];
+  /** A summary a site wrote from its own reviews. Never counts as a review; absent when there is none. */
+  siteSummaries?: { source: "amazon"; text: string; url: string | null }[];
   /** Null when no Reddit comment and no also-liked book is saved. Absent from older servers. */
   reddit?: DiscoverReddit | null;
   summary: {
@@ -693,6 +712,11 @@ export interface DiscoverWebListsRun {
   stopped?: "search" | "model" | "error" | "time";
 }
 
+/** More Reddit lookup failures than this in 24 hours alerts the admins. */
+export const DISCOVER_LOOKUP_FAILURE_ALERT = 50;
+
+export type DiscoverLookupFailure = "timeout" | "server_error" | "rate_limit" | "ai" | "other";
+
 export interface DiscoverReviewFetching {
   settings: {
     /** Enables unattended Goodreads review lookups across the library. Defaults to false. */
@@ -719,6 +743,8 @@ export interface DiscoverReviewFetching {
     reviewCap: number;
     readsKeptForOpens: number;
     booksToday: number;
+    /** Lookups that failed in the last 24 hours; absent when none did. */
+    failures?: { count: number; reason: DiscoverLookupFailure; at: string };
     background: "off" | "waiting" | "resting" | "monthly_reserve" | "stopped";
     stopped: "credit" | "cap" | null;
   };

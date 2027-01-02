@@ -14,6 +14,7 @@ import type {
   DiscoverLatestResponse,
   DiscoverLibraryAwardsResponse,
   DiscoverListsResponse,
+  DiscoverMatchModels,
   DiscoverOpinionsResponse,
   DiscoverMyReviewsSettings,
   DiscoverTaste,
@@ -55,6 +56,7 @@ import { DiscoverOpinionsQueryDto } from './opinions/dto/discover-opinions-query
 import { DiscoverOpinionsService } from './opinions/discover-opinions.service';
 import { ReviewFetchStatusService } from './reviews/review-fetch-status.service';
 import { ReaderTastesService } from './tastes/reader-tastes.service';
+import { TasteModelsService } from './tastes/taste-models.service';
 import { TasteSettingsService } from './tastes/taste-settings.service';
 import type { WebListsSettings } from './web/web-lists.settings';
 import { WebListsService, type WebListsStatus } from './web/web-lists.service';
@@ -71,13 +73,15 @@ export class RecommendationsController {
     private readonly readerState: ReaderStateService,
     private readonly criticPages: CriticPagesService,
     private readonly tasteSettings: TasteSettingsService,
+    private readonly tasteModels: TasteModelsService,
     private readonly tastes: ReaderTastesService,
     private readonly myReviews: MyReviewsService,
     private readonly reviewFetchStatus: ReviewFetchStatusService,
   ) {}
 
   @Get('opinions')
-  opinions(@Query() { summary, ...book }: DiscoverOpinionsQueryDto, @CurrentUser() user: RequestUser): Promise<DiscoverOpinionsResponse> {
+  opinions(@Query() { summary, recheck, ...book }: DiscoverOpinionsQueryDto, @CurrentUser() user: RequestUser): Promise<DiscoverOpinionsResponse> {
+    if (recheck === 'critics') return this.opinionsService.recheckCritics(book, user);
     return this.opinionsService.get(book, user.id, summary === 'skip', user);
   }
 
@@ -140,11 +144,18 @@ export class RecommendationsController {
     return this.tasteSettings.get();
   }
 
+  /** Models that can compare books, by usable connection, and the one BookOrbit suggests. */
+  @Get('taste-ranking/models')
+  @RequirePermission(Permission.ManageAppSettings)
+  tasteRankingModels(): Promise<DiscoverMatchModels> {
+    return this.tasteModels.models();
+  }
+
   /** The matching model may be chosen before this is turned on, but turning it on needs one. */
   @Put('taste-ranking')
   @RequirePermission(Permission.ManageAppSettings)
   setTasteRanking(@Body() dto: DiscoverTasteRankingDto): Promise<DiscoverTasteRanking> {
-    return this.tasteSettings.set(dto);
+    return this.tasteModels.save(dto);
   }
 
   @Get('tastes')

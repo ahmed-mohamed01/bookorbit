@@ -1960,7 +1960,7 @@
           "vision-scan": "Photo scans",
           "reading-help": "Reading help",
           "book-knowledge": "Book Knowledge",
-          "discover-opinions": "Book opinion summaries"
+          "discover-opinions": "Discover: summaries and picks"
         },
         "status": {
           "label": "AI status",
@@ -2269,7 +2269,7 @@
             "vision-scan": "Photo scans",
             "reading-help": "Reading help",
             "book-knowledge": "Book Knowledge",
-            "discover-opinions": "Book opinion summaries"
+            "discover-opinions": "Discover: summaries and picks"
           },
           "sends": {
             "story-guides": "sends whole book text",
@@ -17643,6 +17643,16 @@
       "restoredTitle": "{count, plural, one {Book restored} other {Books restored}}",
       "restoredMessage": "{count, plural, one {# book was restored on disk.} other {# books were restored on disk.}}"
     },
+    "redditLookups": {
+      "title": "Reddit lookups are failing",
+      "message": "{count, plural, one {# Reddit lookup failed in the last 24 hours. Latest: {reason} {reads} of {cap} paid Reddit reads used this month.} other {# Reddit lookups failed in the last 24 hours. Latest: {reason} {reads} of {cap} paid Reddit reads used this month.}}",
+      "outage": {
+        "title": "Reddit reads have failed for 24 hours",
+        "searches": "Searches are failing, so no new discussions are read. Latest: {reason} {reads} of {cap} paid Reddit reads used this month.",
+        "discussions": "Reading discussions is failing. Latest: {reason} {reads} of {cap} paid Reddit reads used this month.",
+        "both": "Searches and reading discussions are failing. Latest: {reason} {reads} of {cap} paid Reddit reads used this month."
+      }
+    },
     "metadata": {
       "completedTitle": "Metadata fetch completed",
       "withErrorsTitle": "Metadata fetch completed with errors",
@@ -25271,13 +25281,42 @@
     "unresolved": "{count, plural, one {# cover could not be read.} other {# covers could not be read.}}"
   },
   "discoverAi": {
+    "goodreadsHint": "Finds similar books from Goodreads readers' shelves. Goodreads has no public API, so BookOrbit reads its public pages: lookups are slower and can stop working without notice.",
+    "saveBlocked": {
+      "reviews": "Check the reader review limits."
+    },
     "taste": {
       "heading": "Taste ranking",
       "enabled": "Pick books by each reader's tastes",
       "help": "Off is Discover as it is today. On picks books by each reader's tastes: the server's AI then reads books and readers' own reviews, which can cost money. Readers keep today's page until enough books are read. Turning it off stops the reading and keeps what was read.",
-      "chooseFirst": "Choose a provider and a matching model first.",
+      "chooseFirst": "Choose a matching model first.",
       "model": "Matching model",
-      "connectionUnavailable": "Saved connection unavailable"
+      "noModel": "No matching model chosen.",
+      "modelAt": "Matching model: {model} at {provider}",
+      "modelOnly": "Matching model: {model}",
+      "modelHelp": "The matching model is separate from the Fast model. It turns what the Fast model writes about books into numbers so they can be compared, and costs very little.",
+      "modelPlaceholder": "Enter the model name",
+      "otherModel": "Other model",
+      "modelName": "Model name",
+      "modelsFailed": "Could not list the models.",
+      "modelsLoading": "Loading the models...",
+      "testFailed": "The provider could not use this model.",
+      "change": "Change",
+      "provider": "Provider",
+      "connectionUnavailable": "Saved connection unavailable",
+      "noConnection": "Add an AI connection first in {link}."
+    },
+    "picks": {
+      "heading": "Your picks"
+    },
+    "aiForDiscover": {
+      "label": "AI for Discover",
+      "on": "On",
+      "off": "Off",
+      "noModel": "No Fast model chosen",
+      "help": "It writes review summaries and what each book is about. Model and budget are on the AI page.",
+      "link": "AI settings",
+      "loadFailed": "Could not load the AI setting."
     },
     "heading": "Book lists from the web",
     "onCount": "{on} of {total} on",
@@ -25367,11 +25406,10 @@
     "heading": "Critic reviews",
     "loadFailed": "Could not load the critic review settings.",
     "saveFailed": "Could not save the critic review settings",
-    "searchNeeded": "These need a search server. Set one in “Search server” under {page}.",
-    "searchPage": "Settings > Library > Discovery",
-    "help": "BookOrbit finds the review through your search server and reads at most 30 pages a day from the site, once per book.",
+    "searchNeeded": "These need a search server. Set the search server below.",
+    "help": "BookOrbit checks likely review pages and uses your search server to look for other matches. Open books go first.",
     "blocked": "Turned off: the site refused BookOrbit",
-    "failing": "Turned off: the site gave no page BookOrbit could read, three days in a row",
+    "failing": "No page BookOrbit could read since {date}. It is asked once an hour until it works again.",
     "sites": {
       "kirkus": "Kirkus Reviews",
       "bookmarks": "Book Marks"
@@ -25382,7 +25420,7 @@
     "loadFailed": "Could not load the reader review settings.",
     "saveFailed": "Could not save the reader review settings. Your changes are still here.",
     "goodreads": "Background Goodreads reviews",
-    "goodreadsHelp": "It reads Goodreads pages for books in the library in the background, and Goodreads may refuse these requests.",
+    "goodreadsHelp": "Collects reviews: it reads Goodreads pages for books in the library in the background, and Goodreads may refuse these requests.",
     "goodreadsBackgroundOff": "Background Goodreads reviews are off.",
     "goodreadsSaved": "Reviews saved for {count, plural, one {# book} other {# books}}.",
     "goodreadsLastStop": "Last stopped {date}: {reason}{status}.",
@@ -25400,8 +25438,16 @@
     "redditReadsUsed": "{used} of {cap} used this month",
     "redditReadsKept": "{count} are kept for recommendations.",
     "redditCredit": "Stopped: the Reddit account is out of credit.",
+    "redditFailures": "{count, plural, one {# lookup failed in the last 24 hours. Latest: {reason}} other {# lookups failed in the last 24 hours. Latest: {reason}}}",
+    "lookupFailureReasons": {
+      "timeout": "Reddit did not answer in time.",
+      "server_error": "Reddit had a server error.",
+      "rate_limit": "Reddit limited the rate of requests.",
+      "ai": "The AI model could not read the threads.",
+      "other": "The cause is not known."
+    },
     "redditBooks": "Books looked up on Reddit a day",
-    "redditBooksHelp": "This covers books looked up automatically (being read, rated or reviewed, recently added, or recently read) and books someone opens. 5 are kept for books someone opens. Enter 0 to turn lookups off.",
+    "redditBooksHelp": "This covers books looked up automatically and books someone opens. Every library book gets its turn: first those being read, rated or reviewed, recently added, or recently read, then all others, newest first. When few reads are left this month, the others wait for the next month. 5 are kept for books someone opens. Enter 0 to turn lookups off.",
     "redditReadsKeptForOpens": "{count, plural, one {# monthly Reddit read is kept} other {# of the monthly Reddit reads are kept}} for books someone opens.",
     "redditBooksUsed": "{count, plural, one {# book} other {# books}} looked up today",
     "redditOff": "Reddit is not set up on this server.",
@@ -25818,7 +25864,7 @@
         "vision-scan": "Vision scan",
         "reading-help": "Reading help",
         "book-knowledge": "Book Knowledge",
-        "discover-opinions": "Book opinion summaries"
+        "discover-opinions": "Discover: summaries and picks"
       },
       "slots": {
         "fast": "Fast",
@@ -26778,7 +26824,15 @@
     },
     "panelBackTo": "Back to {title}",
     "opinions": {
+      "criticsLooking": "Looking for Kirkus and Book Marks reviews…",
+      "criticsFound": "{count, plural, one {Show # new critic review} other {Show # new critic reviews}}",
+      "criticsNone": "No Kirkus or Book Marks review was found.",
+      "criticsNoneYet": "No Kirkus or Book Marks review was found yet.",
+      "criticsNoOther": "No other critic reviews found.",
+      "criticsNoOtherYet": "No other critic reviews found yet.",
+      "criticsShown": "New critic reviews shown.",
       "goodreadsUnavailable": "No saved Goodreads page matches this book.",
+      "goodreadsLater": "Goodreads reviews are not in yet.",
       "title": "What readers say",
       "summaryHeading": "AI summary",
       "summarizing": "Summarizing reviews…",
@@ -26980,7 +27034,7 @@
     },
     "discovery": {
       "title": "Discovery",
-      "description": "Picks books by each reader's tastes, with critic review sites. Places and sources are under Library > Discovery."
+      "description": "Everything Discover uses: sources, picks, reviews, web lists and where it shows."
     },
     "lectern": {
       "title": "Lectern",

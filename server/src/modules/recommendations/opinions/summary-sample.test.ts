@@ -141,3 +141,16 @@ it("leaves the record's own sample as it was", () => {
     critics: [{ index: 0, text: sources.critics[0].excerpt }],
   });
 });
+
+it('keeps the first saved Reddit comments that fit the summary budget', () => {
+  const sources = { audible: null, critics: [] };
+  const comments = Array.from({ length: 15 }, (_, index) => `Comment ${index}: ${'words '.repeat(165)}`);
+  const budget = 3_000;
+  for (const reddit of [comments, [...comments].reverse()]) {
+    const sample = summarySample(sources, { ...NO_SITE_TEXT, reddit }, budget);
+    expect(size(sample)).toBeLessThanOrEqual(budget);
+    expect(sample.reddit?.length).toBeGreaterThan(0);
+    expect(sample.reddit?.length).toBeLessThan(15);
+    sample.reddit?.forEach((text, index) => expect(reddit[index].startsWith(text)).toBe(true));
+  }
+});

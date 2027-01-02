@@ -61,6 +61,7 @@
   "GET /recommendations/saved",
   "GET /recommendations/settings",
   "GET /recommendations/taste-ranking",
+  "GET /recommendations/taste-ranking/models",
   "GET /recommendations/tastes",
   "GET /recommendations/tier-lists/status",
   "GET /recommendations/web-lists/settings",

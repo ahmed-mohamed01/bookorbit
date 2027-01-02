@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray, isNull, like, lt, lte, notLike, or, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull, like, lt, lte, notLike, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../../db';
@@ -10,6 +10,10 @@ export const REDDIT_RESERVED_PROGRESS_PREFIX = 'monthly:';
 
 export function redditReadMonth(now = new Date()): string {
   return now.toISOString().slice(0, 7);
+}
+
+function bookCounter(key: string): string {
+  return `review-book:${key}`;
 }
 
 type ReviewStop = 'month' | 'reviews' | 'background' | 'daily' | 'work';
@@ -56,10 +60,21 @@ export class RedditReadsRepository {
     }
   }
 
+  /** Which of these books already had a review read since this time. */
+  async booksReadSince(keys: string[], since: Date): Promise<Set<string>> {
+    if (!keys.length) return new Set();
+    const rows = await this.db
+      .select({ key: reads.month })
+      .from(reads)
+      .where(and(inArray(reads.month, keys.map(bookCounter)), gte(reads.updatedAt, since)));
+    const found = new Set(rows.map(({ key }) => key));
+    return new Set(keys.filter((key) => found.has(bookCounter(key))));
+  }
+
   private reserveWork(db: Pick<NodePgDatabase, 'insert'>, { key, cap, started }: ReviewWork): Promise<number> {
     const period = new Date(started);
     period.setUTCHours(0, 0, 0, 0);
-    return this.increment(db, `review-book:${key}`, cap, period);
+    return this.increment(db, bookCounter(key), cap, period);
   }
 
   private async increment(db: Pick<NodePgDatabase, 'insert'>, month: string, cap: number, period?: Date): Promise<number> {

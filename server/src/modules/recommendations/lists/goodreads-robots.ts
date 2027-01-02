@@ -52,6 +52,14 @@ export function robotsAllows(text: string, path: string): boolean {
   return groupsAllow(matchingGroups(text, false), path);
 }
 
+export function robotsCrawlDelay(text: string): number {
+  return crawlDelay(matchingGroups(text, true));
+}
+
+function crawlDelay(groups: Group[]): number {
+  return Math.min(600_000, Math.max(0, ...groups.map(({ delay }) => delay)));
+}
+
 function groupsAllow(groups: Group[], path: string): boolean {
   const rules = groups.flatMap(({ rules }) => rules);
   return (
@@ -84,7 +92,7 @@ export class GoodreadsRobots {
   constructor(private readonly runner: Pick<GoodreadsBudget, 'run' | 'stop'> | (() => Promise<string>)) {}
 
   get crawlDelayMs(): number {
-    return Math.min(600_000, Math.max(0, ...(this.cached?.reviewGroups ?? []).map(({ delay }) => delay)));
+    return crawlDelay(this.cached?.reviewGroups ?? []);
   }
 
   async allows(url: string): Promise<boolean> {

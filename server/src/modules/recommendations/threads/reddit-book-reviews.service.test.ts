@@ -8,13 +8,16 @@ import { workKey } from '../pipeline/work-identity';
 import { SavedReviewsService } from '../reviews/saved-reviews.service';
 import { REVIEW_FETCH_DEFAULTS } from '../reviews/review-fetch-settings.service';
 import { RedditBookReviewsService } from './reddit-book-reviews.service';
-import { RedditClient } from './reddit.client';
+import { RedditClient, redditReadsKeptForOpens, type RedditReadRun } from './reddit.client';
+import { readRedditPost, type RedditThread } from './reddit-data';
 import { reviewKey, type ReviewBook } from './reddit-review-book';
+import { answerDue, type SavedAnswer } from './reddit-review-lookup';
 import { savedThreadWords } from './thread-words';
 
 vi.mock('../../../common/utils/safe-fetch', () => ({ safeFetch: vi.fn() }));
 
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 const NOW = Date.parse('2026-12-30T23:30:00Z');
 const book = { title: 'Lanterns Below: A Harbor Tale', author: 'J. de Brávar' };
 const otherAuthor = 'Ana Norwick';
@@ -62,7 +65,9 @@ function labeledReply(user: string, opinions: Record<string, Partial<Label>> = {
 
 const fetchMock = vi.mocked(safeFetch);
 
-function setup({ enabled = true, perDay = 25 }: { enabled?: boolean; perDay?: number } = {}) {
+type ReviewReddit = Pick<RedditClient, 'enabled' | 'searchThreads' | 'thread' | 'status'>;
+
+function setup({ enabled = true, perDay = 25, reddit }: { enabled?: boolean; perDay?: number; reddit?: ReviewReddit } = {}) {
   const cache = new MemoryDiscoverCache();
   const leases = new Map<string, number>();
   const claimLease = vi.fn((_kind: string, domain: string, key: string, now: Date, until: Date) => {
@@ -118,12 +123,15 @@ function setup({ enabled = true, perDay = 25 }: { enabled?: boolean; perDay?: nu
         return 'reserved';
       },
     ),
+    booksReadSince: vi.fn((keys: string[], since: Date) =>
+      Promise.resolve(new Set(keys.filter((key) => counters.has(`review-book:${key}:${since.toISOString().slice(0, 10)}`)))),
+    ),
     get: vi.fn((key: string) => Promise.resolve({ reads: counters.get(key) ?? 0, stopped: credit.has(key) ? 'credit' : null })),
     stopForCredit: vi.fn((key: string) => {
       credit.add(key);
       return Promise.resolve();
     }),
-    pruneReviewProgress: vi.fn(async (cutoff: Date, reservedCutoff: Date) => {
+    pruneReviewProgress: vi.fn(async (cutoff: Date, reservedCutoff = cutoff) => {
       const domain = 'reddit-book-reviews-progress';
       const keys = await cache.keysAfter('feel', domain, '', 100);
       for (const [key, progress] of await cache.getMany<{ at: number } | null>('feel', domain, keys)) {
@@ -147,14 +155,14 @@ function setup({ enabled = true, perDay = 25 }: { enabled?: boolean; perDay?: nu
     await beforeSend?.();
     return labeledReply(user);
   });
-  const wanted = { redditPage: vi.fn().mockResolvedValue([]) };
+  const wanted = { redditPage: vi.fn().mockResolvedValue([]), redditLibraryPage: vi.fn().mockResolvedValue({ books: [] }) };
   const tastes = { matchModel: vi.fn().mockResolvedValue({ connectionId: 1, model: 'fake' }) };
   const aiSettings = { snapshot: vi.fn().mockResolvedValue({ slots: { fast: null }, budget: { monthlyBudget: null }, features: {} }) };
   const connections = { getRow: vi.fn().mockResolvedValue({ timeoutMs: 120_000 }) };
   const make = () =>
     new RedditBookReviewsService(
       store as never,
-      makeReddit(),
+      (reddit ?? makeReddit()) as RedditClient,
       settings as never,
       feel as never,
       { complete } as never,
@@ -268,7 +276,7 @@ describe('RedditBookReviewsService', () => {
       )
       .mockResolvedValueOnce(thread(expected));
     const seriesBook = { ...book, seriesName: 'Belmere Voyages' };
-    expect(await lookup(true, seriesBook)).toBe('done');
+    expect(await lookup(false, seriesBook)).toBe('done');
     expect(fetchMock.mock.calls[1][0]).toContain('/rated/comments');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -279,7 +287,7 @@ describe('RedditBookReviewsService', () => {
       .mockResolvedValueOnce(search(post(), post('second'), post('third')))
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockResolvedValueOnce(thread(post('second'), comments(2)));
-    expect(await lookup()).toBe('done');
+    expect(await lookup(false)).toBe('done');
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
@@ -313,7 +321,7 @@ describe('RedditBookReviewsService', () => {
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValueOnce(search(post(), post('second')))
       .mockResolvedValueOnce(thread(post(), comments(2)));
-    expect(await lookup()).toBe('done');
+    expect(await lookup(false)).toBe('done');
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(complete).toHaveBeenCalledOnce();
   });
@@ -332,12 +340,15 @@ describe('RedditBookReviewsService', () => {
     expect(complete).not.toHaveBeenCalled();
   });
 
-  it('backs off failed answers by 1, 3, 7, then 30 days', async () => {
+  it.each([
+    [true, [HOUR / 6, HOUR, HOUR, HOUR, HOUR]],
+    [false, [HOUR, HOUR, HOUR, HOUR]],
+  ] as const)('sets the next try of failed answers with opened=%s', async (opened, waits) => {
     const { lookup, saved } = setup();
     fetchMock.mockImplementation(() => Promise.resolve(Response.json({ invalid: true })));
-    for (const [i, days] of [1, 3, 7, 30, 30].entries()) {
-      expect(await lookup()).toBe('failed');
-      const retryAt = Date.now() + days * DAY;
+    for (const [i, wait] of waits.entries()) {
+      expect(await lookup(opened)).toBe('failed');
+      const retryAt = Date.now() + wait;
       expect(await saved()).toMatchObject({ tries: i + 1, retryAt });
       vi.setSystemTime(retryAt);
     }
@@ -361,12 +372,17 @@ describe('RedditBookReviewsService', () => {
     expect(await saved()).toBeUndefined();
   });
 
-  it('records a failed try without a paid read when the saved answer is temporarily unavailable', async () => {
+  it('round 2 leaves the saved answer alone when its initial read fails', async () => {
     const { lookup, cache, saved } = setup();
+    const answer = { version: 1, at: NOW, retryAt: NOW + DAY, tries: 0, comments: 1, threads: ['first'], next: ['second'] };
+    await cache.set('feel', 'reddit-book-reviews', reviewKey(book), answer);
     vi.spyOn(cache, 'get').mockRejectedValueOnce(new Error('store unavailable'));
+    const set = vi.spyOn(cache, 'set');
+
     expect(await lookup()).toBe('failed');
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(await saved()).toMatchObject({ tries: 1 });
+    expect(set).not.toHaveBeenCalled();
+    expect(await saved()).toEqual(answer);
   });
 
   it('prevents a second AI send and retains the charge when the provider was tried', async () => {
@@ -399,7 +415,7 @@ describe('RedditBookReviewsService', () => {
     ]);
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(feel.charge).not.toHaveBeenCalled();
-    expect(await saved(next)).toBeUndefined();
+    expect(await saved(next)).toMatchObject({ tries: 0, threads: [], capped: true, retryAt: Date.now() });
   });
 
   it('spends neither daily nor paid reads when the AI is unavailable, and sends nothing at a zero daily limit', async () => {
@@ -661,7 +677,7 @@ describe('Reddit review opinion sampling', () => {
     const other = post('release', { title: announcement, num_comments: 300 });
     fetchMock.mockResolvedValueOnce(search(other, right)).mockResolvedValueOnce(thread(right));
 
-    expect(await lookup(true, { ...book, title })).toBe('done');
+    expect(await lookup(false, { ...book, title })).toBe('done');
     expect(fetchMock.mock.calls[1][0]).toContain('/right/comments');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -708,7 +724,7 @@ describe('Reddit review opinion sampling', () => {
     const loud = post('loud', { title: `Lanterns Below by Bravar - ${phrase} and review`, num_comments: 300 });
     fetchMock.mockResolvedValueOnce(search(loud, quiet)).mockResolvedValueOnce(thread(quiet));
 
-    expect(await lookup(true, { ...book, seriesName: 'Belmere Voyages' })).toBe('done');
+    expect(await lookup(false, { ...book, seriesName: 'Belmere Voyages' })).toBe('done');
     expect(fetchMock.mock.calls[1][0]).toContain('/quiet/comments');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -729,7 +745,7 @@ describe('Reddit review opinion sampling', () => {
     const expected = nonAnnouncement ? loud : quiet;
     fetchMock.mockResolvedValueOnce(search(loud, quiet)).mockResolvedValueOnce(thread(expected));
 
-    expect(await lookup(true, { ...book, seriesName: 'Belmere Voyages' })).toBe('done');
+    expect(await lookup(false, { ...book, seriesName: 'Belmere Voyages' })).toBe('done');
     expect(fetchMock.mock.calls[1][0]).toContain(`/${expected.id}/comments`);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -805,8 +821,6 @@ describe('Reddit review opinion sampling', () => {
   });
 });
 
-const HOUR = 3_600_000;
-
 function models(complete: ReturnType<typeof setup>['complete'], opinions: Record<string, Partial<Label>>) {
   complete.mockImplementationOnce(async ({ beforeSend, user }) => {
     await beforeSend?.();
@@ -842,19 +856,19 @@ describe('Reddit review checkpoints and pauses', () => {
     });
     expect(await lookup()).toBe('failed');
     const answer = (await saved()) as { retryAt: number };
-    expect(answer.retryAt).toBeGreaterThanOrEqual(NOW + DAY);
+    expect(answer.retryAt).toBeGreaterThanOrEqual(NOW + HOUR);
     expect(await lookup()).toBe('not due');
     vi.setSystemTime(answer.retryAt);
     expect(await lookup()).toBe('done');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('makes a fresh search when an unfinished checkpoint is seven days old', async () => {
+  it('makes a fresh search when an unfinished checkpoint is 38 days old', async () => {
     const { lookup, complete } = setup();
     fetchMock.mockResolvedValueOnce(search(post())).mockResolvedValueOnce(thread(post())).mockResolvedValueOnce(search());
     complete.mockRejectedValueOnce(new AiError('budget', 'Budget spent'));
     expect(await lookup()).toBe('stopped');
-    vi.setSystemTime(Date.now() + 7 * DAY);
+    vi.setSystemTime(Date.now() + 38 * DAY);
     expect(await lookup()).toBe('nothing');
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
@@ -879,7 +893,7 @@ describe('Reddit review checkpoints and pauses', () => {
     expect(await lookup()).toBe('failed');
     const answer = (await saved()) as { retryAt: number; tries: number };
     expect(answer).toMatchObject({ tries: 1 });
-    expect(answer.retryAt).toBeGreaterThanOrEqual(NOW + DAY);
+    expect(answer.retryAt).toBeGreaterThanOrEqual(NOW + HOUR);
     vi.setSystemTime(answer.retryAt);
     expect(await make().lookup(book, true)).toBe('done');
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -903,15 +917,19 @@ describe('Reddit review checkpoints and pauses', () => {
   });
 
   it('keeps the first thread through a 429 on the second', async () => {
-    const { lookup, make } = setup();
+    const { lookup, make, saved } = setup();
     fetchMock
       .mockResolvedValueOnce(search(post(), post('second')))
       .mockResolvedValueOnce(thread(post(), comments(3)))
       .mockResolvedValueOnce(new Response(null, { status: 429 }));
-    expect(await lookup()).toBe('stopped');
-    vi.setSystemTime(Date.now() + HOUR);
-    expect(await make().lookup(book, true)).toBe('done');
+    expect(await lookup()).toBe('done');
+    expect(await saved()).toMatchObject({ threads: ['first'], next: ['second'] });
+    expect(await make().lookup(book, true)).toBe('not due');
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    vi.setSystemTime(Date.now() + HOUR);
+    fetchMock.mockResolvedValueOnce(thread(post('second'), comments(3, 'b')));
+    expect(await make().lookup(book, true)).toBe('nothing');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it('uses the first usable thread if the second response is invalid', async () => {
@@ -995,13 +1013,14 @@ describe('Reddit review checkpoints and pauses', () => {
     await cache.set('feel', 'reddit-book-reviews-waiting', 'next', queued);
     await cache.set('feel', domain, key, {
       version: 1,
-      at: NOW - 7 * DAY - 1,
+      at: NOW - 38 * DAY - 1,
       source: book,
       threads: [{ post: { id: 'first' }, comments: [] }],
       state: 'ready',
     });
     counters.set('books:2026-12-30', perDay);
     const getMany = vi.spyOn(cache, 'getMany');
+    const get = vi.spyOn(cache, 'get');
 
     service.resume(true);
     await vi.advanceTimersByTimeAsync(60_000);
@@ -1018,7 +1037,12 @@ describe('Reddit review checkpoints and pauses', () => {
     }
     expect(await waiting()).toEqual(queued);
     expect(claimLease).not.toHaveBeenCalled();
-    expect(getMany).not.toHaveBeenCalledWith('feel', 'reddit-book-reviews', expect.anything());
+    expect(getMany).toHaveBeenCalledWith('feel', domain, [key, `monthly:${key}`]);
+    expect(getMany.mock.calls.filter(([, name]) => name === 'reddit-book-reviews')).toEqual([
+      ['feel', 'reddit-book-reviews', [key]],
+      ['feel', 'reddit-book-reviews', [key]],
+    ]);
+    expect(get.mock.calls.filter(([, name]) => name === 'reddit-book-reviews')).toHaveLength(2);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(Logger.prototype.log).not.toHaveBeenCalled();
     expect(Logger.prototype.warn).not.toHaveBeenCalled();
@@ -1321,8 +1345,8 @@ describe('Reddit review matching and queue recovery', () => {
     const abandoned = { version: 1, at: started, source: book, threads: [], state: 'reading' };
     await claimLease('feel', 'reddit-book-reviews-lease', key, new Date(started), new Date(started + leaseMs));
     await cache.set('feel', domain, key, abandoned);
-    for (let paid = 0; paid < 2; paid++) {
-      await reads.reserveReview('2026-12', 1_000, 700, { key: 'books:2026-12-30', cap: 25 }, { key, cap: 3, started: new Date(started) });
+    for (let paid = 0; paid < 5; paid++) {
+      await reads.reserveReview('2026-12', 1_000, 700, { key: 'books:2026-12-30', cap: 25 }, { key, cap: 6, started: new Date(started) });
     }
     for (let minute = 0; minute < 5; minute++) {
       vi.setSystemTime(started + minute * 60_000);
@@ -1334,28 +1358,28 @@ describe('Reddit review matching and queue recovery', () => {
     fetchMock.mockResolvedValueOnce(search(post()));
     const resumed = make().lookup(book, true);
     await vi.runAllTimersAsync();
-    expect(await resumed).toBe('failed');
+    expect(await resumed).toBe('nothing');
     expect(fetchMock).toHaveBeenCalledOnce();
-    expect(counters.get('reviews:2026-12')).toBe(3);
+    expect(counters.get('reviews:2026-12')).toBe(6);
     expect(counters.get('books:2026-12-30')).toBe(1);
     const answer = (await saved()) as { at: number; retryAt: number; tries: number };
-    expect(answer).toMatchObject({ tries: 1, retryAt: answer.at + DAY });
+    expect(answer).toMatchObject({ tries: 0, retryAt: Date.parse('2026-12-31T00:00:00Z'), next: ['first'] });
     expect(await make().lookup(book, true)).toBe('not due');
     expect(fetchMock).toHaveBeenCalledOnce();
-    vi.setSystemTime(Date.parse('2026-12-31T00:00:00Z'));
-    expect(await make().lookup(book, true)).toBe('not due');
     vi.setSystemTime(answer.retryAt);
-    fetchMock.mockResolvedValueOnce(search());
-    expect(await make().lookup(book, true)).toBe('nothing');
+    fetchMock.mockResolvedValueOnce(thread(post()));
+    expect(await make().lookup(book, true)).toBe('done');
+    expect(await saved()).toMatchObject({ retryAt: Date.now() + 30 * DAY, threads: ['first'] });
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('/post/first/comments');
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(counters.get('reviews:2026-12')).toBe(4);
+    expect(counters.get('reviews:2026-12')).toBe(7);
   });
 
   it('prunes expired retained threads, including work no longer queued', async () => {
     const { cache, service } = setup();
     const domain = 'reddit-book-reviews-progress';
     const key = reviewKey(book);
-    const cutoff = NOW - 7 * DAY;
+    const cutoff = NOW - 38 * DAY;
     const progress = { version: 1, source: book, threads: [{ post: { id: 'first' }, comments: [] }], state: 'ready' };
     await cache.set('feel', domain, key, { ...progress, at: cutoff });
     await cache.set('feel', domain, 'fresh', { ...progress, at: cutoff + 1 });
@@ -1785,21 +1809,21 @@ describe('automatic Reddit review fill', () => {
 
     await timerTick(service);
     expect(fetchMock).toHaveBeenCalledTimes(kept + 1);
-    expect(await saved()).toBeUndefined();
+    expect(await saved()).toMatchObject({ tries: 0, threads: kept ? ['first'] : [], next: kept ? ['second'] : ['first', 'second'] });
     expect(counters.get('reviews:2026-12')).toBe(600);
 
-    const nextThread = kept ? 'second' : 'first';
-    fetchMock.mockResolvedValueOnce(thread(post(nextThread)));
+    if (!kept) fetchMock.mockResolvedValueOnce(thread(post(), comments(16)));
+    fetchMock.mockResolvedValueOnce(thread(post('second'), comments(3, 'b')));
     make().open(book);
     await vi.runAllTimersAsync();
-    expect(fetchMock).toHaveBeenCalledTimes(kept + 2);
-    expect(fetchMock.mock.calls.at(-1)?.[0]).toContain(`/post/${nextThread}/comments`);
-    expect(await saved()).toMatchObject({ tries: 0, threads: kept ? ['first', 'second'] : ['first'] });
-    expect(counters.get('reviews:2026-12')).toBe(601);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('/post/second/comments');
+    expect(await saved()).toMatchObject({ tries: 0, threads: ['first', 'second'], full: true });
+    expect(counters.get('reviews:2026-12')).toBe(602 - kept);
     expect(counters.get('books:2026-12-30')).toBe(1);
   });
 
-  it('keeps a paid search through a monthly rest longer than the normal checkpoint lifetime', async () => {
+  it('keeps a paid search through a monthly rest until rollover', async () => {
     const { service, make, wanted, counters, saved } = setup();
     vi.setSystemTime(Date.parse('2026-12-02T12:00:00Z'));
     counters.set('2026-12', 899);
@@ -1807,7 +1831,7 @@ describe('automatic Reddit review fill', () => {
     wanted.redditPage.mockResolvedValue([candidate(book)]);
     fetchMock.mockResolvedValueOnce(search(post()));
     await timerTick(service);
-    expect(await saved()).toBeUndefined();
+    expect(await saved()).toMatchObject({ tries: 0, next: ['first'], threads: [] });
 
     vi.setSystemTime(Date.parse('2027-01-01T00:00:00Z'));
     fetchMock.mockResolvedValueOnce(thread(post()));
@@ -1817,7 +1841,7 @@ describe('automatic Reddit review fill', () => {
     expect(await saved()).toMatchObject({ tries: 0, threads: ['first'] });
   });
 
-  it('keeps the saved thread and does not send another paid read after a resumed thread gets a 429', async () => {
+  it('keeps the saved thread and waits an hour after a resumed thread gets a 429', async () => {
     const { service, make, wanted, counters, saved } = setup();
     counters.set('2026-12', 898);
     counters.set('reviews:2026-12', 598);
@@ -1831,12 +1855,15 @@ describe('automatic Reddit review fill', () => {
     make().open(book);
     await vi.runAllTimersAsync();
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(await saved()).toBeUndefined();
+    expect(await saved()).toMatchObject({ tries: 0, threads: ['first'], next: ['second'] });
 
+    for (let elapsed = 0; elapsed < 55; elapsed++) await timerTick(service);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    fetchMock.mockResolvedValueOnce(thread(post('second'), comments(3, 'b')));
     vi.setSystemTime(Date.now() + HOUR);
     await timerTick(make());
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(await saved()).toMatchObject({ tries: 0, threads: ['first'] });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(await saved()).toMatchObject({ full: true, threads: ['first', 'second'] });
   });
 
   it.each(['thread', 'opened search'] as const)('gets past a 429 on %s and a spent work allowance before midnight', async (source) => {
@@ -1859,11 +1886,11 @@ describe('automatic Reddit review fill', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     for (let elapsed = 60; elapsed < 360; elapsed++) await timerTick(service);
 
-    expect(await saved()).toMatchObject({ tries: 1, threads: [] });
+    expect(await saved()).toMatchObject({ threads: [] });
     expect(await saved(own)).toMatchObject({ tries: 0 });
     expect(await saved(next)).toMatchObject({ tries: 0 });
-    expect(fetchMock).toHaveBeenCalledTimes(5);
-    expect([book, own, next].map((entry) => counters.get(`review-book:${reviewKey(entry)}:2026-12-30`))).toEqual([3, 1, 1]);
+    expect(fetchMock).toHaveBeenCalledTimes(opened ? 8 : 5);
+    expect([book, own, next].map((entry) => counters.get(`review-book:${reviewKey(entry)}:2026-12-30`))).toEqual([opened ? 6 : 3, 1, 1]);
   });
 
   it.each(['daily cap', 'taste switch'] as const)('resumes a queued open after raising the monthly cap with background off by %s', async (off) => {
@@ -2024,11 +2051,11 @@ describe('automatic Reddit review fill', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it('pages past 400 remembered books with one answer read per page and prefers untried works to expired failures', async () => {
+  it('pages past 400 remembered books with one answer read per page', async () => {
     const { service, cache, wanted } = setup();
     const remembered = Array.from({ length: 400 }, (_, index) => candidate({ ...own, title: `The Granite Almanac ${index}` }));
-    for (const [index, entry] of remembered.entries()) {
-      await cache.set('feel', 'reddit-book-reviews', reviewKey(entry), { version: 1, tries: 1, retryAt: index === 0 ? NOW - 1 : NOW + DAY });
+    for (const entry of remembered) {
+      await cache.set('feel', 'reddit-book-reviews', reviewKey(entry), { version: 1, tries: 1, retryAt: NOW + DAY });
     }
     wanted.redditPage
       .mockResolvedValueOnce(remembered.slice(0, 200))
@@ -2044,6 +2071,1058 @@ describe('automatic Reddit review fill', () => {
     ]);
     expect(getMany.mock.calls.filter(([, domain]) => domain === 'reddit-book-reviews').map(([, , keys]) => keys.length)).toEqual([200, 200, 1]);
     expect(new URL(fetchMock.mock.calls[0][0]).searchParams.get('q')).toContain('Map of Brass Canals');
+  });
+
+  describe('turns for unfinished books', () => {
+    const unfinished = 'reddit-book-reviews-unfinished';
+    const list = (test: ReturnType<typeof setup>) => test.cache.get<{ title: string }[]>('feel', unfinished, 'next');
+    const queries = () =>
+      fetchMock.mock.calls
+        .map(([url]) => new URL(url))
+        .filter(({ pathname }) => pathname.endsWith('/search'))
+        .map(({ searchParams }) => searchParams.get('q'));
+    const untried = (index: number) => candidate({ title: `The Copper Orchard ${index}`, author: 'Sela Winmoor' });
+    const fill = async (service: RedditBookReviewsService) => {
+      void service.fillOwn();
+      await vi.runAllTimersAsync();
+      vi.setSystemTime(Date.now() + minute);
+    };
+    const openAndFail = async (test: ReturnType<typeof setup>, failed: ReviewBook) => {
+      fetchMock.mockRejectedValueOnce(new Error('Test search failure'));
+      test.service.open(failed);
+      await vi.runAllTimersAsync();
+    };
+
+    beforeEach(() => void vi.setSystemTime(Date.parse('2027-02-03T00:00:00Z')));
+
+    it('serves due books outside the ranked list before untried ones, oldest date first', async () => {
+      const test = setup();
+      test.wanted.redditPage.mockResolvedValue([untried(1)]);
+      fetchMock.mockRejectedValueOnce(new Error('Test search failure'));
+      await test.lookup(false, own);
+      vi.setSystemTime(Date.now() + HOUR);
+      fetchMock.mockRejectedValueOnce(new Error('Test search failure'));
+      await test.lookup(false, next);
+      fetchMock.mockReset();
+      fetchMock.mockImplementation(() => Promise.resolve(search()));
+
+      vi.setSystemTime(Date.now() + 2 * DAY);
+      await fill(test.service);
+      await fill(test.make());
+      expect(test.wanted.redditPage).not.toHaveBeenCalled();
+      await fill(test.service);
+      expect(queries().map((query) => /Brass Canals|Porcelain Beacon|Copper Orchard/.exec(query!)?.[0])).toEqual([
+        'Brass Canals',
+        'Porcelain Beacon',
+        'Copper Orchard',
+      ]);
+      expect(await list(test)).toEqual([]);
+    });
+
+    it('keeps an opened book outside the library in the queue while it fails', async () => {
+      const test = setup();
+      test.wanted.redditPage.mockResolvedValue([untried(1)]);
+      await openAndFail(test, own);
+      for (let tries = 2; tries <= 4; tries++) {
+        vi.setSystemTime(Date.now() + HOUR);
+        fetchMock.mockRejectedValueOnce(new Error('Test search failure'));
+        test.service.resume(true);
+        await vi.runAllTimersAsync();
+        expect(await test.saved(own)).toMatchObject({ tries });
+        expect(await test.waiting()).toHaveLength(1);
+      }
+      fetchMock.mockImplementation(() => Promise.resolve(search()));
+      vi.setSystemTime(Date.now() + HOUR);
+      test.service.resume(true);
+      await vi.runAllTimersAsync();
+      expect(await test.saved(own)).toMatchObject({ full: true });
+      expect(await test.waiting()).toEqual([]);
+    });
+
+    it('continues an interrupted answer outside the ranked list from its known targets', async () => {
+      const test = setup();
+      test.wanted.redditPage.mockResolvedValue([untried(1)]);
+      const found = [post('one'), post('two')];
+      fetchMock
+        .mockResolvedValueOnce(search(...found))
+        .mockResolvedValueOnce(thread(found[0], comments(4)))
+        .mockRejectedValueOnce(new Error('Test failure'));
+      await test.lookup();
+      vi.setSystemTime(Date.now() + 7 * DAY);
+      fetchMock.mockResolvedValueOnce(thread(found[1], comments(4, 'b')));
+      await fill(test.service);
+      expect(await test.saved()).toMatchObject({ full: true, threads: ['one', 'two'] });
+      expect(queries()).toHaveLength(1);
+      expect(await list(test)).toEqual([]);
+    });
+
+    it('gives a first lookup stopped by a rate limit the next turn after the pause', async () => {
+      const test = setup();
+      test.wanted.redditPage.mockResolvedValueOnce([candidate(own)]).mockResolvedValue([untried(1)]);
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+      await fill(test.service);
+      vi.setSystemTime(Date.now() + 2 * HOUR);
+      fetchMock.mockResolvedValueOnce(search());
+      await fill(test.service);
+      expect(queries()[1]).toContain('Brass Canals');
+      expect(await test.saved(own)).toMatchObject({ full: true });
+    });
+
+    it.each(['before the answer', 'after the answer'])('recovers a list entry when the process dies %s is saved', async (when) => {
+      const test = setup();
+      const set = test.cache.set.bind(test.cache);
+      let dead = false;
+      vi.spyOn(test.cache, 'set').mockImplementation((kind, domain, id, value) => {
+        if (when === 'before the answer' && domain === 'reddit-book-reviews') dead = true;
+        if (dead) return Promise.reject(new Error('Test process exit'));
+        if (domain === 'reddit-book-reviews') dead = true;
+        return set(kind, domain, id, value);
+      });
+      fetchMock.mockImplementation(() => Promise.resolve(search()));
+      await test.lookup(false, own);
+      expect(await list(test)).toMatchObject([{ title: own.title }]);
+
+      vi.mocked(test.cache.set).mockRestore();
+      vi.setSystemTime(Date.now() + DAY);
+      test.wanted.redditPage.mockResolvedValue([untried(1)]);
+      await fill(test.make());
+      if (when === 'before the answer') expect(queries().at(-1)).toContain('Brass Canals');
+      else expect(queries().at(-1)).toContain('Copper Orchard');
+      expect(await test.saved(own)).toMatchObject({ full: true });
+      expect(await list(test)).toEqual([]);
+    });
+
+    it('finds an older unfinished row in the ranked page before its untried books', async () => {
+      const test = setup();
+      test.wanted.redditPage.mockResolvedValue([untried(1), candidate(own)]);
+      await test.cache.set('feel', 'reddit-book-reviews', reviewKey(own), {
+        version: 1,
+        at: Date.now() - 2 * DAY,
+        tries: 1,
+        retryAt: Date.now() - DAY,
+        comments: 0,
+        threads: [],
+      });
+      fetchMock.mockImplementation(() => Promise.resolve(search()));
+      await fill(test.service);
+      expect(queries()).toEqual([expect.stringContaining('Brass Canals')]);
+    });
+
+    it('leaves turns for new books beside 100 that always fail', { timeout: 20_000 }, async () => {
+      const test = setup();
+      test.settings.read.mockResolvedValue({ ...REVIEW_FETCH_DEFAULTS, redditBooksPerDay: 25, redditReadsPerMonth: 20_000 });
+      const broken = Array.from({ length: 100 }, (_, index) => candidate({ title: `The Broken Almanac ${index}`, author: 'Tovin Hale' }));
+      const backlog = Array.from({ length: 400 }, (_, index) => untried(index));
+      test.wanted.redditPage.mockImplementation((limit: number, offset: number) =>
+        Promise.resolve([...broken, ...backlog].slice(offset, offset + limit)),
+      );
+      const served: { day: number; broken: boolean; query: string }[] = [];
+      let day = 0;
+      fetchMock.mockImplementation((url) => {
+        const query = new URL(url).searchParams.get('q')!;
+        served.push({ day, query, broken: query.includes('Broken Almanac') });
+        return query.includes('Broken Almanac') ? Promise.reject(new Error('Test failure')) : Promise.resolve(search());
+      });
+      const start = Date.now();
+      for (; day < 42; day++) {
+        vi.setSystemTime(start + day * DAY);
+        for (let turn = 0; turn < 22; turn++) {
+          await fill(test.service);
+          vi.setSystemTime(Date.now() + HOUR);
+        }
+      }
+      for (let week = 3; week < 6; week++) {
+        const fresh = served.filter((entry) => !entry.broken && Math.floor(entry.day / 7) === week);
+        expect(fresh.length, `new books in week ${week}`).toBeGreaterThanOrEqual(20);
+      }
+      const last = new Map<string, number>();
+      for (const entry of served.filter((entry) => entry.broken)) {
+        const previous = last.get(entry.query);
+        // About ten of the twenty daily books are retries.
+        if (previous !== undefined && previous >= 21) expect(entry.day - previous).toBeLessThanOrEqual(11);
+        last.set(entry.query, entry.day);
+      }
+      expect(last.size).toBe(100);
+    });
+  });
+
+  describe('hourly retries, source rests and turn order', () => {
+    const start = Date.parse('2027-02-03T00:00:00Z');
+    const answers = 'reddit-book-reviews';
+    const titled = (title: string) => candidate({ title, author: 'Sela Winmoor' });
+    const many = (title: string, count: number) => Array.from({ length: count }, (_, index) => titled(`${title} ${index}`));
+    const listed = (test: ReturnType<typeof setup>, books: ReviewBook[]) =>
+      test.wanted.redditPage.mockImplementation((limit: number, offset: number, _now: Date, since?: Date) =>
+        Promise.resolve(since ? [] : books.slice(offset, offset + limit)),
+      );
+    const queue = (test: ReturnType<typeof setup>, ...books: ReviewBook[]) =>
+      test.cache.set(
+        'feel',
+        'reddit-book-reviews-waiting',
+        'next',
+        books.map(({ title, author }) => ({ title, authors: [author] })),
+      );
+    const save = (test: ReturnType<typeof setup>, entry: ReviewBook, change: Partial<SavedAnswer>) =>
+      test.cache.set('feel', answers, reviewKey(entry), { version: 1, at: start, comments: 0, threads: [], tries: 0, retryAt: start, ...change });
+    const run = async (test: ReturnType<typeof setup>, minutes: number, service = test.service) => {
+      for (let i = 0; i < minutes; i++) await timerTick(service);
+    };
+    const requests = () =>
+      fetchMock.mock.calls.map(([url], index) => ({
+        query: new URL(url).searchParams.get('q') ?? '',
+        at: times[index],
+      }));
+    let times: number[] = [];
+    const respond = (reply: (query: string, url: URL) => Response | Error) =>
+      fetchMock.mockImplementation((url) => {
+        times.push(Date.now());
+        const parsed = new URL(url);
+        const result = reply(parsed.searchParams.get('q') ?? '', parsed);
+        return result instanceof Error ? Promise.reject(result) : Promise.resolve(result);
+      });
+    const timeout = () => Object.assign(new Error('Test timeout'), { name: 'TimeoutError' });
+    const minutesBetween = () => times.slice(1).map((at, index) => Math.round((at - times[index]) / minute));
+
+    beforeEach(() => {
+      vi.setSystemTime(start);
+      times = [];
+    });
+
+    it('retries an opened book after 10 minutes and then hourly, and never drops it from the queue', async () => {
+      const test = setup();
+      respond(timeout);
+      await queue(test, own);
+      await run(test, 5 * 60);
+      expect(minutesBetween()).toEqual([10, 60, 60, 60, 60]);
+      expect(await test.waiting()).toHaveLength(1);
+      await run(test, 24 * 60 - 5 * 60);
+      expect(times).toHaveLength(6);
+      respond(() => search());
+      await run(test, 5);
+      expect(await test.saved(own)).toMatchObject({ full: true });
+      expect(await test.waiting()).toEqual([]);
+    });
+
+    it('retries a background book hourly within its three reads a day', async () => {
+      const test = setup();
+      listed(test, [own]);
+      respond(timeout);
+      await run(test, 24 * 60);
+      expect(times).toHaveLength(3);
+      for (const gap of minutesBetween()) expect(Math.abs(gap - 60)).toBeLessThanOrEqual(1);
+      await run(test, 5);
+      expect(times).toHaveLength(4);
+    });
+
+    it('continues an unfinished answer one hour later', async () => {
+      const test = setup();
+      listed(test, [own]);
+      await save(test, own, { at: start, retryAt: start + 30 * DAY, threads: ['one'], comments: 1, next: ['two'], interrupted: true });
+      respond(() => new Response(null, { status: 404 }));
+      await run(test, 59);
+      expect(times).toEqual([]);
+      await run(test, 3);
+      expect(times).toHaveLength(1);
+      expect(await test.saved(own)).toMatchObject({ full: true, threads: ['one'] });
+    });
+
+    it.each([true, false])('retries rows saved with the old long waits after an hour: opened=%s', async (opened) => {
+      const test = setup();
+      respond(() => search());
+      await save(test, own, { tries: 5, at: start - HOUR, retryAt: start + 7 * DAY });
+      await save(test, next, {
+        at: start - 2 * DAY,
+        retryAt: start + 20 * DAY,
+        threads: ['one'],
+        comments: 1,
+        next: [],
+        retryTargets: [{ id: 'two', fallback: true, rank: 1, retry: true }],
+        topUp: { tries: 4, at: start - HOUR, retryAt: start + 7 * DAY },
+        interrupted: true,
+      });
+      expect(await test.lookup(opened, own)).toBe('nothing');
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      await test.lookup(opened, next);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(await test.saved(next)).toMatchObject({ full: true, threads: ['one'] });
+    });
+
+    it('wakes for a retry that falls due while the background sleeps', async () => {
+      const test = setup();
+      respond(() => search());
+      await save(test, own, { tries: 1, at: start - 50 * minute, retryAt: start + 10 * minute });
+      await test.cache.set('feel', 'reddit-book-reviews-unfinished', 'next', [
+        { title: own.title, authors: [own.author], dueAt: start + 10 * minute },
+      ]);
+      await run(test, 13);
+      expect(times).toHaveLength(1);
+    });
+
+    it('retries a book already counted today after the daily book limit is reached', async () => {
+      const test = setup({ perDay: 7 });
+      listed(test, [own, ...many('The Copper Orchard', 5)]);
+      let down = true;
+      respond((query) => (query.includes('Brass') && down ? timeout() : search()));
+      await run(test, 10);
+      expect(test.counters.get('books:2027-02-03')).toBe(2);
+      down = false;
+      await run(test, 60);
+      expect(requests().filter(({ query }) => query.includes('Brass'))).toHaveLength(2);
+      expect(test.counters.get('books:2027-02-03')).toBe(2);
+      expect(await test.saved(own)).toMatchObject({ full: true });
+    });
+
+    it('retries an opened book already counted today after the daily book limit is reached', async () => {
+      const test = setup({ perDay: 5 });
+      await queue(test, own);
+      respond(timeout);
+      await run(test, 2);
+      test.counters.set('books:2027-02-03', 5);
+      await queue(test, own, next);
+      respond(() => search());
+      await run(test, 15);
+      expect(await test.saved(own)).toMatchObject({ full: true });
+      expect(await test.saved(next)).toBeUndefined();
+    });
+
+    it('rests the source after three different books fail, then probes once an hour for a whole day', async () => {
+      const test = setup();
+      listed(test, many('The Copper Orchard', 300));
+      await queue(test, ...many('The Opened Ledger', 10));
+      let down = true;
+      respond(() => (down ? timeout() : search()));
+      await run(test, 12 * 60);
+      const restarted = test.make();
+      await run(test, 12 * 60, restarted);
+      const sent = times.length;
+      expect(sent).toBeGreaterThanOrEqual(22);
+      expect(sent).toBeLessThanOrEqual(27);
+      expect(
+        minutesBetween()
+          .slice(3)
+          .every((gap) => gap >= 60),
+      ).toBe(true);
+      expect(await test.waiting()).toHaveLength(10);
+
+      down = false;
+      await run(test, 75, restarted);
+      expect(times.length - sent).toBeGreaterThanOrEqual(20);
+      for (const entry of many('The Opened Ledger', 10)) expect(await test.saved(entry)).toMatchObject({ full: true });
+    });
+
+    describe('one half of the source down', () => {
+      const ids = new Map<string, string>();
+      const found = (title: string, count = 3) =>
+        Array.from({ length: count }, (_, index) => {
+          const id = [...`${title}${index}`].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 1e9, 7).toString(36);
+          ids.set(id, title);
+          return post(id, { title: `${title} by Winmoor` });
+        });
+      const searched = (query: string, count?: number) => search(...found(/"([^"]+)"/.exec(query)![1], count));
+      const threadOf = (url: URL) => {
+        const id = url.pathname.split('/')[4];
+        return thread(post(id, { title: `${ids.get(id)} by Winmoor` }), comments(4, id));
+      };
+      const owed = async (test: ReturnType<typeof setup>, books: ReviewBook[]) => {
+        for (const entry of books) {
+          const next = found(entry.title, 2).map(({ id }) => id);
+          await save(test, entry, { tries: 1, at: start - DAY, retryAt: start - DAY, next });
+        }
+        await test.cache.set(
+          'feel',
+          'reddit-book-reviews-unfinished',
+          'next',
+          books.map(({ title, author }) => ({ title, authors: [author], dueAt: start - DAY })),
+        );
+      };
+      const mostInAnHour = (sent: number[]) => Math.max(...sent.map((at) => sent.filter((other) => other >= at && other < at + 59 * minute).length));
+
+      it.each([
+        [0, 0],
+        [0, 5],
+        [12, 0],
+      ])('rests while every thread read fails, with %i known books and %i opened ones', async (known, opened) => {
+        const test = setup();
+        listed(test, many('The Copper Orchard', 300));
+        await owed(test, many('The Silver Ledger', known));
+        if (opened) await queue(test, ...many('The Opened Ledger', opened));
+        let down = true;
+        respond((query, url) => (query ? searched(query) : down ? new Response(null, { status: 503 }) : threadOf(url)));
+        await run(test, 24 * 60);
+        const first = times.length;
+        const noticed = times.findIndex((at, index) => times[index + 1] - at > 59 * minute) + 1;
+        await run(test, 24 * 60, test.make());
+        expect(mostInAnHour(times.filter((at) => at > start + 30 * minute))).toBeLessThanOrEqual(2);
+        expect(first - noticed).toBeLessThanOrEqual(known ? 30 : 36);
+        expect(times.length - first).toBeLessThanOrEqual(30);
+
+        down = false;
+        const sent = times.length;
+        await run(test, 90, test.make());
+        expect(times.length - sent).toBeGreaterThan(20);
+      });
+
+      it('does not take a search that finds nothing for a working source', async () => {
+        const test = setup();
+        listed(test, many('The Copper Orchard', 300));
+        await owed(test, many('The Silver Ledger', 3));
+        respond((query) => (query ? search() : timeout()));
+        await run(test, 10 * 60);
+        expect(mostInAnHour(times.filter((at) => at > start + 30 * minute))).toBeLessThanOrEqual(2);
+      });
+
+      it('goes on with known targets while every search fails', async () => {
+        const test = setup();
+        listed(test, many('The Copper Orchard', 300));
+        const known = many('The Silver Ledger', 8);
+        await owed(test, known);
+        await queue(test, ...many('The Opened Ledger', 5));
+        let down = true;
+        respond((query, url) => (query ? (down ? timeout() : searched(query)) : threadOf(url)));
+        await run(test, 60);
+        for (const entry of known) expect(await test.saved(entry)).toMatchObject({ full: true });
+        expect(await test.cache.get('feel', 'reddit-book-reviews-pause', 'until')).toBeUndefined();
+        const searches = () => requests().filter(({ query }) => query);
+        await run(test, 23 * 60, test.make());
+        expect(searches().length).toBeGreaterThanOrEqual(22);
+        expect(searches().length).toBeLessThanOrEqual(30);
+        expect(requests()).toHaveLength(searches().length + 16);
+
+        down = false;
+        await run(test, 75);
+        for (const entry of many('The Opened Ledger', 5))
+          expect(await test.saved(entry)).toMatchObject({ tries: 0, threads: expect.any(Array) as unknown });
+      });
+    });
+
+    describe('failed reads beside kept threads, private threads and short Retry-After', () => {
+      const pair = [post('one'), post('two')];
+      const halves = (second: () => Response | Error) =>
+        respond((query, url) => (query ? search(...pair) : url.pathname.includes('/one/') ? thread(pair[0], comments(4)) : second()));
+      const readsOf = (id: string) => fetchMock.mock.calls.filter(([url]) => String(url).includes(`/post/${id}/`)).length;
+      const refused = () => new Response(null, { status: 403 });
+      const shown = new Map<string, string>();
+      const orchard = (query: string) => {
+        const id = `z${times.length}`;
+        shown.set(id, `${/"([^"]+)"/.exec(query)![1]} by Winmoor`);
+        return post(id, { title: shown.get(id) });
+      };
+
+      it.each([25, 5])('retries the failed read of an opened book with a kept thread, %i books a day', async (perDay) => {
+        const test = setup({ perDay });
+        vi.setSystemTime(start + 10 * HOUR);
+        await queue(test, book);
+        let down = true;
+        halves(() => (down ? timeout() : thread(pair[1], comments(4, 'b'))));
+        models(test.complete, { a1: { kind: 'opinion' } });
+        await run(test, 2);
+        expect(times).toHaveLength(3);
+        expect(await test.saved()).toMatchObject({ threads: ['one'], comments: 1, next: ['two'], topUp: { tries: 1 } });
+        await run(test, 5 * 60);
+        expect(minutesBetween().slice(2)).toEqual([11, 60, 60]);
+        expect(await test.saved()).toMatchObject({ threads: ['one'], comments: 1 });
+        expect(await savedThreadWords(test.cache, keyOf(book))).toHaveLength(1);
+        expect(await test.waiting()).toHaveLength(1);
+
+        down = false;
+        vi.setSystemTime(start + DAY);
+        models(test.complete, { b1: { kind: 'opinion' } });
+        await run(test, 5);
+        expect(readsOf('one')).toBe(1);
+        expect(await test.saved()).toMatchObject({ full: true, threads: ['one', 'two'], comments: 2 });
+        expect(await test.waiting()).toEqual([]);
+      });
+
+      it('keeps a half-read opened book queued when its retry gets a 429', async () => {
+        const test = setup({ perDay: 5 });
+        await queue(test, book);
+        let reply: () => Response | Error = timeout;
+        halves(() => reply());
+        models(test.complete, { a1: { kind: 'opinion' } });
+        await run(test, 2);
+        reply = () => new Response(null, { status: 429 });
+        await run(test, 12);
+        expect(times).toHaveLength(4);
+        expect(await test.waiting()).toHaveLength(1);
+        reply = () => thread(pair[1], comments(4, 'b'));
+        await run(test, 65);
+        expect(await test.saved()).toMatchObject({ full: true, threads: ['one', 'two'] });
+        expect(readsOf('one')).toBe(1);
+      });
+
+      it('shows the kept opinions under every title the book was opened with while it waits', async () => {
+        const test = setup();
+        const source = { ...book, title: 'Silver Wake 6' };
+        const alias = { ...book, title: 'Silver Wake: Book Six' };
+        await test.cache.set('feel', 'reddit-book-reviews-waiting', 'next', [
+          { title: source.title, authors: [book.author], reviewTitles: [source.title, alias.title] },
+        ]);
+        const found = pair.map((entry) => ({ ...entry, title: 'Silver Wake 6 by Bravar' }));
+        respond((query, url) => (query ? search(...found) : url.pathname.includes('/one/') ? thread(found[0], comments(4)) : timeout()));
+        models(test.complete, { a1: { kind: 'opinion' } });
+        await run(test, 2);
+        expect(await test.waiting()).toHaveLength(1);
+        for (const title of [source, alias]) expect(await savedThreadWords(test.cache, keyOf(title))).toHaveLength(1);
+      });
+
+      it('counts a thread that is refused three times as read while other threads answer', async () => {
+        const test = setup();
+        listed(test, [candidate(book), ...many('The Copper Orchard', 200)]);
+        respond((query, url) => {
+          if (query) return search(query.includes('Lanterns') ? post('secret') : orchard(query));
+          return url.pathname.includes('/secret/')
+            ? refused()
+            : thread(post(url.pathname.split('/')[4], { title: shown.get(url.pathname.split('/')[4]) }), comments(2));
+        });
+        for (let day = 0; day < 4; day++) {
+          vi.setSystemTime(start + day * DAY);
+          await run(test, 200);
+        }
+        // A refusal counts only once another thread has answered since the one before, which takes one more read here.
+        expect(readsOf('secret')).toBe(4);
+        expect(await test.saved()).toMatchObject({ full: true, threads: [] });
+      });
+
+      it.each(['every read', 'every thread read'])('writes off no thread while %s is refused', async (broken) => {
+        const test = setup();
+        const books = many('The Copper Orchard', 40);
+        listed(test, books);
+        await queue(test, book);
+        let down = true;
+        respond((query, url) => {
+          if (down && (broken === 'every read' || !query)) return refused();
+          const id = url.pathname.split('/')[4];
+          if (query) return search(query.includes('Lanterns') ? pair[0] : orchard(query));
+          return thread(id === 'one' ? pair[0] : post(id, { title: shown.get(id) }), comments(4));
+        });
+        for (let day = 0; day < 3; day++) {
+          const before = times.length;
+          await run(test, 24 * 60);
+          expect(times.length - before).toBeLessThanOrEqual(45);
+        }
+        for (const entry of [book, ...books]) expect((await test.saved(entry)) ?? {}).not.toHaveProperty('full');
+        down = false;
+        await run(test, 150);
+        expect(await test.saved()).toMatchObject({ full: true, threads: ['one'] });
+      });
+
+      it.each([
+        ['1800', 30],
+        ['60', 10],
+        ['3600', 60],
+      ])('asks nothing before a 503 with Retry-After %s allows it', async (header, wait) => {
+        const test = setup();
+        await queue(test, own);
+        listed(test, many('The Copper Orchard', 5));
+        respond(() => (times.length === 1 ? new Response(null, { status: 503, headers: { 'retry-after': header } }) : search()));
+        await run(test, 1);
+        expect(times).toHaveLength(1);
+        expect(await test.saved(own)).toMatchObject({ tries: 1 });
+        await run(test, wait + 3);
+        expect(times[1] - times[0]).toBeGreaterThanOrEqual(Number(header) * 1_000);
+        const again = requests().filter(({ query }) => query.includes('Brass'));
+        expect(again).toHaveLength(2);
+        expect(again[1].at - again[0].at).toBeGreaterThanOrEqual(wait * minute);
+      });
+
+      it('saves a failure and stops the other threads of the book when a 503 asks to wait', async () => {
+        const test = setup();
+        await queue(test, book);
+        respond((query) => (query ? search(...pair) : new Response(null, { status: 503, headers: { 'retry-after': '1200' } })));
+        await run(test, 5);
+        expect(times).toHaveLength(2);
+        expect(await test.saved()).toMatchObject({ tries: 1, next: expect.arrayContaining(['one', 'two']) as unknown });
+      });
+    });
+
+    describe('what each read reports', () => {
+      type Read = Parameters<NonNullable<RedditBookReviewsService['onRead']>>[0];
+      const listen = (service: RedditBookReviewsService) => {
+        const reads: Read[] = [];
+        service.onRead = (read) => reads.push(read);
+        return reads;
+      };
+
+      it('tells the kind, a short id without a title, and the reason', async () => {
+        const test = setup();
+        const reads = listen(test.service);
+        fetchMock.mockResolvedValueOnce(search(post())).mockResolvedValueOnce(new Response(null, { status: 503 }));
+        fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+        await test.lookup(false);
+        expect(reads).toEqual([
+          { kind: 'search', id: expect.stringMatching(/^[0-9a-f]{12}$/) as unknown },
+          { kind: 'thread', id: 'first', failure: 'server_error' },
+        ]);
+      });
+
+      it.each([401, 402, 403])('tells nothing about a read answered with %i', async (status) => {
+        const test = setup();
+        const reads = listen(test.service);
+        fetchMock.mockResolvedValue(new Response(null, { status }));
+        await test.lookup(false);
+        expect(reads).toEqual([]);
+      });
+
+      it.each(['month', 'day', 'book', 'ai'])('tells nothing when the %s stops the read', async (limit) => {
+        const test = setup();
+        const reads = listen(test.service);
+        const day = '2027-02-03';
+        if (limit === 'month') test.counters.set('2027-02', 1_000);
+        if (limit === 'day') test.counters.set(`books:${day}`, 25);
+        if (limit === 'book') test.counters.set(`review-book:${reviewKey(book)}:${day}`, 6);
+        if (limit === 'ai') test.feel.underCap.mockResolvedValue(false);
+        await test.lookup();
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(reads).toEqual([]);
+      });
+
+      it.each([
+        ['search', 'opened'],
+        ['search', 'background'],
+        ['thread', 'opened'],
+        ['thread', 'background'],
+        ['thread', 'one book'],
+      ] as const)('reaches three different ones within a day of 429 answers: %s, %s', async (kind, source) => {
+        const test = setup();
+        const reads = listen(test.service);
+        const books = many('The Copper Orchard', 4);
+        if (source === 'background') listed(test, books);
+        else await queue(test, ...(source === 'one book' ? books.slice(0, 1) : books));
+        respond((query) => {
+          if (kind === 'search' || !query) return new Response(null, { status: 429 });
+          return search(...[0, 1, 2].map((index) => post(`t${times.length}${index}`, { title: `${/"([^"]+)"/.exec(query)![1]} by Winmoor` })));
+        });
+        await run(test, 23 * 60);
+        expect(new Set(reads.filter((read) => read.failure && read.kind === kind).map(({ id }) => id)).size).toBeGreaterThanOrEqual(3);
+        expect(times.length).toBeLessThanOrEqual(36);
+      });
+    });
+
+    it('takes no refresh until the daily walk has shown that no untried book is left', { timeout: 60_000 }, async () => {
+      const test = setup();
+      test.settings.read.mockResolvedValue({ ...REVIEW_FETCH_DEFAULTS, redditReadsPerMonth: 20_000 });
+      const books = [...many('The Finished Ledger', 2_400), ...many('The Copper Orchard', 15)];
+      listed(test, books);
+      const due = { version: 1, at: start - 31 * DAY, comments: 1, threads: ['one'], tries: 0, retryAt: start - DAY, full: true, next: [] };
+      await test.cache.setMany('feel', answers, new Map(books.slice(0, 2_400).map((entry) => [reviewKey(entry), due])));
+      respond(() => search());
+      await run(test, 8);
+      await run(test, 22, test.make());
+      const order = requests().map(({ query }) => (query.includes('Finished') ? 'refresh' : 'untried'));
+      expect(order.slice(0, 15)).toEqual(Array.from({ length: 15 }, () => 'untried'));
+      expect(order.slice(15)).toEqual(Array.from({ length: 5 }, () => 'refresh'));
+    });
+
+    it('still refreshes once the walk of 50,000 finished books is complete, each day and after a restart', { timeout: 60_000 }, async () => {
+      const test = setup();
+      const books = many('The Silver Ledger', 50_000);
+      listed(test, books);
+      const fresh = { version: 1, at: start, comments: 1, threads: ['one'], tries: 0, retryAt: start + 30 * DAY, full: true, next: [] };
+      const saved = new Map(books.map((entry, index) => [reviewKey(entry), index < 48_000 ? fresh : { ...fresh, retryAt: start }]));
+      await test.cache.setMany('feel', answers, saved);
+      respond(() => search());
+      for (const at of [start, start + DAY]) {
+        vi.setSystemTime(at);
+        times = [];
+        const service = test.make();
+        let most = 0;
+        for (let turn = 0; turn < 90; turn++) {
+          test.wanted.redditPage.mockClear();
+          await timerTick(service);
+          most = Math.max(most, test.wanted.redditPage.mock.calls.length);
+        }
+        expect(times).toHaveLength(20);
+        expect(most).toBeLessThanOrEqual(10);
+      }
+    });
+
+    describe('the whole library', () => {
+      type Owned = ReviewBook & { bookId: number; addedAt: number; touched?: { group: 2 | 3; at: number } };
+      const owned = (count: number, addedAt: number, title = 'The Silver Ledger'): Owned[] =>
+        many(title, count).map((entry, index) => ({ ...entry, bookId: index + 1, addedAt }));
+      /** Ranks as the repository does: touched books and those added in the last 90 days, then every book by date. */
+      const library = (test: ReturnType<typeof setup>, books: Owned[]) => {
+        const byDate = (a: Owned, b: Owned) => b.addedAt - a.addedAt || a.bookId - b.bookId;
+        let sorted = [...books].sort(byDate);
+        const places = new Map(sorted.map((entry, index) => [entry.bookId, index]));
+        const group = (entry: Owned, now: number) => entry.touched?.group ?? (entry.addedAt > now - 90 * DAY ? 4 : undefined);
+        test.wanted.redditPage.mockImplementation((limit: number, offset: number, now: Date, since?: Date) => {
+          const active = (entry: Owned) => entry.touched?.at ?? entry.addedAt;
+          const ranked = sorted.filter((entry) => group(entry, now.getTime()) && (!since || active(entry) > since.getTime()));
+          if (ranked.some(({ touched }) => touched)) {
+            ranked.sort((a, b) => group(a, now.getTime())! - group(b, now.getTime())! || active(b) - active(a) || a.bookId - b.bookId);
+          }
+          return Promise.resolve(ranked.slice(offset, offset + limit));
+        });
+        test.wanted.redditLibraryPage.mockImplementation((limit: number, now: Date, after?: { addedAt: string; bookId: number }) => {
+          const first = sorted.findIndex(({ addedAt }) => addedAt <= now.getTime() - 90 * DAY);
+          const from = after ? places.get(after.bookId)! + 1 : first < 0 ? sorted.length : first;
+          const page = sorted.slice(from, from + limit);
+          const last = page.at(-1);
+          return Promise.resolve({ books: page, next: page.length < limit ? undefined : { addedAt: String(last!.addedAt), bookId: last!.bookId } });
+        });
+        return {
+          add: (entry: Owned) => {
+            sorted = [...sorted, entry].sort(byDate);
+            sorted.forEach(({ bookId }, index) => places.set(bookId, index));
+          },
+        };
+      };
+      const answered = (at: number, retryAt: number) => ({ version: 1, at, comments: 1, threads: ['one'], tries: 0, retryAt, full: true, next: [] });
+      const save = (test: ReturnType<typeof setup>, books: Owned[], retryAt: number) =>
+        test.cache.setMany('feel', answers, new Map(books.map((entry) => [reviewKey(entry), answered(start, retryAt)])));
+      const calls = ({ wanted }: ReturnType<typeof setup>) => wanted.redditPage.mock.calls.length + wanted.redditLibraryPage.mock.calls.length;
+      const asked = (title: string) => requests().findIndex(({ query }) => query.includes(title.replace(/^(The|A) /, '')));
+
+      it('looks up a book nobody touched after every other untried book and before a refresh, newest first', async () => {
+        const test = setup();
+        const due = { ...own, title: 'The Finished Almanac', bookId: 1, addedAt: start - DAY };
+        const older = { ...own, title: 'The Older Lantern', bookId: 2, addedAt: start - 300 * DAY };
+        const newer = { ...own, title: 'The Newer Lantern', bookId: 3, addedAt: start - 100 * DAY };
+        const recent = { ...own, title: 'The Recent Lantern', bookId: 4, addedAt: start - 80 * DAY };
+        library(test, [due, older, newer, recent]);
+        await save(test, [due], start);
+        respond(() => search());
+        await run(test, 10);
+        const order = [recent, newer, older, due].map(({ title }) => asked(title));
+        expect(order).toEqual([0, 1, 2, 3]);
+      });
+
+      it('gives each of 5,000 books imported on one day its turn while their 90 days pass', { timeout: 240_000 }, async () => {
+        const test = setup({ perDay: 500 });
+        test.settings.read.mockResolvedValue({ ...REVIEW_FETCH_DEFAULTS, redditBooksPerDay: 500, redditReadsPerMonth: 20_000 });
+        const books = owned(5_000, start - 86 * DAY);
+        library(test, books);
+        respond(() => search());
+        for (let day = 0; day < 11; day++) {
+          vi.setSystemTime(start + day * DAY);
+          await run(test, 540, day % 3 ? test.service : test.make());
+        }
+        const looked = new Set(requests().map(({ query }) => query));
+        expect(looked.size).toBe(5_000);
+        expect(times).toHaveLength(5_000);
+      });
+
+      it('reaches the last untried books of 50,000, then refreshes, with at most 10 pages a turn', { timeout: 240_000 }, async () => {
+        const test = setup();
+        const books = owned(50_000, start - 400 * DAY);
+        library(test, books);
+        const untried = new Set([0, 24_999, 30_000, 49_998, 49_999]);
+        await save(
+          test,
+          books.filter((_, index) => !untried.has(index)),
+          start + 30 * DAY,
+        );
+        await save(test, [books[40_000]!], start);
+        respond(() => search());
+        let most = 0;
+        for (let turn = 0; turn < 90; turn++) {
+          const before = calls(test);
+          await timerTick(test.service);
+          most = Math.max(most, calls(test) - before);
+        }
+        expect(most).toBe(10);
+        expect(requests().map(({ query }) => /"([^"]+)"/.exec(query)![1])).toEqual(
+          [0, 24_999, 30_000, 49_998, 49_999, 40_000].map((index) => books[index]!.title.replace(/^The /, '')),
+        );
+      });
+
+      it.each(['added', 'rated', 'started'])('looks up a book %s during the library walk at the next turn', async (change) => {
+        const test = setup();
+        const rated = owned(700, start - 400 * DAY, 'The Rated Ledger').map((entry) => ({
+          ...entry,
+          touched: { group: 3 as const, at: start - DAY },
+        }));
+        const untouched = owned(3_000, start - 400 * DAY).map((entry) => ({ ...entry, bookId: entry.bookId + 1_000 }));
+        const target = { ...own, bookId: 9_000, addedAt: start - 500 * DAY } as Owned;
+        const { add } = library(test, change === 'added' ? [...rated, ...untouched] : [...rated, ...untouched, target]);
+        await save(test, [...rated, ...untouched.slice(0, 1_500)], start + 30 * DAY);
+        respond(() => search());
+        await run(test, 5);
+        expect(asked('The Silver Ledger')).toBe(0);
+        expect(asked('Brass')).toBe(-1);
+        if (change === 'added') add({ ...target, addedAt: Date.now() });
+        else target.touched = { group: change === 'rated' ? 3 : 2, at: Date.now() };
+        const before = times.length;
+        await timerTick(test.service);
+        expect(asked('Brass')).toBe(before);
+      });
+
+      it('keeps the last 100 background reads of a month for ranked books, and goes on next month', { timeout: 240_000 }, async () => {
+        vi.setSystemTime(Date.parse('2027-02-01T00:00:00Z'));
+        const test = setup();
+        const books = owned(1_000, start - 400 * DAY);
+        const started = { ...own, bookId: 9_000, addedAt: start - 400 * DAY } as Owned;
+        const due = { ...own, title: 'The Finished Almanac', bookId: 9_001, addedAt: start - DAY } as Owned;
+        library(test, [...books, started, due]);
+        await save(test, [started], start + 300 * DAY);
+        await save(test, [due], start - 10 * DAY);
+        respond((query, url) =>
+          query
+            ? search(...['a', 'b'].map((id) => post(`${id}${times.length}`, { title: `${/"([^"]+)"/.exec(query)![1]} by Winmoor` })))
+            : thread(post(url.pathname.split('/')[4], { title: 'Silver Ledger by Winmoor' }), comments(3)),
+        );
+        for (let day = 1; day < 15; day++) {
+          vi.setSystemTime(Date.parse('2027-02-01T00:00:00Z') + (day - 1) * DAY);
+          await run(test, 90);
+        }
+        const used = () => test.counters.get('reviews:2027-02')!;
+        expect(used()).toBeGreaterThanOrEqual(500);
+        expect(used()).toBeLessThanOrEqual(502);
+        expect(asked('The Finished Almanac')).toBe(-1);
+
+        vi.setSystemTime(Date.parse('2027-02-15T00:00:00Z'));
+        await run(test, 30);
+        const limits = { ...REVIEW_FETCH_DEFAULTS };
+        const usage = { enabled: true, month: '2027-02', reads: used(), cap: 1_000, reviewReads: used(), reviewCap: 700, stopped: null };
+        expect(await test.service.backgroundStatus(limits, usage, 0)).toBe('resting');
+        await test.cache.set('feel', answers, reviewKey(started), null);
+        started.touched = { group: 2, at: Date.now() };
+        const before = used();
+        await run(test, 65);
+        expect(asked('Brass')).toBeGreaterThan(0);
+        expect(used()).toBeGreaterThan(before);
+        expect(used()).toBeLessThanOrEqual(before + 3);
+
+        const last = times.length;
+        vi.setSystemTime(Date.parse('2027-03-01T00:00:00Z'));
+        await run(test, 30);
+        expect(times.length).toBeGreaterThan(last + 10);
+      });
+
+      it('goes on past 200 books answered since the walk began, but not past 600', async () => {
+        const test = setup();
+        const books = owned(2_000, start - 400 * DAY);
+        library(test, books);
+        await save(test, books.slice(0, 1_500), start + 30 * DAY);
+        respond(() => search());
+        await run(test, 2);
+        for (const entry of books.slice(0, 1_500)) entry.touched = { group: 3, at: Date.now() };
+        const pages = calls(test);
+        await timerTick(test.service);
+        expect(calls(test) - pages).toBe(5);
+        expect(times).toHaveLength(3);
+        const late = books[1_900]!;
+        late.touched = { group: 3, at: Date.now() - 1 };
+        for (const entry of books.slice(300, 1_500)) delete entry.touched;
+        await timerTick(test.service);
+        expect(requests().at(-1)!.query).toContain(late.title.replace(/^The /, ''));
+      });
+    });
+
+    it('finds a book that became untried behind the remembered place on the next day', async () => {
+      const test = setup();
+      const books = many('The Silver Ledger', 900);
+      listed(test, books);
+      const fresh = { version: 1, at: start, comments: 1, threads: ['one'], tries: 0, retryAt: start + 30 * DAY, full: true, next: [] };
+      await test.cache.setMany('feel', answers, new Map(books.map((entry) => [reviewKey(entry), fresh])));
+      respond(() => search());
+      await run(test, 3);
+      listed(test, [...books.slice(0, 300), own, ...books.slice(300)]);
+      await run(test, 130);
+      expect(times).toEqual([]);
+      vi.setSystemTime(start + DAY);
+      await run(test, 70);
+      expect(requests().map(({ query }) => query)).toEqual([expect.stringContaining('Brass')]);
+    });
+
+    it.each(['month', 'reserve'])('starts no retry of a counted book after the day and the %s are both spent', async (spent) => {
+      const test = setup({ perDay: 7 });
+      listed(test, [own, ...many('The Copper Orchard', 3)]);
+      respond((query) => (query.includes('Brass') ? timeout() : search()));
+      await run(test, 10);
+      expect(times).toHaveLength(2);
+      test.counters.set(spent === 'month' ? '2027-02' : 'reviews:2027-02', spent === 'month' ? 1_000 : 600);
+      const lookups = vi.spyOn(test.service, 'lookup');
+      await run(test, 120);
+      expect(lookups).not.toHaveBeenCalled();
+    });
+
+    it('tests a resting source with an opened book that has not failed', async () => {
+      const test = setup();
+      await queue(test, ...many('The Broken Almanac', 3), own);
+      respond((query) => (query.includes('Broken') ? timeout() : search()));
+      await run(test, 3);
+      expect(times).toHaveLength(3);
+      await run(test, 62);
+      expect(requests()[3].query).toContain('Brass');
+      expect(await test.saved(own)).toMatchObject({ full: true });
+    });
+
+    it('does not count a probe stopped by the rest as a failure of its book', async () => {
+      const test = setup();
+      const books = many('The Opened Ledger', 5);
+      await queue(test, ...books);
+      respond(() => new Response(null, { status: 503 }));
+      await run(test, 3);
+      expect(await test.saved(books[0])).toMatchObject({ tries: 1 });
+      expect(await test.saved(books[1])).toMatchObject({ tries: 1 });
+      for (const entry of books.slice(2)) expect(await test.saved(entry)).toBeUndefined();
+      const sent = times.length;
+      await run(test, 61);
+      expect(times).toHaveLength(sent + 1);
+      for (const entry of books.slice(2)) expect(await test.saved(entry)).toBeUndefined();
+    });
+
+    it('goes on with the whole lookup once a probe gets an answer', async () => {
+      const test = setup();
+      await queue(test, book);
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+      await run(test, 1);
+      fetchMock.mockResolvedValueOnce(search(post(), post('second'))).mockResolvedValueOnce(thread(post(), comments(4)));
+      fetchMock.mockResolvedValueOnce(thread(post('second'), comments(4, 'b')));
+      await run(test, 62);
+      expect(await test.saved()).toMatchObject({ full: true, threads: ['first', 'second'] });
+    });
+
+    it('does not rest the source when answers come between failures', async () => {
+      const test = setup();
+      await queue(test, ...many('The Opened Ledger', 8));
+      respond((query) => (/Ledger [0246]/.test(query) ? timeout() : search()));
+      await run(test, 3);
+      expect(times).toHaveLength(8);
+    });
+
+    it.each([
+      ['7200', 120],
+      ['60', 60],
+      ['Wed, 03 Feb 2027 03:00:00 GMT', 180],
+      ['later', 60],
+    ])('follows Retry-After %s when it is longer than an hour', async (header, wait) => {
+      const test = setup();
+      await queue(test, own);
+      respond(() => new Response(null, { status: 429, headers: { 'retry-after': header } }));
+      await run(test, wait);
+      expect(times).toHaveLength(1);
+      await run(test, 2);
+      expect(times).toHaveLength(2);
+    });
+
+    it.each([true, false])('labels saved comments again at most hourly and never buys them again: opened=%s', async (opened) => {
+      const test = setup();
+      if (opened) await queue(test, book);
+      else listed(test, [candidate(book)]);
+      respond((query) => (query ? search(post()) : thread(post())));
+      test.complete.mockImplementation(async ({ beforeSend }) => {
+        await beforeSend?.();
+        return { text: '{}' };
+      });
+      await run(test, 59);
+      expect(test.complete).toHaveBeenCalledOnce();
+      await run(test, 4 * 60 + 5);
+      expect(test.complete).toHaveBeenCalledTimes(6);
+      expect(times).toHaveLength(2);
+    });
+
+    it('serves untried books beside one that always fails', async () => {
+      const test = setup();
+      listed(test, [own, ...many('The Copper Orchard', 100)]);
+      respond((query) => (query.includes('Brass') ? timeout() : search()));
+      for (let day = 0; day < 3; day++) {
+        vi.setSystemTime(start + day * DAY);
+        times = [];
+        fetchMock.mockClear();
+        await run(test, 200);
+        const failing = requests().filter(({ query }) => query.includes('Brass'));
+        expect(failing).toHaveLength(3);
+        expect(requests()).toHaveLength(3 + 19);
+      }
+    });
+
+    it('alternates due retries with untried books', async () => {
+      const test = setup();
+      const broken = many('The Broken Almanac', 30);
+      listed(test, many('The Copper Orchard', 100));
+      for (const entry of broken) await save(test, entry, { tries: 3, at: start - DAY, retryAt: start });
+      await test.cache.set(
+        'feel',
+        'reddit-book-reviews-unfinished',
+        'next',
+        broken.map(({ title, author }) => ({ title, authors: [author], dueAt: start })),
+      );
+      respond((query) => (query.includes('Broken') ? timeout() : search()));
+      await run(test, 8);
+      expect(requests().map(({ query }) => (query.includes('Broken') ? 'retry' : 'new'))).toEqual([
+        'retry',
+        'new',
+        'retry',
+        'new',
+        'retry',
+        'new',
+        'retry',
+        'new',
+      ]);
+    });
+
+    it('reports a reason code when a lookup or a probe fails', async () => {
+      const test = setup();
+      const reasons: string[] = [];
+      test.service.onLookupFailed = (reason) => reasons.push(reason);
+      respond(timeout);
+      await test.lookup(false, titled('The Copper Orchard'));
+      respond(() => new Response(null, { status: 503 }));
+      await test.lookup(false, own);
+      respond(() => new Response(null, { status: 429 }));
+      await test.lookup(false, next);
+      vi.setSystemTime(Date.now() + 2 * HOUR);
+      respond(() => Response.json({ invalid: true }));
+      await test.lookup(false, next);
+      vi.setSystemTime(Date.now() + 2 * HOUR);
+      respond((query) => (query ? search(post()) : thread(post())));
+      test.complete.mockImplementation(async ({ beforeSend }) => {
+        await beforeSend?.();
+        return { text: '{}' };
+      });
+      await test.lookup();
+      expect(reasons).toEqual(['timeout', 'server_error', 'rate_limit', 'other', 'ai']);
+    });
+
+    it('gives every untried book its turn before any refresh', { timeout: 60_000 }, async () => {
+      const test = setup();
+      test.settings.read.mockResolvedValue({ ...REVIEW_FETCH_DEFAULTS, redditReadsPerMonth: 20_000 });
+      const books = Array.from({ length: 1_800 }, (_, index) => titled(`${index % 3 === 0 ? 'The Finished' : 'The Untried'} Orchard ${index}`));
+      listed(test, books);
+      for (const entry of books.filter(({ title }) => title.includes('Finished'))) {
+        await save(test, entry, { at: start - 31 * DAY, retryAt: start - DAY, full: true, threads: ['one'], comments: 1, next: [] });
+      }
+      respond(() => search());
+      for (let day = 0; day < 60; day++) {
+        vi.setSystemTime(start + day * DAY);
+        await run(test, 24);
+      }
+      const order = requests().map(({ query }) => query);
+      expect(new Set(order).size).toBe(1_200);
+      expect(order.some((query) => query.includes('Finished'))).toBe(false);
+      expect(order).toHaveLength(1_200);
+
+      vi.setSystemTime(start + 60 * DAY);
+      // The first turn ends before the last page.
+      await run(test, 6);
+      expect(requests()).toHaveLength(1_205);
+    });
+
+    it('remembers its place in a large ranked library', { timeout: 60_000 }, async () => {
+      const test = setup();
+      const books = many('The Silver Ledger', 50_000);
+      listed(test, books);
+      const finished = { version: 1, at: start, comments: 1, threads: ['one'], tries: 0, retryAt: start + 30 * DAY, full: true, next: [] };
+      await test.cache.setMany('feel', answers, new Map(books.slice(0, 49_000).map((entry) => [reviewKey(entry), finished])));
+      respond(() => search());
+      const pages: number[] = [];
+      for (let turn = 0; turn < 45; turn++) {
+        test.wanted.redditPage.mockClear();
+        await timerTick(test.service);
+        pages.push(test.wanted.redditPage.mock.calls.length);
+      }
+      expect(Math.max(...pages)).toBeLessThanOrEqual(11);
+      expect(times.length).toBeGreaterThan(5);
+      expect(pages.slice(35)).toEqual(Array.from({ length: 10 }, () => 3));
+
+      test.wanted.redditPage.mockImplementation((limit: number, offset: number) => Promise.resolve([own, ...books].slice(offset, offset + limit)));
+      fetchMock.mockClear();
+      await timerTick(test.service);
+      expect(new URL(fetchMock.mock.calls[0][0]).searchParams.get('q')).toContain('Brass');
+    });
   });
 
   it('defers a throwing book, then reuses the saved answer for its other edition after restarting', async () => {
@@ -2172,4 +3251,1741 @@ describe('automatic Reddit review fill', () => {
       expect(fetchMock).toHaveBeenCalledTimes(reason === 'rate limit' ? 2 : 1);
     },
   );
+});
+
+describe('more threads for opened books', () => {
+  const answerDomain = 'reddit-book-reviews';
+  const progressDomain = 'reddit-book-reviews-progress';
+  const key = reviewKey(book);
+  const candidates = Array.from({ length: 6 }, (_, index) => post(`review${index}`, { num_comments: 50 - index }));
+  const savedTwo = {
+    version: 1,
+    at: NOW,
+    retryAt: NOW + 30 * DAY,
+    tries: 0,
+    comments: 2,
+    threads: ['review0', 'review1'],
+    commentIds: ['old0', 'old1'],
+    source: book,
+  };
+  const viewed = () => fetchMock.mock.calls.slice(1).map(([url]) => new URL(url).pathname.split('/')[4]);
+  const searches = () => fetchMock.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/search')).length;
+
+  it('round 2 tops up an old full answer on open when good targets remain', async () => {
+    const { service, cache, saved } = setup();
+    await cache.set('feel', answerDomain, key, { ...savedTwo, full: true, next: ['review2'] });
+    fetchMock.mockResolvedValueOnce(thread(candidates[2], comments(3)));
+
+    service.open(book);
+    await vi.runAllTimersAsync();
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(searches()).toBe(0);
+    expect(await saved()).toMatchObject({ full: true, threads: ['review0', 'review1', 'review2'], next: [] });
+  });
+
+  it('round 2 reads known targets from an empty ready checkpoint', async () => {
+    const { lookup, cache, saved } = setup();
+    await cache.set('feel', progressDomain, key, { version: 1, at: NOW, source: book, state: 'ready', threads: [], next: ['review2'] });
+    fetchMock.mockResolvedValueOnce(thread(candidates[2], comments(3)));
+
+    expect(await lookup()).toBe('done');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(searches()).toBe(0);
+    expect(await saved()).toMatchObject({ full: true, threads: ['review2'], next: [] });
+  });
+
+  it('round 2 keeps saved targets when copying the old comments to an alias fails', async () => {
+    const { lookup, cache, saved } = setup();
+    const source = { ...book, title: 'Silver Wake 6' };
+    const alias = { ...book, title: 'Silver Wake: Book Six' };
+    const prior = { ...savedTwo, source, next: ['review2', 'review3'] };
+    await cache.set('feel', answerDomain, reviewKey(source), prior);
+    const getMany = cache.getMany.bind(cache);
+    vi.spyOn(cache, 'getMany').mockImplementation((kind, domain, keys) =>
+      domain === 'thread-words' ? Promise.reject(new Error('alias unavailable')) : getMany(kind, domain, keys),
+    );
+
+    expect(await lookup(true, alias)).toBe('failed');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await saved(source)).toMatchObject({ ...prior, topUp: { tries: 1, retryAt: NOW + HOUR / 6 } });
+  });
+
+  it('round 2 uses the newer checkpoint and clears both keys after answering', async () => {
+    const { lookup, cache, make, saved } = setup();
+    const reserved = `monthly:${key}`;
+    const setMany = vi.spyOn(cache, 'setMany');
+    const progress = { version: 1, at: NOW - 1, source: book, state: 'reading', opened: true, threads: [] };
+    await cache.set('feel', progressDomain, reserved, {
+      ...progress,
+      pending: { targets: [{ id: 'review1', fallback: false }], remaining: 4, afterAnnouncement: false },
+    });
+    await cache.set('feel', progressDomain, key, {
+      ...progress,
+      at: NOW,
+      pending: { targets: [{ id: 'review2', fallback: false }], remaining: 4, afterAnnouncement: false },
+    });
+    fetchMock.mockResolvedValueOnce(thread(candidates[2], comments(3)));
+
+    expect.soft(await lookup()).toBe('done');
+    expect.soft(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/api/reddit/post/review2/comments']);
+    expect.soft(await cache.get('feel', progressDomain, key)).toBeNull();
+    expect.soft(await cache.get('feel', progressDomain, reserved)).toBeNull();
+    expect.soft(setMany).toHaveBeenCalledWith(
+      'feel',
+      progressDomain,
+      new Map([
+        [key, null],
+        [reserved, null],
+      ]),
+    );
+    expect.soft(await saved()).toMatchObject({ full: true, next: [] });
+
+    vi.setSystemTime(NOW + 31 * DAY);
+    fetchMock.mockResolvedValue(search());
+    const refresh = make().lookup(book, true);
+    await vi.runAllTimersAsync();
+    expect(await refresh).toBe('nothing');
+    expect(searches()).toBe(1);
+  });
+
+  it('round 2 clears the ordinary checkpoint left behind by a failed clear during a reserve stop', async () => {
+    const { lookup, cache, saved, make, counters } = setup();
+    const reserved = `monthly:${key}`;
+    const set = cache.set.bind(cache);
+    const save = vi.spyOn(cache, 'set');
+    save.mockImplementation((kind, domain, id, value) => {
+      if (domain === progressDomain && id === key && value === null) {
+        save.mockImplementation(set);
+        return Promise.reject(new Error('clear unavailable'));
+      }
+      return set(kind, domain, id, value);
+    });
+    counters.set('reviews:2026-12', 698);
+    fetchMock.mockResolvedValueOnce(search(...candidates.slice(0, 2))).mockResolvedValueOnce(new Response(null, { status: 404 }));
+
+    expect(await lookup()).toBe('stopped');
+    expect(await cache.get('feel', progressDomain, key)).toMatchObject({ next: ['review0', 'review1'] });
+    expect(await cache.get('feel', progressDomain, reserved)).toMatchObject({ next: ['review1'] });
+
+    vi.setSystemTime(NOW + 2 * DAY);
+    fetchMock.mockResolvedValueOnce(thread(candidates[1], comments(3)));
+    const resumed = make().lookup(book, true);
+    await vi.runAllTimersAsync();
+    expect(await resumed).toBe('done');
+    expect(viewed()).toEqual(['review0', 'review1']);
+    expect(await saved()).toMatchObject({ full: true, next: [] });
+    expect(await cache.get('feel', progressDomain, key)).toBeNull();
+    expect(await cache.get('feel', progressDomain, reserved)).toBeNull();
+  });
+
+  it.each(['retry', 'top-up'])('round 2 keeps a capped %s with no threads queued until the next UTC day', async (mode) => {
+    const { service, cache, saved, waiting, counters } = setup();
+    const retryAt = Date.parse('2026-12-31T00:00:00Z');
+    counters.set('review-book:' + key + ':2026-12-30', 6);
+    await cache.set('feel', answerDomain, key, {
+      version: 1,
+      at: mode === 'retry' ? NOW - DAY : NOW - 1,
+      retryAt: mode === 'retry' ? NOW : NOW + 30 * DAY,
+      tries: 0,
+      comments: 0,
+      threads: [],
+      next: ['review2'],
+    });
+
+    service.open(book);
+    await vi.runAllTimersAsync();
+    const capped = { retryAt, capped: true };
+    const timing = mode === 'retry' ? capped : { topUp: capped };
+    expect(await saved()).toMatchObject({ threads: [], comments: 0, next: ['review2'], ...timing });
+    expect(await waiting()).toHaveLength(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    vi.setSystemTime(retryAt);
+    fetchMock.mockResolvedValueOnce(thread(candidates[2], comments(3)));
+    service.resume(true);
+    await vi.runAllTimersAsync();
+    expect(await waiting()).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(searches()).toBe(0);
+    expect(await saved()).toMatchObject({ full: true, threads: ['review2'], next: [] });
+  });
+
+  it('round 2 clears a finished entry after restart and copies aliases even when capped', async () => {
+    const { service, cache, complete, waiting } = setup({ perDay: 0 });
+    const source = { ...book, title: 'Silver Wake 6' };
+    const alias = { ...book, title: 'Silver Wake: Book Six' };
+    await cache.set('feel', answerDomain, reviewKey(source), { ...savedTwo, source, full: true, next: [] });
+    await cache.set('feel', 'thread-words', keyOf(source), { comments: [{ id: 'old0', text: 'An inventive voyage.', score: 1 }] });
+    await cache.set('feel', 'reddit-book-reviews-waiting', 'next', [
+      {
+        title: source.title,
+        authors: [source.author],
+        reviewTitles: [source.title, alias.title],
+      },
+    ]);
+
+    service.resume(true);
+    await vi.runAllTimersAsync();
+
+    expect.soft(await waiting()).toEqual([]);
+    expect.soft(await savedThreadWords(cache, keyOf(alias))).toMatchObject([{ id: 'old0' }]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it('round 2 ignores stale open checkpoints when deciding whether background labelling must yield', async () => {
+    const { lookup, cache, make, saved, complete, waiting } = setup();
+    const queuedBook = { ...book, title: 'Silver Wake 6' };
+    const queuedKey = reviewKey(queuedBook);
+    await cache.set('feel', 'reddit-book-reviews-waiting', 'next', [{ title: queuedBook.title, authors: [queuedBook.author] }]);
+    await cache.set('feel', answerDomain, queuedKey, { ...savedTwo, source: queuedBook, next: ['review2'] });
+    await cache.set('feel', progressDomain, queuedKey, {
+      version: 1,
+      at: NOW,
+      topUpAt: NOW - 1,
+      source: queuedBook,
+      state: 'ready',
+      threads: [{ post: { id: 'review2' }, comments: [] }],
+    });
+    fetchMock.mockResolvedValueOnce(search(post())).mockResolvedValueOnce(thread(post()));
+    complete.mockRejectedValueOnce(new AiError('budget', 'Budget spent'));
+    expect(await lookup(false)).toBe('stopped');
+    vi.setSystemTime(Date.now() + HOUR);
+    await cache.set('feel', 'reddit-book-reviews-pause', 'until', Date.now() + HOUR);
+
+    await make().fillOwn();
+    await vi.runAllTimersAsync();
+
+    expect(await saved()).toMatchObject({ full: true, threads: ['first'] });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(await waiting()).toHaveLength(1);
+  });
+
+  it('round 2 keeps discarded targets out of a saved retry after the checkpoint expires', async () => {
+    const { lookup, saved, cache, complete } = setup();
+    await cache.set('feel', answerDomain, key, {
+      ...savedTwo,
+      at: NOW - DAY,
+      retryAt: NOW,
+      tries: 1,
+      threads: [],
+      comments: 0,
+      commentIds: [],
+      next: ['review0', 'review1'],
+    });
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 })).mockResolvedValueOnce(thread(candidates[1], comments(3)));
+    complete.mockRejectedValueOnce(new AiError('budget', 'Budget spent'));
+
+    expect(await lookup()).toBe('stopped');
+    expect(await saved()).toMatchObject({ tries: 1, retryAt: NOW, next: ['review1'] });
+    vi.setSystemTime(Date.now() + 40 * DAY);
+    fetchMock.mockResolvedValueOnce(thread(candidates[1], comments(3)));
+
+    expect(await lookup()).toBe('done');
+    expect(searches()).toBe(0);
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+      '/api/reddit/post/review0/comments',
+      '/api/reddit/post/review1/comments',
+      '/api/reddit/post/review1/comments',
+    ]);
+    expect(await saved()).toMatchObject({ full: true, next: [], threads: ['review1'] });
+  });
+
+  it.each(['lookup', 'per-book'])('round 2 defers an empty background answer after its %s cap and resumes on open', async (cap) => {
+    const { service, lookup, counters, saved } = setup();
+    if (cap === 'per-book') counters.set(`review-book:${key}:2026-12-30`, 2);
+    fetchMock.mockResolvedValueOnce(search(...candidates));
+    if (cap === 'lookup') fetchMock.mockImplementation(() => Promise.resolve(new Response(null, { status: 404 })));
+
+    expect(await lookup(false)).toBe('nothing');
+    const at = Date.now();
+    const next = candidates.slice(cap === 'lookup' ? 2 : 0).map(({ id }) => id);
+    const spent = fetchMock.mock.calls.length;
+    expect(await saved()).toMatchObject({ next, tries: 0, threads: [], comments: 0, retryAt: at + HOUR });
+    expect(await saved()).not.toHaveProperty('full');
+    vi.setSystemTime(at + HOUR - 1);
+    expect(await lookup(false)).toBe('not due');
+    expect(fetchMock).toHaveBeenCalledTimes(spent);
+
+    fetchMock.mockImplementation(() => Promise.resolve(new Response(null, { status: 404 })));
+    service.open(book);
+    await vi.runAllTimersAsync();
+    expect(fetchMock).toHaveBeenCalledTimes(spent + next.length);
+    expect(searches()).toBe(1);
+    expect(await saved()).toMatchObject({ threads: [], next: [], full: true });
+  });
+
+  it.each(['rate limit', 'unavailable'])('A keeps the interrupted target after a Reddit %s with a thread held', async (reason) => {
+    const { lookup, saved, settings, cache } = setup();
+    fetchMock.mockResolvedValueOnce(search(post(), post('second'))).mockImplementationOnce(() => {
+      if (reason === 'unavailable') settings.read.mockRejectedValueOnce(new Error('Settings unavailable'));
+      return Promise.resolve(thread(post(), comments(3)));
+    });
+    if (reason === 'rate limit') fetchMock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+
+    expect(await lookup()).toBe('done');
+    expect(await saved()).toMatchObject({ comments: 1, next: ['second'] });
+    expect(await saved()).not.toHaveProperty('full');
+    expect(await cache.get('feel', 'reddit-book-reviews-pause', 'until')).toBeGreaterThan(NOW);
+  });
+
+  it('B retains a timed-out good target after a successful first open', async () => {
+    const { lookup, saved } = setup();
+    fetchMock
+      .mockResolvedValueOnce(search(post(), post('second')))
+      .mockRejectedValueOnce(new DOMException('Test timeout', 'TimeoutError'))
+      .mockResolvedValueOnce(thread(post('second'), comments(3)));
+
+    expect(await lookup()).toBe('done');
+    expect(await saved()).not.toHaveProperty('full');
+    expect(await saved()).toMatchObject({ next: ['first'], threads: ['second'], comments: 1 });
+  });
+
+  it('C retains a failed target after a partly successful top-up', async () => {
+    const { cache, lookup, saved } = setup();
+    await cache.set('feel', answerDomain, key, { ...savedTwo, next: ['review2', 'review3'] });
+    fetchMock.mockRejectedValueOnce(new DOMException('Test timeout', 'TimeoutError')).mockResolvedValueOnce(thread(candidates[3], comments(3)));
+
+    expect(await lookup()).toBe('done');
+    expect(await saved()).not.toHaveProperty('full');
+    expect(await saved()).toMatchObject({ next: ['review2'], threads: [...savedTwo.threads, 'review3'], retryAt: savedTwo.retryAt });
+  });
+
+  it('D preserves every good target when the six-read cap stops an open', async () => {
+    const { lookup, saved } = setup();
+    const posts = Array.from({ length: 25 }, (_, index) => post(`target${index}`, { num_comments: 50 - index }));
+    fetchMock.mockResolvedValueOnce(search(...posts)).mockResolvedValueOnce(thread(posts[0], comments(3)));
+    for (let index = 1; index < 5; index += 1) fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+
+    expect(await lookup()).toBe('done');
+    expect(await saved()).not.toHaveProperty('full');
+    expect(await saved()).toMatchObject({ next: posts.slice(5).map(({ id }) => id), tries: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
+  it('D waits until the next UTC day when the work cap stops a search with no threads', async () => {
+    const { lookup, saved, counters } = setup();
+    counters.set(`review-book:${key}:2026-12-30`, 6);
+
+    expect(await lookup()).toBe('nothing');
+    expect(await saved()).toMatchObject({ threads: [], tries: 0, retryAt: Date.parse('2026-12-31T00:00:00Z') });
+    expect(await saved()).not.toHaveProperty('full');
+    expect(await lookup()).toBe('not due');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('E carries open failures through a background retry', async () => {
+    const { lookup, saved, complete } = setup();
+    const timeout = () => new DOMException('Test timeout', 'TimeoutError');
+    fetchMock.mockResolvedValueOnce(search(...candidates.slice(0, 3)));
+    for (let index = 0; index < 3; index += 1) fetchMock.mockRejectedValueOnce(timeout());
+    expect(await lookup()).toBe('failed');
+    vi.setSystemTime(NOW + 2 * DAY);
+    fetchMock.mockResolvedValueOnce(thread(candidates[0], comments(3))).mockRejectedValueOnce(timeout());
+    expect(await lookup(false)).toBe('done');
+    expect(searches()).toBe(1);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(await saved()).toMatchObject({ threads: ['review0'], next: ['review2', 'review1'] });
+  });
+
+  it('F brings forward a legacy failure wait and keeps paid excerpts beyond seven days', async () => {
+    const { cache, lookup, saved, complete } = setup();
+    fetchMock.mockResolvedValueOnce(search(post())).mockResolvedValueOnce(thread(post(), comments(3)));
+    complete.mockImplementationOnce(async ({ beforeSend }) => {
+      await beforeSend?.();
+      return { text: '{}' };
+    });
+    expect(await lookup()).toBe('failed');
+    await cache.set('feel', answerDomain, key, { ...((await saved()) as object), tries: 4, retryAt: NOW + 30 * DAY });
+
+    vi.setSystemTime(NOW + 8 * DAY);
+    expect(await lookup()).toBe('done');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(complete).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['hour', 'credit', 'month', 'daily'])('G labels held threads while Reddit is resting for %s', async (rest) => {
+    const { cache, service, lookup, saved, complete, counters } = setup();
+    fetchMock.mockResolvedValueOnce(search(post())).mockResolvedValueOnce(thread(post(), comments(3)));
+    complete.mockImplementationOnce(async ({ beforeSend }) => {
+      await beforeSend?.();
+      return { text: '{}' };
+    });
+    expect(await lookup()).toBe('failed');
+    vi.setSystemTime(NOW + 2 * DAY);
+    if (rest === 'daily') counters.set('books:2027-01-01', 25);
+    else if (rest === 'hour') await cache.set('feel', 'reddit-book-reviews-pause', 'until', Date.now() + HOUR);
+    else {
+      if (rest === 'month') counters.set('reviews:2027-01', 700);
+      await cache.set('feel', 'reddit-book-reviews-pause', rest, '2027-01');
+    }
+
+    service.open(book);
+    await vi.runAllTimersAsync();
+    expect(await saved()).toMatchObject({ comments: 1, threads: ['first'], full: true });
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['monthly reserve', 'zero daily allowance'])('labels a background checkpoint during %s after restarting', async (rest) => {
+    const { lookup, make, saved, complete, counters, wanted, settings } = setup();
+    vi.setSystemTime(Date.parse('2026-12-30T12:00:00Z'));
+    wanted.redditPage.mockResolvedValue([book]);
+    fetchMock.mockResolvedValueOnce(search(post(), post('second'))).mockResolvedValueOnce(thread(post(), comments(16)));
+    complete.mockRejectedValueOnce(new AiError('budget', 'Budget spent'));
+    expect(await lookup(false)).toBe('stopped');
+    if (rest === 'monthly reserve') counters.set('reviews:2026-12', 600);
+    else settings.read.mockResolvedValue({ ...REVIEW_FETCH_DEFAULTS, redditBooksPerDay: 0 });
+
+    vi.setSystemTime(Date.now() + HOUR);
+    await expect(make().fillOwn()).resolves.toBeUndefined();
+    expect(await saved()).toMatchObject({ tries: 0, threads: ['first'], next: ['second'], comments: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a failed open queued and does not ask again when reopened during a wait', async () => {
+    const { service, saved, waiting } = setup();
+    const opened = async () => {
+      service.open(book);
+      await vi.runAllTimersAsync();
+    };
+    fetchMock.mockImplementation(() => Promise.resolve(Response.json({ invalid: true })));
+    await opened();
+    for (let tries = 1; tries <= 5; tries++) {
+      const answer = (await saved()) as SavedAnswer;
+      expect(answer.tries).toBe(tries);
+      expect(await waiting()).toHaveLength(1);
+      await opened();
+      expect(fetchMock).toHaveBeenCalledTimes(tries);
+      vi.setSystemTime(answer.retryAt);
+      service.resume(true);
+      await vi.runAllTimersAsync();
+    }
+  });
+
+  it('queues a book that failed in the background when it is opened during the wait', async () => {
+    const { service, lookup, saved, waiting } = setup();
+    fetchMock.mockRejectedValueOnce(new Error('Test search failure')).mockResolvedValueOnce(search());
+    await lookup(false);
+    service.open(book);
+    await vi.runAllTimersAsync();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(await waiting()).toHaveLength(1);
+    vi.setSystemTime(Date.now() + HOUR);
+    service.resume(true);
+    await vi.runAllTimersAsync();
+    expect(await saved()).toMatchObject({ full: true });
+  });
+
+  it('reads five threads across six identical reservations and shares the prompt across all five', async () => {
+    const { lookup, reads, complete, saved } = setup();
+    const long = candidates.map((found) => ({ ...found, text: 'An account of life at the port. '.repeat(65) }));
+    fetchMock.mockResolvedValueOnce(search(...long));
+    long.slice(0, 5).forEach((found, i) => fetchMock.mockResolvedValueOnce(thread(found, comments(i === 0 ? 25 : 16, `r${i}`, 300))));
+    expect(await lookup()).toBe('nothing');
+    expect(viewed()).toEqual(candidates.slice(0, 5).map(({ id }) => id));
+    expect(reads.reserveReview).toHaveBeenCalledTimes(6);
+    for (const args of reads.reserveReview.mock.calls) {
+      expect(args).toEqual(['2026-12', 1000, 700, { key: 'books:2026-12-30', cap: 25 }, { key, cap: 6, started: expect.any(Date) }, undefined]);
+    }
+    const { comments: shown } = promptInput(complete.mock.calls[0][0].user);
+    const { threads } = JSON.parse(complete.mock.calls[0][0].user.split('\n')[1]) as { threads: { title: string; body: string }[] };
+    expect(shown.slice(0, 5).map(({ threadId }) => threadId)).toEqual(viewed());
+    expect(threads.reduce((sum, { body }) => sum + body.length, 0)).toBe(3000);
+    expect(
+      threads.reduce((sum, { title, body }) => sum + title.length + body.length, 0) + shown.reduce((sum, { text }) => sum + text.length, 0),
+    ).toBeLessThanOrEqual(12_000);
+    expect(await saved()).toMatchObject({ full: true, next: ['review5'] });
+  });
+
+  it('uses the sixth read for a transport retry and stops short of a fifth thread', async () => {
+    const { lookup, saved } = setup();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(search(...candidates));
+    candidates.slice(0, 5).forEach((found, i) => fetchMock.mockResolvedValueOnce(thread(found, comments(3, `r${i}`))));
+    expect(await lookup()).toBe('nothing');
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(await saved()).not.toHaveProperty('full');
+    expect(await saved()).toMatchObject({ threads: ['review0', 'review1', 'review2', 'review3'], next: ['review4', 'review5'] });
+  });
+
+  it('reads past three unusable targets on a fresh open within six paid reads', async () => {
+    const { lookup, saved } = setup();
+    fetchMock
+      .mockResolvedValueOnce(search(...candidates))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(thread(candidates[1], comments(0)))
+      .mockResolvedValueOnce(new Response(null, { status: 410 }))
+      .mockResolvedValueOnce(thread(candidates[3], comments(4)))
+      .mockResolvedValueOnce(thread(candidates[4], comments(4, 'new')));
+    expect(await lookup()).toBe('done');
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(await saved()).not.toHaveProperty('full');
+    expect(await saved()).toMatchObject({ threads: ['review3', 'review4'], next: ['review5'] });
+  });
+
+  it('allows a rank-two target on the second attempt but skips rank two and fallback from the third', async () => {
+    const { lookup, saved } = setup();
+    const release = post('release', { title: 'Lanterns Below by Bravar is out now - review', num_comments: 90 });
+    const spoiler = post('spoiler', { title: 'Lanterns Below by Bravar spoilers', num_comments: 9 });
+    const fallback = post('guess', { title: 'Lanterns Below discussion' });
+    fetchMock
+      .mockResolvedValueOnce(search(candidates[0], release, spoiler, fallback))
+      .mockResolvedValueOnce(thread(candidates[0], comments(16)))
+      .mockResolvedValueOnce(thread(release, comments(4, 'r')));
+    expect(await lookup()).toBe('done');
+    expect(viewed()).toEqual(['review0', 'release']);
+    expect(await saved()).toMatchObject({ full: true, next: [] });
+  });
+
+  it('keeps the background cutoff and reserves every background read below the open allowance', async () => {
+    const { lookup, saved, counters, reads } = setup();
+    counters.set('reviews:2026-12', 598);
+    fetchMock.mockResolvedValueOnce(search(...candidates)).mockResolvedValueOnce(thread(candidates[0], comments(16)));
+    expect(await lookup(false)).toBe('done');
+    expect(viewed()).toEqual(['review0']);
+    expect(await saved()).toMatchObject({ threads: ['review0'], next: candidates.slice(1).map(({ id }) => id) });
+    expect(await saved()).not.toHaveProperty('full');
+    expect(counters.get('reviews:2026-12')).toBe(600);
+    expect(await lookup(false, { ...book, title: 'Docks of Tin' })).toBe('stopped');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(reads.reserveReview.mock.calls.every((args) => args[4]?.cap === 3 && args[5] === 600)).toBe(true);
+  });
+
+  it('queues one top-up without search or old comments and keeps the refresh date', async () => {
+    const { cache, service, lookup, saved, complete, counters } = setup();
+    await cache.set('feel', answerDomain, key, { ...savedTwo, next: ['review2', 'review3', 'review4', 'review5'] });
+    counters.set(`review-book:${key}:2026-12-30`, 3);
+    candidates.slice(2).forEach((found, i) => fetchMock.mockResolvedValueOnce(thread(found, comments(5, `r${i}`))));
+    models(complete, { r01: { kind: 'opinion' }, r11: { kind: 'opinion', about: 'series' } });
+
+    expect(await lookup(false)).toBe('not due');
+    service.open(book);
+    await vi.runAllTimersAsync();
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname.split('/')[4])).toEqual(['review2', 'review3', 'review4']);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(new Set(promptInput(complete.mock.calls[0][0].user).comments.map(({ threadId }) => threadId))).toEqual(
+      new Set(['review2', 'review3', 'review4']),
+    );
+    expect(await saved()).toMatchObject({
+      full: true,
+      retryAt: savedTwo.retryAt,
+      comments: 3,
+      commentIds: ['old0', 'old1', 'r01'],
+      threads: ['review0', 'review1', 'review2', 'review3', 'review4'],
+      next: ['review5'],
+    });
+    expect(counters.get(`review-book:${key}:2026-12-30`)).toBe(6);
+    service.open(book);
+    await vi.runAllTimersAsync();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(complete).toHaveBeenCalledOnce();
+  });
+
+  it('keeps two good top-up threads after three unusable targets', async () => {
+    const { cache, counters, lookup, saved } = setup();
+    const last = post('review6');
+    await cache.set('feel', answerDomain, key, { ...savedTwo, next: ['review2', 'review3', 'review4', 'review5', last.id] });
+    counters.set(`review-book:${key}:2026-12-30`, 1);
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(thread(candidates[3], comments(0)))
+      .mockResolvedValueOnce(new Response(null, { status: 410 }))
+      .mockResolvedValueOnce(thread(candidates[5], comments(4)))
+      .mockResolvedValueOnce(thread(last, comments(4, 'new')));
+    expect(await lookup()).toBe('done');
+    expect(searches()).toBe(0);
+    expect(counters.get(`review-book:${key}:2026-12-30`)).toBe(6);
+    expect(await saved()).toMatchObject({ full: true, threads: ['review0', 'review1', 'review5', last.id], next: [] });
+  });
+
+  it.each([
+    ['HTTP 401', () => new Response(null, { status: 401 })],
+    ['HTTP 200 with HTML', () => new Response('<html>Unavailable</html>', { headers: { 'Content-Type': 'text/html' } })],
+    ['HTTP 200 with an error body', () => Response.json({ error: 'Unavailable' })],
+  ])('retries all saved top-up targets after %s', async (_reason, response) => {
+    const { cache, complete, lookup, saved } = setup();
+    const next = candidates.slice(2).map(({ id }) => id);
+    await cache.set('feel', answerDomain, key, { ...savedTwo, next });
+    fetchMock.mockImplementation(() => Promise.resolve(response()));
+
+    expect(await lookup()).toBe('failed');
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname.split('/')[4])).toEqual(next);
+    expect(complete).not.toHaveBeenCalled();
+    const retryAt = Date.now() + HOUR / 6;
+    expect(await saved()).toEqual({ ...savedTwo, next, retryTargets: [], interrupted: true, topUp: { tries: 1, retryAt, at: retryAt - HOUR / 6 } });
+
+    vi.setSystemTime(retryAt + HOUR);
+    fetchMock.mockReset();
+    candidates.slice(2).forEach((found, i) => fetchMock.mockResolvedValueOnce(thread(found, comments(4, `r${i}`))));
+    models(complete, { r01: { kind: 'opinion' } });
+    expect(await lookup()).toBe('done');
+    expect(searches()).toBe(0);
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname.split('/')[4])).toEqual(next.slice(0, 3));
+    expect(await saved()).toMatchObject({ full: true, threads: [...savedTwo.threads, ...next.slice(0, 3)], next: next.slice(3) });
+  });
+
+  it.each(['timeout', '503'])('retains the last background target after %s for the next open', async (failure) => {
+    const { lookup, saved } = setup();
+    fetchMock.mockResolvedValueOnce(search(...candidates.slice(0, 2))).mockResolvedValueOnce(thread(candidates[0], comments(4)));
+    if (failure === 'timeout') fetchMock.mockRejectedValueOnce(new DOMException('Test timeout', 'TimeoutError'));
+    else fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect(await lookup(false)).toBe('done');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(await saved()).toMatchObject({ threads: ['review0'], next: ['review1'] });
+
+    fetchMock.mockResolvedValueOnce(thread(candidates[1], comments(4, 'new')));
+    expect(await lookup()).toBe('nothing');
+    expect(viewed()).toEqual(['review0', 'review1', 'review1']);
+    expect(await saved()).toMatchObject({ full: true, threads: ['review0', 'review1'], next: [] });
+  });
+
+  it('keeps unread background targets before retries and excludes announcements and fallbacks', async () => {
+    const { lookup, saved } = setup();
+    const release = post('release', { title: 'Lanterns Below by Bravar is out now' });
+    const fallback = post('guess', { title: 'Lanterns Below discussion' });
+    fetchMock
+      .mockResolvedValueOnce(search(...candidates.slice(0, 5), release, fallback))
+      .mockResolvedValueOnce(thread(candidates[0], comments(4)))
+      .mockRejectedValueOnce(new DOMException('Test timeout', 'TimeoutError'));
+    expect(await lookup(false)).toBe('done');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(await saved()).toMatchObject({ next: ['review2', 'review3', 'review4', 'review1'] });
+  });
+
+  it.each([
+    ['gone', () => new Response(null, { status: 404 }), []],
+    ['empty', () => thread(candidates[1], comments(0)), []],
+    ['invalid', () => Response.json({ invalid: true }), ['review1']],
+    ['non-retriable HTTP error', () => new Response(null, { status: 403 }), ['review1']],
+  ])('saves the expected background targets after a result of %s', async (_reason, response, next) => {
+    const { lookup, saved } = setup();
+    fetchMock
+      .mockResolvedValueOnce(search(...candidates.slice(0, 2)))
+      .mockResolvedValueOnce(thread(candidates[0], comments(4)))
+      .mockResolvedValueOnce(response());
+    expect(await lookup(false)).toBe('done');
+    expect(await saved()).toMatchObject({ threads: ['review0'], next });
+    if (next.length) fetchMock.mockResolvedValueOnce(thread(candidates[1], comments(4, 'new')));
+    expect(await lookup()).toBe(next.length ? 'nothing' : 'not due');
+    expect(await saved()).toHaveProperty('full', true);
+    expect(fetchMock).toHaveBeenCalledTimes(3 + next.length);
+  });
+
+  it.each([
+    ['announcement', 'Lanterns Below by Bravar is out now'],
+    ['fallback', 'Lanterns Below discussion'],
+  ])('does not retain a timed-out %s target', async (kind, title) => {
+    const { lookup, saved } = setup();
+    const weak = post('weak', { title });
+    if (kind === 'announcement') {
+      fetchMock.mockResolvedValueOnce(search(candidates[0], weak)).mockResolvedValueOnce(thread(candidates[0], comments(4)));
+    } else {
+      fetchMock.mockResolvedValueOnce(search(weak));
+    }
+    fetchMock.mockRejectedValueOnce(new DOMException('Test timeout', 'TimeoutError'));
+    expect(await lookup(false)).toBe(kind === 'announcement' ? 'done' : 'failed');
+    expect(viewed()).toContain(weak.id);
+    expect(await saved()).toMatchObject({ next: [] });
+  });
+
+  it('lets an open retry a failed target from a ready background checkpoint', async () => {
+    vi.setSystemTime(Date.parse('2026-12-30T12:00:00Z'));
+    const { cache, lookup, saved, feel, complete, counters } = setup();
+    feel.charge.mockResolvedValueOnce(false);
+    fetchMock
+      .mockResolvedValueOnce(search(...candidates.slice(0, 2)))
+      .mockResolvedValueOnce(thread(candidates[0], comments(4)))
+      .mockRejectedValueOnce(new DOMException('Test timeout', 'TimeoutError'));
+    expect(await lookup(false)).toBe('stopped');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(complete).not.toHaveBeenCalled();
+    expect(await cache.get('feel', progressDomain, key)).toMatchObject({ state: 'ready', opened: false });
+    expect(await saved()).toBeUndefined();
+
+    vi.setSystemTime(Date.now() + HOUR);
+    fetchMock.mockResolvedValueOnce(thread(candidates[1], comments(4, 'new')));
+    expect(await lookup()).toBe('done');
+    expect(viewed()).toEqual(['review0', 'review1', 'review1']);
+    expect(counters.get(`review-book:${key}:2026-12-30`)).toBe(4);
+    expect(await saved()).toMatchObject({ full: true, threads: ['review0', 'review1'], next: [] });
+  });
+
+  it('completes an empty next list without looking up an AI slot', async () => {
+    const { cache, lookup, saved, feel, complete } = setup();
+    await cache.set('feel', answerDomain, key, { ...savedTwo, next: [] });
+    expect(await lookup()).toBe('nothing');
+    expect(await saved()).toMatchObject({ ...savedTwo, full: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(feel.serverChoice).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it('searches once for a legacy top-up and skips saved ids, fallbacks and late rank-two targets', async () => {
+    const { cache, lookup, saved } = setup();
+    const filler = [post('release', { title: 'Lanterns Below by Bravar is out now' }), post('guess', { title: 'Lanterns Below discussion' })];
+    await cache.set('feel', answerDomain, key, savedTwo);
+    fetchMock.mockResolvedValueOnce(search(...candidates.slice(0, 3), ...filler)).mockResolvedValueOnce(thread(candidates[2], comments(3)));
+    expect(await lookup()).toBe('done');
+    expect(viewed()).toEqual(['review2']);
+    expect(await saved()).toMatchObject({ full: true, comments: 3, retryAt: savedTwo.retryAt });
+  });
+
+  it('records a failed labeling attempt apart from the saved answer and retries the checkpoint after backoff', async () => {
+    const { cache, complete, lookup, saved } = setup();
+    await cache.set('feel', answerDomain, key, { ...savedTwo, next: ['review2'] });
+    fetchMock.mockResolvedValueOnce(thread(candidates[2], comments(4)));
+    complete.mockImplementationOnce(async ({ beforeSend }) => {
+      await beforeSend?.();
+      return { text: '{}' };
+    });
+
+    expect(await lookup()).toBe('failed');
+    expect(await saved()).toEqual({
+      ...savedTwo,
+      next: ['review2'],
+      retryTargets: [],
+      interrupted: true,
+      topUp: { tries: 1, retryAt: NOW + HOUR, at: NOW },
+    });
+    expect(await lookup()).toBe('not due');
+    vi.setSystemTime(NOW + HOUR);
+    expect(await lookup()).toBe('done');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(await saved()).toMatchObject({ full: true, comments: 3, retryAt: savedTwo.retryAt });
+    expect(await saved()).not.toHaveProperty('topUp');
+  });
+
+  it('saves unread targets after a failed legacy top-up and skips gone or unusable threads on retry', async () => {
+    const { cache, lookup, saved, counters } = setup();
+    await cache.set('feel', answerDomain, key, savedTwo);
+    counters.set(`review-book:${key}:2026-12-30`, 2);
+    fetchMock
+      .mockResolvedValueOnce(search(...candidates))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(thread(candidates[3], comments(0)))
+      .mockRejectedValueOnce(new Error('Test transport failure'));
+    expect(await lookup()).toBe('failed');
+    const retryAt = Date.now() + HOUR / 6;
+    expect(await saved()).toEqual({
+      ...savedTwo,
+      next: ['review5', 'review4'],
+      retryTargets: [],
+      interrupted: true,
+      topUp: { tries: 1, retryAt, at: retryAt - HOUR / 6 },
+    });
+
+    vi.setSystemTime(retryAt + HOUR);
+    fetchMock.mockResolvedValueOnce(thread(candidates[5], comments(4))).mockRejectedValueOnce(new Error('Test transport failure'));
+    expect(await lookup()).toBe('done');
+    expect(viewed()).toEqual(['review2', 'review3', 'review4', 'review5', 'review4']);
+    expect(searches()).toBe(1);
+    expect(await saved()).not.toHaveProperty('full');
+    expect(await saved()).toMatchObject({ threads: ['review0', 'review1', 'review5'], next: ['review4'], retryAt: savedTwo.retryAt });
+  });
+
+  it('labels a held top-up thread after successive waits without paying again', async () => {
+    const { cache, complete, lookup, saved } = setup();
+    await cache.set('feel', answerDomain, key, { ...savedTwo, next: ['review2'] });
+    fetchMock.mockResolvedValueOnce(thread(candidates[2], comments(4)));
+    for (const elapsed of [0, HOUR, HOUR + DAY]) {
+      vi.setSystemTime(NOW + elapsed);
+      complete.mockImplementationOnce(async ({ beforeSend }) => {
+        await beforeSend?.();
+        return { text: '{}' };
+      });
+      expect(await lookup()).toBe('failed');
+      expect(fetchMock).toHaveBeenCalledOnce();
+    }
+    expect(complete).toHaveBeenCalledTimes(3);
+
+    vi.setSystemTime(NOW + 11 * DAY);
+    expect(await lookup()).toBe('done');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(searches()).toBe(0);
+    expect(complete).toHaveBeenCalledTimes(4);
+    expect(await saved()).toMatchObject({ full: true, threads: ['review0', 'review1', 'review2'], commentIds: ['old0', 'old1', 'a1'] });
+    expect(await savedThreadWords(cache, keyOf(book))).toMatchObject([{ id: 'a1', thread: { id: 'review2' } }]);
+  });
+
+  it('retries a failed legacy top-up search with no saved targets', async () => {
+    const { cache, lookup, saved } = setup();
+    await cache.set('feel', answerDomain, key, savedTwo);
+    fetchMock.mockRejectedValueOnce(new Error('Test search failure'));
+    expect(await lookup()).toBe('failed');
+    expect(await saved()).toEqual({ ...savedTwo, next: undefined, interrupted: true, topUp: { tries: 1, retryAt: NOW + HOUR / 6, at: NOW } });
+
+    vi.setSystemTime(NOW + HOUR);
+    fetchMock.mockResolvedValueOnce(search());
+    expect(await lookup()).toBe('nothing');
+    expect(searches()).toBe(2);
+    expect(await saved()).toMatchObject({ full: true, next: [] });
+  });
+
+  it('searches again after a legacy top-up spends all its reads on rate-limited searches', async () => {
+    vi.setSystemTime(Date.parse('2026-12-30T12:00:00Z'));
+    const { cache, lookup, saved } = setup();
+    await cache.set('feel', answerDomain, key, savedTwo);
+    for (let read = 0; read < 6; read++) {
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+      expect(await lookup()).toBe('stopped');
+      vi.setSystemTime(Date.now() + HOUR);
+    }
+    expect(await lookup()).toBe('nothing');
+    expect(await saved()).toMatchObject({ ...savedTwo, topUp: { tries: 1, retryAt: Date.now() + HOUR / 6 } });
+    expect(searches()).toBe(6);
+
+    vi.setSystemTime(Date.parse('2026-12-31T00:00:00Z'));
+    fetchMock.mockResolvedValueOnce(search(...candidates.slice(0, 3))).mockResolvedValueOnce(thread(candidates[2], comments(4)));
+    expect(await lookup()).toBe('done');
+    expect(searches()).toBe(7);
+    expect(await saved()).toMatchObject({ full: true, threads: ['review0', 'review1', 'review2'], retryAt: savedTwo.retryAt });
+  });
+
+  it('puts unread targets first when a saved top-up fails early', async () => {
+    const { cache, counters, lookup, saved } = setup();
+    await cache.set('feel', answerDomain, key, { ...savedTwo, next: ['review2', 'review3', 'review4', 'review5'] });
+    counters.set(`review-book:${key}:2026-12-30`, 2);
+    fetchMock
+      .mockRejectedValueOnce(new Error('Test transport failure'))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 410 }));
+    expect(await lookup()).toBe('failed');
+    const retryAt = Date.now() + HOUR / 6;
+    expect(await saved()).toEqual({
+      ...savedTwo,
+      next: ['review5', 'review2', 'review3'],
+      retryTargets: [],
+      interrupted: true,
+      topUp: { tries: 1, retryAt, at: retryAt - HOUR / 6 },
+    });
+
+    vi.setSystemTime(retryAt + HOUR);
+    fetchMock
+      .mockResolvedValueOnce(thread(candidates[5], comments(4)))
+      .mockRejectedValueOnce(new Error('Test transport failure'))
+      .mockRejectedValueOnce(new Error('Test transport failure'));
+    expect(await lookup()).toBe('done');
+    expect(new URL(fetchMock.mock.calls[4][0]).pathname.split('/')[4]).toBe('review5');
+    expect(searches()).toBe(0);
+    expect(await saved()).not.toHaveProperty('full');
+    expect(await saved()).toMatchObject({ threads: ['review0', 'review1', 'review5'], next: ['review2', 'review3'] });
+  });
+
+  it('retains all search targets when every top-up thread has a transport failure', async () => {
+    const { cache, lookup, saved } = setup();
+    await cache.set('feel', answerDomain, key, savedTwo);
+    fetchMock.mockResolvedValueOnce(search(...candidates.slice(0, 5))).mockRejectedValue(new Error('Test transport failure'));
+    expect(await lookup()).toBe('failed');
+    const retryAt = Date.now() + HOUR / 6;
+    expect(await saved()).toEqual({
+      ...savedTwo,
+      next: ['review2', 'review3', 'review4'],
+      retryTargets: [],
+      interrupted: true,
+      topUp: { tries: 1, retryAt, at: retryAt - HOUR / 6 },
+    });
+
+    vi.setSystemTime(retryAt + HOUR);
+    fetchMock.mockResolvedValueOnce(thread(candidates[2], comments(4)));
+    expect(await lookup()).toBe('done');
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+    expect(searches()).toBe(1);
+    expect(await saved()).not.toHaveProperty('full');
+    expect(await saved()).toMatchObject({ threads: ['review0', 'review1', 'review2'], next: ['review3', 'review4'] });
+  });
+
+  it('keeps unread targets and all failed reads beyond the first five ids', async () => {
+    const { cache, counters, lookup, saved } = setup();
+    await cache.set('feel', answerDomain, key, savedTwo);
+    counters.set(`review-book:${key}:2026-12-30`, 2);
+    const more = Array.from({ length: 5 }, (_, index) => post(`extra${index}`, { num_comments: 40 - index }));
+    fetchMock.mockResolvedValueOnce(search(...candidates, ...more)).mockRejectedValue(new Error('Test transport failure'));
+    expect(await lookup()).toBe('failed');
+    expect(await saved()).toMatchObject({ next: ['review5', 'extra0', 'extra1', 'extra2', 'extra3', 'extra4', 'review2', 'review3', 'review4'] });
+  });
+
+  it('reuses paid threads after a failed legacy top-up labels none of them', async () => {
+    const { cache, lookup, saved, complete } = setup();
+    await cache.set('feel', answerDomain, key, savedTwo);
+    fetchMock.mockResolvedValueOnce(search(...candidates.slice(0, 3))).mockResolvedValueOnce(thread(candidates[2], comments(4)));
+    complete.mockImplementationOnce(async ({ beforeSend }) => {
+      await beforeSend?.();
+      return { text: '{}' };
+    });
+    expect(await lookup()).toBe('failed');
+    const retryAt = Date.now() + HOUR;
+    expect(await saved()).toEqual({
+      ...savedTwo,
+      next: ['review2'],
+      retryTargets: [],
+      interrupted: true,
+      topUp: { tries: 1, retryAt, at: retryAt - HOUR },
+    });
+
+    vi.setSystemTime(retryAt);
+    expect(await lookup()).toBe('done');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(await saved()).toMatchObject({ full: true, threads: ['review0', 'review1', 'review2'], comments: 3 });
+  });
+
+  it('saves a quota-stopped top-up and continues it after rollover without a search', async () => {
+    const { cache, counters, lookup, saved, make } = setup();
+    const base = { ...savedTwo, next: ['review2', 'review3'] };
+    await cache.set('feel', answerDomain, key, base);
+    counters.set('reviews:2026-12', 699);
+    fetchMock.mockResolvedValueOnce(thread(candidates[2], comments(4)));
+    expect(await lookup()).toBe('done');
+    const partial = await saved();
+    expect(partial).toMatchObject({ threads: ['review0', 'review1', 'review2'], next: ['review3'], tries: 0 });
+    expect(await lookup(false)).toBe('not due');
+    expect(await saved()).toEqual(partial);
+    vi.setSystemTime(Date.parse('2027-01-01T00:00:00Z'));
+    fetchMock.mockResolvedValueOnce(thread(candidates[3], comments(4, 'new')));
+    const resumed = make().lookup(book, true);
+    await vi.runAllTimersAsync();
+    expect(await resumed).toBe('nothing');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await saved()).toMatchObject({ full: true, threads: ['review0', 'review1', 'review2', 'review3'] });
+  });
+
+  it('finishes opened progress in the background without reading past the background cap', async () => {
+    const { cache, counters, lookup, saved, complete } = setup();
+    counters.set('reviews:2026-12', 696);
+    fetchMock.mockResolvedValueOnce(search(...candidates));
+    candidates.slice(0, 3).forEach((found, i) => fetchMock.mockResolvedValueOnce(thread(found, comments(5, `r${i}`))));
+    complete.mockRejectedValueOnce(new AiError('budget', 'Budget spent'));
+    expect(await lookup()).toBe('stopped');
+    expect(await cache.get('feel', progressDomain, key)).toMatchObject({ opened: true, state: 'ready' });
+    vi.setSystemTime(Date.parse('2027-01-01T00:00:00Z'));
+    expect(await lookup(false)).toBe('nothing');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(await saved()).toMatchObject({ threads: ['review0', 'review1', 'review2'], next: ['review3', 'review4', 'review5'] });
+    expect(await saved()).not.toHaveProperty('full');
+  });
+
+  it('tops up an opened checkpoint after the background reached its cap and could not call the AI', async () => {
+    const { cache, counters, lookup, saved, feel, complete } = setup();
+    counters.set('reviews:2026-12', 696);
+    fetchMock.mockResolvedValueOnce(search(...candidates));
+    candidates.slice(0, 3).forEach((found, i) => fetchMock.mockResolvedValueOnce(thread(found, comments(5, `r${i}`))));
+    complete.mockRejectedValueOnce(new AiError('budget', 'Budget spent'));
+    expect(await lookup()).toBe('stopped');
+
+    vi.setSystemTime(Date.parse('2027-01-01T00:00:00Z'));
+    feel.charge.mockResolvedValueOnce(false);
+    expect(await lookup(false)).toBe('stopped');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(await saved()).toBeUndefined();
+    expect(await cache.get('feel', progressDomain, key)).toMatchObject({
+      opened: true,
+      state: 'ready',
+      next: ['review3', 'review4', 'review5'],
+    });
+
+    vi.setSystemTime(Date.now() + HOUR);
+    candidates.slice(3, 5).forEach((found, i) => fetchMock.mockResolvedValueOnce(thread(found, comments(5, `s${i}`))));
+    expect(await lookup()).toBe('nothing');
+    expect(searches()).toBe(1);
+    expect(viewed()).toEqual(candidates.slice(0, 3).map(({ id }) => id));
+    expect(await saved()).toMatchObject({ threads: viewed(), next: ['review3', 'review4', 'review5'] });
+    vi.setSystemTime(Date.now() + HOUR / 6);
+    expect(await lookup()).toBe('nothing');
+    expect(viewed()).toEqual(candidates.slice(0, 5).map(({ id }) => id));
+    expect(await saved()).toMatchObject({ full: true, threads: viewed(), next: ['review5'] });
+  });
+
+  it('reuses known targets after an exhausted background checkpoint without a thread', async () => {
+    const { lookup, saved } = setup();
+    fetchMock
+      .mockResolvedValueOnce(search(...candidates))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 429 }));
+    expect(await lookup(false)).toBe('stopped');
+
+    vi.setSystemTime(Date.now() + HOUR);
+    expect(await lookup(false)).toBe('nothing');
+    const retryAt = Date.now() + HOUR;
+    expect(await saved()).toMatchObject({
+      tries: 0,
+      threads: [],
+      retryAt,
+      next: [2, 3, 1, 4, 5].map((index) => candidates[index]!).map(({ id }) => id),
+    });
+
+    vi.setSystemTime(retryAt - 1);
+    expect(await lookup(false)).toBe('not due');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    vi.setSystemTime(retryAt);
+    fetchMock.mockResolvedValueOnce(thread(candidates[2], comments(4))).mockResolvedValueOnce(thread(candidates[3], comments(4, 'new')));
+    expect(await lookup(false)).toBe('done');
+    expect(searches()).toBe(1);
+    expect(await saved()).toMatchObject({ tries: 0, threads: ['review2', 'review3'] });
+  });
+
+  it.each([true, false])('carries unread opened targets through an exhausted background turn before opened=%s', async (opened) => {
+    const { cache, counters, lookup, saved } = setup();
+    counters.set('reviews:2026-12', 697);
+    fetchMock
+      .mockResolvedValueOnce(search(...candidates))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+    expect(await lookup()).toBe('stopped');
+
+    vi.setSystemTime(Date.parse('2027-01-01T00:00:00Z'));
+    expect(await lookup(false)).toBe('nothing');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(await saved()).toMatchObject({ tries: 0, threads: [], next: candidates.slice(2).map(({ id }) => id) });
+    expect(await cache.get('feel', progressDomain, `monthly:${key}`)).toBeNull();
+
+    const retryAt = Date.now() + HOUR;
+    vi.setSystemTime(retryAt - 1);
+    if (!opened) {
+      expect(await lookup(false)).toBe('not due');
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      vi.setSystemTime(retryAt);
+    }
+    const end = opened ? 6 : 4;
+    candidates.slice(2, end).forEach((found, i) => fetchMock.mockResolvedValueOnce(thread(found, comments(5, `r${i}`))));
+    expect(await lookup(opened)).toBe('nothing');
+    expect(searches()).toBe(1);
+    expect(viewed()).toEqual(candidates.slice(0, end).map(({ id }) => id));
+    expect(await saved()).toMatchObject({ tries: 0, threads: viewed().slice(2), next: candidates.slice(end).map(({ id }) => id) });
+    expect((await saved()) as SavedAnswer).toHaveProperty('next');
+    expect(((await saved()) as SavedAnswer).full).toBe(opened ? true : undefined);
+  });
+
+  it('resumes a legacy checkpoint with its three-read allowance', async () => {
+    const { cache, lookup, saved } = setup();
+    await cache.set('feel', progressDomain, key, {
+      version: 1,
+      at: NOW,
+      source: book,
+      threads: [],
+      state: 'reading',
+      pending: { targets: candidates.map(({ id }) => ({ id, fallback: false })), remaining: 1, afterAnnouncement: false },
+    });
+    fetchMock.mockResolvedValueOnce(thread(candidates[0], comments(4)));
+    expect(await lookup()).toBe('done');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(await saved()).toMatchObject({ threads: ['review0'] });
+    expect(await saved()).not.toHaveProperty('full');
+
+    fetchMock.mockResolvedValueOnce(thread(candidates[1], comments(4, 'new')));
+    candidates.slice(2, 5).forEach(() => fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 })));
+    fetchMock.mockResolvedValueOnce(thread(candidates[5], comments(4, 'b')));
+    expect(await lookup()).toBe('nothing');
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(await saved()).toMatchObject({ full: true, threads: ['review0', 'review1', 'review5'] });
+  });
+
+  it('retries the last unranked background target without a search', async () => {
+    const { cache, lookup, saved } = setup();
+    await cache.set('feel', progressDomain, key, {
+      version: 1,
+      at: NOW,
+      source: book,
+      threads: [],
+      state: 'reading',
+      pending: { targets: candidates.slice(0, 2).map(({ id }) => ({ id, fallback: false })), remaining: 2, afterAnnouncement: false },
+    });
+    fetchMock.mockResolvedValueOnce(thread(candidates[0], comments(4))).mockResolvedValueOnce(new Response(null, { status: 401 }));
+
+    expect(await lookup(false)).toBe('done');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await saved()).toMatchObject({ threads: ['review0'], next: ['review1'] });
+
+    fetchMock.mockResolvedValueOnce(thread(candidates[1], comments(4, 'new')));
+    expect(await lookup()).toBe('nothing');
+    expect(searches()).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(await saved()).toMatchObject({ full: true, threads: ['review0', 'review1'] });
+  });
+
+  it('counts held threads when a legacy ready checkpoint has no attempts', async () => {
+    const { cache, lookup, saved } = setup();
+    const held = {
+      post: { id: 'review0', title: candidates[0].title, body: '', score: 10, subreddit: 'Fantasy', createdAt: 0 },
+      comments: [{ id: 'held', body: 'I enjoyed the portrait of life at the port.', score: 10 }],
+    };
+    await cache.set('feel', progressDomain, key, { version: 1, at: NOW, source: book, state: 'ready', threads: [held] });
+    expect(await lookup(false)).toBe('nothing');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await saved()).toMatchObject({ threads: ['review0'], attempts: 1 });
+  });
+
+  it('continues a top-up after a transport failure and labels threads from both sides of it', async () => {
+    const { cache, lookup, saved, complete } = setup();
+    await cache.set('feel', answerDomain, key, { ...savedTwo, next: ['review2', 'review3', 'review4'] });
+    fetchMock
+      .mockResolvedValueOnce(thread(candidates[2], comments(4)))
+      .mockRejectedValueOnce(new Error('Test transport failure'))
+      .mockResolvedValueOnce(thread(candidates[4], comments(4, 'new')));
+    expect(await lookup()).toBe('done');
+    expect(await saved()).toMatchObject({ comments: 3, threads: ['review0', 'review1', 'review2', 'review4'], next: ['review3'] });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(await saved()).not.toHaveProperty('full');
+    expect(complete).toHaveBeenCalledOnce();
+    expect(new Set(promptInput(complete.mock.calls[0][0].user).comments.map(({ threadId }) => threadId))).toEqual(new Set(['review2', 'review4']));
+  });
+
+  it.each([true, false])('continues after a transport failure only when opened=%s', async (opened) => {
+    const { lookup, saved } = setup();
+    fetchMock
+      .mockResolvedValueOnce(search(...candidates.slice(0, 2)))
+      .mockRejectedValueOnce(new Error('Test transport failure'))
+      .mockResolvedValueOnce(thread(candidates[1], comments(4)));
+    expect(await lookup(opened)).toBe(opened ? 'done' : 'failed');
+    expect(await saved()).not.toHaveProperty('full');
+    expect(viewed()).toEqual(opened ? ['review0', 'review1'] : ['review0']);
+    expect(await saved()).toMatchObject(
+      opened ? { threads: ['review1'], next: ['review0'] } : { tries: 1, threads: [], next: ['review1', 'review0'] },
+    );
+  });
+
+  it('adds series comments only to a saved answer with no comments', async () => {
+    const { cache, lookup, saved, complete } = setup();
+    await cache.set('feel', answerDomain, key, { ...savedTwo, comments: 0, commentIds: [], next: ['review2'] });
+    fetchMock.mockResolvedValueOnce(thread(candidates[2], comments(6)));
+    models(complete, Object.fromEntries([1, 2, 3, 4].map((index) => [`a${index}`, { kind: 'opinion', about: 'series' }])));
+    expect(await lookup()).toBe('done');
+    expect(await saved()).toMatchObject({ full: true, comments: 3, commentIds: ['a4', 'a3', 'a2'] });
+  });
+
+  it('uses the opened allowance for unread threads when a background checkpoint was waiting on the model', async () => {
+    vi.setSystemTime(Date.parse('2026-12-30T12:00:00Z'));
+    const { lookup, saved, feel, counters } = setup();
+    feel.charge.mockResolvedValueOnce(false);
+    fetchMock.mockResolvedValueOnce(search(...candidates));
+    candidates.slice(0, 5).forEach((found, i) => fetchMock.mockResolvedValueOnce(thread(found, comments(16, `r${i}`))));
+    expect(await lookup(false)).toBe('stopped');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(Date.now() + 3_600_000);
+    expect(await lookup()).toBe('nothing');
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(counters.get(`review-book:${key}:2026-12-30`)).toBe(6);
+    expect(await saved()).toMatchObject({ full: true, threads: candidates.slice(0, 5).map(({ id }) => id) });
+  });
+
+  describe('unfinished reads and the 30-day refresh', () => {
+    const gone = () => Promise.resolve(new Response(null, { status: 404 }));
+    const limited = () => Promise.resolve(new Response(null, { status: 429 }));
+    const timeout = () => Promise.reject(new Error('Test read timeout'));
+    const read = (index: number) => () => Promise.resolve(thread(candidates[index], comments(4, `t${index}`)));
+    const found = (count: number) => () => Promise.resolve(search(...candidates.slice(0, count)));
+    const replies = (...steps: (() => Promise<Response>)[]) => steps.forEach((step) => fetchMock.mockImplementationOnce(step));
+    const unlabelled = async ({ beforeSend }: AiRequest) => {
+      await beforeSend?.();
+      return { text: '{}' };
+    };
+    const answer = async (test: ReturnType<typeof setup>) => (await test.saved()) as SavedAnswer;
+    const fill = async (test: ReturnType<typeof setup>) => {
+      void test.service.fillOwn();
+      await vi.runAllTimersAsync();
+    };
+
+    it('returns after an hour for a failed read behind a spent background allowance', async () => {
+      const test = setup();
+      replies(found(4), timeout);
+      expect(await test.lookup(false)).toBe('failed');
+      vi.setSystemTime(Date.now() + DAY);
+      replies(gone, gone, gone);
+      expect(await test.lookup(false)).toBe('nothing');
+      expect(await answer(test)).toMatchObject({ tries: 0, threads: [], next: ['review0'], retryAt: Date.now() + HOUR });
+
+      vi.setSystemTime(Date.now() + DAY);
+      replies(read(0));
+      expect(await test.lookup(false)).toBe('nothing');
+      expect(searches()).toBe(1);
+      expect(await answer(test)).toMatchObject({ full: true, threads: ['review0'] });
+    });
+
+    it('searches again the next day when rate limits used up every background search', async () => {
+      const test = setup();
+      for (let turn = 0; turn < 3; turn++) {
+        replies(limited);
+        expect(await test.lookup(false)).toBe('stopped');
+        vi.setSystemTime(Date.now() + HOUR);
+      }
+      expect(await test.lookup(false)).toBe('nothing');
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect((await answer(test)).retryAt).toBe(Date.now() + HOUR);
+      vi.setSystemTime(Date.now() + DAY);
+      replies(found(1), read(0));
+      expect(await test.lookup(false)).toBe('nothing');
+      expect(await answer(test)).toMatchObject({ full: true, threads: ['review0'] });
+    });
+
+    it.each([true, false])('lets the timer continue a partly failed answer after its wait when opened=%s', async (opened) => {
+      const test = setup();
+      test.wanted.redditPage.mockResolvedValue([book]);
+      replies(found(2), read(0), timeout);
+      await test.lookup(opened);
+      expect(await answer(test)).toMatchObject({ threads: ['review0'], next: ['review1'] });
+      const at = (await answer(test)).at;
+      vi.setSystemTime(at + (opened ? HOUR / 6 : HOUR) - 1_000);
+      await fill(test);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+
+      vi.setSystemTime(at + 2 * HOUR);
+      replies(read(1));
+      await fill(test);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(searches()).toBe(1);
+      expect(await answer(test)).toMatchObject({ full: true, threads: ['review0', 'review1'], retryAt: at + 30 * DAY });
+    });
+
+    it('adds up to two threads to an interrupted answer that already has two', async () => {
+      const test = setup();
+      await test.cache.set('feel', answerDomain, key, { ...savedTwo, interrupted: true, next: ['review2', 'review3', 'review4'] });
+      vi.setSystemTime(NOW + 7 * DAY);
+      replies(read(2), read(3));
+      await test.lookup(false);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(await answer(test)).toMatchObject({ threads: ['review0', 'review1', 'review2', 'review3'], next: ['review4'], interrupted: true });
+    });
+
+    it('waits an hour between background turns that find nothing for an interrupted answer', async () => {
+      const test = setup();
+      await test.cache.set('feel', answerDomain, key, { ...savedTwo, interrupted: true, next: ['review2', 'review3', 'review4', 'review5'] });
+      vi.setSystemTime(NOW + 7 * DAY);
+      replies(gone, gone, gone);
+      await test.lookup(false);
+      expect(await answer(test)).toMatchObject({ threads: ['review0', 'review1'], next: ['review5'] });
+      vi.setSystemTime(Date.now() + HOUR - 1);
+      expect(await test.lookup(false)).toBe('not due');
+      vi.setSystemTime(Date.now() + DAY);
+      replies(gone);
+      await test.lookup(false);
+      expect(await answer(test)).toMatchObject({ full: true, threads: ['review0', 'review1'], next: [] });
+    });
+
+    it('keeps the 30-day background date for a normal background answer', async () => {
+      const test = setup();
+      replies(found(5), read(0), read(1));
+      await test.lookup(false);
+      expect(await answer(test)).toMatchObject({ threads: ['review0', 'review1'], next: ['review2', 'review3', 'review4'] });
+      vi.setSystemTime(Date.now() + 29 * DAY);
+      expect(await test.lookup(false)).toBe('not due');
+      replies(read(2), read(3), read(4));
+      await test.lookup();
+      expect(await answer(test)).toMatchObject({ full: true });
+    });
+
+    it.each([
+      [true, 'fallback', timeout],
+      [false, 'fallback', timeout],
+      [true, 'rank two', timeout],
+      [false, 'rank two', timeout],
+      [true, 'fallback', limited],
+      [false, 'rank two', limited],
+    ] as const)('retries a weak thread before finishing: opened=%s, %s', async (opened, kind, failure) => {
+      const test = setup();
+      const weak = post('weak', { title: kind === 'fallback' ? 'Lanterns Below discussion' : 'Lanterns Below by Bravar is out now' });
+      const entries = comments(4);
+      entries[0].data.body = 'Brávar’s prose and the port made this book very memorable.';
+      replies(() => Promise.resolve(search(weak)), failure);
+      await test.lookup(opened);
+      if (failure === timeout) expect(await answer(test)).toMatchObject({ tries: 1, next: [], retryTargets: [{ id: 'weak' }] });
+      vi.setSystemTime(Date.now() + DAY);
+      replies(timeout);
+      await test.lookup(opened);
+      // After a 429 this read only tests the source, so nothing is saved about the book.
+      if (failure === limited) expect(await answer(test)).toBeUndefined();
+      else {
+        expect(await answer(test)).toMatchObject({ threads: [], retryTargets: [{ id: 'weak' }] });
+        expect(await answer(test)).not.toHaveProperty('full');
+      }
+      vi.setSystemTime(Date.now() + 7 * DAY);
+      if (failure === limited && !opened) {
+        // The pending lookup has spent its three reads, so this turn only ends it.
+        await test.lookup(opened);
+        vi.setSystemTime(Date.now() + HOUR);
+      }
+      replies(() => Promise.resolve(thread(weak, entries)));
+      await test.lookup(opened);
+      expect(searches()).toBe(1);
+      expect(await answer(test)).toMatchObject({ full: true, threads: ['weak'], retryTargets: [] });
+    });
+
+    it('drops a failed weak thread once a good one is kept', async () => {
+      const test = setup();
+      await test.cache.set('feel', answerDomain, key, {
+        ...savedTwo,
+        threads: [],
+        comments: 0,
+        commentIds: [],
+        tries: 1,
+        retryAt: NOW,
+        next: ['review0'],
+        retryTargets: [{ id: 'weak', fallback: true, rank: 1, retry: true }],
+      });
+      replies(read(0));
+      await test.lookup();
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(await answer(test)).toMatchObject({ full: true, threads: ['review0'], retryTargets: [] });
+    });
+
+    it('searches again for an older failed row that lost its weak thread', async () => {
+      const test = setup();
+      await test.cache.set('feel', answerDomain, key, { ...savedTwo, threads: [], comments: 0, commentIds: [], tries: 1, retryAt: NOW, next: [] });
+      replies(found(1), read(0));
+      await test.lookup();
+      expect(searches()).toBe(1);
+      expect(await answer(test)).toMatchObject({ full: true, threads: ['review0'] });
+    });
+
+    it.each(['before', 'after'])('labels a paid top-up thread %s the refresh date without buying it again', async (when) => {
+      const test = setup();
+      await test.cache.set('feel', answerDomain, key, { ...savedTwo, next: ['review2'] });
+      if (when === 'after') vi.setSystemTime(NOW + 28 * DAY);
+      test.complete.mockImplementation(unlabelled);
+      replies(read(2));
+      test.service.open(book);
+      await vi.runAllTimersAsync();
+      for (const wait of [HOUR, DAY]) {
+        vi.setSystemTime(Date.now() + wait);
+        test.service.resume(true);
+        await vi.runAllTimersAsync();
+      }
+      expect(test.complete).toHaveBeenCalledTimes(3);
+      expect(await test.waiting()).toHaveLength(1);
+
+      models(test.complete, { t23: { kind: 'opinion' } });
+      vi.setSystemTime(Date.now() + 7 * DAY);
+      await fill(test);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(await answer(test)).toMatchObject({ full: true, threads: ['review0', 'review1', 'review2'], comments: 3 });
+      vi.setSystemTime(Date.now() + HOUR);
+      expect(await test.lookup(false)).toBe('not due');
+    });
+
+    it('gives a top-up stopped by the AI a background date', async () => {
+      const test = setup();
+      await test.cache.set('feel', answerDomain, key, { ...savedTwo, next: ['review2', 'review3'] });
+      test.feel.charge.mockResolvedValueOnce(false);
+      replies(read(2), timeout);
+      expect(await test.lookup()).toBe('stopped');
+      expect(await answer(test)).toMatchObject({ threads: ['review0', 'review1'], next: ['review2', 'review3'], interrupted: true });
+      vi.setSystemTime(NOW + 7 * DAY);
+      await fill(test);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(await answer(test)).toMatchObject({ threads: ['review0', 'review1', 'review2'], next: ['review3'] });
+    });
+
+    it('labels a thread paid for while topping up an empty answer without buying it again', async () => {
+      const test = setup();
+      replies(found(4), gone, gone);
+      await test.lookup(false);
+      test.complete.mockImplementationOnce(unlabelled);
+      replies(read(2), timeout);
+      expect(await test.lookup()).toBe('failed');
+      vi.setSystemTime(Date.now() + 30 * DAY);
+      replies(read(3));
+      await test.lookup(false);
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/review2/'))).toHaveLength(1);
+      expect(await answer(test)).toMatchObject({ threads: expect.arrayContaining(['review2']) as unknown });
+    });
+
+    it('labels a held top-up during a Reddit pause', async () => {
+      const test = setup();
+      await test.cache.set('feel', answerDomain, key, { ...savedTwo, next: ['review2'] });
+      test.complete.mockImplementationOnce(unlabelled);
+      replies(read(2));
+      await test.lookup();
+      vi.setSystemTime(Date.now() + 7 * DAY);
+      await test.cache.set('feel', 'reddit-book-reviews-pause', 'until', Date.now() + HOUR);
+      await fill(test);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(await answer(test)).toMatchObject({ full: true, threads: ['review0', 'review1', 'review2'] });
+    });
+
+    it('does not read a discarded thread again after the answer could not be saved', async () => {
+      const test = setup();
+      replies(found(1), gone);
+      const set = test.cache.set.bind(test.cache);
+      let fail = true;
+      vi.spyOn(test.cache, 'set').mockImplementation((kind, domain, id, value) => {
+        if (domain !== answerDomain || !fail) return set(kind, domain, id, value);
+        fail = false;
+        return Promise.reject(new Error('Test store failure'));
+      });
+      expect(await test.lookup()).toBe('failed');
+      vi.setSystemTime(Date.now() + HOUR);
+      expect(await test.lookup()).toBe('nothing');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(await answer(test)).toMatchObject({ full: true, threads: [] });
+    });
+
+    it('keeps the answer and the held thread when the checkpoint cannot be read at the refresh date', async () => {
+      const test = setup();
+      const held = { ...savedTwo, next: ['review2'] };
+      await test.cache.set('feel', answerDomain, key, held);
+      const getMany = test.cache.getMany.bind(test.cache);
+      vi.spyOn(test.cache, 'getMany').mockImplementation((kind, domain, keys) =>
+        domain === progressDomain ? Promise.reject(new Error('Test store failure')) : getMany(kind, domain, keys),
+      );
+      vi.setSystemTime(NOW + 31 * DAY);
+      expect(await test.lookup(false)).toBe('failed');
+      expect(await answer(test)).toEqual(held);
+    });
+  });
+
+  it('preserves unfinished work across seeded open, background, and quota scenarios', { timeout: 20_000 }, async () => {
+    const date = () => new Date().toISOString();
+    const finished = (answer: SavedAnswer | undefined) => !!answer?.full && (answer.threads.length >= 5 || answer.next?.length === 0);
+    let failedWrites = 0;
+    let longUnfinishedJumps = 0;
+    for (let seed = 1; seed <= 256; seed++) {
+      try {
+        vi.setSystemTime(NOW);
+        let state = Math.imul(seed, 0x9e3779b9);
+        const random = (max: number) => {
+          state ^= state << 13;
+          state ^= state >>> 17;
+          state ^= state << 5;
+          return (state >>> 0) % max;
+        };
+        let healthy = false;
+        let labelsFail = false;
+        let settings = { ...REVIEW_FETCH_DEFAULTS, redditBooksPerDay: 25, redditReadsPerMonth: 1_000 };
+        let previous: SavedAnswer | undefined;
+        let sent = 0;
+        let requests = 0;
+        let generation = 0;
+        let searchedAt: number | undefined;
+        let violation: Error | undefined;
+        let answerGeneration = 0;
+        let posts: RedditThread[] = [];
+        const good = new Set<string>();
+        const bought = new Set<string>();
+        const discarded = new Set<string>();
+        const weak = new Set<string>();
+        const weakFailed = new Set<string>();
+        let troubled = false;
+        const paid = new WeakMap<RedditReadRun, number>();
+        const month = () => date().slice(0, 7);
+        const day = () => date().slice(0, 10);
+        const reviewCap = () => settings.redditReadsPerMonth - 300;
+        const backgroundCap = () => reviewCap() - redditReadsKeptForOpens(reviewCap());
+        const count = (id: string) => test.counters.get(id) ?? 0;
+        let checkpointAt: number | undefined;
+        const expireCheckpoint = () => {
+          if (checkpointAt === undefined || checkpointAt + 38 * DAY > Date.now()) return;
+          checkpointAt = undefined;
+          // After the checkpoint expires only the saved answer remembers paid work.
+          for (const id of bought) if (!previous?.threads.includes(id)) bought.delete(id);
+          for (const id of good) {
+            if (!previous?.next?.includes(id) && !previous?.threads.includes(id)) good.delete(id);
+          }
+        };
+        const verify = (assertions: () => void) => {
+          try {
+            assertions();
+          } catch (error) {
+            violation ??= error instanceof Error ? error : new Error('Simulation assertion failed', { cause: error });
+            throw error;
+          }
+        };
+        const charge = async (run: RedditReadRun) => {
+          if (run.canSend && !(await run.canSend())) {
+            run.queuePaused = true;
+            return false;
+          }
+          const result = await test.reads.reserveReview(
+            month(),
+            settings.redditReadsPerMonth,
+            reviewCap(),
+            { key: `books:${day()}`, cap: run.dailyBookCap! },
+            { ...run.reviewBook!, started: new Date() },
+            run.backgroundReview ? backgroundCap() : undefined,
+          );
+          if (result !== 'reserved') {
+            if (result === 'work') run.bookBlocked = true;
+            else if (result === 'daily') run.dailyBlocked = true;
+            else if (result === 'background') run.backgroundBlockedMonth = month();
+            else run.blockedMonth = month();
+            return false;
+          }
+          verify(() => expect(run.remaining).toBeGreaterThan(0));
+          run.remaining--;
+          run.firstReadSent = true;
+          sent++;
+          const total = (paid.get(run) ?? 0) + 1;
+          paid.set(run, total);
+          verify(() => {
+            expect(total).toBeLessThanOrEqual(run.backgroundReview ? 3 : 6);
+            expect(count(`review-book:${key}:${day()}`)).toBeLessThanOrEqual(run.backgroundReview ? 3 : 6);
+            expect(count(month())).toBeLessThanOrEqual(settings.redditReadsPerMonth);
+            expect(count(`reviews:${month()}`)).toBeLessThanOrEqual(run.backgroundReview ? backgroundCap() : reviewCap());
+            expect(count(`books:${day()}`)).toBeLessThanOrEqual(settings.redditBooksPerDay);
+          });
+          return true;
+        };
+        const reddit: ReviewReddit = {
+          enabled: true,
+          status: () =>
+            Promise.resolve({
+              enabled: true,
+              month: month(),
+              reads: count(month()),
+              cap: settings.redditReadsPerMonth,
+              reviewReads: count(`reviews:${month()}`),
+              reviewCap: reviewCap(),
+              stopped: count(month()) >= settings.redditReadsPerMonth ? 'cap' : null,
+            }),
+          searchThreads: async (run, _query, limit = 25) => {
+            requests++;
+            const failedBefore = troubled && !finished(previous) && !previous?.threads.length;
+            troubled = true;
+            if (!(await charge(run))) return null;
+            verify(() => {
+              const held = checkpointAt === undefined ? [] : [...bought].filter((id) => !previous?.threads.includes(id));
+              expect(held, 'paid threads dropped by a search').toEqual([]);
+              if (searchedAt === undefined || (searchedAt + 38 * DAY <= Date.now() && previous?.next === undefined && !bought.size)) return;
+              expect(finished(previous) || previous?.threads.length, `search before refresh at ${date()}`).toBeTruthy();
+              expect(previous?.retryAt).toBeLessThanOrEqual(Date.now());
+            });
+            generation++;
+            searchedAt = undefined;
+            good.clear();
+            bought.clear();
+            discarded.clear();
+            weak.clear();
+            weakFailed.clear();
+            if (!healthy && random(12) === 0) return null;
+            searchedAt = Date.now();
+            troubled = failedBefore;
+            posts = Array.from({ length: healthy ? 8 : random(limit + 1) }, (_, i) => {
+              const id = `target${i}`;
+              const kind = healthy ? 0 : random(8);
+              const title = kind === 6 ? 'Lanterns Below discussion' : kind === 7 ? 'Lanterns Below by Bravar is out now' : post().title;
+              (kind < 6 ? good : weak).add(id);
+              return readRedditPost(post(id, { title, num_comments: 60 - i }))!;
+            });
+            return posts;
+          },
+          thread: async (run, id) => {
+            requests++;
+            const wasTroubled = troubled;
+            troubled = true;
+            if (weak.has(id)) weakFailed.add(id);
+            const result = healthy ? 0 : random(10);
+            if (result === 9) {
+              run.unavailable = true;
+              return null;
+            }
+            if (!(await charge(run))) return null;
+            verify(() => {
+              expect(bought.has(id), `duplicate paid thread ${id}`).toBe(false);
+              expect(discarded.has(id), `duplicate discarded thread ${id}`).toBe(false);
+            });
+            if (result === 8) {
+              run.rateLimited = true;
+              return null;
+            }
+            if (result === 7) return null;
+            troubled = wasTroubled;
+            weakFailed.delete(id);
+            if (result === 5 || result === 6) discarded.add(id);
+            if (result === 5) return 'gone';
+            const found = posts.find((entry) => entry.id === id)!;
+            if (result === 6) return { post: found, comments: [] };
+            bought.add(id);
+            return {
+              post: found,
+              comments: [{ id: `c${id}`, body: 'Brávar’s prose made the uneasy friendship work for me.', score: 1 }],
+            };
+          },
+        };
+        const test = setup({ reddit });
+        const set = test.cache.set.bind(test.cache);
+        let failWrite = seed % 9 < 2;
+        const failDomain = seed % 9 === 0 ? answerDomain : progressDomain;
+        vi.spyOn(test.cache, 'set').mockImplementation((kind, domain, id, value) => {
+          if (!healthy && failWrite && domain === failDomain && value !== null) {
+            failWrite = false;
+            failedWrites++;
+            return Promise.reject(new Error('Simulated store write failure'));
+          }
+          if (domain === progressDomain && value !== null) checkpointAt = Date.now();
+          return set(kind, domain, id, value);
+        });
+        test.wanted.redditPage.mockResolvedValue([book]);
+        test.settings.read.mockImplementation(() => Promise.resolve(settings));
+        test.complete.mockImplementation(async ({ beforeSend, user }) => {
+          await beforeSend?.();
+          const ai = labelsFail ? 6 : healthy ? 0 : random(8);
+          if (ai === 6) return { text: '{}' };
+          if (ai === 7) throw new AiError('provider-down', 'Test outage');
+          return {
+            text: JSON.stringify({
+              comments: promptInput(user).comments.map(({ id }) => ({ id, kind: 'opinion', about: 'book', says: 'recommend' })),
+            }),
+          };
+        });
+        test.feel.serverChoice.mockImplementation(() => Promise.resolve(!healthy && random(16) === 0 ? null : { model: 'fake', connectionId: 1 }));
+        const lookups = vi.spyOn(test.service, 'lookup');
+        const check = async (action: () => void | Promise<unknown>) => {
+          previous = (await test.saved()) as SavedAnswer | undefined;
+          expireCheckpoint();
+          const before = generation;
+          const calls = test.complete.mock.calls.length;
+          const start = lookups.mock.calls.length;
+          const startedAt = Date.now();
+          const work = action();
+          await vi.runAllTimersAsync();
+          await work;
+          if (violation) throw violation;
+          const answer = (await test.saved()) as SavedAnswer | undefined;
+          expect(test.complete.mock.calls.length - calls).toBeLessThanOrEqual(lookups.mock.calls.length - start);
+          if (!answer) return;
+          if (answer !== previous) {
+            if (
+              previous &&
+              (finished(previous) || previous.threads.length) &&
+              previous.retryAt <= Date.now() &&
+              generation === before &&
+              !answer.threads.length
+            ) {
+              searchedAt = undefined;
+              bought.clear();
+              discarded.clear();
+              good.clear();
+            }
+            answerGeneration = generation;
+            const failure = answer.topUp ?? answer;
+            const failedNow = (failure.at ?? answer.at) >= startedAt;
+            if (failedNow && failure.tries && !failure.capped) expect(failure.retryAt - (failure.at ?? answer.at)).toBeLessThanOrEqual(HOUR);
+          }
+          if (!finished(answer) && (troubled || !answer.threads.length)) {
+            const wait = answer.capped || answer.topUp?.capped ? DAY : HOUR;
+            expect(answerDue(answer, false, Date.now() + wait), `background date of ${JSON.stringify(answer)}`).toBeDefined();
+          }
+          if (finished(answer) && !answer.threads.some((id) => !weak.has(id))) expect([...weakFailed]).toEqual([]);
+          const opened = lookups.mock.calls.slice(start).at(-1)?.[1];
+          if (opened && answer !== previous && (answer.capped || answer.topUp?.capped) && !answer.threads.length && !answer.comments) {
+            expect(await test.waiting(), 'capped entry left the queue').toHaveLength(1);
+          }
+          const pending = [...good].filter((id) => !discarded.has(id) && !answer.threads.includes(id));
+          if (answerGeneration === generation && answer.threads.length < 5) {
+            if (answer.full && (finished(answer) || answer !== previous)) expect(pending).toEqual([]);
+            else if (answer !== previous && pending.length)
+              expect(answer.next, JSON.stringify({ answer, previous, now: date(), checkpointAt })).toEqual(expect.arrayContaining(pending));
+          }
+          const failure = answer.topUp ?? answer;
+          const retryAt = failure.tries && !failure.capped ? Math.min(failure.retryAt, (failure.at ?? answer.at) + HOUR) : failure.retryAt;
+          if (Math.min(retryAt, answer.retryAt) > Date.now() && (finished(answer) || failure.tries || failure.capped)) {
+            const beforeRequests = requests;
+            const aiCalls = test.complete.mock.calls.length;
+            test.service.open(book);
+            await vi.runAllTimersAsync();
+            expect(requests).toBe(beforeRequests);
+            expect(test.complete.mock.calls).toHaveLength(aiCalls);
+          }
+        };
+        if (seed % 8 === 1) {
+          posts = ['target0', 'target1', 'target2'].map((id) => readRedditPost(post(id))!);
+          posts.forEach(({ id }) => good.add(id));
+          bought.add('target0');
+          searchedAt = Date.now();
+          await set('feel', answerDomain, key, {
+            ...savedTwo,
+            full: true,
+            threads: ['target0'],
+            next: ['target1', 'target2'],
+          });
+          healthy = true;
+          await check(() => test.service.open(book));
+          expect(await test.saved()).toMatchObject({ full: true, threads: ['target0', 'target1', 'target2'], next: [] });
+          healthy = false;
+        }
+        if (seed % 8 === 2) {
+          // A paid thread must outlive every label failure in a row.
+          labelsFail = true;
+          for (let turn = 0; turn < 7; turn++) {
+            await check(() => test.service.lookup(book, false));
+            vi.setSystemTime(Date.now() + HOUR);
+          }
+          labelsFail = false;
+        }
+        if (seed % 8 === 4) {
+          // A paid top-up thread whose label keeps failing is still owed when the refresh date passes.
+          posts = ['target0', 'target1', 'target2'].map((id) => readRedditPost(post(id))!);
+          posts.forEach(({ id }) => good.add(id));
+          bought.add('target0');
+          searchedAt = Date.now();
+          await set('feel', answerDomain, key, { ...savedTwo, threads: ['target0'], next: ['target1', 'target2'], retryAt: NOW + 2 * DAY });
+          healthy = true;
+          labelsFail = true;
+          await check(() => test.service.open(book));
+          vi.setSystemTime(NOW + 4 * DAY);
+          await check(() => test.service.lookup(book, false));
+          labelsFail = false;
+          healthy = false;
+        }
+        if (seed % 8 === 3) {
+          labelsFail = true;
+          await check(() => test.service.lookup(book, false));
+          labelsFail = false;
+          const owed = [...bought];
+          vi.setSystemTime(Date.now() + DAY);
+          await test.cache.set('feel', 'reddit-book-reviews-pause', 'until', Date.now() + HOUR);
+          healthy = true;
+          await check(() => test.service.fillOwn());
+          healthy = false;
+          expect(((await test.saved()) as SavedAnswer | undefined)?.threads ?? [], 'labels during a pause').toEqual(expect.arrayContaining(owed));
+        }
+        for (let turn = 0; turn < 14; turn++) {
+          const answer = (await test.saved()) as SavedAnswer | undefined;
+          const step = [0, 10 * 60_000, HOUR, DAY, 4 * DAY, 40 * DAY][random(6)];
+          if (step === 40 * DAY && answer && !finished(answer)) longUnfinishedJumps++;
+          vi.setSystemTime(Date.now() + step);
+          const capacity = random(8);
+          settings = {
+            ...settings,
+            redditBooksPerDay: capacity === 0 ? 0 : 25,
+            redditReadsPerMonth: capacity === 1 ? 300 : capacity === 2 ? 314 : 1_000,
+          };
+          if (capacity === 3) test.counters.set(`books:${day()}`, 25);
+          if (capacity === 4) test.counters.set(`review-book:${key}:${day()}`, 6);
+          if (capacity === 5) test.counters.set(`reviews:${month()}`, backgroundCap());
+          const actions = [
+            () => test.service.open(book),
+            () => test.service.lookup(book, false),
+            () => test.service.fillOwn(),
+            () => test.service.resume(true),
+          ];
+          await check(actions[random(actions.length)]);
+        }
+        healthy = true;
+        settings = { ...settings, redditBooksPerDay: 25, redditReadsPerMonth: 1_000 };
+        for (let open = 0; open < 12; open++) {
+          const answer = (await test.saved()) as SavedAnswer | undefined;
+          if (finished(answer) && answerGeneration === generation) break;
+          vi.setSystemTime(Date.now() + (open === 0 ? 3 * DAY : DAY));
+          await check(() => test.service.open(book));
+        }
+        const last = (await test.saved()) as SavedAnswer | undefined;
+        const detail = JSON.stringify({ last, sent, waiting: await test.waiting(), now: date() });
+        expect(last, detail).toHaveProperty('full', true);
+        expect(finished(last), detail).toBe(true);
+        if (last && last.threads.length < 5) {
+          expect(
+            [...good].filter((id) => !discarded.has(id) && !last.threads.includes(id)),
+            detail,
+          ).toEqual([]);
+        }
+      } catch (error) {
+        throw new Error(`Reddit review simulation seed ${seed}`, { cause: error });
+      }
+    }
+    expect(failedWrites).toBeGreaterThan(0);
+    expect(longUnfinishedJumps).toBeGreaterThan(0);
+  });
 });

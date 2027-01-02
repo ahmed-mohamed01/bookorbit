@@ -61,6 +61,7 @@ const STORED: Record<ClientWorded, Record<string, unknown>> = {
   bulk_run_failed: { kind: 'x' },
   bulk_run_interrupted: { kind: 'x' },
   notification_channel_paused: { channelId: 1, channelName: 'Home ntfy', service: 'ntfy', shared: true, code: 'forbidden' },
+  reddit_lookups_failing: { count: 51, reason: 'timeout', reads: 265, cap: 1000 },
 }
 
 describe('notificationCopy', () => {

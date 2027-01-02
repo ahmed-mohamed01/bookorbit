@@ -11,9 +11,9 @@ import { DiscoverStoreRepository } from '../discover-store.repository';
 import { GuardianClient } from '../lists/guardian.client';
 import { ListStoreRepository } from '../lists/list-store.repository';
 import type { BuiltItem } from '../pipeline/pick-scoring';
-import { DiscoverOpinionsService, opinionBook, opinionKey } from './discover-opinions.service';
+import { DiscoverOpinionsService, opinionKey } from './discover-opinions.service';
 import { OpinionWarmRepository } from './opinion-warm.repository';
-import type { OpinionBook } from './opinion-sources';
+import { opinionBook, type OpinionBook } from './opinion-sources';
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
